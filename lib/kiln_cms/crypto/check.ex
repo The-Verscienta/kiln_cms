@@ -16,7 +16,9 @@ defmodule KilnCMS.Crypto.Check do
       (a load balancer, a CDN, a reverse proxy), which is what visitors reach.
     * **Postgres**: Postgres's own TLS request, then the same TLS handshake.
     * **SMTP relay**: `EHLO` and `STARTTLS` (or TLS at once, for a relay on
-      implicit TLS), then the same TLS handshake.
+      implicit TLS), then the same TLS handshake. Like Kiln's own relay
+      connection, it does not ask for TLS 1.3's optional
+      middlebox-compatibility message, which some relays leave out (#4053).
     * **Each enabled SFTP backup destination**: an SSH connection offering
       only the `mlkem768x25519-sha256` key exchange. OTP checks the host key
       after the key exchange, and the probe stops there by refusing every
@@ -51,6 +53,13 @@ defmodule KilnCMS.Crypto.Check do
   alias KilnCMS.Crypto.Capabilities
 
   @timeout :timer.seconds(10)
+
+  # What the SMTP probe adds to the handshake, the same as Kiln's own relay
+  # connection (`config/runtime/prod/mailer.exs`, #4053). A relay that leaves
+  # out TLS 1.3's optional middlebox-compatibility message would otherwise
+  # end the probe with an alert, and be reported as refusing the hybrid group
+  # it accepts.
+  @smtp_tls [middlebox_comp_mode: false]
 
   defmodule Row do
     @moduledoc """
@@ -386,7 +395,7 @@ defmodule KilnCMS.Crypto.Check do
     with_tcp(target, host, port, timeout, fn socket ->
       result =
         if mode == :implicit,
-          do: tls(target, socket, host, timeout),
+          do: tls(target, socket, host, timeout, @smtp_tls),
           else: starttls(target, socket, host, timeout)
 
       plain(result, mode, "SMTP_TLS=false")
@@ -459,13 +468,18 @@ defmodule KilnCMS.Crypto.Check do
 
   # Verification is off on purpose: see the moduledoc. Only the hybrid group
   # is offered, so a finished handshake used it.
-  defp tls(target, socket, host, timeout) do
-    options = [
-      versions: [:"tlsv1.3"],
-      supported_groups: [Capabilities.hybrid_tls_group()],
-      verify: :verify_none,
-      server_name_indication: sni(host)
-    ]
+  #
+  # `extra` is the SMTP probe's `@smtp_tls`. The site and Postgres probes
+  # pass nothing, so they keep OTP's default as Kiln's own connections to
+  # them do.
+  defp tls(target, socket, host, timeout, extra \\ []) do
+    options =
+      [
+        versions: [:"tlsv1.3"],
+        supported_groups: [Capabilities.hybrid_tls_group()],
+        verify: :verify_none,
+        server_name_indication: sni(host)
+      ] ++ extra
 
     case :ssl.connect(socket, options, timeout) do
       {:ok, tls} ->
@@ -497,7 +511,7 @@ defmodule KilnCMS.Crypto.Check do
          :ok <- :gen_tcp.send(socket, "STARTTLS\r\n"),
          {:ok, 220, _ready} <- reply(socket, timeout) do
       :ok = :inet.setopts(socket, packet: :raw)
-      tls(target, socket, host, timeout)
+      tls(target, socket, host, timeout, @smtp_tls)
     else
       :no_starttls ->
         row(target, :fail, "the relay does not offer STARTTLS",

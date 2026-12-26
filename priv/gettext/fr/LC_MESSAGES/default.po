@@ -362,6 +362,13 @@ msgid_plural "%{count} files shown"
 msgstr[0] "%{count} fichier affiché"
 msgstr[1] "%{count} fichiers affichés"
 
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} form has a file upload field and asks for no human check, so it takes no files. Turn on human verification for it."
+msgid_plural "%{count} forms have a file upload field and ask for no human check, so they take no files. Turn on human verification for them."
+msgstr[0] "%{count} formulaire a un champ d'envoi de fichier et ne demande pas de vérification humaine, il n'accepte donc aucun fichier. Activez la vérification humaine pour ce formulaire."
+msgstr[1] "%{count} formulaires ont un champ d'envoi de fichier et ne demandent pas de vérification humaine, ils n'acceptent donc aucun fichier. Activez la vérification humaine pour ces formulaires."
+
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/live/account_live.ex
@@ -495,6 +502,13 @@ msgid "%{count} more on %{date} — show the week"
 msgid_plural "%{count} more on %{date} — show the week"
 msgstr[0] "%{count} de plus le %{date} — afficher la semaine"
 msgstr[1] "%{count} de plus le %{date} — afficher la semaine"
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} more — keep typing"
+msgid_plural "%{count} more — keep typing"
+msgstr[0] "%{count} de plus — continuez à saisir"
+msgstr[1] "%{count} de plus — continuez à saisir"
 
 #: lib/kiln_cms_web/live/governance_live/times.ex
 #, elixir-autogen, elixir-format
@@ -643,6 +657,13 @@ msgid "%{count} person hasn't set up two-step sign-in yet. It's enforced for the
 msgid_plural "%{count} people haven't set up two-step sign-in yet. The first deadline is %{date}."
 msgstr[0] "%{count} personne n'a pas encore configuré la connexion en deux étapes. Elle lui est imposée à partir du %{date}."
 msgstr[1] "%{count} personnes n'ont pas encore configuré la connexion en deux étapes. La première échéance est le %{date}."
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} person matches"
+msgid_plural "%{count} people match"
+msgstr[0] "%{count} personne correspond"
+msgstr[1] "%{count} personnes correspondent"
 
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -1539,6 +1560,11 @@ msgstr "%{pct}% de correspondance"
 msgid "%{percent}% of sentences run over %{max} words — try breaking some up."
 msgstr "%{percent}% des phrases dépassent %{max} mots — essayez d'en découper quelques-unes."
 
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "%{person} picked"
+msgstr "%{person} : personne choisie"
+
 #: lib/kiln_cms_web/components/compliance_components.ex
 #, elixir-autogen, elixir-format
 msgid "%{phrases} asserts an approval or endorsement. Cite the specific finding, or reword it."
@@ -1670,6 +1696,11 @@ msgstr "%{sentence} Les éditeurs ne peuvent pas ajouter de nouveaux enregistrem
 #, elixir-autogen, elixir-format
 msgid "%{sentence} Typing a new name offers to create a draft %{type}."
 msgstr "%{sentence} Saisir un nouveau nom propose de créer un brouillon %{type}."
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "%{shown} people shown. %{more}"
+msgstr "%{shown} personnes affichées. %{more}"
 
 #: lib/kiln_cms_web/promotion_warning.ex
 #, elixir-autogen, elixir-format
@@ -1885,6 +1916,11 @@ msgstr "(par défaut)"
 #, elixir-autogen, elixir-format
 msgid "(differs)"
 msgstr "(différent)"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "(download)"
+msgstr "(télécharger)"
 
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
@@ -2488,6 +2524,11 @@ msgstr "Un champ masqué par sa condition laisse son jeton vide. La confirmation
 msgid "A field's type is being changed. Wait until that is done, then try again."
 msgstr "Le type d'un champ est en cours de modification. Attendez la fin, puis réessayez."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "A file can't be sent this way. Use the form on its own page."
+msgstr "Un fichier ne peut pas être envoyé de cette façon. Utilisez le formulaire sur sa propre page."
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A fixed value"
@@ -2527,6 +2568,11 @@ msgstr "Une entrée de formulaire a été retenue car elle a été vérifiée su
 #, elixir-autogen, elixir-format
 msgid "A form is submitted"
 msgstr "Un formulaire est envoyé"
+
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "A form takes a file only after a passed human check, so automated uploads never reach the scanner or storage."
+msgstr "Un formulaire n'accepte un fichier qu'après une vérification humaine réussie ; les envois automatisés n'atteignent donc jamais l'analyseur ni le stockage."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -2991,6 +3037,11 @@ msgstr "Un court résumé du document d’exemple."
 msgid "A short summary shown in listings and used as a fallback for social shares."
 msgstr "Un court résumé affiché dans les listes et utilisé par défaut pour les partages sur les réseaux sociaux."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "A signed PDF loses its signature: its metadata is removed."
+msgstr "Un PDF signé perd sa signature : ses métadonnées sont supprimées."
+
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "A signing key is already stored but can't be decrypted, so a new one can't be generated."
@@ -3270,6 +3321,7 @@ msgid "AI-readable"
 msgstr "Lisible par l'IA"
 
 #: lib/kiln_cms_web/live/menu_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "API"
 msgstr "API"
@@ -4291,6 +4343,7 @@ msgstr "Les comptes administrateurs ne peuvent pas utiliser un mot de passe comp
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Administrators"
 msgstr "Administrateurs"
@@ -7244,6 +7297,11 @@ msgstr "Choisir un fichier"
 msgid "Choose a file to preview."
 msgstr "Choisissez un fichier à prévisualiser."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a file."
+msgstr "Choisissez un fichier."
+
 #: lib/kiln_cms_web/live/branding_live.ex
 #, elixir-autogen, elixir-format
 msgid "Choose a logo"
@@ -7395,6 +7453,11 @@ msgstr "Choisissez combien de temps conserver les réponses."
 msgid "Choose how much this change matters before publishing."
 msgstr "Choisissez l’importance de cette modification avant de publier."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose one file only."
+msgstr "Choisissez un seul fichier."
+
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
@@ -7446,6 +7509,11 @@ msgstr "Choisissez l'utilisateur au nom duquel la clé agit, et donnez-lui un no
 #, elixir-autogen, elixir-format
 msgid "Choose which version to keep for each field first."
 msgstr "Choisissez d’abord la version à garder pour chaque champ."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Choose your file again: it was not kept."
+msgstr "Choisissez de nouveau votre fichier : il n'a pas été conservé."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/form_settings_live.ex
@@ -11238,6 +11306,11 @@ msgstr "Dupliqué comme nouveau brouillon. Non copiés, car votre rôle ne peut 
 msgid "Duration"
 msgstr "Durée"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "During an upgrade, add file fields only once every server runs the new release: an older one skips the field."
+msgstr "Pendant une mise à niveau, n'ajoutez des champs de fichier qu'une fois que tous les serveurs exécutent la nouvelle version : un serveur plus ancien ignore le champ."
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "EMBED_ORIGINS is unset, so the cap is same-origin only: no other site may frame any form on this deployment."
@@ -11576,7 +11649,7 @@ msgstr "Éditorial — serif, colonne de lecture plus étroite"
 msgid "Editors"
 msgstr "Éditeurs"
 
-#: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Editors and administrators"
 msgstr "Éditeurs et administrateurs"
@@ -12192,6 +12265,11 @@ msgstr "Les réponses sont conservées jusqu'à ce que vous les supprimiez."
 msgid "Entries per feed"
 msgstr "Entrées par flux"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Entry ID"
+msgstr "ID de l'entrée"
+
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Environment"
@@ -12445,6 +12523,11 @@ msgstr "Chaque document porte au moins une étiquette."
 msgid "Every field"
 msgstr "Tous les champs"
 
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "Every form with a file upload field asks for a human check."
+msgstr "Tous les formulaires avec un champ d'envoi de fichier demandent une vérification humaine."
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Every month"
@@ -12588,7 +12671,7 @@ msgid "Every write is checked against it (JSON Schema draft 2020-12, up to 16 KB
 msgstr "Chaque écriture est vérifiée selon ce schéma (JSON Schema draft 2020-12, 16 Ko maximum). Les références doivent pointer à l'intérieur du schéma ; rien n'est récupéré. Laissez vide pour ne rien vérifier."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
-#: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Everyone"
 msgstr "Tout le monde"
@@ -13175,15 +13258,60 @@ msgstr "Ensemble de champs : toujours ouvert, sous son titre"
 msgid "File"
 msgstr "Fichier"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "File ID"
+msgstr "ID du fichier"
+
 #: lib/kiln_cms_web/live/billing_live.ex
 #, elixir-autogen, elixir-format
 msgid "File path"
 msgstr "Chemin du fichier"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "File upload"
+msgstr "Envoi de fichier"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "File uploads are off: file uploads need a human check on this form."
+msgstr "L'envoi de fichiers est désactivé : l'envoi de fichiers nécessite une vérification humaine sur ce formulaire."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "File uploads are off: no malware scanner is set up."
+msgstr "L'envoi de fichiers est désactivé : aucun analyseur de logiciels malveillants n'est configuré."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "File uploads are off: the server can't clean PDFs (qpdf is missing or too old)."
+msgstr "L'envoi de fichiers est désactivé : le serveur ne peut pas nettoyer les PDF (qpdf est absent ou trop ancien)."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "File uploads are off: the site's storage has no private area."
+msgstr "L'envoi de fichiers est désactivé : le stockage du site n'a pas d'espace privé."
+
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "File uploads on forms"
+msgstr "Envoi de fichiers dans les formulaires"
+
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Files attached to those entries are deleted too, but an address inside a file is not found."
 msgstr "Les fichiers joints à ces réponses sont aussi supprimés, mais une adresse contenue dans un fichier n’est pas trouvée."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Files can't be taken right now. Send the form without the file."
+msgstr "Les fichiers ne peuvent pas être acceptés pour le moment. Envoyez le formulaire sans le fichier."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Files sent under a field name this entry no longer has"
+msgstr "Fichiers envoyés sous un nom de champ que cette entrée n'a plus"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -14875,6 +15003,11 @@ msgstr "Vérification humaine"
 #, elixir-autogen, elixir-format
 msgid "Human verification could not be saved."
 msgstr "La vérification humaine n'a pas pu être enregistrée."
+
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification is off or not set up for forms in this installation's settings. A form takes no files unless its site has its own verification set up, and a form with a required file upload is closed."
+msgstr "La vérification humaine est désactivée ou non configurée pour les formulaires dans les réglages de cette installation. Un formulaire n'accepte aucun fichier sauf si son site a sa propre vérification configurée, et un formulaire avec un envoi de fichier obligatoire est fermé."
 
 #: lib/kiln_cms/security/posture/checks/human_verification.ex
 #, elixir-autogen, elixir-format
@@ -17292,6 +17425,11 @@ msgstr "Recherché comme sous-chaîne, sans tenir compte de la casse ni des reto
 msgid "Matches the stored role; a temporary grant doesn't count."
 msgstr "Correspond au rôle enregistré ; une attribution temporaire n'est pas prise en compte."
 
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "Matching people"
+msgstr "Personnes correspondantes"
+
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
 msgid "Matching records"
@@ -18849,6 +18987,11 @@ msgstr "Aucune allégation signalée dans le contenu actuellement publié."
 msgid "No focus keyphrase set — the first SEO keyword becomes the focus keyphrase."
 msgstr "Aucune expression clé cible définie — le premier mot-clé SEO devient l'expression clé cible."
 
+#: lib/kiln_cms/security/posture/checks/form_file_uploads.ex
+#, elixir-autogen, elixir-format
+msgid "No form has a file upload field."
+msgstr "Aucun formulaire n'a de champ d'envoi de fichier."
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "No form on this site asks for a check"
@@ -18989,8 +19132,13 @@ msgstr "Ne fait plus partie de ce site. Retirez cette personne ou laissez-la ici
 
 #: lib/kiln_cms/security/posture/checks/anti_virus.ex
 #, elixir-autogen, elixir-format
-msgid "No malware scanner is set up. Nothing in Kiln uses one yet."
-msgstr "Aucun analyseur de logiciels malveillants n'est configuré. Rien dans Kiln n'en utilise encore."
+msgid "No malware scanner is set up, so forms can't take files: a form with a required file upload is closed."
+msgstr "Aucun analyseur de logiciels malveillants n'est configuré, donc les formulaires ne peuvent pas accepter de fichiers : un formulaire avec un envoi de fichier obligatoire est fermé."
+
+#: lib/kiln_cms/security/posture/checks/anti_virus.ex
+#, elixir-autogen, elixir-format
+msgid "No malware scanner is set up. No form has a file upload field, so nothing uses one."
+msgstr "Aucun analyseur de logiciels malveillants n'est configuré. Aucun formulaire n'a de champ d'envoi de fichier, donc rien ne l'utilise."
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #, elixir-autogen, elixir-format
@@ -19072,6 +19220,11 @@ msgstr "Aucune destination hors site n'est configurée pour l'instant : les nouv
 #, elixir-autogen, elixir-format
 msgid "No off-site destination: backups stay on this server only. A copy somewhere else is what lets you recover when this server is lost."
 msgstr "Aucune destination hors site : les sauvegardes restent uniquement sur ce serveur. C'est une copie ailleurs qui permet de récupérer si ce serveur est perdu."
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "No one matches"
+msgstr "Personne ne correspond"
 
 #: lib/kiln_cms_web/live/instance_security_log_live.ex
 #, elixir-autogen, elixir-format
@@ -19643,6 +19796,11 @@ msgstr "Indisponible"
 msgid "Not available from this network"
 msgstr "Indisponible depuis ce réseau"
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not available to API (headless) submissions: a form with a required file field can't be submitted through the API."
+msgstr "Indisponible pour les envois par API (headless) : un formulaire avec un champ de fichier obligatoire ne peut pas être envoyé par l'API."
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not checked"
@@ -20213,8 +20371,8 @@ msgstr "octobre"
 #: lib/kiln_cms_web/live/password_policy_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/site_ai_live.ex
-#: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Off"
 msgstr "Désactivé"
@@ -20507,6 +20665,16 @@ msgstr[1] "%{count} documents n'ont pas été enregistrés — voir les lignes s
 #, elixir-autogen, elixir-format
 msgid "One email address, checked for shape. For a contact, an author or a booking address."
 msgstr "Une adresse e-mail, dont le format est vérifié. Pour un contact, un auteur ou une adresse de réservation."
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "One file per field: PDF, Word, Excel, PowerPoint or an image. Up to %{file} MB per file and %{total} MB for all the files of one submission."
+msgstr "Un fichier par champ : PDF, Word, Excel, PowerPoint ou une image. Jusqu'à %{file} Mo par fichier et %{total} Mo pour tous les fichiers d'un envoi."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "One file: PDF, Word, Excel, PowerPoint or an image. Up to %{file} MB per file, and %{total} MB for all the files of this form."
+msgstr "Un fichier : PDF, Word, Excel, PowerPoint ou une image. Jusqu'à %{file} Mo par fichier et %{total} Mo pour tous les fichiers de ce formulaire."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -21868,6 +22036,11 @@ msgstr "Choisissez un formulaire…"
 #, elixir-autogen, elixir-format
 msgid "Pick a funnel…"
 msgstr "Choisissez un entonnoir…"
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a person from the list"
+msgstr "Choisissez une personne dans la liste"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -25888,6 +26061,11 @@ msgstr "Rechercher par nom de fichier, texte alternatif ou légende"
 #, elixir-autogen, elixir-format
 msgid "Search by filename, alt text or caption"
 msgstr "Rechercher par nom de fichier, texte alternatif ou légende"
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "Search by name, or a full email address"
+msgstr "Rechercher par nom, ou par une adresse e-mail complète"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -30418,6 +30596,16 @@ msgstr "Le fichier n'est pas du texte UTF-8. Enregistrez-le au format CSV (UTF-8
 msgid "The file is not valid CSV: a quoted cell is never closed."
 msgstr "Le fichier n'est pas un CSV valide : une cellule entre guillemets n'est jamais fermée."
 
+#: lib/kiln_cms_web/controllers/error_html.ex
+#, elixir-autogen, elixir-format
+msgid "The files are too large"
+msgstr "Les fichiers sont trop volumineux"
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "The files are too large together: %{max} MB at most for the whole form."
+msgstr "Les fichiers sont trop volumineux ensemble : %{max} Mo au maximum pour tout le formulaire."
+
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
 msgid "The filter changed during the run, so its proposals were set aside. Propose again for this selection."
@@ -32298,6 +32486,11 @@ msgstr "Ce contenu a été restauré depuis la corbeille. Rechargez pour continu
 msgid "This content was saved elsewhere while you were offline. A text block reloaded the saved version; the edits you made to it since were not applied."
 msgstr "Ce contenu a été enregistré ailleurs pendant que vous étiez hors ligne. Un bloc de texte a rechargé la version enregistrée ; les modifications que vous y avez apportées depuis n'ont pas été appliquées."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This couldn't be checked right now. Try again in a few minutes."
+msgstr "La vérification n'a pas pu se faire pour le moment. Réessayez dans quelques minutes."
+
 #: lib/kiln_cms_web/live/site_mail_live.ex
 #, elixir-autogen, elixir-format
 msgid "This covers newsletters, form notifications and autoresponders, workflow, task and comment notifications, and automation emails. Sign-in links, password resets and other account mail always use the deployment's relay, because accounts belong to the deployment, not to one site."
@@ -32494,12 +32687,42 @@ msgstr "Le type de ce champ n'accepte plus de liste. L'enregistrement ne conserv
 msgid "This file cannot be imported"
 msgstr "Ce fichier ne peut pas être importé"
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This file couldn't be accepted. It may be damaged or unsafe."
+msgstr "Ce fichier n'a pas pu être accepté. Il est peut-être endommagé ou dangereux."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This file has macros, which aren't accepted. Save it without macros and try again."
+msgstr "Ce fichier contient des macros, qui ne sont pas acceptées. Enregistrez-le sans macros et réessayez."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This file is empty."
+msgstr "Ce fichier est vide."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This file is protected by a password or restricted. Remove the protection and try again."
+msgstr "Ce fichier est protégé par un mot de passe ou restreint. Retirez la protection et réessayez."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This file is too large: %{max} MB at most."
+msgstr "Ce fichier est trop volumineux : %{max} Mo au maximum."
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "This form already holds its maximum number of entries, so %{count} entry stays in spam. Delete entries or raise Maximum entries to make room."
 msgid_plural "This form already holds its maximum number of entries, so %{count} entries stay in spam. Delete entries or raise Maximum entries to make room."
 msgstr[0] "Ce formulaire contient déjà son nombre maximal de réponses : %{count} réponse reste donc dans le spam. Supprimez des réponses ou augmentez le Nombre maximal de réponses pour faire de la place."
 msgstr[1] "Ce formulaire contient déjà son nombre maximal de réponses : %{count} réponses restent donc dans le spam. Supprimez des réponses ou augmentez le Nombre maximal de réponses pour faire de la place."
+
+#: lib/kiln_cms/forms/availability.ex
+#, elixir-autogen, elixir-format
+msgid "This form can't take files right now, so it is closed. Try again later."
+msgstr "Ce formulaire ne peut pas accepter de fichiers pour le moment, il est donc fermé. Réessayez plus tard."
 
 #: lib/kiln_cms_web/controllers/form_controller.ex
 #, elixir-autogen, elixir-format
@@ -32673,6 +32896,11 @@ msgstr "Cette clé s’ouvre encore et peut être nécessaire pour contrôler ce
 #, elixir-autogen, elixir-format
 msgid "This key's row was changed outside Kiln, so it was kept. Find out what changed it."
 msgstr "La ligne de cette clé a été modifiée en dehors de Kiln : elle a donc été conservée. Cherchez ce qui l’a modifiée."
+
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "This kind of file isn't accepted. Send a PDF, a Word, Excel or PowerPoint file, or an image."
+msgstr "Ce type de fichier n'est pas accepté. Envoyez un PDF, un fichier Word, Excel ou PowerPoint, ou une image."
 
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/show.html.heex
 #, elixir-autogen, elixir-format
@@ -33726,6 +33954,11 @@ msgstr "Trop de tentatives. Patientez quelques minutes et réessayez."
 msgid "Too many categories to list — search by title instead."
 msgstr "Trop de catégories à lister — recherchez plutôt par titre."
 
+#: lib/kiln_cms_web/components/block_components.ex
+#, elixir-autogen, elixir-format
+msgid "Too many files were sent recently. Try again in a few minutes."
+msgstr "Trop de fichiers ont été envoyés récemment. Réessayez dans quelques minutes."
+
 #: lib/kiln_cms_web/plugs/rate_limit.ex
 #, elixir-autogen, elixir-format
 msgid "Too many requests"
@@ -33981,6 +34214,11 @@ msgstr "Désactiver la liste des réseaux autorisés ? Tout le monde pourra se c
 #, elixir-autogen, elixir-format
 msgid "Turned away automatically"
 msgstr "Refusé automatiquement"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Turned away by the expiry"
+msgstr "Refusé à l'expiration"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -34308,6 +34546,11 @@ msgstr "Inconnu"
 #, elixir-autogen, elixir-format
 msgid "Unknown browser"
 msgstr "Navigateur inconnu"
+
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
+#, elixir-autogen, elixir-format
+msgid "Unknown person"
+msgstr "Personne inconnue"
 
 #: lib/kiln_cms_web/controllers/content_html/lock.html.heex
 #, elixir-autogen, elixir-format
@@ -34910,6 +35153,7 @@ msgstr "Validation"
 #: lib/kiln_cms/cms/computed/recipes.ex
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #: lib/kiln_cms_web/live/editor_live.ex
+#: lib/kiln_cms_web/live/editor_live/person_filter.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Value"
@@ -35183,6 +35427,11 @@ msgstr "Attendez la fin de l'envoi du fichier, ou choisissez-en un autre."
 #, elixir-autogen, elixir-format
 msgid "Waiting"
 msgstr "En attente"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Waiting again"
+msgstr "De nouveau en attente"
 
 #: lib/kiln_cms_web/controllers/sign_in_unlock_html/new.html.heex
 #, elixir-autogen, elixir-format
@@ -35918,6 +36167,11 @@ msgstr "La version de Kiln utilisée par ce site, et comment la mettre à jour."
 msgid "While retention is 0, raw IP addresses and browser details of everyone who signs in are kept indefinitely. Set a number of days unless you have a reason to keep them."
 msgstr "Tant que la conservation est à 0, les adresses IP brutes et les informations de navigateur de toute personne qui se connecte sont conservées indéfiniment. Indiquez un nombre de jours sauf raison de les garder."
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "While they are off, a form with a required file field is closed, and an optional file field is not shown."
+msgstr "Tant qu'il est désactivé, un formulaire avec un champ de fichier obligatoire est fermé et un champ de fichier facultatif n'est pas affiché."
+
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
 msgid "While writing text"
@@ -36086,6 +36340,11 @@ msgstr "Attesté par le point de contrôle n° %{sequence} à la position d'ancr
 #, elixir-autogen, elixir-format
 msgid "Word count"
 msgstr "Nombre de mots"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Word, Excel and PowerPoint files keep their author and company names."
+msgstr "Les fichiers Word, Excel et PowerPoint conservent le nom de leur auteur et de leur société."
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
@@ -36997,6 +37256,11 @@ msgstr "Votre adresse e-mail est déjà confirmée."
 msgid "Your email address isn't in a domain this site's single sign-on may vouch for. Sign in another way."
 msgstr "Votre adresse e-mail n'appartient pas à un domaine que l'authentification unique de ce site peut garantir. Connectez-vous autrement."
 
+#: lib/kiln_cms_web/controllers/error_html.ex
+#, elixir-autogen, elixir-format
+msgid "Your form was not sent. All its files together can be %{max} MB at most. Go back, choose smaller files and send it again."
+msgstr "Votre formulaire n'a pas été envoyé. Tous ses fichiers réunis peuvent faire %{max} Mo au maximum. Revenez en arrière, choisissez des fichiers plus petits et envoyez-le de nouveau."
+
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your forms"
@@ -37234,6 +37498,31 @@ msgstr "un champ et un saut de page ne peuvent pas être transformés l’un en 
 #, elixir-autogen, elixir-format
 msgid "a field that is gone"
 msgstr "un champ qui n’existe plus"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "a file upload and another kind of field can't be changed into each other"
+msgstr "un envoi de fichier et un autre type de champ ne peuvent pas être changés l'un en l'autre"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "a file upload has no default value"
+msgstr "un envoi de fichier n'a pas de valeur par défaut"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "a file upload has no options"
+msgstr "un envoi de fichier n'a pas d'options"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "a file upload has no placeholder"
+msgstr "un envoi de fichier n'a pas de texte indicatif"
+
+#: lib/kiln_cms/cms/validations/form_field_config.ex
+#, elixir-autogen, elixir-format
+msgid "a file upload has no range"
+msgstr "un envoi de fichier n'a pas de plage"
 
 #: lib/kiln_cms/cms/validations/form_field_config.ex
 #, elixir-autogen, elixir-format
@@ -38956,6 +39245,11 @@ msgstr "liste"
 msgid "list (held)"
 msgstr "liste (conservée)"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "live preview connection"
+msgstr "connexion d'aperçu en direct"
+
 #: lib/kiln_cms_web/controllers/page_html/developers.html.heex
 #, elixir-autogen, elixir-format
 msgid "locale discovery for building language switchers."
@@ -39122,6 +39416,16 @@ msgstr "jamais activée"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
+msgid "new list discarded"
+msgstr "nouvelle liste abandonnée"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "new list waiting for confirmation"
+msgstr "nouvelle liste en attente de confirmation"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
 msgid "new membership"
 msgstr "nouvelle adhésion"
 
@@ -39277,6 +39581,7 @@ msgid "number"
 msgstr "nombre"
 
 #: lib/kiln_cms_web/live/search_synonym_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "off"
 msgstr "désactivée"
@@ -39293,6 +39598,7 @@ msgid "ok"
 msgstr "ok"
 
 #: lib/kiln_cms_web/live/search_synonym_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "on"
 msgstr "activée"
@@ -39811,11 +40117,6 @@ msgstr "envoyer la newsletter à un segment"
 msgid "sent by email"
 msgstr "envoyé par e-mail"
 
-#: lib/kiln_cms_web/security_log.ex
-#, elixir-autogen, elixir-format
-msgid "server console"
-msgstr "console du serveur"
-
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "setting"
@@ -40159,7 +40460,7 @@ msgstr "la sélection a une clé inconnue, %{key}"
 msgid "the server"
 msgstr "le serveur"
 
-#: lib/kiln_cms_web/live/two_factor_policy_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "the server operator"
 msgstr "la personne qui gère le serveur"

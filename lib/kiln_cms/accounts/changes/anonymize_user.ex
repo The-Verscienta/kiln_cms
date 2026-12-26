@@ -440,6 +440,10 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   away: a tier above `:viewer`, a temporary tier, or an audience. Shared with
   `KilnCMS.Accounts.ErasureBackfill`, so the pass finds exactly what erasure
   now clears.
+
+  Written as what a row must NOT hold to be left alone, on purpose: a tier or
+  a temporary tier this release does not know (#3508) is taken away with the
+  rest, not skipped as "not one of ours".
   """
   @spec granting() :: Ash.Expr.t()
   def granting do

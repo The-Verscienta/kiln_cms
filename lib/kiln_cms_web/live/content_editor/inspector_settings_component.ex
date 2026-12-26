@@ -212,11 +212,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
         />
 
         <.input
-          :if={length(@audiences) > 1}
+          :if={
+            length(@audiences) > 1 or
+              is_struct(@form[:audience].value, KilnCMS.Types.UnknownAtom)
+          }
           field={@form[:audience]}
           type="select"
           label={gettext("Audience")}
-          options={@audiences}
+          options={audience_options(@audiences, @form[:audience].value)}
         />
 
         <%!-- Shared-passphrase lock (#496). Plain inputs on the enclosing
@@ -1050,4 +1053,18 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
       {text, _field} -> [placeholder: text]
     end
   end
+
+  # The configured audiences, plus the stored one by its text when this
+  # release doesn't know it (#3508). Without it the browser would show the
+  # first option, `public`, as chosen, and the next save would write that.
+  defp audience_options(audiences, %KilnCMS.Types.UnknownAtom{value: value}),
+    do: audiences ++ [{value, value}]
+
+  defp audience_options(audiences, value) when is_binary(value) do
+    if Enum.any?(audiences, fn {_label, known} -> to_string(known) == value end),
+      do: audiences,
+      else: audiences ++ [{value, value}]
+  end
+
+  defp audience_options(audiences, _value), do: audiences
 end

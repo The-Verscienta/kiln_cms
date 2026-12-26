@@ -32,7 +32,16 @@ defmodule KilnCMS.CMS.Changes.StateUnchangedSinceRead do
 
   @impl true
   def change(changeset, _opts, _context) do
-    read = changeset.data.state
-    Ash.Changeset.filter(changeset, Ash.Expr.expr(state == ^read))
+    case changeset.data.state do
+      # A state a newer release wrote (#3508) can't be a filter value: the
+      # column refuses it as input. "Still none this release knows" is the
+      # same compare-and-swap.
+      %KilnCMS.Types.UnknownAtom{} ->
+        known = KilnCMS.CMS.Content.states()
+        Ash.Changeset.filter(changeset, Ash.Expr.expr(state not in ^known))
+
+      read ->
+        Ash.Changeset.filter(changeset, Ash.Expr.expr(state == ^read))
+    end
   end
 end

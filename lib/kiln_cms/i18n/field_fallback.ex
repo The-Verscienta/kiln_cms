@@ -253,6 +253,13 @@ defmodule KilnCMS.I18n.FieldFallback do
     end)
   end
 
+  # An audience this release doesn't know (#3508) widens nothing: public
+  # donors only.
+  defp donor_audiences(audience) when is_atom(audience) and not is_nil(audience),
+    do: Enum.uniq([:public, audience])
+
+  defp donor_audiences(_absent_or_unknown), do: [:public]
+
   @doc """
   The siblings `record` may inherit from, in chain order: published,
   unlocked, and readable by everyone who can read `record` (see the
@@ -266,7 +273,7 @@ defmodule KilnCMS.I18n.FieldFallback do
         []
 
       chain ->
-        audiences = Enum.uniq([:public, Map.get(record, :audience) || :public])
+        audiences = donor_audiences(Map.get(record, :audience))
 
         module
         |> Ash.Query.filter(

@@ -34,27 +34,9 @@ defmodule KilnCMS.TriggeredAtomColumnsTest do
     KilnCMS.Security
   ]
 
-  # Still plain `:atom`, to be converted by the last part of #3508. This list
-  # only shrinks: a new column belongs in `KnownAtom`, not here.
-  #
-  #   * `:part_d` — grants authority or visibility: each needs the proof that
-  #     an unknown value grants nothing.
-  @exceptions %{
-    "KilnCMS.Accounts.Invitation.role" => :part_d,
-    "KilnCMS.Accounts.OrgMembership.audiences" => :part_d,
-    "KilnCMS.Accounts.OrgMembership.granted_role" => :part_d,
-    "KilnCMS.Accounts.OrgMembership.role" => :part_d,
-    "KilnCMS.Accounts.OrgMembership.status" => :part_d,
-    "KilnCMS.Accounts.User.audiences" => :part_d,
-    "KilnCMS.Accounts.User.granted_role" => :part_d,
-    "KilnCMS.Accounts.User.role" => :part_d,
-    "KilnCMS.CMS.Entry.audience" => :part_d,
-    "KilnCMS.CMS.Entry.state" => :part_d,
-    "KilnCMS.CMS.Page.audience" => :part_d,
-    "KilnCMS.CMS.Page.state" => :part_d,
-    "KilnCMS.CMS.Post.audience" => :part_d,
-    "KilnCMS.CMS.Post.state" => :part_d
-  }
+  # Empty since the last part of #3508, and it stays empty: a new column
+  # belongs in `KnownAtom`, not here.
+  @exceptions %{}
 
   defp triggered_resources do
     @core_domains
@@ -107,8 +89,8 @@ defmodule KilnCMS.TriggeredAtomColumnsTest do
     """
   end
 
-  test "an exception says which part of #3508 converts it" do
-    assert Enum.all?(Map.values(@exceptions), &(&1 == :part_d))
+  test "nothing is excepted" do
+    assert @exceptions == %{}
   end
 
   defmodule Fixture do

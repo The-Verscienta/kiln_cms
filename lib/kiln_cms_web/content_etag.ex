@@ -27,6 +27,12 @@ defmodule KilnCMSWeb.ContentETag do
       when is_integer(version) and is_atom(state) and not is_nil(state),
       do: ~s("#{version}-#{state}")
 
+  # A state a newer release wrote (#3508), by its stored text: the tag still
+  # identifies the stored row.
+  def etag(%{lock_version: version, state: %KilnCMS.Types.UnknownAtom{value: state}})
+      when is_integer(version),
+      do: ~s("#{version}-#{state}")
+
   def etag(_record), do: nil
 
   @doc """

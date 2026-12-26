@@ -219,11 +219,18 @@ defmodule KilnCMS.Mail.SiteRelay do
   # name the admin typed: SNI names it, and `customize_hostname_check` matches
   # it the way a browser would (wildcards included). An IP the admin typed gets
   # no SNI (it is not a legal SNI value) and is checked as an IP.
+  #
+  # `middlebox_comp_mode: false` (#4053): GnuTLS-built Exim leaves out TLS
+  # 1.3's middlebox-compatibility ChangeCipherSpec (optional, RFC 8446 §D.4),
+  # and Erlang's client insists on it by default, so the handshake died with
+  # :tls_failed. Off works with both kinds of relay, and changes nothing about
+  # the TLS version, the certificate check or the key exchange groups.
   defp verify(host) do
     [
       verify: :verify_peer,
       cacertfile: CAStore.file_path(),
       depth: 3,
+      middlebox_comp_mode: false,
       customize_hostname_check: [
         match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
       ]

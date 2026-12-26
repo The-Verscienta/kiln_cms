@@ -307,7 +307,8 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version and the plugin SDK (`kiln_plugin`) it bundles | A notice of any severity covers this version or the SDK's | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln or the SDK but can't be matched, or the version it names can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
-| Malware scanner (`core.antivirus`) | This installation | The `CLAMAV_*` settings, and the answer of the ClamAV daemon they name | | The settings contradict each other, the daemon doesn't answer, or its signatures are more than 7 days old or undated | N/A: no scanner is set up | Environment |
+| Malware scanner (`core.antivirus`) | This installation | The `CLAMAV_*` settings, the answer of the ClamAV daemon they name and, with no scanner set up, whether any form has a file upload field | | The settings contradict each other, the daemon doesn't answer, its signatures are more than 7 days old or undated, or no scanner is set up while a form has a file upload field | N/A: no scanner is set up and no form has a file upload field | Environment |
+| File uploads on forms (`core.form_file_uploads`) | This installation | How many forms, on any site, have a file upload field, how many of those don't ask for a human check, and whether the operator's human-verification settings give forms a usable provider | | Human verification is off or not set up for forms, or a form with a file upload field asks for no human check | N/A: no form has a file upload field | Environment, or the form's **General** tab (`/editor/forms`) |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
 One more line, **Plugin security checks** (`core.plugin_checks_unread`),
@@ -1015,8 +1016,10 @@ reads as unset here.
 ### Malware scanner
 
 Whether the ClamAV daemon that `CLAMAV_HOST` or `CLAMAV_SOCKET` names is ready
-to scan files (#2263). Nothing in Kiln scans files yet: this is for file
-uploads on public forms, which are still to come. When a scan can't be made the
+to scan files (#2263). It scans the files visitors send through a **File
+upload** field on a public form
+([Take a file on a form](forms.md#take-a-file-on-a-form)), and nothing else
+in Kiln uses it. When a scan can't be made the
 file is refused, so none of these lines means that files got through unchecked.
 
 | Line | When |
@@ -1026,12 +1029,52 @@ file is refused, so none of these lines means that files got through unchecked.
 | **Review**: "The malware scanner answers, but doesn't say how old its signatures are." | Usually a daemon that has no signatures yet. |
 | **Review**: "The malware scanner doesn't answer, so every file would be refused." | Nothing at that address, something that isn't `clamd`, or no answer within 3 seconds. A daemon that has just started takes a minute or more to load its signatures. |
 | **Review**: "The malware scanner's settings can't be used, so it is off. ..." | `CLAMAV_HOST` and `CLAMAV_SOCKET` are both set, or the socket's path is not a full path. |
-| **Not applicable**: "No malware scanner is set up. Nothing in Kiln uses one yet." | Neither is set. |
+| **Review**: "No malware scanner is set up, so forms can't take files: a form with a required file upload is closed." | Neither is set, and at least one form on the installation, on any site, has a file upload field. Until a scanner is set up, those forms' optional file fields are not shown, and a form that requires a file is closed. |
+| **Not applicable**: "No malware scanner is set up. No form has a file upload field, so nothing uses one." | Neither is set, and no form on any site has a file upload field. |
 
 This check asks the daemon each time it runs, from the node serving the page.
 It can't see how the daemon is configured: `clamd` has no command for that, so
 check the [`clamd.conf` settings](environment-variables.md#malware-scanner-clamav-2263)
 yourself.
+
+### File uploads on forms
+
+Whether the forms that have a **File upload** field are held to a human
+check (#2263). A file a visitor sends is read only after a passed check, so
+a form with a file field and no check takes no file: its optional file
+fields are not shown, and a form that requires a file is closed
+([When the site cannot take files](forms.md#when-the-site-cannot-take-files)).
+Nothing is exposed in that state, and it is rarely what the admin who added
+the field wants, so this check is **Review** at most, never **Fix now**.
+
+| Line | When |
+| --- | --- |
+| **OK**: "Every form with a file upload field asks for a human check." | The operator's settings give forms a usable provider, and every form with a file upload field has **Ask visitors to complete a human-verification check** ticked. |
+| **Review**: "Human verification is off or not set up for forms in this installation's settings. A form takes no files unless its site has its own verification set up, and a form with a required file upload is closed." | At least one form has a file upload field, and the operator's settings give forms no check: no usable provider (`CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret), `CHALLENGE_FORMS=false`, or `KILN_CHALLENGE_DISABLED`. [Turn on human verification](human-verification.md#turn-on-human-verification). |
+| **Review**: "2 forms have a file upload field and ask for no human check, so they take no files. Turn on human verification for them." | The operator's settings give forms a check, and that many forms with a file upload field don't have the box ticked. Tick it on each form's **General** tab ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+| **Not applicable**: "No form has a file upload field." | No form on any site has one. |
+
+The line names no form and no site. Find the forms in each site's
+**Forms** list: the builder shows "File uploads are off: file uploads need a
+human check on this form." on the file field.
+
+Its facts, for monitoring: `forms_with_file_fields` (a count, across
+sites), `check_available` (whether the operator's settings give forms a
+check; absent when no form has a file field) and `unchecked` (how many of
+those forms ask for no check; present only while `check_available` is
+true).
+
+The check counts from two things only: the operator's human-verification
+settings on the node serving the page, and each form's own box. It doesn't
+read a site's own settings, so:
+
+- A site whose own verification settings are broken, or whose admin turned
+  verification off for the site, is not seen here. Its forms take no files,
+  and the builder says so on each form.
+- With no provider in the operator's settings, the second line is shown even
+  when a site has [keys of its own](human-verification.md#a-sites-own-keys).
+  That site's forms do take files when they ask for a check; open one in the
+  builder to confirm that its file field carries no warning.
 
 ### Installed plugins
 

@@ -12,7 +12,7 @@ defmodule KilnCMS.Backups.Destination.S3Test do
   use ExUnit.Case, async: true
 
   alias Kiln.BackupDestination.{Config, Resume}
-  alias KilnCMS.Backups.Destination.S3
+  alias KilnCMS.Backups.Destination.{Pass, S3}
   alias KilnCMS.Backups.Destination.S3.{Client, Endpoint, Errors, Multipart}
   alias KilnCMS.Test.FakeS3
 
@@ -961,6 +961,358 @@ defmodule KilnCMS.Backups.Destination.S3Test do
 
       assert {:error, _} =
                S3.delete(config(), %{subdir: "etc", name: "kiln-db-20261117-000000.dump"})
+    end
+  end
+
+  describe "delete/3, the retention pass's delete (#3918)" do
+    @name "kiln-db-20261117-000000.dump"
+    @object "site/a/db/" <> @name
+    @ref %{subdir: "db", name: @name}
+
+    # Three versions of the file, the newest current.
+    defp versions!(store, key \\ @object) do
+      for body <- ["one", "two", "three"], do: FakeS3.put_object(store, key, body)
+      :ok
+    end
+
+    defp empty_versions do
+      ~s(<?xml version="1.0" encoding="UTF-8"?><ListVersionsResult ) <>
+        ~s(xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>kiln-backups</Name>) <>
+        "<IsTruncated>false</IsTruncated></ListVersionsResult>"
+    end
+
+    test "in a versioned bucket every version and marker of the key goes, and nothing else" do
+      # Pages of two: the key's own entries span several, among a neighbour's.
+      store = FakeS3.start(versioning: true, list_page: 2)
+      versions!(store)
+      FakeS3.put_marker(store, @object)
+      FakeS3.put_object(store, @object, "four")
+      # `prefix=` answers these too; they are not this file.
+      versions!(store, @object <> ".age")
+      versions!(store, "site/a/db/kiln-db-20261118-000000.dump")
+
+      assert length(FakeS3.versions(store, @object)) == 5
+      assert :ok = S3.delete(config(), @ref, [])
+
+      assert FakeS3.versions(store, @object) == []
+      assert FakeS3.object(store, @object) == nil
+      assert length(FakeS3.versions(store, @object <> ".age")) == 3
+      assert length(FakeS3.versions(store, "site/a/db/kiln-db-20261118-000000.dump")) == 3
+
+      # Each by its version id, the current one last; no delete without one,
+      # so no marker was added.
+      assert FakeS3.count(store, :delete_object) == 0
+
+      deleted =
+        for {:delete_version, @object, %{"versionId" => id}} <- FakeS3.requests(store), do: id
+
+      assert List.last(deleted) == "v5"
+      assert Enum.sort(deleted) == ~w(v1 v2 v3 v4 v5)
+
+      refute Enum.any?(FakeS3.header_names(store), &String.contains?(&1, "bypass"))
+    end
+
+    test "a key whose newest entry is a delete marker is cleared too" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.put_marker(store, @object)
+
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.versions(store, @object) == []
+    end
+
+    test "a locked older version: kept, no marker added, the file still listed; gone once unlocked" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.lock(store, @object, "v1")
+
+      assert {:ok, {:kept, :locked_or_refused}} = S3.delete(config(), @ref, [])
+
+      # The unlocked older version went; the locked one and the current stay.
+      assert [%{id: "v3", marker?: false}, %{id: "v1", locked?: true}] =
+               FakeS3.versions(store, @object)
+
+      assert FakeS3.count(store, :delete_object) == 0
+      assert {:ok, [%{name: @name}]} = S3.list(config())
+
+      FakeS3.unlock(store, @object)
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.versions(store, @object) == []
+      assert {:ok, []} = S3.list(config())
+    end
+
+    test "a locked current version: kept, and still what the bucket shows" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.lock(store, @object, "v3")
+
+      assert {:ok, {:kept, :locked_or_refused}} = S3.delete(config(), @ref, [])
+      assert [%{id: "v3"}] = FakeS3.versions(store, @object)
+      assert FakeS3.object(store, @object).body == "three"
+      assert FakeS3.count(store, :delete_object) == 0
+    end
+
+    test "a refusal in another store's words is a kept version too, asked once" do
+      for refusal <- [{:error, 400, "InvalidRequest"}, {:status, 403, []}] do
+        store = FakeS3.start(versioning: true)
+        FakeS3.put_object(store, @object, "only")
+        FakeS3.inject(store, :delete_version, refusal, times: :infinity)
+
+        assert {:ok, {:kept, :locked_or_refused}} = S3.delete(config(), @ref, [])
+        assert FakeS3.count(store, :delete_version) == 1
+        assert FakeS3.object(store, @object).body == "only"
+      end
+    end
+
+    test "a key that may list versions but not delete them keeps every file, with no marker" do
+      store = FakeS3.start()
+      FakeS3.put_object(store, @object, "only")
+      FakeS3.inject(store, :delete_version, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, {:kept, :locked_or_refused}} = S3.delete(config(), @ref, [])
+      assert FakeS3.object(store, @object).body == "only"
+      assert FakeS3.count(store, :delete_object) == 0
+    end
+
+    test "a failure that is no refusal stops there: the current version is untouched" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.inject(store, :delete_version, {:error, 500, "InternalError"}, times: :infinity)
+
+      assert {:error, message} = S3.delete(config(), @ref, [])
+      assert message =~ "HTTP 500"
+      refute message =~ "STORE-MESSAGE"
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.object(store, @object).body == "three"
+    end
+
+    test "a key that may not list versions deletes as before, and says versions remain" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      other = %{subdir: "db", name: "kiln-db-20261118-000000.dump"}
+      versions!(store, "site/a/db/" <> other.name)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      pass = Pass.new()
+      assert {:ok, :versions_remain} = S3.delete(config(), @ref, pass: pass)
+      assert {:ok, :versions_remain} = S3.delete(config(), other, pass: pass)
+
+      # One marker each over the three versions; the pass asked once.
+      assert [%{marker?: true} | versions] = FakeS3.versions(store, @object)
+      assert length(versions) == 3
+      assert FakeS3.count(store, :list_versions) == 1
+      assert FakeS3.count(store, :delete_object) == 2
+      assert {:ok, []} = S3.list(config())
+    end
+
+    test "an unversioned bucket and that key: today's one DeleteObject, and plain :ok" do
+      store = FakeS3.start()
+      FakeS3.put_object(store, @object, "only")
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.object(store, @object) == nil
+
+      assert [{:list_versions, "", _}, {:delete_object, @object, query}] = FakeS3.requests(store)
+      assert query == %{}
+    end
+
+    test "a store with no versions call is asked once, never retried, then deleted from as before" do
+      for answer <- [
+            {:error, 501, "NotImplemented"},
+            {:error, 405, "MethodNotAllowed"},
+            {:status, 501, []},
+            # A store that ignores `?versions` and lists objects.
+            {:raw, 200,
+             ~s(<?xml version="1.0"?><ListBucketResult><Name>kiln-backups</Name>) <>
+               "<IsTruncated>false</IsTruncated></ListBucketResult>"}
+          ] do
+        store = FakeS3.start()
+        FakeS3.put_object(store, @object, "only")
+        FakeS3.inject(store, :list_versions, answer, times: :infinity)
+
+        assert :ok = S3.delete(config(), @ref, []), inspect(answer)
+        assert FakeS3.count(store, :list_versions) == 1, inspect(answer)
+        assert FakeS3.object(store, @object) == nil
+      end
+    end
+
+    test "an unversioned bucket that lists versions: its one version goes, by id" do
+      store = FakeS3.start()
+      FakeS3.put_object(store, @object, "only")
+
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.object(store, @object) == nil
+      assert FakeS3.count(store, :delete_object) == 0
+    end
+
+    test "a key that may not delete: kept, asked once, the file still there" do
+      store = FakeS3.start()
+      FakeS3.put_object(store, @object, "only")
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+      FakeS3.inject(store, :delete_object, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, {:kept, :delete_refused}} = S3.delete(config(), @ref, [])
+      assert FakeS3.count(store, :delete_object) == 1
+      assert FakeS3.object(store, @object).body == "only"
+    end
+
+    test "a page that says more follow without saying where is an error: nothing is deleted" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+
+      cut =
+        ~s(<?xml version="1.0"?><ListVersionsResult><IsTruncated>true</IsTruncated>) <>
+          "<Version><Key>#{@object}</Key><VersionId>v3</VersionId><IsLatest>true</IsLatest>" <>
+          "</Version></ListVersionsResult>"
+
+      FakeS3.inject(store, :list_versions, {:raw, 200, cut})
+
+      assert {:error, message} = S3.delete(config(), @ref, [])
+      assert message =~ "couldn't be read"
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.count(store, :delete_version) == 0
+      assert FakeS3.count(store, :delete_object) == 0
+    end
+
+    test "a listing that never ends is an error: nothing is deleted" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+
+      endless =
+        ~s(<?xml version="1.0"?><ListVersionsResult><IsTruncated>true</IsTruncated>) <>
+          "<NextKeyMarker>#{@object}</NextKeyMarker><NextVersionIdMarker>v1" <>
+          "</NextVersionIdMarker></ListVersionsResult>"
+
+      FakeS3.inject(store, :list_versions, {:raw, 200, endless}, times: :infinity)
+
+      assert {:error, message} = S3.delete(config(), @ref, [])
+      assert message =~ "did not end"
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.count(store, :delete_version) == 0
+    end
+
+    test "a listing that can't be read is an error: nothing is deleted" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.inject(store, :list_versions, {:raw, 200, "<ListVersionsResult><Version>"})
+
+      assert {:error, message} = S3.delete(config(), @ref, [])
+      assert message =~ "couldn't be read"
+      assert length(FakeS3.versions(store, @object)) == 3
+    end
+
+    test "a refused listing that is no plain denial is an error, not a licence to delete" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      pass = Pass.new()
+      on_exit(fn -> Pass.close(pass) end)
+      FakeS3.inject(store, :list_versions, {:error, 400, "InvalidRequest"}, times: :infinity)
+
+      assert {:error, _reason} = S3.delete(config(), @ref, pass: pass)
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.count(store, :delete_object) == 0
+      # Nothing was remembered: the next file asks again.
+      assert :ets.tab2list(pass) == []
+    end
+
+    test "a listing cut inside the file's own versions is an error: nothing is deleted" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+
+      cut =
+        ~s(<?xml version="1.0"?><ListVersionsResult><IsTruncated>true</IsTruncated>) <>
+          "<NextKeyMarker>#{@object}</NextKeyMarker>" <>
+          "<Version><Key>#{@object}</Key><VersionId>v3</VersionId><IsLatest>true</IsLatest>" <>
+          "</Version></ListVersionsResult>"
+
+      FakeS3.inject(store, :list_versions, {:raw, 200, cut}, times: :infinity)
+
+      assert {:error, message} = S3.delete(config(), @ref, [])
+      assert message =~ "stopped partway"
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.count(store, :delete_version) == 0
+    end
+
+    test "a versions listing with no version ids is a store without versions: one plain delete" do
+      store = FakeS3.start()
+      FakeS3.put_object(store, @object, "only")
+
+      bare =
+        ~s(<?xml version="1.0"?><ListVersionsResult><IsTruncated>false</IsTruncated>) <>
+          "<Version><Key>#{@object}</Key><IsLatest>true</IsLatest></Version>" <>
+          "</ListVersionsResult>"
+
+      FakeS3.inject(store, :list_versions, {:raw, 200, bare}, times: :infinity)
+
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.count(store, :delete_object) == 1
+      assert FakeS3.count(store, :delete_version) == 0
+    end
+
+    test "a listing that shows nothing of a file that is there: the file is left" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+      FakeS3.inject(store, :list_versions, {:raw, 200, empty_versions()}, times: :infinity)
+
+      assert {:ok, {:kept, :unlisted_version}} = S3.delete(config(), @ref, [])
+      assert length(FakeS3.versions(store, @object)) == 3
+      assert FakeS3.count(store, :delete_version) == 0
+      assert FakeS3.count(store, :delete_object) == 0
+    end
+
+    test "a file already gone is deleted; one whose HEAD fails is not" do
+      store = FakeS3.start(versioning: true)
+      assert :ok = S3.delete(config(), @ref, [])
+      assert FakeS3.count(store, :delete_object) == 0
+
+      FakeS3.inject(store, :head_object, {:status, 500, []}, times: :infinity)
+      assert {:error, _reason} = S3.delete(config(), @ref, [])
+    end
+
+    test "a version still there after the deletes is said, not passed off as deleted" do
+      store = FakeS3.start(versioning: true)
+      FakeS3.put_object(store, @object, "only")
+
+      # The second listing, after the deletes: a version written meanwhile.
+      written =
+        ~s(<?xml version="1.0"?><ListVersionsResult><IsTruncated>false</IsTruncated>) <>
+          "<Version><Key>#{@object}</Key><VersionId>v9</VersionId><IsLatest>true</IsLatest>" <>
+          "</Version></ListVersionsResult>"
+
+      FakeS3.inject(store, :list_versions, {:raw, 200, written}, skip: 1)
+
+      assert {:ok, :versions_remain} = S3.delete(config(), @ref, [])
+    end
+
+    test "a pass that is gone, and one holding something else, change nothing" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+
+      gone = Pass.new()
+      Pass.close(gone)
+      assert :ok = S3.delete(config(), @ref, pass: gone)
+      assert FakeS3.versions(store, @object) == []
+
+      versions!(store)
+      planted = Pass.new()
+      {:ok, endpoint} = Endpoint.parse(config().settings)
+      Pass.put(planted, {:s3_plain_delete, endpoint}, :everything)
+      assert :ok = S3.delete(config(), @ref, pass: planted)
+      assert FakeS3.versions(store, @object) == []
+    end
+
+    test "refuses names that are not a backup's, and delete/2 is as it was" do
+      store = FakeS3.start(versioning: true)
+      versions!(store)
+
+      assert {:error, _reason} = S3.delete(config(), %{subdir: "db", name: "../x"}, [])
+      assert FakeS3.requests(store) == []
+
+      # The behaviour's delete: one DeleteObject, which here adds a marker.
+      assert :ok = S3.delete(config(), @ref)
+      assert [%{marker?: true} | _] = FakeS3.versions(store, @object)
+      assert FakeS3.count(store, :list_versions) == 0
     end
   end
 

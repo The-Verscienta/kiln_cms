@@ -474,6 +474,9 @@ dedupe key. `data` shape depends on the event:
 - **`form.submitted`** — `{"form": "<slug>", "data": {...submitted fields...}}`.
   A value is a string, number, boolean or, for a `checkboxes` field, a list of
   strings (see [Forms](forms.md#field-types)); don't assume every value is a string.
+  For a file upload field the value is the file's name: the file itself is
+  never sent, and there is no address to fetch it from
+  ([Take a file on a form](forms.md#take-a-file-on-a-form)).
 - **`membership.activated`** / **`membership.canceled`** — the member (`user_id`,
   `email`), the tier (`id`, `slug`, `name`, `audience`), the transition
   (`status`, `previous_status`, `occurred_at`), the membership's

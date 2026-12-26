@@ -198,6 +198,14 @@ defmodule KilnCMSWeb.Telemetry do
         tags: [:result],
         description: "Time to scan a file for malware, waiting for a slot included"
       ),
+      # Files sent with a form (#2263), by how each ended
+      # (`KilnCMS.Forms.Uploads`). No file name, size, form or site.
+      counter("kiln_cms.forms.upload.count",
+        tags: [:result],
+        description:
+          "Files sent with a form by outcome; not_scanned means the scanner could not " <>
+            "vouch for the file and it was refused"
+      ),
       # Untagged on purpose: the event's `org_id` is metadata for
       # KilnCMS.CMS.CalendarRequeryMonitor's per-org log line, not a label.
       distribution("kiln_cms.calendar.requery.messages",
@@ -475,6 +483,13 @@ defmodule KilnCMSWeb.Telemetry do
         description:
           "Backup retention passes that stopped part-way through deleting, by scope " <>
             "(local / destination)"
+      ),
+      sum("kiln_cms.backups.retention.store_kept.count",
+        tags: [:scope],
+        description:
+          "Old backups retention chose that an S3 destination would not delete (a version " <>
+            "under Object Lock, a key that may not delete), by scope. They stay in the " <>
+            "bucket and are tried again; not a failed pass (#3918)"
       ),
       sum("kiln_cms.backups.hold.deleted_outside.count",
         tags: [:scope],

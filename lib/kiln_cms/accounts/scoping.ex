@@ -325,9 +325,13 @@ defmodule KilnCMS.Accounts.Scoping do
     end
   end
 
+  # Atoms only: an audience this release does not know (a
+  # `KilnCMS.Types.UnknownAtom`, #3508) is dropped, so it reads nothing gated.
+  # It would otherwise reach `audience in ^audiences`
+  # (`KilnCMS.CMS.Checks.InAudience`) as a filter value.
   defp list_of(source, key) do
     case Map.get(source, key) do
-      list when is_list(list) -> list
+      list when is_list(list) -> Enum.filter(list, &is_atom/1)
       _other -> []
     end
   end
@@ -520,8 +524,9 @@ defmodule KilnCMS.Accounts.Scoping do
 
   defp member_tier(actor, {org, affiliation}) do
     case affiliation do
+      # `|| :none`: a `role` this release does not know (#3508) is no tier.
       {:member, %{status: :active} = membership} ->
-        {RoleGrant.effective_role(membership), :member, membership}
+        {RoleGrant.effective_role(membership) || :none, :member, membership}
 
       # A registration awaiting approval, or rejected (#2251): the row is the
       # source, and it grants nothing.

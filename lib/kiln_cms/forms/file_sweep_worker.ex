@@ -30,7 +30,10 @@ defmodule KilnCMS.Forms.FileSweepWorker do
 
   Rows that failed before come last, so they never hold up the others. A store
   that three files in a row could not reach, or that 25 are missing from, is left
-  alone for the rest of the run, and the others go on.
+  alone for the rest of the run, and the others go on. So is a store that has
+  the files and would not delete three in a row: one that reads and refuses or
+  hangs on a delete would otherwise be asked for every row. Only a delete that
+  works clears that count, never a file that is merely found.
 
   ## When it runs
 
@@ -63,7 +66,8 @@ defmodule KilnCMS.Forms.FileSweepWorker do
   @batch 100
   @one_waiting [period: :infinity, states: [:available, :scheduled, :retryable]]
   # Files in a row, after which a store is left alone: one that doesn't answer
-  # costs up to 10 seconds each; one that answers "not here" costs less.
+  # a probe or a delete costs up to 10 seconds each; one that answers "not
+  # here" costs less.
   @unreachable_limit 3
   @kept_limit 25
 
@@ -129,6 +133,8 @@ defmodule KilnCMS.Forms.FileSweepWorker do
       # store => files in a row it could not be reached for, or didn't have
       unreachable: %{},
       missing: %{},
+      # store => deletes in a row it refused or did not answer
+      undeletable: %{},
       # store => what `Marker.confirm/1` said, asked once
       confirmed: %{},
       began: DateTime.utc_now()
@@ -164,7 +170,9 @@ defmodule KilnCMS.Forms.FileSweepWorker do
   end
 
   defp skipped(acc) do
-    stores = Enum.uniq(Map.keys(acc.unreachable) ++ Map.keys(acc.missing))
+    stores =
+      Enum.uniq(Map.keys(acc.unreachable) ++ Map.keys(acc.missing) ++ Map.keys(acc.undeletable))
+
     alone = Enum.filter(stores, &left_alone?(&1, acc))
 
     %{
@@ -176,6 +184,7 @@ defmodule KilnCMS.Forms.FileSweepWorker do
 
   defp left_alone?(store, acc) do
     Map.get(acc.unreachable, store, 0) >= @unreachable_limit or
+      Map.get(acc.undeletable, store, 0) >= @unreachable_limit or
       Map.get(acc.missing, store, 0) >= @kept_limit
   end
 
@@ -234,13 +243,34 @@ defmodule KilnCMS.Forms.FileSweepWorker do
     %{acc | kept: kept}
   end
 
-  defp settle_answered(file, decision, acc) do
-    case remove(file, decision) do
-      :ok -> %{acc | deleted: acc.deleted + 1}
+  defp settle_answered(file, :drop_row, acc), do: removed(file, remove_row(file), acc)
+
+  # Noted first: when the delete works and its answer, or the row's removal,
+  # gets lost, the next run finds no file and has to know why.
+  defp settle_answered(file, :delete, acc) do
+    case taken(fn -> CMS.start_form_file_delete(file, opts(file.org_id)) end) do
+      {:ok, file} -> delete(file, acc)
       :gone -> acc
       {:error, reason} -> failed(file, kind(reason), acc)
     end
   end
+
+  # That the file was found says nothing about whether the store deletes: only
+  # a delete that worked ends a run of refused ones.
+  defp delete(file, acc) do
+    case delete_file(file) do
+      :ok ->
+        acc = %{acc | undeletable: Map.delete(acc.undeletable, store(file))}
+        removed(file, remove_row(file), acc)
+
+      {:error, reason} ->
+        failed(file, kind(reason), in_a_row(acc, :undeletable, file))
+    end
+  end
+
+  defp removed(_file, :ok, acc), do: %{acc | deleted: acc.deleted + 1}
+  defp removed(_file, :gone, acc), do: acc
+  defp removed(file, {:error, reason}, acc), do: failed(file, kind(reason), acc)
 
   defp failed(file, why, acc) do
     Logger.warning(
@@ -320,17 +350,6 @@ defmodule KilnCMS.Forms.FileSweepWorker do
   end
 
   # ── Deleting ───────────────────────────────────────────────────────────────
-
-  defp remove(file, :drop_row), do: remove_row(file)
-
-  # Noted first: when the delete works and its answer, or the row's removal,
-  # gets lost, the next run finds no file and has to know why.
-  defp remove(file, :delete) do
-    with {:ok, file} <- taken(fn -> CMS.start_form_file_delete(file, opts(file.org_id)) end),
-         :ok <- delete_file(file) do
-      remove_row(file)
-    end
-  end
 
   # One row must not stop the rest: a store's client can raise.
   defp delete_file(file) do

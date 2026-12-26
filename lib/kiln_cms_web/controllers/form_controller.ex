@@ -95,6 +95,27 @@ defmodule KilnCMSWeb.FormController do
   refused: counting entries is a read of visitor data the schema does not
   make.
 
+  ## Files (#2263)
+
+  A `:file` field takes one file, on the HTML routes only
+  (`KilnCMS.Forms.Uploads`). The rendered form is then `multipart/form-data`.
+
+    * The schema lists the field with `type: "file"`, `supported: false`
+      (every other field reads `true`), `accept` and `max_bytes`: a headless
+      front end can show that the field exists, and can't send it.
+    * `POST /api/forms/:slug` takes no file, whatever the body's type. A form
+      with a required file field is refused with a 422 and
+      `code: "file_upload_unsupported"`; a file sent for an optional one is an
+      error on that field.
+    * While the form can't take files (its site can't, or the form is not
+      held to a human check), a form with a required file field is
+      closed on the HTML routes (`{:closed, :uploads_off}`), and the schema's
+      `accepting` is false. `POST /api/forms/:slug` never answers that
+      reason: it refuses such a form as above, open or not.
+    * A request whose files are over 8 MB together never reaches this
+      controller: the endpoint's parser answers 413, which
+      `KilnCMSWeb.ErrorHTML` words for a form.
+
   ## Steps (#2266)
 
   A form split by page breaks is answered in steps. The schema's `fields`
@@ -115,6 +136,7 @@ defmodule KilnCMSWeb.FormController do
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
+  alias KilnCMS.Forms.Uploads
   alias KilnCMS.I18n
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.Embed
@@ -322,7 +344,7 @@ defmodule KilnCMSWeb.FormController do
   # not (nil while it does).
   defp schema_head(form) do
     {accepting, closed_message} =
-      case Availability.status(form) do
+      case Availability.render_status(form) do
         :open -> {true, nil}
         {:closed, reason} -> {false, Availability.closed_text(form, reason)}
       end
@@ -374,7 +396,12 @@ defmodule KilnCMSWeb.FormController do
         step: schema_step(field),
         # Additive, like the rest: null unless the field has a limit.
         limits: DateLimits.schema(field, form),
-        condition: schema_condition(condition)
+        condition: schema_condition(condition),
+        # Additive (#2263): false for a file field, which this API can't
+        # take; `accept` and `max_bytes` are null for every other type.
+        supported: not Uploads.file_field?(field),
+        accept: if(Uploads.file_field?(field), do: Uploads.accept_attribute()),
+        max_bytes: if(Uploads.file_field?(field), do: Uploads.max_bytes())
       }
     end)
   end
@@ -443,7 +470,7 @@ defmodule KilnCMSWeb.FormController do
     # was posted from, and since #648 that is the *form's* policy — which needs
     # the form. `run/3` reads `conn` and returns a result; it does not build one,
     # so nothing is lost by resolving the header after it.
-    result = run(conn, slug, params)
+    result = run(conn, slug, params, [])
     conn = if embedded?, do: put_saved_embed_csp(conn, submitted_form(result)), else: conn
 
     case result do
@@ -676,9 +703,22 @@ defmodule KilnCMSWeb.FormController do
   def submit_json(conn, %{"slug" => slug}) do
     params = submission_params(conn)
 
-    case run(conn, slug, params) do
+    # `uploads: false`: this route takes no file (#2263), whatever the body's
+    # type. A multipart body is parsed like any other, and its files refused.
+    case run(conn, slug, params, uploads: false) do
       :not_found ->
         ApiError.send(conn, :not_found, "not_found", "Form not found.")
+
+      {:unsupported, _form, :file_upload} ->
+        conn
+        |> put_status(422)
+        |> json(%{
+          ok: false,
+          code: "file_upload_unsupported",
+          errors: %{
+            "form" => "has a required file upload, which can't be sent through the API"
+          }
+        })
 
       {:ok, form, submission} ->
         body =
@@ -754,7 +794,8 @@ defmodule KilnCMSWeb.FormController do
   # The form a `run/3` result was about, if it found one — the thank-you page's
   # framing policy comes from it (#648).
   #
-  # No catch-all: `run/3` is twenty lines below and returns exactly these four,
+  # No catch-all: `run/4` is twenty lines below and returns exactly these four
+  # on the HTML route (`{:unsupported, …}` only with `uploads: false`),
   # and a fourth one added later should fail loudly in the suite rather than
   # quietly fall back to the deployment policy on a public route.
   defp submitted_form({:ok, form, _submission}), do: form
@@ -762,7 +803,7 @@ defmodule KilnCMSWeb.FormController do
   defp submitted_form({:closed, form, _reason}), do: form
   defp submitted_form(:not_found), do: nil
 
-  defp run(conn, slug, params) do
+  defp run(conn, slug, params, extra) do
     case active_or_closed(slug, Tenant.current_org_id(conn)) do
       nil ->
         :not_found
@@ -771,13 +812,20 @@ defmodule KilnCMSWeb.FormController do
         {:closed, form, :inactive}
 
       form ->
-        opts = [locale: Params.string(params, "locale"), remote_ip: client_ip(conn)]
+        opts =
+          [
+            locale: Params.string(params, "locale"),
+            remote_ip: client_ip(conn),
+            # Who a file's bytes are charged to (#2263); never stored.
+            client_key: KilnCMSWeb.RateLimit.client_key(conn.remote_ip)
+          ] ++ extra
 
         case Forms.submit(form, params, opts) do
           # A tripped honeypot reports success too (see the moduledoc for
           # the one answer it cannot mimic).
           {:ok, submission_or_discarded} -> {:ok, form, submission_or_discarded}
           {:error, {:closed, reason}} -> {:closed, form, reason}
+          {:error, {:unsupported, what}} -> {:unsupported, form, what}
           {:error, errors} -> {:error, form, errors}
         end
     end

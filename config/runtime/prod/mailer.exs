@@ -81,16 +81,26 @@ case mail_mode do
     # CAStore's bundle (with SNI, required by multi-tenant relays) by default;
     # SMTP_TLS_VERIFY=false keeps the connection encrypted but skips peer
     # verification, for relays with self-signed or mismatched certificates.
+    #
+    # `middlebox_comp_mode: false` in both branches (#4053): GnuTLS-built Exim
+    # (the stock Debian/Ubuntu package) leaves out TLS 1.3's
+    # middlebox-compatibility ChangeCipherSpec, which RFC 8446 §D.4 makes
+    # optional. Erlang's client insists on it by default, so STARTTLS to such
+    # a relay died with :tls_failed before sign-in. Turning the mode off works
+    # with a relay that sends the message and with one that doesn't. It is no
+    # security setting: the TLS version, the certificate check and the key
+    # exchange groups stay as they are.
     smtp_tls_options =
       if Env.flag("SMTP_TLS_VERIFY", true) do
         [
           verify: :verify_peer,
           cacertfile: CAStore.file_path(),
           server_name_indication: String.to_charlist(smtp_host),
-          depth: 3
+          depth: 3,
+          middlebox_comp_mode: false
         ]
       else
-        [verify: :verify_none]
+        [verify: :verify_none, middlebox_comp_mode: false]
       end
 
     # A blank, padded or unparseable SMTP_PORT keeps 587 and warns rather

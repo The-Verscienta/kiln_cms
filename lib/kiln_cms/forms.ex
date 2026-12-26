@@ -50,7 +50,20 @@ defmodule KilnCMS.Forms do
       and coerced data, same `:spam` exclusion.
 
   Rate limiting happens at the controller (`KilnCMSWeb.RateLimit`, `:form`
-  bucket) so the transient IP never reaches this module.
+  bucket) so the transient IP never reaches this module. What does reach it
+  is `:client_key`, the limiter's own key for the address, which the byte
+  budget for files is charged to and which is never stored.
+
+  ## Files (#2263)
+
+  A `:file` field takes one file. It is only looked at with the other fields
+  (is it one file, how large is it really), and nothing reads it until the
+  honeypot, every other field, the sizes and first bytes, human verification
+  (which must be *passed* when the form asks for it: a submission with a file
+  is never held) and the byte budget have all let the submission through. Then every file is checked,
+  scanned and cleaned, then stored privately, and the entry is created with
+  the files attached in its own transaction; its `data` holds each file's
+  cleaned name and nothing else. See `KilnCMS.Forms.Uploads`.
 
   ## Who the pipeline runs as
 
@@ -72,7 +85,10 @@ defmodule KilnCMS.Forms do
   alias KilnCMS.Forms.AutoresponderThrottle
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
+  alias KilnCMS.Forms.Files
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.UploadBudget
+  alias KilnCMS.Forms.Uploads
   alias KilnCMS.Mail.AnonymousCeiling
   alias KilnCMS.StorableText
 
@@ -93,6 +109,8 @@ defmodule KilnCMS.Forms do
   @challenge_field "_kiln_challenge"
   @challenge_alias "cf-turnstile-response"
   @challenge_refused "did not pass the human-verification check"
+  # With a file, and the provider could not be asked (#2263).
+  @challenge_unavailable "could not be checked right now, try again later"
   # Carries the experiment variant the page was rendered with (#499).
   @variant_field "_kiln_variant"
   @rendered_at_salt "form_rendered_at"
@@ -111,6 +129,14 @@ defmodule KilnCMS.Forms do
   @too_long "is too long"
   # An address that has used up the form's `max_entries_per_email` (#2264).
   @email_used "has already been used to send this form"
+
+  # File fields (#2263, `KilnCMS.Forms.Uploads`). `@files_field` carries a
+  # refusal that is about the submission's files together, not one field.
+  @files_field "_kiln_files"
+  @files_too_large "are too large together"
+  @files_over_budget "too many files were sent recently, try again later"
+  @uploads_off "can't take a file right now, send the form without it"
+  @uploads_headless "can't be sent through the API"
 
   @doc """
   The actor the form pipeline runs as: the submission write and the field
@@ -321,9 +347,13 @@ defmodule KilnCMS.Forms do
       `max_entries_per_email` under its email field;
     * `{:error, {:closed, reason}}` — the form takes no submissions now
       (#2264): `:not_open_yet` or `:ended` by its schedule, checked first, so
-      a bot reads the same answer as a person; `:full` once it holds
-      `max_entries` entries, decided when the entry is stored
-      (`KilnCMS.CMS.Changes.EnforceFormEntryLimits`).
+      a bot reads the same answer as a person; `:uploads_off` when it has a
+      required file field and can't take files (#2263: its site can't, or
+      the form is not held to a human check), checked
+      next; `:full` once it holds `max_entries` entries, decided when the
+      entry is stored (`KilnCMS.CMS.Changes.EnforceFormEntryLimits`);
+    * `{:error, {:unsupported, :file_upload}}` — `uploads: false` and the
+      form has a required file field (#2263).
 
   `opts`: `:locale` (recorded on the submission, or nil when the attribute
   would refuse it, such as one over its length limit) and `:remote_ip` (handed to
@@ -331,6 +361,10 @@ defmodule KilnCMS.Forms do
   on; never stored). `:now` (a `DateTime`, for tests) is when the
   submission arrived, which a field's `no_past` limit and the form's schedule
   compare with (`KilnCMS.Forms.DateLimits`, `KilnCMS.Forms.Availability`).
+  `uploads: false` is a route that takes no file (the JSON one): a file sent
+  for an optional file field is refused on that field. `:client_key`
+  (`KilnCMSWeb.RateLimit.client_key/1`) is who the files' bytes are charged
+  to (`KilnCMS.Forms.UploadBudget`).
 
   The fill-time spam signal (#477) is read straight from `params` here
   (`rendered_at_field/0`), not from `opts` — unlike `:locale`, which the
@@ -341,7 +375,8 @@ defmodule KilnCMS.Forms do
   @spec submit(struct(), map(), keyword()) ::
           {:ok, struct() | :discarded}
           | {:error, %{optional(String.t()) => String.t()}}
-          | {:error, {:closed, :not_open_yet | :ended | :full}}
+          | {:error, {:closed, :not_open_yet | :ended | :full | :uploads_off}}
+          | {:error, {:unsupported, :file_upload}}
   def submit(form, params, opts \\ []) when is_map(params) do
     utc_now = Keyword.get_lazy(opts, :now, &DateTime.utc_now/0)
     schedule = Availability.schedule_status(form, utc_now)
@@ -355,22 +390,152 @@ defmodule KilnCMS.Forms do
       schedule != :open ->
         {:error, schedule}
 
+      true ->
+        submit_open(form, params, utc_now, opts)
+    end
+  end
+
+  # An active form inside its schedule.
+  defp submit_open(form, params, utc_now, opts) do
+    form_fields = form |> fields() |> input_fields()
+    uploads = uploads_mode(form, form_fields, opts)
+
+    cond do
+      # Before the honeypot, like the schedule: what the form is, not what
+      # was sent, so a bot and a person read the same answer.
+      uploads != :on and Uploads.required_file_field?(%{fields: form_fields}) ->
+        {:error, no_files(uploads)}
+
       honeypot_tripped?(params) ->
         {:ok, :discarded}
 
       true ->
-        form_fields = form |> fields() |> input_fields()
-
-        now = DateLimits.local_now(form, utc_now)
-
-        with {:ok, data, discarded} <- coerce(form_fields, params, now),
-             {:ok, challenge} <- verify(form, params, opts),
-             {:ok, submission} <-
-               record(form, form_fields, data, params, Keyword.put(opts, :challenge, challenge)) do
-          {:ok, Ash.Resource.put_metadata(submission, :discarded_fields, discarded)}
-        end
+        context = %{now: DateLimits.local_now(form, utc_now), uploads: uploads}
+        accept(form, form_fields, params, context, opts)
     end
   end
+
+  defp no_files(:off), do: {:closed, :uploads_off}
+  defp no_files(:headless), do: {:unsupported, :file_upload}
+
+  # Whether this submission may carry files: `:on`; `:off` while the form
+  # can't take any (`Uploads.available_for?/1`); `:headless` on a route that never
+  # does. Not asked for a form with no file field.
+  defp uploads_mode(form, form_fields, opts) do
+    cond do
+      not Enum.any?(form_fields, &Uploads.file_field?/1) -> :on
+      Keyword.get(opts, :uploads, true) == false -> :headless
+      Uploads.available_for?(form) -> :on
+      true -> :off
+    end
+  end
+
+  # Everything past the honeypot. The files are read last (`take_files/3`):
+  # after every other field, their own sizes, and human verification.
+  defp accept(form, form_fields, params, context, opts) do
+    with {:ok, coerced, discarded} <- coerce(form_fields, params, context),
+         {data, candidates} = split_uploads(coerced),
+         :ok <- within_total(candidates),
+         {:ok, challenge} <- verify(form, params, opts),
+         :ok <- verified_for_files(challenge, candidates),
+         :ok <- room_for_files(form, candidates),
+         {:ok, files} <- take_files(form, candidates, opts) do
+      opts = opts |> Keyword.put(:challenge, challenge) |> Keyword.put(:files, files)
+
+      case record_with_files(form, form_fields, name_files(data, files), params, opts) do
+        {:ok, submission} ->
+          {:ok, Ash.Resource.put_metadata(submission, :discarded_fields, discarded)}
+
+        refused ->
+          refused
+      end
+    end
+  end
+
+  # A submission without files may be *held* when its human check was not
+  # passed (no token, another host, a provider that is down): stored as spam
+  # for an admin to look at. One with files may not: holding it would scan and
+  # store whatever anyone sends without solving the check, for as long as spam
+  # is kept. Only a passed check reads a file: a form that is not held to one
+  # takes none at all (`Uploads.available_for?/1`).
+  defp verified_for_files(_challenge, []), do: :ok
+  defp verified_for_files(:passed, _candidates), do: :ok
+
+  defp verified_for_files(:unavailable, _candidates),
+    do: {:error, %{@challenge_field => @challenge_unavailable}}
+
+  defp verified_for_files(_held, _candidates),
+    do: {:error, %{@challenge_field => @challenge_refused}}
+
+  # A full form is refused when its entry is stored, under a lock, and that
+  # stays what decides. Asked here first, without the lock, so a form that is
+  # plainly full spends no scan and stores no file.
+  defp room_for_files(_form, []), do: :ok
+
+  defp room_for_files(form, _candidates) do
+    if KilnCMS.CMS.Changes.EnforceFormEntryLimits.full_now?(form),
+      do: {:error, {:closed, :full}},
+      else: :ok
+  end
+
+  # The files are stored by now. If the entry is not, nothing will ever link
+  # them: give them up at once rather than in an hour.
+  defp record_with_files(form, form_fields, data, params, opts) do
+    files = Keyword.get(opts, :files, [])
+
+    try do
+      record(form, form_fields, data, params, opts)
+    rescue
+      error ->
+        Files.release(files)
+        reraise error, __STACKTRACE__
+    else
+      {:ok, submission} ->
+        {:ok, submission}
+
+      refused ->
+        Files.release(files)
+        refused
+    end
+  end
+
+  # `coerce/3` leaves a file field's value as `{:upload, upload, bytes}`.
+  defp split_uploads(coerced) do
+    {uploads, data} = Enum.split_with(coerced, &match?({_name, {:upload, _upload, _bytes}}, &1))
+    {Map.new(data), for({name, {:upload, upload, bytes}} <- uploads, do: {name, upload, bytes})}
+  end
+
+  defp within_total(candidates) do
+    if Uploads.within_total?(candidates),
+      do: :ok,
+      else: {:error, %{@files_field => @files_too_large}}
+  end
+
+  defp take_files(_form, [], _opts), do: {:ok, []}
+
+  defp take_files(form, candidates, opts) do
+    bytes = Uploads.total_bytes(candidates)
+
+    with :ok <- UploadBudget.charge(Keyword.get(opts, :client_key), form.id, bytes),
+         {:ok, accepted} <- Uploads.accept_all(candidates) do
+      Uploads.store_all(accepted, form)
+    else
+      :over -> {:error, %{@files_field => @files_over_budget}}
+      {:error, errors} -> {:error, errors}
+    end
+  end
+
+  # An entry's `data` holds a file's cleaned name, never where it is stored.
+  defp name_files(data, files),
+    do: Enum.reduce(files, data, &Map.put(&2, &1.field_name, &1.filename))
+
+  @doc "The refusal for files that are too large together (#2263)."
+  @spec files_too_large_message() :: String.t()
+  def files_too_large_message, do: @files_too_large
+
+  @doc "The key of a refusal about a submission's files together (#2263)."
+  @spec files_field() :: String.t()
+  def files_field, do: @files_field
 
   @doc """
   `fields` without the rows whose type this release doesn't know (a newer
@@ -507,7 +672,10 @@ defmodule KilnCMS.Forms do
       },
       actor: system(),
       tenant: form.org_id,
-      context: KilnCMS.CMS.Changes.EnforceFormEntryLimits.limits_context(form)
+      context:
+        form
+        |> KilnCMS.CMS.Changes.EnforceFormEntryLimits.limits_context()
+        |> Map.put(:form_files, Keyword.get(opts, :files, []))
     )
     |> case do
       {:ok, submission} -> {:ok, after_record(form, form_fields, data, params, submission)}
@@ -682,28 +850,33 @@ defmodule KilnCMS.Forms do
   # did and the visitor still hears about the bad value. A hidden field is
   # never resolved: not required, and anything sent for it is dropped and
   # named in `discarded`.
-  defp coerce(fields, params, now) do
+  #
+  # A file field (#2263) comes back as `{:upload, upload, bytes}`: looked at,
+  # not read. What a later rule sees of it is whether there is one.
+  defp coerce(fields, params, context) do
     {data, errors, discarded, _scope} =
       fields
       |> Logic.effective_all()
       |> Enum.reduce({%{}, %{}, [], %{}}, fn {field, condition}, acc ->
-        coerce_field(field, condition, Map.get(params, field.name), now, acc)
+        coerce_field(field, condition, Map.get(params, field.name), context, acc)
       end)
 
     if errors == %{}, do: {:ok, data, Enum.reverse(discarded)}, else: {:error, errors}
   end
 
-  defp coerce_field(field, condition, raw, now, {data, errors, discarded, scope}) do
+  defp coerce_field(field, condition, raw, context, {data, errors, discarded, scope}) do
     if Logic.shown?(condition, scope) do
-      case resolve(field, raw, now) do
+      case resolve(field, raw, context) do
         :skip ->
-          {data, errors, discarded, Map.put(scope, field.name, raw)}
+          {data, errors, discarded, Map.put(scope, field.name, seen(field, raw))}
 
         {:ok, value} ->
-          {Map.put(data, field.name, value), errors, discarded, Map.put(scope, field.name, value)}
+          {Map.put(data, field.name, value), errors, discarded,
+           Map.put(scope, field.name, seen(field, value))}
 
         {:error, message} ->
-          {data, Map.put(errors, field.name, message), discarded, Map.put(scope, field.name, raw)}
+          {data, Map.put(errors, field.name, message), discarded,
+           Map.put(scope, field.name, seen(field, raw))}
       end
     else
       discarded = if blank?(field, raw), do: discarded, else: [field.name | discarded]
@@ -711,7 +884,29 @@ defmodule KilnCMS.Forms do
     end
   end
 
-  defp resolve(field, raw, now) do
+  # What a later field's condition sees of this one. Never an upload itself:
+  # a rule can only ask whether a file was chosen.
+  defp seen(%{field_type: :file}, value), do: if(file_blank?(value), do: nil, else: "file")
+  defp seen(_field, value), do: value
+
+  defp file_blank?({:upload, _upload, _bytes}), do: false
+  defp file_blank?(raw), do: Uploads.candidate(raw) == :blank
+
+  defp resolve(%{field_type: :file} = field, raw, %{uploads: uploads}) do
+    case Uploads.candidate(raw) do
+      :blank when field.required == true -> {:error, "is required"}
+      :blank -> :skip
+      {:ok, upload, bytes} when uploads == :on -> {:ok, {:upload, upload, bytes}}
+      {:ok, _upload, _bytes} when uploads == :headless -> {:error, @uploads_headless}
+      {:ok, _upload, _bytes} -> {:error, @uploads_off}
+      # On a route that takes no file, whatever was sent for the field (text,
+      # a list, a map) hears the one thing that is true of it there.
+      {:error, _message} when uploads == :headless -> {:error, @uploads_headless}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp resolve(field, raw, %{now: now}) do
     cond do
       blank?(field, raw) and field.required -> {:error, "is required"}
       blank?(field, raw) -> :skip
@@ -739,6 +934,7 @@ defmodule KilnCMS.Forms do
   # required group says "is required" and an optional one stores nothing. A
   # list for any other type is not blank: `cast/2` refuses it (#751).
   defp blank?(%{field_type: :checkboxes}, raw) when is_list(raw), do: Enum.all?(raw, &blank?/1)
+  defp blank?(%{field_type: :file}, raw), do: file_blank?(raw)
   defp blank?(_field, raw), do: blank?(raw)
 
   defp blank?(value), do: value in [nil, ""] or (is_binary(value) and String.trim(value) == "")

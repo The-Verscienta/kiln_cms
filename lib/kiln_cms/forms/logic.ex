@@ -63,7 +63,9 @@ defmodule KilnCMS.Forms.Logic do
   # (`op_allowed?/2`). `eq`, `neq`, `empty` and `not_empty` fit every type.
   # `:time` and `:datetime` take only those four: `Conditions` (and its
   # browser twin) orders neither a time of day nor a datetime without
-  # seconds, so `gt`/`lt` on them would never hold.
+  # seconds, so `gt`/`lt` on them would never hold. `:file` (#2263) takes only
+  # `empty` and `not_empty`: a rule may ask whether a file was chosen, and
+  # nothing about it.
   @ordered_types [:integer, :number, :rating, :date]
   @text_types [:string, :text, :email, :phone, :url, :select, :radio, :checkboxes, :hidden]
   @in_types [:select, :radio, :checkboxes, :integer, :rating]
@@ -176,10 +178,12 @@ defmodule KilnCMS.Forms.Logic do
   @doc """
   Whether operator `op` (a string) can test the value of a field of `type`:
   `gt`/`lt` need a number, rating or date; the text operators a text or
-  choice field; `in` a choice or whole-number field.
+  choice field; `in` a choice or whole-number field. A file field (#2263)
+  can only be tested for `empty` and `not_empty`.
   """
   @spec op_allowed?(String.t(), term()) :: boolean()
   def op_allowed?(_op, :page_break), do: false
+  def op_allowed?(op, :file), do: op in ["empty", "not_empty"]
   def op_allowed?(op, type) when op in ["gt", "lt"], do: type in @ordered_types
   def op_allowed?("in", type), do: type in @in_types
 

@@ -222,6 +222,15 @@ defmodule KilnCMS.CMS.Changes.EnforceFormEntryLimits do
     ])
   end
 
+  @doc """
+  Whether `form` already holds its `max_entries`, read now and without the
+  lock: for a caller that wants to spare itself work a full form would
+  refuse anyway (`KilnCMS.Forms.submit/3`, before it reads a file). Never the
+  decision: that is this change's, in the entry's transaction.
+  """
+  @spec full_now?(map()) :: boolean()
+  def full_now?(form), do: full?(form, form.org_id)
+
   defp full?(%{max_entries: nil}, _tenant), do: false
 
   defp full?(form, tenant) do

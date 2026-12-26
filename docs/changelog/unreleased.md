@@ -116,6 +116,39 @@ carries the reasoning.
 
 - **Check each site's app icon (#4058).** The nightly re-check now works. If an icon can't be fetched, is no longer a square PNG or JPEG of at least 512×512, or its host has left `CSP_IMG_SRC`, the site goes back to the stock icon after two failed nights in a row. Nobody is notified. The URL is kept, and the icon returns the next night it can be measured, or when someone saves `/editor/branding`. Your servers need outbound HTTPS to the hosts that serve these icons.
 
+<a id="form-file-field-upgrade"></a>
+
+- **Set up a scanner, qpdf, private storage and human verification before anyone adds a File upload field, and add one only once every node runs this release (#2263).** Forms without a file field work and render as before.
+  - **What the site needs.** `CLAMAV_HOST` or `CLAMAV_SOCKET` set, qpdf 11.10 or newer on the server (the official image has it), and private storage (`S3_PRIVATE_BUCKET` on S3; local storage has it). Without all three, an optional file field is not shown and a form with a required one is closed. **Security posture** then shows **Malware scanner** as **Review**.
+  - **What the form needs.** A human check that is enforced and usable: turned on for the form, and working on the site. Otherwise uploads are off for that form. See [Human verification](../human-verification.md).
+  - **Rolling deploy.** No migration: `file` is a new value in `form_fields.field_type`. An older node skips a field of a type it doesn't know, so it draws the form without the file input and stores no file, even for a required field.
+  - **Rolling back.** Switch off the forms that need a file first. The older release takes their entries without the file. Files already stored stay in private storage; after you upgrade again the links return, and the hourly sweep deletes the files of entries deleted meanwhile.
+  - No new environment variable. See [Before you upgrade or roll back file fields](../forms.md#before-you-upgrade-or-roll-back-file-fields).
+
+<a id="smtp-tls-override-upgrade"></a>
+
+- **Remove a TLS 1.2 override on the mailer before you upgrade (#4053).** Some deployments worked around relays that failed during STARTTLS by setting `config :kiln_cms, KilnCMS.Mailer, tls_options: [...]` in `config/project.exs`.
+  - **If you forced TLS 1.2 there** (`tls_options: [versions: [:"tlsv1.2"]]`), remove it. Kiln now sets `middlebox_comp_mode: false` on the operator's relay, and Erlang refuses that option when TLS 1.3 is not among the versions, so every send would fail with `tls_failed`. Removing the override also brings back the post-quantum key exchange.
+  - **If you set `tls_options: [middlebox_comp_mode: false]` there,** you may remove it. Leaving it is harmless.
+  - A site's own relay is not affected by either override. No new environment variable and no migration.
+
+<a id="s3-retention-versions-upgrade"></a>
+
+- **Check your S3 backup key: a key that may not delete no longer produces a retention failure notice (#3918).**
+  - **What changed.** A key without `s3:DeleteObject` used to stop the retention pass at the first refusal, with a failure notice. The pass now goes on and ends "ok". The run's log has a warning that names the backups the store kept and why, and `kiln_cms_backups_retention_store_kept_count` counts them. If you relied on that notice to learn that your key can't delete, watch the metric or the run's log instead.
+  - **Two optional permissions.** In a bucket that keeps versions, retention removes the versions of what it prunes when the key has `s3:ListBucketVersions` on the bucket and `s3:DeleteObjectVersion` on the objects. Grant both or neither. With neither, Kiln deletes as before; add a lifecycle rule for noncurrent versions. With only the first, Kiln keeps every backup and the log says so. On a bucket without versions nothing changes.
+  - No migration and no new environment variable. See [Let Kiln remove old versions](../backups.md#let-kiln-remove-old-versions).
+
+<a id="roles-audiences-and-states-upgrade"></a>
+
+- **What to check after a rollback to this release, and in strict API clients (#3508).** Nothing to do when you upgrade. This matters when you later roll back to this release from one that added a role, an audience, a membership status or a content state.
+  - **Strict OpenAPI clients.** `state` and `audience` then answer the stored text, which is outside the documented list. A client that rejects unknown enum values needs to let them through.
+  - **Look for accounts with no access and records staff can't edit.** Both show the stored text. A platform admin chooses a role under **Accounts** or **Team**; a record in an unknown state waits for the roll forward.
+  - **Not put back by rolling forward.** A role chosen here replaces the stored one. An unknown audience on a person is dropped the next time their audiences are changed or their paid membership starts or ends; the security log names what was dropped.
+  - **Refused until someone acts.** Duplicating, translating, importing or restoring a version of a record with an unknown audience is refused until a known audience is chosen. An account created before 1.0 with an unknown role can't take an invitation to another site, a paid membership or a site's single sign-on until a role is chosen.
+  - **Content exports** leave out records in an unknown state.
+  - No migration. See *A column that grants access* under [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+
 ## Added
 
 <a id="editor-changes-list"></a>
@@ -272,7 +305,7 @@ carries the reasoning.
 
 <a id="malware-scanner"></a>
 
-- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. No file reaches it until forms take files. A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
+- **A malware scanner, ahead of file uploads on forms** (part of #2263). `KilnCMS.AntiVirus` sends a file to the operator's ClamAV daemon over TCP or a Unix socket. It scans the files of the [File upload field](#form-file-field). A file is clean only when all of it was sent and the daemon answered exactly `stream: OK`; not configured, down, slow, busy, over a limit, a cut or unknown answer and a crash all refuse it. One deadline (`CLAMAV_TIMEOUT_MS`, 30 seconds) covers the whole scan, and at most 4 run at once on a node. `CLAMAV_HOST` and `CLAMAV_SOCKET` together are refused, not resolved. Security posture has a new **Malware scanner** line: not applicable until a scanner is set up, then Review when it doesn't answer or its signatures are more than 7 days old. The compose files have an `antivirus` profile, which needs 3 to 4 GB of memory. `clamd` has no password and no encryption, and by default answers `OK` for files it gave up on: keep it on a private network and set the `clamd.conf` options in the environment variables guide.
 
 <a id="custom-role-and-download-events"></a>
 
@@ -286,8 +319,8 @@ carries the reasoning.
 
 <a id="form-entry-files"></a>
 
-- **Files attached to form entries: storage, deletion and download** (part of #2263). Nothing creates such a file yet; the form field and the public upload come later.
-  - **What will be accepted.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP up to 5 MB, told by the file's bytes. Macros, encrypted files and the old `.doc`, `.xls` and `.ppt` are refused, and so is every file when no malware scanner answers. Metadata is removed from images and PDFs, not from Office files.
+- **Files attached to form entries: storage, deletion and download** (part of #2263). The [File upload field](#form-file-field) creates them.
+  - **What is accepted.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP up to 5 MB, told by the file's bytes. Macros, encrypted files and the old `.doc`, `.xls` and `.ppt` are refused, and so is every file when no malware scanner answers. Metadata is removed from images and PDFs, not from Office files.
   - **Private.** The file goes to the site's private storage, and only an admin of the site can download it. Each download is a `form_file_downloaded` event in the security log: ids, never the file name.
   - **Deleted with its entry**, whether by hand, the spam prune, retention, erasure by address or deleting the form, by a job queued with the deletion. An hourly job deletes what is left and uploads that never became an entry.
   - **New setting.** [`KILN_FORM_FILE_SWEEP_CRON`](../environment-variables.md), default `20 * * * *`. `false` turns the hourly job off. It runs on the `media_maintenance` queue.
@@ -328,6 +361,22 @@ carries the reasoning.
   - **Recorded.** The instance security log gains [`provenance_key_rotated` and `provenance_key_forgotten`](../security-events.md#provenance-signing-keys), with the key ids and who did it.
   - **For developers.** `KilnCMS.Provenance.MlDsaKey` gains `state/0`, `rotate/2` and `forget/2`. Nothing is added to the JSON:API, GraphQL or MCP.
   - **Unchanged.** The generated RSA key has no rotate action: mount a key to replace it. No migration, no new setting and no upgrade step.
+
+<a id="form-file-field"></a>
+
+- **A form can take a file: the new File upload field (#2263).** An admin adds **File upload** from the builder's palette, and a visitor sends one file per field with the form. See [Take a file on a form](../forms.md#take-a-file-on-a-form).
+  - **What is taken.** PDF, Word, Excel, PowerPoint, JPEG, PNG, GIF and WebP, told by the file's bytes. 5 MB per file and 8 MB for all the files of one submission. Over 8 MB the server stops reading and the visitor gets a plain "The files are too large" page (HTTP 413); with JavaScript the browser refuses the file before sending it.
+  - **A file is taken only after a passed human check.** A form with a file field needs a human check that is enforced and usable. Otherwise uploads are off for that form. A submission with a file whose check did not pass is refused; without a file it is still held in Spam, as before.
+  - **What happens to it.** The file is read only after every cheaper check: the other fields, its size and type, the human check, and two byte budgets (40 MB a minute per address, 2 GB in ten minutes per form, counted per node). Then it is scanned by ClamAV, cleaned and stored privately. If the scanner doesn't answer, the file is refused.
+  - **What is not cleaned.** Metadata is removed from images and PDFs, so a signed PDF loses its signature. Word, Excel and PowerPoint files keep their author and company names. The builder says both under the field.
+  - **Download.** On the **Entries** tab the file's name is a download link, for admins of the site only. Each download is a `form_file_downloaded` event with ids, never the name. No preview and no signed links.
+  - **Only the name travels.** The notification mail, the autoresponder, the `form.submitted` webhook and the CSV export carry the file's name, never the file.
+  - **HTML forms only.** `POST /api/forms/:slug` takes no file. A form with a required file field answers 422 with `code: "file_upload_unsupported"`. `GET /api/forms/:slug` lists each field with `supported` (false for a file field), `accept` and `max_bytes`. The JS client's types and the Elixir client's docs have them.
+  - **When the site can't take files** (no scanner, no qpdf 11.10 or newer, no private storage): an optional file field is not shown and the form still works; a form with a required one is closed with a fixed text that doesn't say why. The builder says why. A scanner that is set up but down closes nothing: each file is refused with "try again in a few minutes".
+  - **Security posture.** **Malware scanner** is now **Review** when no scanner is set up and any form has a file field, and **Not applicable** only while none has.
+  - **Telemetry.** `[:kiln_cms, :forms, :upload]`, with the result only, exported as `kiln_cms.forms.upload.count` ([Observability](../observability.md#form-file-uploads)).
+  - **The sweep** now leaves a store alone for the rest of a run after it refused three deletes in a row.
+  - No migration. [What to set up first](#form-file-field-upgrade).
 
 ## Changed
 
@@ -433,6 +482,29 @@ carries the reasoning.
 <a id="entry-type-held-by-the-tree"></a>
 
 - **An entry's type is held by its place in the content tree (#4028).** Sending another `type_definition_id` for an entry of an admin-defined type used to leave it under a parent of the old type, and its children under it. It is now refused, with an error on `type_definition_id` (a `400` over JSON:API), while the entry has a parent or documents beneath it. Documents in the trash count: an admin restores and moves them, or deletes them permanently. A move made at the same moment as a change of type is refused too. **If a script changes the type of nested entries, move them to the top level in the editor first.** Pairs of two types from before this release stay as they are, can be edited, and can be moved to the top level. No migration. See [Change the type of an entry](../extending-content.md#change-the-type-of-an-entry).
+
+<a id="s3-retention-versions"></a>
+
+- **Retention on an S3 destination removes the versions of what it prunes (#3918).** In a bucket with versioning on, a delete only adds a delete marker: the file leaves the listing and every version stays and is billed. For each file of a backup retention chose, Kiln now lists the versions of that exact key, deletes the older versions and delete markers by version id, and the current version last. It never deletes by prefix.
+  - **The key needs two more permissions for this:** `s3:ListBucketVersions` on the bucket and `s3:DeleteObjectVersion` on the objects. Grant both or neither ([upgrade note](#s3-retention-versions-upgrade)). With neither, Kiln deletes as before and the run's log says the bucket still holds versions. On a bucket without Object Lock, a key with `s3:DeleteObjectVersion` can delete every version, so read the guide's warning before you grant it.
+  - **A backup the store won't delete is kept, and that is not a failure.** A locked version, or a key that may not delete: no delete marker is added, the backup is not recorded as pruned, and the pass goes on and tries again after the next backup. The run's log names the backups and the reason, and `kiln_cms_backups_retention_store_kept_count` counts them. Kiln never sends a governance-bypass header.
+  - **Not gone back for:** versions an earlier release left behind a delete marker, and the versions each Test leaves under `.kiln-test/`. The guide has the lifecycle rule for both.
+  - **New in the guide:** [A ransomware-resistant setup](../backups.md#a-ransomware-resistant-setup): a key that can't delete, versioning and Object Lock, separate credentials, a copy the server can't reach, and what you give up. **It has not been tested on real buckets yet** (#3089): it follows AWS's documentation and runs in Kiln's tests against a simulated store. Try it on a scratch bucket before you rely on it.
+  - A backup only partly removed is counted apart in the log ("2 backup(s) in full, 1 in part"). No migration, no new environment variable. A plugin's destination is unaffected.
+
+<a id="person-filter-picker"></a>
+
+- **In the content list, a condition on a person field is chosen from a searchable list of the site's people instead of typed as an id, and its chip shows the person's name (#3937).** Under **More filters** → **Field conditions**, a **User** field with **Is** (or **Has** / **Doesn't have** when it holds several people) gets a search box as its **Value**. Click it to see the site's people, type part of a name, and pick one with the mouse or with Down, Up and Enter. **Number of items** and **Empty or not** keep their own controls, and reference and media fields still take an id (a UUID).
+  - **What the list shows.** A person's name, or their email address when they have no name, as in the content editor's person field. A person with a name is found by email only when you type their whole address. People who share a name get the first characters of their account id after it, such as `Alex Kim (a3f9)`. The list shows 20 people and counts the rest.
+  - **Who can be picked.** Everyone with a role on the site, read again each time the list loads. An id sent through the form that is not one of them is refused with *That field filter is not valid here.*
+  - **Links and saved views are unchanged.** They still accept any id, so a view saved before this release keeps filtering. An id that is not one of the site's people (someone who left, an account on another site, an id that never existed) shows as `Unknown person` in the chip, in the same words for each.
+  - No migration and no new setting. Rolling back is safe. See [Filter and sort the content list by custom fields](../extending-content.md#filter-and-sort-the-content-list-by-custom-fields).
+
+<a id="security-log-value-labels"></a>
+
+- **The security log shows more stored values as words, and every metadata key has a label (#3943).** An admin allowlist event's `state`, a refused API key's `surface`, and who two-step sign-in is required for now read as words instead of stored values. `requeued`, `expired`, `entry_id` and `file_id` have labels of their own.
+  - **Two-step sign-in.** A requirement changed from the server console reads "the server operator" in the log (it was "server console"). The two-step sign-in page takes its wording from the log, so the two can't drift. On that page, a previous choice this release doesn't know is shown as stored instead of being left out.
+  - **The CSV is unchanged:** it carries values as stored. See [The security log](../security-events.md).
 
 ## Fixed
 
@@ -733,7 +805,7 @@ carries the reasoning.
   - **Branding.** An unknown theme shows as the standard theme. Saving another setting keeps the stored one.
   - **Accounts.** An unknown sidebar setting shows every screen, and an unknown status mark setting shows words. An expired temporary role is still removed.
   - **Held mail and deliveries don't wait forever.** Their jobs retry on the usual schedule: about 81 minutes for form mail, about two minutes for most webhooks, about a day for a retraction. After that they are not sent, and rolling forward doesn't queue them again.
-  - **Not covered yet.** Other columns of records that background jobs work on still fail on an unknown value. Among them are roles, membership status, audiences and content states. They are converted in a later part of #3508.
+  - **Covered elsewhere.** Roles, membership status, audiences and content states are converted in [the last part of #3508](#roles-audiences-and-states-from-a-newer-release).
   - No migration. This helps rollbacks to this release or later; earlier releases still fail on such a value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
 
 <a id="generated-graphql-fragment-cost"></a>
@@ -752,7 +824,7 @@ carries the reasoning.
   - **Releases.** One in an unknown state isn't shipped, rolled back, archived or deleted, and its items can't be changed. **Releases** lists it under **Planned** with the stored state.
   - **Expiry actions.** Content with an unknown one stays published past its date and is marked expired. After a rollback, check for content that must not be read past its date and take it down by hand.
   - **APIs.** `expiry_action` and a release's `state` answer the stored text.
-  - No migration. This helps rollbacks to this release or later. Roles, audiences, membership status and content states are converted in the last part of #3508. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
+  - No migration. This helps rollbacks to this release or later. Roles, audiences, membership status and content states are converted in [the last part of #3508](#roles-audiences-and-states-from-a-newer-release). See [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
 
 <a id="idempotency-key-racing-retries"></a>
 
@@ -769,6 +841,26 @@ carries the reasoning.
 <a id="app-icon-recheck"></a>
 
 - **The nightly app icon re-check runs and stores its result (#4058).** The bypass on `SiteBranding` came after the policy that refused the write. `KilnCMS.CMS.OrgSettings` now puts it first for any settings resource that uses AshOban. The re-check also leaves an icon alone if it was replaced while the old one was being fetched, still runs when a stored image host is no longer allowed, and changes page ETags only when the icon's size changed. A branding page left open overnight no longer puts back the old size.
+
+<a id="roles-audiences-and-states-from-a-newer-release"></a>
+
+- **After a rollback, a role, audience, membership status or content state only the newer release knows no longer breaks accounts or content (#3508).** Every read of such a row failed on the older release: the account could not sign in, and lists holding the record did not load. The row now loads, and this release does the following with it:
+  - **Roles.** An account or membership with an unknown role has no access until a platform admin chooses a role under **Accounts** or **Team**. An unknown temporary role raises nothing and still ends on its date. If every admin holds an unknown role, the first-run setup page stays closed; set a role from `bin/kiln_cms remote`, or roll forward.
+  - **Membership status.** A membership in an unknown status gives no access and can't be approved here.
+  - **Invitations.** One at an unknown tier can't be accepted or sent again. It can be revoked.
+  - **Content state.** A record in an unknown state is not public. Staff can read it, but can't edit, publish, trash, restore or delete it, and no schedule or release moves it.
+  - **Audiences.** A record with an unknown audience is read by staff only and has no paywall teaser. An unknown audience on a person opens nothing, and is dropped the next time their audiences are changed or their paid membership starts or ends. The security log names what was dropped.
+  - **Removed audiences.** An audience taken out of `config :kiln_cms, :audiences` while records or people still hold it is treated the same way. The editor's Audience select offers the stored audience, and a save keeps it.
+  - **APIs.** `state` and `audience` answer the stored text, which is outside the documented list.
+  - No migration. This completes #3508: every atom column of a record that background jobs work on now loads an unknown value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column) and the [upgrade note](#roles-audiences-and-states-upgrade).
+
+<a id="smtp-relay-middlebox"></a>
+
+- **Mail through an SMTP relay that leaves out TLS 1.3's middlebox-compatibility message no longer fails with `tls_failed` (#4053).** With `MAIL_MODE=smtp`, or a site's own relay, every send through a relay running Exim built with GnuTLS (the stock Debian and Ubuntu package) failed during STARTTLS, before sign-in. Such a server leaves out a message that TLS 1.3 makes optional (RFC 8446 §D.4), and Erlang's client insisted on it. Kiln no longer asks for it on either relay path; direct delivery already didn't (#432). The TLS version, the certificate check and the key exchange groups are unchanged, under `pq_preferred` and `pq_required`. `mix kiln.crypto.check`'s SMTP probe does the same, so it no longer reports such a relay as refusing the hybrid group. If you set your own mailer `tls_options`, read the [upgrade note](#smtp-tls-override-upgrade).
+
+<a id="sftp-retention-one-lookup"></a>
+
+- **A retention pass on an SFTP destination looks up its base path once (#3765).** A path with accented or other non-ASCII folder names was resolved against the server (which spelling, composed or decomposed, the folder has) again for every list and every delete. The pass now asks once and remembers the answer for that pass only. If a folder is renamed while the pass runs, the next delete notices the base is gone, asks once more and carries on there; a file is never counted as deleted because its folder went missing. WebDAV destinations still look the path up per call.
 
 ## Security
 

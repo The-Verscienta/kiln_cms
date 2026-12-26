@@ -843,12 +843,16 @@ defmodule KilnCMS.Notifications do
     # `custom_role` is loaded for the read scope: a role's `readable_types`
     # is part of who reads the type (`EditorialReadScope.readers/5` raises
     # without it). Only rows that can hold a staff tier: a reader is on no
-    # roster, and an open site has a row per reader (ADR 0118).
+    # roster, and an open site has a row per reader (ADR 0118). The staff
+    # tiers are named, so a row whose tier this release does not know (#3508)
+    # is no more staff here than it is to `Scoping`.
+    staff_tiers = [:editor, :admin]
+
     staff =
       Ash.Query.filter(
         KilnCMS.Accounts.OrgMembership,
-        role != :viewer or not is_nil(granted_role) or user.role == :admin or
-          not is_nil(user.granted_role)
+        role in ^staff_tiers or granted_role in ^staff_tiers or user.role == :admin or
+          user.granted_role in ^staff_tiers
       )
 
     # authorize?: false — the roster read described above

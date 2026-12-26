@@ -36,6 +36,11 @@ defmodule KilnCMS.Backups.Destination.Sftp do
   symbolic links where Kiln's own files and folders must be
   (`KilnCMS.Backups.Destination.Sftp.Files`).
 
+  A path with non-ASCII folder names is looked up on the server on every
+  call (#3426). A retention pass looks it up once: its listing (`list/2`)
+  remembers the spelling for its deletes (`delete/3`). Both are the core's
+  own functions, beside the behaviour's `list/1` and `delete/2`.
+
   `test/1`, behind the form's Test button: connect (which checks the host
   key and the login), create the path where missing, then write, read back
   and delete a probe under `<path>/.kiln-test/`, whatever happened.
@@ -44,7 +49,7 @@ defmodule KilnCMS.Backups.Destination.Sftp do
   use Kiln.BackupDestination
 
   alias Kiln.BackupDestination.Config
-  alias KilnCMS.Backups.Destination.RemotePath
+  alias KilnCMS.Backups.Destination.{Pass, RemotePath}
 
   alias KilnCMS.Backups.Destination.Sftp.{
     Credentials,
@@ -157,6 +162,55 @@ defmodule KilnCMS.Backups.Destination.Sftp do
         {:error, _reason} = error -> {:halt, error}
       end
     end)
+  end
+
+  @doc """
+  `list/1` for a retention pass (#3765), the core's own: a plugin's adapter
+  has no such function. The base path is resolved as every call resolves it
+  (`Files.resolve_base/2`), and the spelling found is remembered in
+  `opts[:pass]` (`KilnCMS.Backups.Destination.Pass`) for the pass's deletes.
+  The listing itself never uses a remembered spelling, so a folder renamed
+  since an earlier pass is found, and "nothing there" is never the answer of
+  a path that was only remembered.
+  """
+  @spec list(Config.t(), keyword()) :: {:ok, [map()]} | {:error, term()}
+  def list(config, opts) when is_list(opts) do
+    session(config, opts, &list_all/2, {:remember, Keyword.get(opts, :pass)})
+  end
+
+  @doc """
+  `delete/2` for a retention pass (#3765), the core's own. With a base path
+  that has non-ASCII folder names, `delete/2` asks the server how it spells
+  each folder before every file; this uses the spelling `opts[:pass]`
+  remembers from the pass's listing, and asks nothing.
+
+  A remembered spelling is used only when it is the stored path in another
+  Unicode form (`Files.spelling_of?/2`). When a delete under it fails, for
+  whatever reason, the base is looked at once: still there, the failure
+  stands as it would without a pass; gone (renamed, mid-pass), the base is
+  resolved again, remembered, and the delete made once more under the
+  spelling found. A file that answers "not there" under a remembered
+  spelling is believed only once the base, resolved again, is still spelled
+  that way: were the folder renamed and another put in its place mid-pass,
+  the file would be looked for, and deleted, where the path now leads. So a
+  file is never counted as deleted because its folder moved
+  (`Files.delete_in/4`), and nothing is deleted anywhere the stored path
+  doesn't name.
+
+  Options: `:pass`; `:deadline`, as for `put/3`.
+  """
+  @spec delete(Config.t(), %{subdir: String.t(), name: String.t()}, keyword()) ::
+          :ok | {:error, term()}
+  def delete(config, %{subdir: subdir, name: name}, opts) when is_list(opts) do
+    with :ok <- RemotePath.safe_ref(subdir, name),
+         {:ok, _deleted_or_gone} <-
+           session(
+             config,
+             opts,
+             &Files.delete_in_told(&1, &2, subdir, name),
+             {:recall, Keyword.get(opts, :pass)}
+           ),
+         do: :ok
   end
 
   @impl Kiln.BackupDestination
@@ -289,7 +343,7 @@ defmodule KilnCMS.Backups.Destination.Sftp do
 
   ## Calls
 
-  defp session(%Config{settings: settings, secrets: secrets} = config, opts, fun) do
+  defp session(%Config{settings: settings, secrets: secrets} = config, opts, fun, base \\ :fresh) do
     with {:ok, target} <- permanent(Target.parse(settings)),
          {:ok, trusted} <- trusted(settings),
          {:ok, credentials} <- permanent(Credentials.from_secrets(target.username, secrets)) do
@@ -299,7 +353,7 @@ defmodule KilnCMS.Backups.Destination.Sftp do
           credentials,
           trusted,
           Keyword.take(opts, [:deadline]),
-          &on_base(&1, target, fun)
+          &on_base(&1, target, fun, base)
         )
 
       case opened do
@@ -315,10 +369,77 @@ defmodule KilnCMS.Backups.Destination.Sftp do
     end
   end
 
-  # The base as the server spells it (#3426), for every call alike.
-  defp on_base(session, target, fun) do
+  # The base as the server spells it (#3426): asked on every call, or, in a
+  # retention pass, asked by its listing and remembered for its deletes
+  # (#3765). An all-ASCII base has one spelling and is never asked about.
+  defp on_base(session, target, fun, :fresh) do
     with {:ok, target} <- Files.resolve_base(session, target), do: fun.(session, target)
   end
+
+  defp on_base(session, target, fun, {:remember, pass}) do
+    with {:ok, resolved} <- Files.resolve_base(session, target) do
+      Pass.put(pass, base_key(target), resolved.segments)
+      fun.(session, resolved)
+    end
+  end
+
+  defp on_base(session, target, fun, {:recall, pass}) do
+    case recall(pass, target) do
+      {:ok, known} ->
+        case fun.(session, known) do
+          {:error, _reason} = failed -> unless_moved(session, target, known, pass, fun, failed)
+          {:ok, :gone} = gone -> if_still_there(session, target, known, pass, fun, gone)
+          other -> other
+        end
+
+      :none ->
+        on_base(session, target, fun, {:remember, pass})
+    end
+  end
+
+  # Only the stored path in another Unicode form is ever recalled: what a
+  # pass holds can't point a delete anywhere else.
+  defp recall(pass, target) do
+    with false <- Files.ascii_base?(target),
+         {:ok, segments} <- Pass.get(pass, base_key(target)),
+         true <- Files.spelling_of?(segments, target) do
+      {:ok, %{target | segments: segments}}
+    else
+      _ascii_none_or_not_this_path -> :none
+    end
+  end
+
+  # A call under a remembered spelling failed. One stat says whether the
+  # base moved: when it is still there (or the server can't say), the
+  # failure is the call's own. When it is gone, the spelling is asked for
+  # again, once, and the call made again where the base now is.
+  defp unless_moved(session, target, known, pass, fun, failed) do
+    if Files.base_present?(session, known) == false do
+      Pass.forget(pass, base_key(target))
+      again_where_it_is(session, target, known, pass, fun, failed)
+    else
+      failed
+    end
+  end
+
+  # The base asked for again: the call is made there when the spelling
+  # differs, and `same` is the answer when it does not.
+  defp again_where_it_is(session, target, known, pass, fun, same) do
+    with {:ok, resolved} <- Files.resolve_base(session, target) do
+      Pass.put(pass, base_key(target), resolved.segments)
+      if resolved.segments == known.segments, do: same, else: fun.(session, resolved)
+    end
+  end
+
+  # "Not there" under a remembered spelling proves nothing if the base was
+  # renamed and another folder now answers to the old spelling. Asked again,
+  # the same spelling confirms it; another one is where the file is looked
+  # for instead.
+  defp if_still_there(session, target, known, pass, fun, gone),
+    do: again_where_it_is(session, target, known, pass, fun, gone)
+
+  defp base_key(%Target{} = target),
+    do: {:sftp_base, target.host, target.port, target.username, target.segments}
 
   defp trusted(settings) do
     case {settings[algorithm_key()], settings[fingerprint_key()]} do

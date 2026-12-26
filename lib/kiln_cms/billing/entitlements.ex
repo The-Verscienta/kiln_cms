@@ -491,8 +491,13 @@ defmodule KilnCMS.Billing.Entitlements do
 
   # Sorted + deduped, so equality comparisons are meaningful and stored order is
   # stable across recomputes.
+  #
+  # Atoms only: an audience this release does not know (a
+  # `KilnCMS.Types.UnknownAtom`, #3508) grants nothing and is refused as input,
+  # so it takes no part in the comparison. A recompute that changes nothing
+  # else leaves it stored; one that writes the column writes it without.
   defp normalize(audiences) when is_list(audiences),
-    do: audiences |> Enum.uniq() |> Enum.sort()
+    do: audiences |> Enum.filter(&is_atom/1) |> Enum.uniq() |> Enum.sort()
 
   defp normalize(_audiences), do: []
 end

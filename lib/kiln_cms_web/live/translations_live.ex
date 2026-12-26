@@ -374,6 +374,7 @@ defmodule KilnCMSWeb.TranslationsLive do
   defp status_label(:published), do: gettext("published")
   defp status_label(:in_review), do: gettext("in review")
   defp status_label(:archived), do: gettext("archived")
+  defp status_label(%KilnCMS.Types.UnknownAtom{value: value}), do: value
   defp status_label(_draft), do: gettext("draft")
 
   # --- render -----------------------------------------------------------------

@@ -1243,6 +1243,7 @@ defmodule KilnCMS.CMS do
       define :register_form_file, action: :register
       define :mark_form_file_stored, action: :mark_stored
       define :attach_form_file, action: :attach, args: [:form_id, :form_submission_id]
+      define :release_form_file, action: :release
       define :claim_form_file, action: :claim
       define :start_form_file_delete, action: :start_delete
       define :remove_form_file, action: :remove

@@ -294,7 +294,7 @@ defmodule KilnCMS.Backups.Retention do
     WorkState
   }
 
-  alias KilnCMS.Backups.Destination.{Answers, Sftp}
+  alias KilnCMS.Backups.Destination.{Answers, Pass, Sftp}
   alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Types.UnknownAtom
@@ -1733,12 +1733,26 @@ defmodule KilnCMS.Backups.Retention do
   ones a pass deletes.
 
   Returns `{:ok, %{deleted: names, units: count, unowned: entries,
-  other_directory: entries, stopped: nil | reason}}`: the file names
-  deleted (already marked `pruned` on their runs), how many units they came
-  from, the units the keep rules would have deleted but that are not this
-  backup directory's to delete (left alone), those of them an in-app backup
-  of another backup directory sent there, and why the deleting broke off,
-  if it did. `{:error, reason}`
+  other_directory: entries, store_kept: kept, versions_remain: left,
+  stopped: nil | reason}}`: the file names deleted (already marked `pruned`
+  on their runs), how many units went whole, the units the keep rules would
+  have deleted but that are not this backup directory's to delete (left
+  alone), those of them an in-app backup of another backup directory sent
+  there, and why the deleting broke off, if it did.
+
+  `store_kept` and `versions_remain` are what the store itself held on to
+  (#3918, an S3 destination only; `[]` elsewhere). `store_kept` names each
+  unit the store would not delete, as `%{stamp, kind, name, reason,
+  removed}`: the file it kept, why, and how many of the unit's files went
+  before it (`KilnCMS.Backups.Destination.S3.Versions`:
+  `:locked_or_refused`, `:delete_refused`, `:unlisted_version`). That file
+  is still listed there; it and the unit's files after it are not touched
+  or marked `pruned` (files of the unit deleted before it are, and are in
+  `deleted`), the unit is not in `units`, and the pass goes on: the next
+  pass tries it again. `versions_remain` lists, as `%{stamp, kind, files}`,
+  the files that left the listing (they are in `deleted`) while the bucket
+  still holds versions of them; their units are not in `units` either.
+  Neither stops the pass or makes it a failure. `{:error, reason}`
   when it could not start, with nothing deleted: `{:error, :not_prunable}`
   for the env destination with the switch off (or any key that is neither),
   and `prune_blocker/3`'s reason when that names one (`:unsupported` for an
@@ -1776,6 +1790,16 @@ defmodule KilnCMS.Backups.Retention do
              units: non_neg_integer(),
              unowned: [entry()],
              other_directory: [entry()],
+             store_kept: [
+               %{
+                 stamp: String.t(),
+                 kind: atom(),
+                 name: String.t(),
+                 reason: atom(),
+                 removed: non_neg_integer()
+               }
+             ],
+             versions_remain: [%{stamp: String.t(), kind: atom(), files: [String.t()]}],
              stopped: term() | nil
            }}
           | {:error, term()}
@@ -1783,15 +1807,26 @@ defmodule KilnCMS.Backups.Retention do
     Answers.once(fn -> pass_on_destination(dir, config, opts) end)
   end
 
+  # What the pass's calls remember for each other (`Destination.Pass`) lives
+  # as long as this function: made here, whatever a caller passed, and gone
+  # when it returns or its process dies.
   defp pass_on_destination(dir, config, opts) do
-    with {:ok, subject} <- prune_subject(config),
-         :ok <- supported(config),
-         :ok <- clear_to_prune(subject, config, opts),
-         {:ok, {current, owners}} <- owners(dir, subject, opts),
-         {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
-      if Keyword.get(opts, :dry_run, false),
-        do: {:ok, dry_run_result(plan)},
-        else: execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+    pass = Pass.new()
+    opts = Keyword.put(opts, :pass, pass)
+
+    try do
+      with {:ok, subject} <- prune_subject(config),
+           :ok <- supported(config),
+           :ok <- clear_to_prune(subject, config, opts),
+           {:ok, {current, owners}} <- owners(dir, subject, opts),
+           {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
+        if Keyword.get(opts, :dry_run, false),
+          do: {:ok, dry_run_result(plan)},
+          else:
+            execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+      end
+    after
+      Pass.close(pass)
     end
   end
 
@@ -1802,6 +1837,8 @@ defmodule KilnCMS.Backups.Retention do
       units: 0,
       unowned: plan.unowned,
       other_directory: plan.other_directory,
+      store_kept: [],
+      versions_remain: [],
       stopped: nil,
       plan: plan
     }
@@ -2378,7 +2415,7 @@ defmodule KilnCMS.Backups.Retention do
   defp list_destination(config, opts) do
     started = System.monotonic_time(:millisecond)
     deadline = Destination.call_deadline(opts[:deadline], list_call_ms(opts))
-    result = Destination.call(config, :list, [], deadline: deadline)
+    result = Destination.call(config, :list, list_args(config, opts), deadline: deadline)
 
     Logger.info(
       "Retention on #{config.key}: the listing took " <>
@@ -2391,6 +2428,20 @@ defmodule KilnCMS.Backups.Retention do
       {:error, reason} -> {:error, {:list, reason}}
     end
   end
+
+  # Kiln's own adapters that remember something across a pass's calls are
+  # handed the pass, through functions of their own beside the behaviour's
+  # (`Sftp.list/2`, `Sftp.delete/3`, `S3.delete/3`): how the server spells a
+  # base path (#3765), whether the store lists versions (#3918). A core kind
+  # is always Kiln's module (`Destination.adapter/1`); every other adapter
+  # is called as the behaviour says, and is never given one.
+  defp list_args(%Config{kind: "sftp"}, opts), do: [[pass: opts[:pass]]]
+  defp list_args(_config, _opts), do: []
+
+  defp delete_args(%Config{kind: kind}, ref, deadline, pass) when kind in ["sftp", "s3"],
+    do: [ref, [pass: pass, deadline: deadline]]
+
+  defp delete_args(_config, ref, _deadline, _pass), do: [ref]
 
   defp list_call_ms(opts), do: Keyword.get(opts, :list_call_ms, @list_call_ms)
   defp delete_call_ms(opts), do: Keyword.get(opts, :delete_call_ms, @delete_call_ms)
@@ -2580,34 +2631,63 @@ defmodule KilnCMS.Backups.Retention do
   defp recorded_here?(_none, _key), do: false
 
   # The deletes, each unit re-checked first (`recheck/2`, and on a stored
-  # destination `still_owned/3`), data before the sidecar. The first delete that fails stops the pass: a store refusing
-  # one delete (or hanging on it) would only do so again.
+  # destination `still_owned/3`), data before the sidecar. The first delete
+  # that fails stops the pass: a store refusing one delete (or hanging on it)
+  # would only do so again. A unit the store keeps (#3918: a locked version,
+  # a key that may not delete) is not a failure: it is left, named in
+  # `store_kept`,
+  # and the pass goes on to the next.
   defp execute_destination(dir, config, plan, opts) do
-    bounds = {opts[:deadline], delete_call_ms(opts)}
+    bounds = {opts[:deadline], delete_call_ms(opts), opts[:pass]}
     current = opts[:current_dir_id]
+    start = %{deleted: [], units: 0, store_kept: [], versions_remain: [], stopped: nil}
 
-    {deleted, units, stopped} =
-      Enum.reduce_while(plan.delete, {[], 0, nil}, fn entry, {deleted, units, nil} ->
-        case remove_remote_safely(dir, config, entry, {bounds, current}) do
-          {:ok, []} -> {:cont, {deleted, units, nil}}
-          {:ok, names} -> {:cont, {[names | deleted], units + 1, nil}}
-          {:stop, [], reason} -> {:halt, {deleted, units, reason}}
-          {:stop, names, reason} -> {:halt, {[names | deleted], units + 1, reason}}
-        end
+    done =
+      Enum.reduce_while(plan.delete, start, fn entry, acc ->
+        unit = remove_remote_safely(dir, config, entry, {bounds, current})
+        acc = tally(acc, entry, unit)
+        if acc.stopped == nil, do: {:cont, acc}, else: {:halt, acc}
       end)
 
-    deleted = deleted |> Enum.reverse() |> List.flatten()
+    deleted = done.deleted |> Enum.reverse() |> List.flatten()
     Recorder.mark_pruned(deleted, config.key)
 
     {:ok,
      %{
        deleted: deleted,
-       units: units,
+       units: done.units,
        unowned: plan.unowned,
        other_directory: plan.other_directory,
-       stopped: stopped
+       store_kept: Enum.reverse(done.store_kept),
+       versions_remain: Enum.reverse(done.versions_remain),
+       stopped: done.stopped
      }}
   end
+
+  # A unit counts in `units` when files of it went and nothing of it is known
+  # to stay: none kept, and no older version left behind a delete marker.
+  defp tally(acc, entry, %{removed: removed, remain: remain, kept: kept, stopped: stopped}) do
+    whole? = removed != [] and remain == [] and kept == nil
+
+    %{
+      acc
+      | deleted: if(removed == [], do: acc.deleted, else: [removed | acc.deleted]),
+        units: if(whole?, do: acc.units + 1, else: acc.units),
+        store_kept:
+          if(kept, do: [kept_entry(entry, kept) | acc.store_kept], else: acc.store_kept),
+        versions_remain:
+          if(remain == [],
+            do: acc.versions_remain,
+            else: [%{stamp: entry.stamp, kind: entry.kind, files: remain} | acc.versions_remain]
+          ),
+        stopped: stopped
+    }
+  end
+
+  defp kept_entry(entry, {name, reason, removed}),
+    do: %{stamp: entry.stamp, kind: entry.kind, name: name, reason: reason, removed: removed}
+
+  @nothing_removed %{removed: [], remain: [], kept: nil, stopped: nil}
 
   defp remove_remote_safely(dir, config, entry, {bounds, current}) do
     with :ok <- recheck(dir, entry.stamp),
@@ -2619,10 +2699,10 @@ defmodule KilnCMS.Backups.Retention do
           "Retention on #{config.key} left #{label(entry)} in place: #{why} since it was planned"
         )
 
-        {:ok, []}
+        @nothing_removed
     end
   rescue
-    error -> {:stop, [], {:crashed, error.__struct__}}
+    error -> %{@nothing_removed | stopped: {:crashed, error.__struct__}}
   end
 
   # A unit another backup directory sent is deleted only while the stored
@@ -2661,24 +2741,44 @@ defmodule KilnCMS.Backups.Retention do
   # Each delete gets its own bound (#2950), worked out right before it. One
   # killed at the bound may still have removed the file: it is not marked
   # pruned, and the next pass no longer lists it.
-  defp remove_remote(config, entry, {step_deadline, per_call_ms}) do
-    result =
-      Enum.reduce_while(entry.files, {:ok, []}, fn name, {:ok, removed} ->
-        ref = %{subdir: entry.sub, name: name}
-        deadline = Destination.call_deadline(step_deadline, per_call_ms)
+  #
+  # `removed` are the files no longer listed there; `remain` those of them
+  # whose older versions the store still holds; `kept` the file the store
+  # would not delete, with why, after which the unit's other files (its
+  # sidecar) are left too, so the unit stays whole and is tried again.
+  defp remove_remote(config, entry, {step_deadline, per_call_ms, pass}) do
+    Enum.reduce_while(entry.files, @nothing_removed, fn name, acc ->
+      ref = %{subdir: entry.sub, name: name}
+      deadline = Destination.call_deadline(step_deadline, per_call_ms)
+      args = delete_args(config, ref, deadline, pass)
 
-        case Destination.call(config, :delete, [ref], deadline: deadline) do
-          :ok -> {:cont, {:ok, [name | removed]}}
-          {:error, reason} -> {:halt, {:stop, removed, {:delete, name, reason}}}
-          other -> {:halt, {:stop, removed, {:delete, name, inspect(other)}}}
-        end
-      end)
+      case deleted(config, Destination.call(config, :delete, args, deadline: deadline)) do
+        :ok ->
+          {:cont, %{acc | removed: acc.removed ++ [name]}}
 
-    case result do
-      {:ok, removed} -> {:ok, Enum.reverse(removed)}
-      {:stop, removed, reason} -> {:stop, Enum.reverse(removed), reason}
-    end
+        :versions_remain ->
+          {:cont, %{acc | removed: acc.removed ++ [name], remain: acc.remain ++ [name]}}
+
+        {:kept, reason} ->
+          {:halt, %{acc | kept: {name, reason, length(acc.removed)}}}
+
+        {:error, reason} ->
+          {:halt, %{acc | stopped: {:delete, name, reason}}}
+      end
+    end)
   end
+
+  # What a delete's answer means. Only Kiln's own S3 adapter says more than
+  # "deleted" or "failed" (`S3.delete/3`, #3918); from any other adapter an
+  # answer that is not `:ok` is a failure, as before.
+  defp deleted(_config, :ok), do: :ok
+  defp deleted(_config, {:error, reason}), do: {:error, reason}
+  defp deleted(%Config{kind: "s3"}, {:ok, :versions_remain}), do: :versions_remain
+
+  defp deleted(%Config{kind: "s3"}, {:ok, {:kept, reason}}) when is_atom(reason),
+    do: {:kept, reason}
+
+  defp deleted(_config, other), do: {:error, inspect(other)}
 
   ## Delete
 

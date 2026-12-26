@@ -39,7 +39,7 @@ data or capability:
 | What | Where it lives | How it's backed up |
 |---|---|---|
 | **Database** | Postgres (`DATABASE_URL`) — all content, versions, the event log, fired artifacts, Oban jobs, orgs/users, form submissions, webhook config, mail settings incl. the **encrypted DKIM private key** | `backup.sh db` → verified `pg_dump -Fc` |
-| **Media** | Local adapter: the uploads root (originals + variants). S3 adapter (`S3_BUCKET` set): the bucket. Files attached to form entries (part of #2263) are in the **private** directory or bucket: a `KILN_MEDIA_ROOT` archive holds both directories, a `MEDIA_DIR` that names only the public one doesn't, and on S3 the private bucket needs its own provider-side backup | Local: `backup.sh media` and the in-app **Back up now** both → one `tar.gz`, or several independent `tar.gz` parts for a library bigger than 400 MB ([below](#media-backups-in-parts-2218)). S3/R2: provider-side (below) |
+| **Media** | Local adapter: the uploads root (originals + variants). S3 adapter (`S3_BUCKET` set): the bucket. Files attached to form entries (#2263) are in the **private** directory or bucket: a `KILN_MEDIA_ROOT` archive holds both directories, a `MEDIA_DIR` that names only the public one doesn't, and on S3 the private bucket needs its own provider-side backup | Local: `backup.sh media` and the in-app **Back up now** both → one `tar.gz`, or several independent `tar.gz` parts for a library bigger than 400 MB ([below](#media-backups-in-parts-2218)). S3/R2: provider-side (below) |
 | **Secrets/env** | Coolify environment variables — above all **`SECRET_KEY_BASE`**, plus `DATABASE_URL`, S3 creds, OIDC/SMTP config, rclone's configuration, the [backup encryption key](#encrypting-backups) when one is set (a key file, or a key kept offline, isn't in the environment: copy it separately), and where each [backup destination](#send-backups-to-several-destinations) writes with its credentials | Manual: keep a copy in your password manager, refreshed whenever an env var or a destination changes |
 
 > **`SECRET_KEY_BASE` is part of the backup.** `KilnCMS.Keys.Vault` encrypts
@@ -4687,6 +4687,14 @@ condition: `HeadBucket`, and the listing Kiln makes to explain a refused
 policy document. On R2 and B2, give the key read and write access to this
 bucket only (below).
 
+That policy is for a bucket without versioning. For a bucket that keeps
+versions there are two other policies, and they pull in opposite directions:
+
+| Policy | Adds or removes | Use it when |
+|---|---|---|
+| [Kiln prunes versions](#let-kiln-remove-old-versions) | adds `s3:ListBucketVersions` and `s3:DeleteObjectVersion` | the bucket keeps versions and you want Kiln's retention to free the space. |
+| [No delete](#a-ransomware-resistant-setup) | removes `s3:DeleteObject`, and adds neither of the two | the off-site copy must survive a server that has been taken over. Retention is then a lifecycle rule's job, not Kiln's. |
+
 <a id="settings-for-each-provider"></a>
 
 #### Settings for each provider
@@ -4896,13 +4904,328 @@ limits:
   doesn't clear it, since the files are still there. Delete one of the two;
   to keep the one with a bucket in its endpoint, move it
   ([Move a destination off an endpoint that names its bucket](#move-a-destination-off-an-endpoint-that-names-its-bucket)).
-- **A versioned bucket keeps what retention deletes.** A delete there adds a
-  delete marker and keeps the old version, which still costs storage. Add a
-  lifecycle rule that expires noncurrent versions, or use a bucket without
-  versioning.
-- **Object Lock keeps locked versions** until their retention date,
-  whatever Kiln deletes. If you lock backups, size the lock to your
-  retention, or untick retention here.
+- **In a bucket that keeps versions, Kiln deletes the versions too**, when
+  the key lets it ([below](#let-kiln-remove-old-versions)).
+- **Object Lock keeps locked versions** until their retention date. Kiln
+  leaves a locked backup whole and says so
+  ([below](#when-the-store-keeps-a-backup)).
+
+<a id="let-kiln-remove-old-versions"></a>
+
+##### Let Kiln remove old versions
+
+In a bucket with versioning on, deleting a file deletes nothing. The store
+adds a delete marker, the file leaves the listing, and every version of it
+stays and is billed. That used to be all Kiln's retention did there
+(#3918).
+
+Now, when retention deletes a backup from an S3 destination, it removes
+that backup's own versions:
+
+1. It lists the versions of each file of the backup (`ListObjectVersions`),
+   and takes only the entries whose key is exactly that file.
+2. It deletes the older versions and any delete markers, each by its
+   version id.
+3. Only when all of those are gone, it deletes the current version, by its
+   version id. It never sends a delete without a version id, so it adds no
+   delete marker.
+4. It lists the file's versions once more. If any are left, the run's log
+   says so.
+
+It only ever touches the files of a backup retention chose. It never
+deletes by prefix.
+
+For this the key needs two more permissions:
+
+| Permission | On | Used for |
+|---|---|---|
+| `s3:ListBucketVersions` | the bucket | Listing a file's versions. |
+| `s3:DeleteObjectVersion` | the objects | Deleting one version by its id. |
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KilnBackupsBucket",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::kiln-backups"
+    },
+    {
+      "Sid": "KilnBackupsObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::kiln-backups/kiln/site/*"
+    }
+  ]
+}
+```
+
+> **Warning:** with `s3:DeleteObjectVersion`, on a bucket without Object
+> Lock, whoever steals this key can destroy every version of every backup
+> under the prefix. Versioning then protects against a mistake, not against
+> a server that has been taken over. If the off-site copy must survive
+> that, use the [no-delete policy](#a-ransomware-resistant-setup) instead.
+
+Grant both permissions or neither:
+
+- **Neither** (the six-permission policy above): Kiln deletes as before, one
+  `DeleteObject` per file. In a bucket that keeps versions, the run's log
+  then says "Retention on Offsite S3 took 6 file(s) of 3 backup(s) out of
+  the listing, but the bucket still holds versions of them …", and those
+  backups are not counted in the run's pruned count. Add the lifecycle rule
+  below. In a bucket without versioning nothing changes.
+- **Only `s3:ListBucketVersions`**: Kiln sees the versions and is refused
+  when it deletes them, so it keeps every backup
+  ([below](#when-the-store-keeps-a-backup)). It does not fall back to a
+  plain delete, which would add a marker over a version that may be locked.
+
+A store with no versions call (it answers `NotImplemented` or
+`MethodNotAllowed`) is asked once per retention pass, not retried, and
+pruned as before.
+
+Kiln removes the versions of what it prunes from now on. It does not go
+back for versions an earlier release left behind a delete marker, or for
+the versions each **Test** leaves under `<prefix>/.kiln-test/`. A lifecycle
+rule removes those. Add it to the bucket's rules
+([how](#set-a-lifecycle-rule-for-unfinished-uploads)):
+
+```json
+{
+  "ID": "expire-noncurrent-backup-versions",
+  "Status": "Enabled",
+  "Filter": { "Prefix": "kiln/site/" },
+  "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+  "Expiration": { "ExpiredObjectDeleteMarker": true }
+}
+```
+
+It deletes a version 30 days after a newer one replaced it, and a delete
+marker once no version is left under it.
+
+<a id="when-the-store-keeps-a-backup"></a>
+
+##### When the store keeps a backup
+
+A store can refuse to delete a backup that retention chose. Kiln then
+leaves that backup whole, does not record it as pruned, goes on with the
+next one, and tries again after the next backup. The pass is not a failure:
+no retention warning appears on the Backups page, and the destination's
+chip stays "ok". The run's log names what stayed and why:
+
+| Log line (after "Retention on Offsite S3 left 2 old backup(s) the store would not delete: db 20261101-031700, …") | Meaning |
+|---|---|
+| "A version of each is locked (Object Lock), or the key may not delete versions (s3:DeleteObjectVersion). …" | The store refused to delete a version. Under Object Lock this is expected until the lock ends; then the next pass removes the backup, or the bucket's lifecycle rule does. Without Object Lock, the key has `s3:ListBucketVersions` but not `s3:DeleteObjectVersion`: grant both or neither. |
+| "The key may not delete there (s3:DeleteObject). …" | The key has no delete permission, as in the [no-delete policy](#a-ransomware-resistant-setup). Let a lifecycle rule expire old backups and untick **Delete its old backups (retention)**, or let the key delete. |
+| "The store's list of versions doesn't show them, though they are there, …" | The store listed no version of a file that exists. Kiln can't tell what a delete would leave behind, so it leaves the file. A lifecycle rule removes it. |
+
+When a backup has several files and the store keeps one of them, the files
+deleted before it are recorded as pruned and the rest are left. The log
+then counts that backup "in part": "removed 3 file(s): 1 backup(s) in full,
+1 in part".
+
+Kiln never asks the store to override a lock: it sends no
+governance-bypass header, and the key should not hold
+`s3:BypassGovernanceRetention`.
+
+Each backup the store keeps is counted in
+`kiln_cms_backups_retention_store_kept_count`
+([observability.md](observability.md)).
+
+<a id="a-ransomware-resistant-setup"></a>
+
+#### A ransomware-resistant setup
+
+> **Not yet tested on real buckets.** This section follows AWS's
+> documentation and Kiln's code, and Kiln's tests run it against a
+> simulated store. Nobody has yet run the Test button and a retention pass
+> on a real bucket with versioning and Object Lock
+> ([#3089](https://github.com/The-Verscienta/kiln_cms/issues/3089)), and
+> the policy and lifecycle documents below have not been applied to one.
+> Try it on a scratch bucket before you rely on it.
+
+The key in a destination lives on the server. With the policies above,
+whoever takes over the server (ransomware, a stolen key) can delete the
+off-site backups as well as the local ones. This setup gives the server a
+key that can add backups and can't remove any. It has five parts.
+
+It protects the backups you already have. It doesn't stop a server that
+was taken over from writing bad backups from then on, so keep backups for
+longer than it would take you to notice, and run the restore drill.
+
+**1. Turn on versioning, and Object Lock if your store has it.**
+
+Without versioning a no-delete key protects nothing: `s3:PutObject` alone
+can overwrite a backup with an empty file. With versioning, an overwrite
+adds a version and the old one stays.
+
+Object Lock goes further. It works only on a bucket with versioning, and
+a locked version can't be deleted until its retention date, by this key or
+any other:
+
+- in **governance** mode, an account with `s3:BypassGovernanceRetention`
+  can still delete it;
+- in **compliance** mode nobody can, the account's root user included, and
+  the period can't be shortened. You pay for the storage until then.
+
+Set a default retention on the bucket, so every file Kiln uploads is locked
+without Kiln asking for it. Start with governance mode and a short period,
+on a scratch bucket: Object Lock can't be turned off once a bucket has it.
+
+A locked copy also outlives an erasure. A backup holds the personal data
+the site held when it was made
+([What erasure does not reach](data-flows.md#what-erasure-does-not-reach)), and under compliance mode
+nobody can remove it before the lock ends. Keep the lock no longer than
+your backup retention.
+
+**2. Give the server a key that can't delete.** Five permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KilnBackupsBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::kiln-backups"
+    },
+    {
+      "Sid": "KilnBackupsObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::kiln-backups/kiln/site/*"
+    }
+  ]
+}
+```
+
+It has no `s3:DeleteObject`, no `s3:DeleteObjectVersion` and no
+`s3:ListBucketVersions`. It must also hold nothing that changes the
+bucket's own rules: not `s3:PutLifecycleConfiguration`,
+`s3:PutBucketVersioning`, `s3:PutBucketObjectLockConfiguration`,
+`s3:PutObjectRetention`, `s3:PutObjectLegalHold` or
+`s3:BypassGovernanceRetention`. A key that can rewrite the lifecycle rule
+can expire every backup tomorrow.
+
+**3. Keep the credentials that manage the bucket off the server.** Create
+the bucket, its lifecycle rule and its lock with another identity, protected
+by multi-factor sign-in, that is never stored on the Kiln host or in its
+environment. Use the server's key for nothing else.
+
+To restore, use a third, read-only key, also kept off the server:
+`s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket` and
+`s3:ListBucketVersions`.
+
+If you also send backups with `BACKUP_RCLONE_REMOTE`, rclone has a key of
+its own in its configuration. Give that key the same limits, or the
+server still holds a key that deletes.
+
+**4. Let the bucket do the retention.** Untick **Delete its old backups
+(retention)** on the destination and add a lifecycle rule
+([how](#set-a-lifecycle-rule-for-unfinished-uploads)):
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "expire-old-backups",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "kiln/site/" },
+      "Expiration": { "Days": 35 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    },
+    {
+      "ID": "remove-expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "kiln/site/" },
+      "Expiration": { "ExpiredObjectDeleteMarker": true }
+    }
+  ]
+}
+```
+
+This is the bucket's whole lifecycle configuration, with the rule for
+unfinished uploads in it: `put-bucket-lifecycle-configuration` replaces
+every rule the bucket had.
+
+A file leaves the listing 35 days after it was uploaded and is deleted 30
+days after that. The marker rule is a rule of its own because AWS doesn't
+allow `Days` and `ExpiredObjectDeleteMarker` in one rule. A lifecycle rule
+can't delete a version that is still locked; it goes once the lock has
+ended.
+
+**5. Keep one copy the server can't reach at all, and restore from it.**
+Replicate the bucket to another account, or pull it from another machine
+with a read-only key, or keep an offline disk. Then run the
+[restore drill](#restore-drill-quarterly) from that copy, on a machine
+that is not the Kiln server. If backups are
+[encrypted to a public recipient](#encrypting-backups), the drill also
+shows you still hold the key.
+
+**After a mass delete.** With a no-delete key, a delete only adds delete
+markers and an overwrite only adds versions; the backups are still there
+as older versions. With the read-only key, list the versions
+(`aws s3api list-object-versions --bucket kiln-backups --prefix kiln/site/db/`),
+download the version you want by its id
+(`aws s3api get-object --version-id <id> …`) together with its `.sha256`
+file, and restore from those. Do this before the lifecycle rule's
+`NoncurrentDays` runs out.
+
+**What you give up.** A lifecycle rule goes by age alone. It knows nothing
+of what Kiln's own retention keeps:
+
+- **The newest good backup.** Kiln never prunes the newest verified backup
+  of each component. A lifecycle rule does: if backups stop for longer than
+  its `Days`, it deletes the last one you have. Choose a period well beyond
+  the longest gap you would notice, and
+  [alert on a missed backup](#check-that-each-destination-is-still-reached).
+- **Recovery points, schedule keep rules and holds.** A `.keep` marker, a
+  schedule's keep setting and a hold before an editor operation keep a
+  backup in `BACKUP_DIR` and on destinations Kiln prunes. The lifecycle rule
+  deletes it at its age all the same.
+- **History.** Kiln isn't told what the rule deleted. The History row still
+  shows the destination's chip as "ok" for a backup that has left the
+  bucket.
+
+What to expect from Kiln with this key:
+
+- **Backups and re-sends** work as before.
+- **Test** passes, and can't delete its probe: each Test leaves one
+  `kiln-test-<random>.txt` under `<prefix>/.kiln-test/` until the lifecycle
+  rule removes it.
+- **Retention left ticked** fails nothing. Each pass logs "left N old
+  backup(s) the store would not delete … The key may not delete there
+  (s3:DeleteObject)" and deletes nothing
+  ([When the store keeps a backup](#when-the-store-keeps-a-backup)).
+- **Object Lock with a key that may delete** (the
+  [version-pruning policy](#let-kiln-remove-old-versions) on a locked
+  bucket) is the middle way: Kiln's keep rules decide, and the lock sets
+  the earliest moment a backup can go. Until then each pass logs the locked
+  backups as kept.
+
+**Other providers.** The steps above are AWS's. The table is from each
+provider's documentation, and none of it has been tried with Kiln:
+
+| Store | What its documentation says |
+|---|---|
+| Backblaze B2 | Has Object Lock, in governance and compliance mode; it can't be turned off. Deleting a file by name needs only the `writeFiles` capability, and deleting a version needs `deleteFiles`. Make an application key without `deleteFiles`; check the capabilities of a key made in the console, which may include it. |
+| Cloudflare R2 | Has no versioning and no S3 Object Lock, so steps 1 and 4 don't apply. Use R2's own bucket locks instead: they refuse deletes and overwrites, and take precedence over lifecycle rules. Anyone who can edit the bucket's settings can remove a lock, so give Kiln a token with **Object Read & Write** only. Keep the lock no longer than Kiln's retention, or untick retention. How Kiln's retention reads R2's refusal has not been checked. |
+| Wasabi, MinIO, Garage | Not checked. Read their documentation for versioning, object lock, lifecycle rules, and which permission deletes a version. |
 
 <a id="what-can-go-wrong-with-an-s3-destination"></a>
 
@@ -5226,6 +5549,14 @@ with these limits:
   any SFTP destination exists, enabled or not: with
   `BACKUP_RCLONE_REMOTE_PRUNE` on, its row says "… nothing is pruned here:
   an SFTP destination can't be compared with it".
+- **A path with accented or other non-ASCII folder names is looked up once
+  per pass** (#3765). Kiln asks the server how it spells each such folder
+  ([Unicode letters in the path](#back-up-to-an-sftp-server)) when the pass
+  lists the destination, and deletes under that spelling. If a folder is
+  renamed while a pass runs, the next delete finds the base gone, looks the
+  path up once more and carries on there. A file whose folder is gone is
+  never counted as deleted: the pass stops with "the db folder is no longer
+  on the server …".
 - **Two SFTP destinations overlap** when they have the same host, port and
   username and one path is inside the other. Such a destination can't be
   saved.
@@ -7467,7 +7798,8 @@ With the public recipient only, also:
 - **Keep an off-site copy the server can't delete.** Encryption hides a
   backup's contents; it doesn't stop a compromised server deleting the
   copies it can reach. Use storage with versioning or a retention lock, and
-  control who can delete there separately from the server.
+  control who can delete there separately from the server
+  ([A ransomware-resistant setup](#a-ransomware-resistant-setup)).
 - **Check backups on a separate machine** that has the offline key, not on
   the server: `scripts/restore.sh` with `RESTORE_IDENTITY_FILE` restores one
   there ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).

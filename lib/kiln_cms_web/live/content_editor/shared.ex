@@ -141,11 +141,28 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
   when none of `field_definitions` is a `:user` field.
   """
   def site_people(org, field_definitions) do
+    for person <- site_roster(org, field_definitions), do: {user_label(person), person.id}
+  end
+
+  @doc """
+  The accounts `site_people/2` is built from, sorted by `user_label/1`, with
+  only `id`, `name` and `email` read: the content list's person filter
+  (`KilnCMSWeb.EditorLive.PersonFilter`, #3937) builds its own labels from the
+  same roster, so the two cannot offer different people. `[]`, with no read,
+  when none of `field_definitions` is a `:user` field.
+  """
+  def site_roster(org, field_definitions) do
     if Enum.any?(field_definitions, &(&1.field_type == :user)) do
-      org
-      |> KilnCMS.Accounts.Scoping.users_with_tier([:admin, :editor, :viewer])
-      |> Enum.sort_by(&user_label/1)
-      |> Enum.map(&{user_label(&1), &1.id})
+      query =
+        org
+        |> KilnCMS.Accounts.Scoping.users_with_tier_query([:admin, :editor, :viewer])
+        |> Ash.Query.select([:id, :name, :email])
+
+      # authorize?: false — the roster read of `Scoping.users_with_tier/2`
+      # (`User`'s read policy is self-only, and a roster is about other
+      # people), narrowed to the three attributes a label needs (#1402).
+      people = KilnCMS.Accounts.list_users!(query: query, authorize?: false)
+      Enum.sort_by(people, &user_label/1)
     else
       []
     end

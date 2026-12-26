@@ -52,10 +52,11 @@ and review submissions in the same builder.
   Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
-- `FormFile` — a file attached to a submission (part of #2263). **Nothing
-  creates one yet**: a file field and the public upload come later. The file is
-  in private storage, admin-only to download, and goes with its submission,
-  whichever of the ways above that is deleted. See
+- `FormFile` — a file a visitor sent with a submission, through a **File
+  upload** field (#2263, see [Take a file on a form](#take-a-file-on-a-form)).
+  The submission's `data` holds the file's name; this row holds where the
+  file is. The file is in private storage, admin-only to download, and goes
+  with its submission, whichever of the ways above that is deleted. See
   [Data flows](data-flows.md) for what is kept and for how long.
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
   spam scorer below. Admin-only, never delivered.
@@ -101,14 +102,15 @@ valid UTF-8 is refused with a `400` before any field is read.
 | `phone` | digits with `+ ( ) - .` and spaces; 6 to 15 digits, at most 32 characters. Stored as typed, not normalised | string |
 | `url` | an `http` or `https` URL with a host, no credentials (`http://a@b` is refused), at most 2048 bytes. `javascript:` and `data:` are refused | string |
 | `hidden` | free text, trimmed | string |
+| `file` | one file, on the HTML form only: a PDF, a Word, Excel or PowerPoint file, or an image, up to 5 MB. `POST /api/forms/<slug>` takes none. See [Take a file on a form](#take-a-file-on-a-form) | string: the file's name, cleaned. Never the file or an address for it |
 
 In the builder's **Add a field** palette the types are labeled **Single line
 text** (`string`), **Paragraph text** (`text`), **Email**, **Number**
 (`integer`), **Checkbox** (`boolean`), **Date**, **Time**, **Date and
 time** (`datetime`), **Dropdown** (`select`),
 **Radio buttons** (`radio`), **Checkbox group** (`checkboxes`), **Phone**,
-**Web address** (`url`), **Number (range)** (`number`), **Rating** and
-**Hidden field** (`hidden`). A `page_break` is not in the palette and asks
+**Web address** (`url`), **Number (range)** (`number`), **Rating**,
+**Hidden field** (`hidden`) and **File upload** (`file`). A `page_break` is not in the palette and asks
 nothing: it splits the form into steps, added with **Add page break** (see
 [Split a form into steps](#split-a-form-into-steps)).
 
@@ -134,6 +136,10 @@ Things to know:
   value with a UTC offset is refused rather than stored as a different time,
   so a front end must not send the output of `toISOString()`. See
   [Build a booking request form](#build-a-booking-request-form).
+- **Upgrade: add a `file` field only once every node runs the release that
+  has it.** An older node skips the field, even a **Required** one, and
+  stores no file. See
+  [Before you upgrade or roll back file fields](#before-you-upgrade-or-roll-back-file-fields).
 - **Upgrade: do not add a `time` or `datetime` field until every node runs
   v1.14.1.** A node on v1.14.0 skips such a field: it
   leaves it off the form and drops any value sent for it, even when the
@@ -1298,6 +1304,337 @@ these come from a change made from code, such as an overlay or seed calling
 An empty **Step title** is refused like an empty field label, with the
 reason under the input.
 
+## Take a file on a form
+
+A **File upload** field lets a visitor send one file with a form (#2263): a
+CV with an application, a photo with a report. The file is checked, scanned
+for malware, cleaned of its metadata where Kiln can
+([What is cleaned and what is not](#what-is-cleaned-and-what-is-not)) and
+kept in private storage. Only an admin of the site can download it, from
+the form's **Entries** tab. You need the **admin** role to build the form.
+
+Files are taken on Kiln's own HTML form only: on a page, at `/forms/<slug>`
+and in the embed. The JSON route, `POST /api/forms/<slug>`, takes none (see
+[File fields over the API](#file-fields-over-the-api)).
+
+### What the server needs first
+
+A form takes files only while all four of these hold. An operator sets up
+the first three for the site; the fourth is the form's own, and an admin
+turns it on. The builder tells you which one is missing.
+
+| Needed | How |
+| --- | --- |
+| A malware scanner | ClamAV's daemon, named by `CLAMAV_HOST` or `CLAMAV_SOCKET` ([Malware scanner](environment-variables.md#malware-scanner-clamav-2263)). The Compose files have an `antivirus` profile for it ([Deploy](deploy.md)). |
+| `qpdf` 11.10 or newer | It removes a PDF's metadata. The official image has it ([System requirements](system-requirements.md)). |
+| Private storage | Local storage always has it. On S3, set `S3_PRIVATE_BUCKET`; a site that uses its own bucket needs a private bucket of its own. |
+| A human check on the form | A human-verification provider, the operator's (`CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret) or [the site's own keys](human-verification.md#a-sites-own-keys), and the form's **Ask visitors to complete a human-verification check** box ticked ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+
+The check is needed because a file is read only from a visitor who passed
+it: scanning and storing a file costs the server far more than storing
+text, so a form that isn't held to a check takes no file at all, and a
+script gets nothing scanned or stored.
+
+After setting them up, open **Security posture**: the
+[Malware scanner](security-posture.md#malware-scanner) line says whether the
+scanner answers and how old its signatures are, and the
+[File uploads on forms](security-posture.md#file-uploads-on-forms) line says
+whether every form with a file field asks for a check.
+
+### Add a file upload field
+
+1. Open the form in the builder (`/editor/forms`, then the form's name).
+2. In the **Add a field** palette, click **File upload**. A field labeled
+   *File upload* appears on the canvas, drawn as a file input with the line
+   *One file: PDF, Word, Excel, PowerPoint or an image. Up to 5 MB per file,
+   and 8 MB for all the files of this form.*
+3. Click the field. In its settings, change the **Label** (for example
+   *Your CV*), add help text, and tick **Required** if every visitor must
+   send a file. A file field has no placeholder, default value, options or
+   range, so the panel doesn't offer them.
+4. Read the notes under **Required**. They say what the field takes and
+   what happens to a file (see [What is cleaned and what is not](#what-is-cleaned-and-what-is-not)).
+   When the form can't take files, a warning above them says why (see
+   [When the site cannot take files](#when-the-site-cannot-take-files)).
+5. Turn on human verification for the form: on the **General** tab, tick
+   **Ask visitors to complete a human-verification check** and click
+   **Save**. Until you do, the field carries the warning *File uploads are
+   off: file uploads need a human check on this form.*, on the canvas and
+   in its settings. The form saves either way, but it takes no file: the
+   field is not shown to visitors, or, if it is **Required**, the form is
+   closed. The warning goes when the save puts the check on. If the box is
+   greyed out, the line under it says what is missing
+   ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)).
+
+Things the builder won't do:
+
+- **Change the type.** A file upload can't be changed into another kind of
+  field, nor another kind into a file upload: the **Type** list of a file
+  field holds only *File upload*, and the other fields' lists leave it out.
+  Answers already stored for one kind mean nothing as the other. Delete the
+  field and add a new one instead.
+- **Test anything but whether a file was chosen.** A later field's
+  condition can test a file field for *is empty* or *is not empty* only
+  (see [Show or hide a field based on an earlier answer](#show-or-hide-a-field-based-on-an-earlier-answer)).
+  The file field can have a condition of its own, like any field.
+- **Take several files in one field.** Add one field per file. All the
+  files of one submission share the 8 MB limit.
+
+### What visitors see on a form with a file field
+
+The field is a file input that offers the accepted types, with the limits
+under it. A visitor chooses one file and sends the form as usual.
+
+When a file is refused, nothing is stored and the form comes back with the
+visitor's other answers, the reason against the field, and *Choose your file
+again: it was not kept.* under every file input (a browser never keeps a
+chosen file). In a browser with JavaScript a file over 5 MB, or files over
+8 MB together, are refused before anything is uploaded, with the same
+sentences.
+
+| The visitor reads | Meaning |
+| --- | --- |
+| This file is too large: 5 MB at most. | The file is over 5 MB. |
+| The files are too large together: 8 MB at most for the whole form. | Each file is within 5 MB, but together they are over 8 MB. |
+| A page headed **The files are too large**: *Your form was not sent. All its files together can be 8 MB at most. Go back, choose smaller files and send it again.* | The request was over 8 MB of files and the server stopped reading it (HTTP 413), so there is no form to draw. Mostly seen without JavaScript. |
+| This file is empty. | The file has no bytes. |
+| Choose one file only. | Several files were sent for one field. |
+| Choose a file. | Something that isn't a file was sent for the field. Seen only from a script. |
+| This kind of file isn't accepted. Send a PDF, a Word, Excel or PowerPoint file, or an image. | The file's content is none of the accepted types, whatever its name says. That includes the old `.doc`, `.xls` and `.ppt`. |
+| This file has macros, which aren't accepted. Save it without macros and try again. | An Office file with macros. |
+| This file is protected by a password or restricted. Remove the protection and try again. | An encrypted Office file or PDF, or a PDF that limits what may be done with it. |
+| This file couldn't be accepted. It may be damaged or unsafe. | The scanner refused it, or its metadata could not be removed. The two read the same on purpose: the answer doesn't say what the scanner knows. |
+| This couldn't be checked right now. Try again in a few minutes. | The scanner didn't answer or was busy, the file could not be stored, or the human check's provider could not be asked. The form stays open. |
+| Too many files were sent recently. Try again in a few minutes. | A byte budget is spent (see [File limits](#file-limits)). |
+| The human-verification check didn't pass. Complete it again, then send the form. | A submission with a file must pass the form's check. Without a file, such a submission would be held in Spam; with one, it is refused. |
+| Files can't be taken right now. Send the form without the file. | The form stopped taking files after the page was drawn (see [When the site cannot take files](#when-the-site-cannot-take-files)). |
+
+### Download a file from an entry
+
+1. Open the form in the builder and click **Entries**.
+2. Find the entry. The file field's value is the file's name, with a paper
+   clip: a link.
+3. Click it. The browser saves the file under that name. It is never opened
+   in the page and has no preview: a stranger sent it.
+
+The link is drawn for an admin of the site only, and the address behind it,
+`/editor/forms/<form id>/entries/<entry id>/files/<file id>`, answers 404 to
+everyone else, an editor included. Where the file's row can't be read, the
+name is plain text. The address needs your session: it can't be passed on
+as a link, and there are no signed links.
+
+Each download is written to the site's security log as *Form entry file
+downloaded* (`form_file_downloaded`): who, from where, and the ids of the
+form, the entry and the file. Never the file's name, which can be a
+person's ([Security events](security-events.md)).
+
+An entry keeps its file when the field is deleted or renamed afterwards: the
+file is then listed under *From a renamed or removed field*, or under *Files
+sent under a field name this entry no longer has*, still as a link.
+
+A clean scan is not a promise. Signatures lag behind new malware, and a
+clean document can still link to a phishing page. Open a stranger's file
+with the care you would give an email attachment.
+
+### Where the file name goes
+
+The entry's `data` holds the file's name under the field's machine name,
+with any folder path and control characters removed. Everything that shows
+or sends an entry carries that name and nothing more:
+
+- the notification email, when it holds the answers;
+- the autoresponder: a `[field:…]` token of a file field is the name;
+- the `form.submitted` webhook: `"cv": "Jane Doe.pdf"`;
+- the entries CSV (**Export CSV**).
+
+None of them attaches the file or links to it. The only way to the file is
+the **Entries** tab. [Duplicating a form](#duplicate-a-form) copies the file
+field and no files.
+
+The file is deleted with its entry, however the entry goes: by hand, the
+spam prune, [retention](#delete-old-entries-automatically),
+[erasure by email address](#erase-entries-by-email-address) or deleting the
+form. A job queued by the deletion removes it within about a minute, and an
+hourly job (`KILN_FORM_FILE_SWEEP_CRON`) removes what is left. When a store
+can't be reached for three files in a row, or refuses three deletes in a
+row, that job leaves the store alone for the rest of its run and tries
+again at the next.
+[Data flows](data-flows.md) has what is kept and for how long.
+
+### File limits
+
+| Limit | Value |
+| --- | --- |
+| Files per field | 1 |
+| One file | 5 MB (5,000,000 bytes), by its real size |
+| All the files of one submission | 8 MB. It is also the most the server reads of one request's files before it answers 413 |
+| Types | PDF (`.pdf`), Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), JPEG (`.jpg`, `.jpeg`), PNG, GIF and WebP, told by the file's first bytes and never by its name or what the browser said |
+| Bytes from one address | 40 MB a minute, across all forms |
+| Bytes to one form | 2 GB in ten minutes, whoever sends them |
+
+The last two are budgets in bytes, on top of the 20 submissions a minute an
+address may send ([Abuse protection](#abuse-protection)). Only a submission
+that passed the human check is charged to them. They are counted on
+each node, so a cluster admits that much per node. A file that is too large
+or of no accepted type is never charged to them. None of these limits is a
+setting of the form. The two budgets can be changed in an overlay's config,
+like the other rate limits:
+`config :kiln_cms, KilnCMSWeb.RateLimit, limits: %{form_upload_bytes: {80_000_000, :timer.minutes(1)}}`.
+
+A file costs the server a scan, so nothing reads one until every cheaper
+check has passed. In order:
+
+1. The form is open, and the honeypot is empty.
+2. Every other field is valid, and each file is one file, not empty, within
+   5 MB and of an accepted type by its first bytes; together they are within
+   8 MB.
+3. The human check is passed. A form that takes files always has one: see
+   [When the site cannot take files](#when-the-site-cannot-take-files).
+4. The form is not already full ([Maximum entries](#how-maximum-entries-counts)).
+5. The byte budgets have room.
+6. Every file is checked, scanned and cleaned. Only when all of them pass is
+   the first one stored.
+7. The entry is stored with its files attached, together. If the entry is
+   refused at that point (the form filled up meanwhile, say), its files are
+   given up and deleted about a minute later.
+
+### What is cleaned and what is not
+
+| File | What happens |
+| --- | --- |
+| JPEG, PNG, GIF, WebP | EXIF, GPS and other metadata is removed. |
+| PDF | Metadata is removed. **A signed PDF loses its signature**, because removing the metadata rewrites the file. A PDF protected by a password, or restricted, is refused. |
+| Word, Excel, PowerPoint | Refused with macros, when encrypted, and in the old `.doc`, `.xls` and `.ppt` formats. **Author and company names inside the file are kept**: Kiln has nothing that removes them. Tell visitors if that matters for your form. |
+
+A PDF or an image is scanned as it arrived, before anything else opens it,
+and every file is scanned in the form it is stored in. If the scanner
+doesn't answer, the file is refused, never let through.
+
+The builder says the same under the field's **Required** box: *A signed PDF
+loses its signature: its metadata is removed.* and *Word, Excel and
+PowerPoint files keep their author and company names.*
+
+### When the site cannot take files
+
+Uploads are off for every form of a site while the site has no malware
+scanner, no usable `qpdf`, or no private storage. They are off for one form
+while that form is not held to a human check a visitor can complete: its
+**Ask visitors to complete a human-verification check** box is not ticked,
+the operator has turned the check off for forms (`CHALLENGE_FORMS=false` or
+`KILN_CHALLENGE_DISABLED=1`), a site admin has turned it off for the site,
+no provider is set up for the site, or the site's own verification settings
+leave no widget to draw (its provider is gone, or the settings can't be
+read: [When the settings cannot be used](human-verification.md#when-the-settings-cannot-be-used)).
+A file is read only after a passed check, so where there is no check to
+pass, no file is taken. Either way:
+
+- **A form with a required file field is closed.** In place of its fields,
+  and after a submission, visitors read *This form can't take files right
+  now, so it is closed. Try again later.* The form's own
+  [Message while closed](#say-why-a-form-is-closed) is not used here: you
+  wrote that for a form you closed. The text doesn't say what is missing. A
+  file field that is required only when its condition shows it closes the
+  form too.
+- **An optional file field is not drawn**, and the rest of the form works.
+  A file sent for it anyway, from a page drawn earlier or by a script, is
+  refused with *Files can't be taken right now. Send the form without the
+  file.*, so no visitor believes a file arrived that didn't. The file is
+  not read: it reaches neither the scanner nor the store, and is not
+  charged to a byte budget.
+- **The builder says why**, on the field in the canvas and in its settings:
+
+  | The builder says | What to do |
+  | --- | --- |
+  | File uploads are off: no malware scanner is set up. | Set `CLAMAV_HOST` or `CLAMAV_SOCKET`. |
+  | File uploads are off: the server can't clean PDFs (qpdf is missing or too old). | Install `qpdf` 11.10 or newer on the server. |
+  | File uploads are off: the site's storage has no private area. | Set `S3_PRIVATE_BUCKET`, or give the site's own bucket a private one. |
+  | File uploads are off: file uploads need a human check on this form. | On the form's **General** tab, tick **Ask visitors to complete a human-verification check** and click **Save**. If the box is ticked already, or greyed out, the line under it says why the check can't be used ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+
+  Each is followed by *While they are off, a form with a required file field
+  is closed, and an optional file field is not shown.* The builder shows
+  one reason at a time, the site's first: fix it and the next one, if any,
+  appears. The form saves whatever the warning says.
+
+A scanner that is set up but doesn't answer does **not** turn uploads off:
+the form stays open, and each submission with a file hears *This couldn't be
+checked right now. Try again in a few minutes.* The **Security posture**
+page shows that as *The malware scanner doesn't answer, so every file would
+be refused.* A human check whose provider is down does not turn them off
+either: a submission with a file hears the same sentence.
+
+The **Security posture** page counts the forms this leaves without files,
+under [File uploads on forms](security-posture.md#file-uploads-on-forms).
+
+A delivered page may be served from a cache for up to six minutes, so a
+page can show a file field just after uploads went off, or a closed form
+just after they came back. The submission decides each time.
+
+### File fields over the API
+
+`POST /api/forms/<slug>` never takes a file, whatever the body's type.
+
+- `GET /api/forms/<slug>` lists a file field with `"type": "file"`,
+  `"supported": false`, `"accept"` (the extensions, as an `<input accept>`
+  value) and `"max_bytes"`. Every other field reads `"supported": true`,
+  and `null` for the other two.
+- A form with a **required** file field can't be submitted through the API:
+
+  ```json
+  {
+    "ok": false,
+    "code": "file_upload_unsupported",
+    "errors": {"form": "has a required file upload, which can't be sent through the API"}
+  }
+  ```
+
+  The status is `422`. Send the visitor to the form's own page instead
+  ([Share a form at its own address](#share-a-form-at-its-own-address)).
+- A form with an **optional** file field is taken without it. Anything sent
+  under the field's name (a file in a multipart body, text, a list, a map)
+  is refused on that field with `can't be sent through the API`.
+- While the form can't take files
+  ([When the site cannot take files](#when-the-site-cannot-take-files),
+  which includes a form with no human check), a form with a required file
+  field reads `"accepting": false` in the schema, with Kiln's text as its
+  `closed_message`
+  ([Closed forms over the API](#closed-forms-over-the-api)). A submission
+  to it still answers `file_upload_unsupported`, as above: the API could
+  not have sent the file either way.
+
+[Embeddable forms](api.md#embeddable-forms) has the full shapes.
+
+### Before you upgrade or roll back file fields
+
+A file field needs no migration of its own: it is a form field row with the
+type `file`. Forms without one work and render as before.
+
+- **Add file fields only once every node runs this release.** A node on
+  v1.14.0 to v1.18.x doesn't know the type and skips the field, as it skips
+  any type a newer release adds: a page it draws has no file input, and a
+  submission it takes stores no file, even when the field is **Required**.
+  The builder repeats this under the field.
+- **Before rolling back, switch off the forms that need a file.** The older
+  release shows them without the file field and takes entries without the
+  file. Files already stored stay in private storage; the older release
+  neither offers nor deletes them. After you upgrade again the links are
+  back, and the hourly job deletes the files of entries that were deleted
+  meanwhile.
+
+### File field errors you can see
+
+The builder doesn't offer these settings for a file field, so the messages
+come from a change made from code, such as an overlay or seed calling
+`KilnCMS.CMS.create_form_field/2` or `KilnCMS.CMS.update_form_field/3`:
+
+| Message | Meaning |
+| --- | --- |
+| a file upload and another kind of field can't be changed into each other | A field was given the type `file`, or a file field another type. |
+| a file upload has no options | A file field was given options. |
+| a file upload has no placeholder | A file field was given a placeholder. |
+| a file upload has no default value | A file field was given a default value. |
+| a file upload has no range | A file field was given a minimum, maximum or step. |
+| can't test “Your CV” with eq | A condition tests a file field with anything but *is empty* or *is not empty*. |
+
 ## Choose what the notification contains
 
 A form with a **Notify email** mails that address about each submission. The
@@ -1834,6 +2171,7 @@ Without a message, visitors read Kiln's own text:
 | not open yet | *This form isn't open yet.* |
 | full | *This form has received all the entries it can take.* |
 | past its closing time | *This form is no longer accepting submissions.* |
+| unable to take the file it requires | *This form can't take files right now, so it is closed. Try again later.* Always this text, never your message: see [When the site cannot take files](#when-the-site-cannot-take-files) |
 | inactive | nothing: the form block is left out, and its page and embed answer 404 |
 
 Where visitors see it:
@@ -1856,6 +2194,8 @@ so a theme can style it.
 
 - `accepting`: `true` while the form takes entries by its schedule and its
   **Active** flag. A full form reads `true` until a submission is refused.
+  A form with a required file field reads `false` while it can't take
+  files (#2263): its site can't, or the form is not held to a human check.
 - `closed_message`: the text to show while `accepting` is `false` (the form's
   own, or Kiln's default), and `null` while it is `true`.
 - `opens_at` and `closes_at`: ISO 8601 in UTC, such as
@@ -1993,9 +2333,9 @@ The address is never recorded or logged.
 
 What it does not reach:
 
-- **An address inside an attached file.** An entry's files are deleted with it,
-  but Kiln doesn't look inside files for the address. (Forms can't take files
-  yet: that is a later part of #2263.)
+- **An address inside an attached file.** An entry's files
+  ([Take a file on a form](#take-a-file-on-a-form)) are deleted with it,
+  but Kiln doesn't look inside files for the address.
 - **Mail already sent.** Notification and confirmation emails already
   delivered keep their copies. One not sent yet finds no entry and sends
   nothing.
@@ -2393,6 +2733,9 @@ couldn't carry a token). Instead:
 - **honeypot** — a hidden `website` input; a filled honeypot gets a *fake
   success* and stores nothing;
 - **rate limit** — the tight per-IP `form` bucket (20/min);
+- **byte budgets for files** (#2263) — 40 MB a minute per address and 2 GB
+  in ten minutes per form, and a file is read only after every other check
+  ([File limits](#file-limits));
 - server-side validation of every declared field (unknown keys dropped);
 - **human verification** (#2249), per form and off by default: with the
   form's **General** tab's "Ask visitors to complete a human-verification
@@ -2457,6 +2800,11 @@ language. The JSON endpoint keeps returning the short English fragments as its
 | Choose a time no earlier than 09:00. | `must be no earlier than 09:00` |
 | Choose a time no later than 17:00. | `must be no later than 17:00` |
 | Choose a time in steps of 30 min, counting from 09:00. | `must be a time every 30 minutes from 09:00` |
+
+A file field's messages are under
+[What visitors see on a form with a file field](#what-visitors-see-on-a-form-with-a-file-field). The JSON endpoint takes no file,
+so of those it returns only `can't be sent through the API`
+([File fields over the API](#file-fields-over-the-api)).
 
 The number keeps the server's form (`0.5`, never `0,5`) in every language,
 because it is the value the visitor has to type and a number input takes a
@@ -2526,6 +2874,8 @@ included, above) optionally mails
 Oban `:mail` queue, HTML-escaped), optionally autoresponds to
 the submitter (below), and fires the `form.submitted` webhook event
 (selectable per endpoint at `/editor/webhooks`) with `{form: slug, data: {...}}`; values are typed per the table under [Field types](#field-types), so a `checkboxes` answer is a list and a `number` or `rating` a number.
+A file field's value is the file's name: no mail and no webhook carries the
+file or a link to it (#2263).
 
 The two mails are background jobs that carry the form's, site's and
 submission's ids, never what the visitor typed (#2992). Each worker reads the

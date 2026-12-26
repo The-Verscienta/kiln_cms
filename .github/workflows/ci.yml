@@ -2077,7 +2077,8 @@ jobs:
       # Every test file that gates on `Crypt.available?/0`, plus the crypto
       # capability checks. A test skipped here for another reason (a real
       # `age` binary, running as root) still skips; one gated on ML-KEM can't.
-      # And every file with `:ml_dsa` tests.
+      # And every file with `:ml_dsa` tests, and the `:no_middlebox_hybrid`
+      # ones (#4053), which need this image's OpenSSL 3.5 `openssl` binary.
       - name: Run the ML-KEM and ML-DSA tests
         run: |
           mix test \
@@ -2090,6 +2091,7 @@ jobs:
             test/kiln_cms/backups/verify_test.exs \
             test/kiln_cms/backups/restore/decrypt_test.exs \
             test/kiln_cms/crypto \
+            test/kiln_cms/mail/relay_middlebox_test.exs \
             test/kiln_cms/keys/signing_test.exs \
             test/kiln_cms/provenance/generate_ml_dsa_key_worker_test.exs \
             test/kiln_cms/provenance/manifest_signing_test.exs \

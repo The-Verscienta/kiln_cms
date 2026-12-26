@@ -80,7 +80,24 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
   """
   @spec ensure_default_membership(map(), keyword()) ::
           {:ok, OrgMembership.t()} | {:error, term()}
-  def ensure_default_membership(%{id: user_id} = user, opts \\ []) do
+  def ensure_default_membership(user, opts \\ [])
+
+  def ensure_default_membership(%{role: %KilnCMS.Types.UnknownAtom{}}, _opts) do
+    # A role a newer release wrote (#3508) is no tier here, and is not carried
+    # as one: writing `:viewer` in its place would affiliate the account, and
+    # the newer release would then find a viewer where it had set something
+    # else. The caller's write fails, with a reason, until someone chooses a
+    # role for the account.
+    {:error,
+     Ash.Error.to_error_class(
+       Ash.Error.Changes.InvalidAttribute.exception(
+         field: :role,
+         message: "is not a tier this release of Kiln knows, so it can't be carried to a site"
+       )
+     )}
+  end
+
+  def ensure_default_membership(%{id: user_id} = user, opts) do
     {audiences, write_opts} = Keyword.pop(opts, :audiences)
 
     # Marks both writes as a carry, not a grant: the audit events say
@@ -128,7 +145,9 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
     # authorize?: false — the account being carried; only decides what the
     # row holds. Unreadable carries nothing.
     case Accounts.get_user(id, load: [:removed_from_site?], authorize?: false) do
-      {:ok, %{removed_from_site?: false}} -> audiences
+      # Only the audiences this release knows (#3508): the others open
+      # nothing here, and input naming one is refused.
+      {:ok, %{removed_from_site?: false}} -> Enum.filter(audiences, &is_atom/1)
       _removed_or_unreadable -> []
     end
   end

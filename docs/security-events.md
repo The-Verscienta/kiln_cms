@@ -47,7 +47,7 @@ and are refused if they open its address.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
 sign-in method or an API key's name) is shown under the event's badge (#2843),
-one labeled line per key, for example `Via: server console` and
+one labeled line per key, for example `Via: the server operator` and
 `Change: weakened` under **Two-step sign-in requirement changed**. It is also
 the last column of the CSV (see [Download the log as CSV](#download-the-log-as-csv)).
 
@@ -57,9 +57,25 @@ the last column of the CSV (see [Download the log as CSV](#download-the-log-as-c
 - Values are shown as text, never as markup, and at most 200 characters.
 - `via`, `change` and `level` values this release knows, and an
   `ip_block_refused` event's `source: scanner_guard`, are translated (for
-  `second_factor_policy_changed`, `via: console` reads "server console", the
-  release command, and `via: admin` reads "an admin"); `true` and `false` read
-  **Yes** and **No**. Any other value is shown as stored.
+  `second_factor_policy_changed`, `via: console` reads "the server operator",
+  the release command, and `via: admin` reads "an admin"); `true` and `false`
+  read **Yes** and **No**. Any other value is shown as stored.
+- Three more are translated for the types they belong to (#3943):
+  - `required_for` and `previous_required_for` on
+    `second_factor_policy_changed` read as the choices on the two-step
+    sign-in settings page: **Off**, **Administrators**, **Editors and
+    administrators**, **Everyone**. That page takes its wording from the log,
+    so the two always agree.
+  - `state` on `admin_allowlist_changed` and `admin_allowlist_confirmed`:
+    "on", "off", "new list waiting for confirmation" (`pending`) and "new
+    list discarded" (`discarded`). A `form_entries_exported` event's `state`
+    is the status its download was filtered by, and is shown as stored.
+  - `surface` on `api_key_network_refused`: "API" (`api`), "key rotation"
+    (`rotate`) and "live preview connection" (`bridge`). Other types'
+    surfaces are shown as stored.
+- Every key has a label of its own. `requeued` reads **Waiting again**,
+  `expired` reads **Turned away by the expiry**, and a downloaded form file's
+  `entry_id` and `file_id` read **Entry ID** and **File ID**.
 - An `ip_block_refused` event's `rule` is shown in full, like the row's IP
   address. Only an alert, which leaves the site, masks it.
 

@@ -143,6 +143,9 @@ defmodule KilnCMS.CMS.FormSubmission do
       # The form's entry limits (#2264), after scoring: a full form refuses
       # spam too, but spam never counts and is never refused per address.
       change KilnCMS.CMS.Changes.EnforceFormEntryLimits
+
+      # The files sent with it (#2263), linked once it is stored.
+      change KilnCMS.CMS.Changes.AttachFormFiles
     end
 
     # Confirmed spam: the scorer missed it, or an admin caught something new.

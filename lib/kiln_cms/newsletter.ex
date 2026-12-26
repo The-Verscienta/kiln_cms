@@ -364,7 +364,8 @@ defmodule KilnCMS.Newsletter do
   defp ensure_sendable(%{state: :published, audience: audience}, %Segment{
          managed_by: :tier,
          audience: audience
-       }),
+       })
+       when is_atom(audience),
        do: :ok
 
   defp ensure_sendable(%{state: :published}, _segment), do: {:error, :gated}

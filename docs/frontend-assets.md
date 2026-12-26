@@ -32,7 +32,10 @@ four artifacts:
   with no splitting. The embedded form iframe (`/forms/:slug/embed`) loads
   it to mount a human-verification widget, since the embed never loads
   `app.js`, and a form with a field condition loads it wherever it is drawn,
-  to show and hide its fields (#2262, `assets/js/form_enhance.js`). Config:
+  to show and hide its fields (#2262, `assets/js/form_enhance.js`). So does a
+  form with steps (#2266, `assets/js/form_steps.js`) and one with a file
+  field, for a size check before the upload (#2263,
+  `assets/js/form_files.js`). Config:
   the `config :esbuild, kiln_challenge_embed:` block in
   [`config/config.exs`](../config/config.exs).
 - **esbuild**, a third profile, `kiln_public` (#2402), bundles
@@ -61,7 +64,9 @@ Mix aliases tie it together (the `aliases/0` list in [`mix.exs`](../mix.exs)):
     `challenge_static.js`, an embedded form that asks for a
     human-verification check has no widget, so every submission from it is
     held in Spam, and a form with a field condition shows every field (the
-    server still drops what a hidden one sent).
+    server still drops what a hidden one sent). A form with a file field
+    loses its size check in the browser: the server still checks every size,
+    but a visitor uploads a file that is too large before hearing so.
   - `mix esbuild kiln_public --minify`. Without `public.js`, signed-out
     pages load `app.js` instead: they keep working, without the saving.
     Outside dev, whether `public.js` exists is checked once per VM, so a
@@ -91,7 +96,7 @@ The root layout links one digested script and the stylesheet, both with
 [`lib/kiln_cms_web/components/layouts/root.html.heex`](../lib/kiln_cms_web/components/layouts/root.html.heex).
 The script is `app.js` or `public.js`, never both; see
 [Which script a page loads](#which-script-a-page-loads). The one other
-script, `challenge_static.js`, is loaded in two places, and nowhere else:
+script, `challenge_static.js`, is loaded by these, and nowhere else:
 
 - by the embedded form iframe, which does not use the root layout, when the
   form asks for a human-verification check;
@@ -105,6 +110,19 @@ script, `challenge_static.js`, is loaded in two places, and nowhere else:
   once. The bundle is about 10.5 KB minified, 4 KB gzipped (it was 4.6 KB
   and 1.8 KB before the form script joined it). It leaves a form inside a
   LiveView alone, so previews show every field.
+- by any form split into steps (#2266), in the same three places, for the
+  step navigation (`assets/js/form_steps.js`);
+- by any form that draws a file field (#2263), in the same three places.
+  `assets/js/form_files.js`, part of the same bundle, refuses a file over
+  5 MB, or files over 8 MB together, before the browser sends anything, by
+  setting the input's custom validity to the sentence the server would
+  answer with. The limits and sentences come from `data-kiln-*` attributes
+  on the input. It is a courtesy only: the server checks every size itself,
+  and without the script a form over 8 MB gets the plain "The files are too
+  large" page (HTTP 413). The form adds its own `<script type="module">`
+  only when neither a condition nor the steps already load the bundle, and
+  a form whose file field is not drawn (the form can't take files) loads
+  nothing for it. `public.js` and `app.js` are unchanged.
 
 CDN delivery was considered and **rejected**:
 

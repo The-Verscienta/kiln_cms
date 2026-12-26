@@ -472,8 +472,10 @@ the `result="error"` share.
 ## Malware scans
 
 Every `KilnCMS.AntiVirus.scan/1` (#2263) emits one event,
-`[:kiln_cms, :antivirus, :scan]`. Nothing in Kiln scans files yet, so today
-there are none. The event never carries a file name or a signature's name.
+`[:kiln_cms, :antivirus, :scan]`. The files visitors send with a public form
+are what is scanned ([Take a file on a form](forms.md#take-a-file-on-a-form)):
+a PDF or an image twice, as it arrived and as it is stored, and an Office
+file once. The event never carries a file name or a signature's name.
 
 - **Measurement:** `:duration` (native units), waiting for a free slot included.
 - `:result` -- `:clean`, `:infected`, or `:error` (the file could not be
@@ -489,6 +491,39 @@ The metrics `kiln_cms.antivirus.scan.count` (tags `result`, `reason`) and
 [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex). Every
 infected file and every failed scan also logs a warning starting "Antivirus:",
 an infected one with the signature's name.
+
+## Form file uploads
+
+Each file a visitor sends with a form (#2263) emits one event when it has
+been checked, `[:kiln_cms, :forms, :upload]`, from
+`KilnCMS.Forms.Uploads`. It says how the file ended and nothing else: no
+file name, size, form or site.
+
+- **Measurement:** `count`, always `1`.
+- `:result` -- one of:
+
+| `result` | The file |
+| --- | --- |
+| `:accepted` | passed every check and the scan, and goes on to be stored |
+| `:infected` | was refused by the scanner |
+| `:not_scanned` | could not be scanned: the scanner didn't answer, was busy or isn't set up. Compare with `reason` on the scan event above |
+| `:unreadable` | could not have its metadata removed (a damaged file, mostly) |
+| `:strip_unavailable` | is a PDF, and the server has no usable `qpdf` |
+| `:macros` | is an Office file with macros |
+| `:encrypted`, `:restricted` | is protected by a password, or a PDF that limits its use |
+| `:unsupported_type`, `:empty`, `:too_large` | is no accepted type, has no bytes or is over the size limit. Rare here: these are normally refused earlier, before the event |
+| `:not_stored` | passed, and the store then refused it. Emitted after the file's `:accepted` |
+
+A file refused before anything reads it emits nothing: one that is too
+large, empty or of no accepted type by its first bytes, one on a submission
+whose other fields or human check failed, and one over a byte budget
+([File limits](forms.md#file-limits)). So the event counts scanner and
+storage work, not attempts.
+
+It is exported as the counter `kiln_cms.forms.upload.count`, tagged by
+`result`. Worth an alert: a rising share of `:not_scanned` (the
+scanner is down, so every file is refused) and any `:not_stored`, which
+also logs a warning that names the form's id and never the file.
 
 ## Human verification
 
@@ -869,7 +904,7 @@ move it to an API key. The sign-ins themselves are in the security log as
 ## Backups
 
 In-app backups, the last-good and hold markers, retention and the in-app
-backup schedules emit `[:kiln_cms, :backups, …]` events. Four of them are in
+backup schedules emit `[:kiln_cms, :backups, …]` events. Five of them are in
 `KilnCMSWeb.Telemetry.metrics/0` (#2487, #2931), each labeled by a small
 enumeration and nothing else:
 
@@ -877,6 +912,7 @@ enumeration and nothing else:
 |--------|------|-------|--------|
 | `kiln_cms_backups_retention_skipped_count` | counter | `scope` (`local`, `destination`) | Retention passes that deleted nothing because they couldn't start. Backups build up while it rises. |
 | `kiln_cms_backups_retention_stopped_count` | counter | `scope` | Retention passes that stopped part-way through deleting. |
+| `kiln_cms_backups_retention_store_kept_count` | sum of `count` | `scope` (`destination`) | Old backups retention chose that an S3 destination would not delete: a version under Object Lock, or a key that may not delete. They stay in the bucket and are tried again after the next backup. Not a failed pass, and expected on a [ransomware-resistant setup](backups.md#a-ransomware-resistant-setup). |
 | `kiln_cms_backups_hold_deleted_outside_count` | sum of `count` | `scope` (`local`) | Backups a schedule or an editor operation keeps found deleted outside the app, usually by a host `scripts/backup.sh` older than the hold markers. |
 | `kiln_cms_backups_notice_failed_count` | counter | `kind` (`retention`, `held_deleted`) | Warnings that couldn't be recorded, so the Backups page and Home don't show them. The log line and the events above still fire. |
 
