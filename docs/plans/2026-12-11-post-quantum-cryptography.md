@@ -356,8 +356,20 @@ generated ML-DSA-65 key can now be replaced
 The generated RSA key still has no rotate action: history anchors and version
 signatures rest on it, and they can't be signed again. Mounting a key takes its place.
 
-**3.4 SFTP host keys.** Accept new host-key types when OTP adds them. Nothing
-to build until then; host-key pinning only needs to resist a live attacker.
+**3.4 SFTP host keys.** Accept new host-key types when OTP and OpenSSH have one in
+common. Host-key pinning only needs to resist a live attacker.
+
+*Checked 2026-12-25: nothing to build yet.* OTP 29.2 and OpenSSH both have
+post-quantum host keys now, but not the same ones:
+
+- **OTP** has ML-DSA alone (`ssh-mldsa-44`, `-65` and `-87`), turned off by default
+  because the SSH specification is still a draft.
+- **OpenSSH** has only ML-DSA paired with a classical key (`ssh-mldsa44-ed25519`, on
+  by default in recent releases, and `ssh-mldsa87-p384` in its development branch).
+
+Trusting OTP's types would therefore not work with an OpenSSH server. It would also
+tie a pinned key to names that may still change. Build this when OTP supports a type
+that OpenSSH offers.
 
 ## Phase 4: watch list (ecosystem-dependent)
 
@@ -373,7 +385,8 @@ one expected algorithm, so the operator has to name it.
 | Surface | Waiting on | Kiln action when it lands |
 |---|---|---|
 | WebAuthn | ML-DSA COSE algorithms (IANA/IETF COSE) in authenticators and `wax` | Add the algorithms to the allowed list in `KilnCMS.Accounts.WebAuthn` |
-| Operator SSO (`OIDC_*`) | IdPs that sign with ML-DSA-65; a full sign-in against one from the release image ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | Built: `OIDC_ID_TOKEN_ALG=ML-DSA-65` ([sso.md](../sso.md#accept-id-tokens-signed-with-ml-dsa-65)). Next, drop the `KilnCMS.Accounts.OperatorSso` transformer once ash_authentication accepts the algorithm's name |
+| Operator SSO (`OIDC_*`) | More providers that sign with ML-DSA-65. A full sign-in from a release image passed on 2026-12-23 ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | Built: `OIDC_ID_TOKEN_ALG=ML-DSA-65` ([sso.md](../sso.md#accept-id-tokens-signed-with-ml-dsa-65)). Next, drop the `KilnCMS.Accounts.OperatorSso` transformer once ash_authentication accepts the algorithm's name |
+| SFTP host keys | OTP and OpenSSH sharing a post-quantum host key type (3.4) | Add the type to `KilnCMS.Backups.Destination.Sftp.HostKey` |
 | Site SSO (`/editor/site-sso`) | A site that needs it | Offer the same choice per site. `KilnCMS.Accounts.SiteSso` calls Assent directly and is `RS256` only today |
 | Hybrid ID token signatures | The IETF JOSE composite signature draft becoming final | Accept it beside ML-DSA-65 ([ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md), amendment of 2026-12-22) |
 | DKIM | An IETF post-quantum DKIM algorithm | A new `KilnCMS.Keys` type + DNS record helper |
