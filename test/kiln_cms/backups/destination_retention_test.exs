@@ -525,30 +525,35 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
     end
 
     # #2225: a set a later release recorded with an origin this one doesn't
-    # know (a Rescan's `found`), written by raw SQL over an otherwise owned
-    # row: this directory's, sent here, aged out.
-    test "a run of an origin this release doesn't know is never deleted", %{
-      dir: dir,
-      key: key
-    } do
-      run!(@a, [key])
-      foreign = run!(@f, [key])
-      run!(@b, [key])
+    # know, or one a rescan found (#3838), written by raw SQL over an otherwise
+    # owned row: this directory's, sent here, aged out.
+    for {origin, loaded} <- [
+          {"elsewhere", %KilnCMS.Types.UnknownAtom{value: "elsewhere"}},
+          {"found", :found}
+        ] do
+      test "a run of origin #{origin} is never deleted", %{
+        dir: dir,
+        key: key
+      } do
+        run!(@a, [key])
+        foreign = run!(@f, [key])
+        run!(@b, [key])
 
-      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
-        foreign.id
-      ])
+        KilnCMS.Repo.query!("UPDATE backup_runs SET origin = $2 WHERE id = $1::text::uuid", [
+          foreign.id,
+          unquote(origin)
+        ])
 
-      config = fake(key, %{"entries" => Enum.flat_map([@a, @f, @b], &listed/1)})
+        config = fake(key, %{"entries" => Enum.flat_map([@a, @f, @b], &listed/1)})
 
-      assert {:ok, %{deleted: deleted}} = prune(dir, config)
-      assert deleted == dump_and_sidecar(@a)
-      refute Enum.any?(deletes(), &(&1 =~ @f))
+        assert {:ok, %{deleted: deleted}} = prune(dir, config)
+        assert deleted == dump_and_sidecar(@a)
+        refute Enum.any?(deletes(), &(&1 =~ @f))
 
-      assert %{origin: %KilnCMS.Types.UnknownAtom{value: "found"}, artifacts: [artifact]} =
-               stored(@f)
-
-      assert artifact.destinations[key] == %{"status" => "ok"}
+        assert %{origin: loaded, artifacts: [artifact]} = stored(@f)
+        assert loaded == unquote(Macro.escape(loaded))
+        assert artifact.destinations[key] == %{"status" => "ok"}
+      end
     end
 
     test "a directory it adopted for this one is pruned too", %{
@@ -2234,6 +2239,28 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
     defp left(store, stamp),
       do: for(name <- dump_and_sidecar(stamp), do: length(FakeS3.versions(store, object(name))))
 
+    test "a listing without one file's Size deletes nothing", %{dir: dir, config: config} do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+
+      body =
+        ~s(<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">) <>
+          "<IsTruncated>false</IsTruncated>" <>
+          for name <- dump_and_sidecar(@a) ++ dump_and_sidecar(@c), into: "" do
+            size = if name == hd(dump_and_sidecar(@a)), do: "", else: "<Size>5</Size>"
+
+            "<Contents><Key>#{object(name)}</Key>" <>
+              "<LastModified>2026-11-17T10:00:00.000Z</LastModified>#{size}</Contents>"
+          end <> "</ListBucketResult>"
+
+      FakeS3.inject(store, :list_objects, {:raw, 200, body}, times: :infinity)
+
+      assert {:error, {:list, {:permanent, message}}} = prune(dir, config, now: @later)
+      assert message =~ "doesn't tell the size of db/"
+      assert FakeS3.count(store, :delete_object) == 0
+      assert FakeS3.count(store, :delete_version) == 0
+    end
+
     test "the versions of the units it deletes go with them; the units it keeps are untouched", %{
       dir: dir,
       config: config
@@ -3059,6 +3086,37 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
             do: Path.basename(path)
 
       assert remaining == Enum.sort(dump_and_sidecar(other) ++ dump_and_sidecar(@b))
+    end
+
+    # An unsized file used to be invisible; it must never make more go (#3838).
+    test "run_on_destination/3 deletes nothing when a file's size isn't told", %{
+      dir: dir,
+      key: key
+    } do
+      old = DateTime.from_unix!(@now - 400 * @day)
+      base = @webdav_root <> "/Backups"
+      for stamp <- [@a, @b], do: run!(stamp, [key])
+
+      config = %Config{
+        id: nil,
+        key: key,
+        kind: "webdav",
+        settings: %{"url" => "https://dav.test" <> base, "username" => "alice"},
+        secrets: %{"password" => "app-password-123"}
+      }
+
+      fake = FakeWebdav.start(dav_root: @webdav_root, sizes: false)
+
+      for stamp <- [@a, @b], name <- dump_and_sidecar(stamp) do
+        FakeWebdav.put_file(fake, "#{base}/db/#{name}", "x", old)
+      end
+
+      before = FakeWebdav.paths(fake)
+      assert {:error, {:list, {:permanent, message}} = reason} = prune(dir, config)
+      assert message =~ "doesn't tell the size of db/"
+      assert Retention.describe(reason) =~ "doesn't tell the size of db/"
+      assert FakeWebdav.paths(fake) == before
+      assert FakeWebdav.count(fake, :delete) == 0
     end
   end
 end

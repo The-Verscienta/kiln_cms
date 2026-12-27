@@ -433,6 +433,7 @@ More event names exist outside the `<type>.<verb>` pattern:
   **`security.failed_sign_ins`**, **`security.lockout`**,
   **`security.two_factor_disabled`**, **`security.sso_config_changed`**,
   **`security.blocked_ip`**, **`security.form_held_wrong_host`**,
+  **`security.form_check_unusable`**,
   **`security.registration_pending`** and
   **`security.alerts_silenced`** — the site's
   [security alerts](security-alerts.md) and the notice that someone turned
@@ -577,6 +578,9 @@ site's mail relay changed).
   So does `security.form_held_wrong_host` (#2503: a form's first entry held
   because its check was completed on a host the form doesn't accept;
   its event names the form by `form_id` and `form_slug`, never the visitor).
+  So does `security.form_check_unusable` (#4017: the site's own
+  human-verification settings can't be used; its event carries `reason`,
+  `form_id` and `form_slug`, never a key or anything from the submission).
   So does `security.registration_pending` (#2515: someone waiting for
   approval confirmed their address), which is sent by webhook only: the
   site's admins already get the registration notice by bell and email.

@@ -149,13 +149,16 @@ defmodule KilnCMS.Backups.LogText do
         "# Started: #{iso(run.started_at)}",
         "# Finished: #{iso(run.finished_at)}",
         "# Components: #{components(run.components)}",
-        "# Origin: #{run.origin}"
+        "# Origin: #{origin(run.origin)}"
       ] ++ error_lines(error(run, env))
 
     lines = Enum.map(entries(run, :all, env), &entry_line/1)
 
     Enum.join(header ++ [""] ++ lines, "\n") <> "\n"
   end
+
+  defp origin(:found), do: "imported (found on a destination)"
+  defp origin(origin), do: origin
 
   defp shown?(_entry, :all), do: true
   defp shown?(entry, filter), do: Log.marker?(entry) or level_shown?(entry.level, filter)

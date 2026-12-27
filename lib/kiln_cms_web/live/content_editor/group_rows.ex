@@ -24,6 +24,8 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
   blank row is posted and counted like any other until a save drops it.
   """
 
+  alias KilnCMS.CMS.FieldDefinition
+
   @doc """
   Fold each repeating group's posted rows (a map keyed by position) into a
   list, in order, and drop the blank markers from every group's rows. Lists,
@@ -154,6 +156,46 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
   end
 
   defp position(_value), do: nil
+
+  @doc """
+  `value`, a group's value as posted or stored, with what `fun` answers for the
+  sub-field `sub_name` of one row: the row at `index` of a repeating group, or
+  the one object of a single group, whose `index` is `nil`. `fun` gets the
+  sub-field's definition and returns `{:ok, new}` or `:error`.
+
+  `:error` for a row that is not there, an index on a single group or none on a
+  repeating one, and a sub-field the group does not have, so an event naming a
+  cell can reach only one that is on the page now.
+  """
+  @spec update_cell(
+          term(),
+          map(),
+          non_neg_integer() | nil,
+          String.t(),
+          (map() -> {:ok, term()} | :error)
+        ) :: {:ok, [map()] | map()} | :error
+  def update_cell(value, definition, index, sub_name, fun) do
+    with %{} = sub <-
+           Enum.find(FieldDefinition.group_fields(definition), &(&1.name == sub_name)),
+         {:ok, new} <- fun.(sub) do
+      put_cell(value, definition, index, sub_name, new)
+    else
+      _no_such_cell -> :error
+    end
+  end
+
+  defp put_cell(value, %{multiple: true}, index, name, new) when is_integer(index) do
+    rows = rows(value)
+
+    if index in 0..(length(rows) - 1)//1,
+      do: {:ok, List.update_at(rows, index, &Map.put(&1, name, new))},
+      else: :error
+  end
+
+  defp put_cell(value, %{multiple: multiple}, nil, name, new) when multiple != true,
+    do: {:ok, value |> row() |> Map.put(name, new)}
+
+  defp put_cell(_value, _definition, _index, _name, _new), do: :error
 
   @doc "Whether a repeating group already holds `max_items` rows."
   @spec full?([map()], map()) :: boolean()

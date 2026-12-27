@@ -157,6 +157,25 @@ carries the reasoning.
   - **Rolling deploy.** A node on the previous release still confirms without the new checks and records no lapse.
   - New variable `KILN_ADMIN_ALLOWLIST_LAPSE_CRON` (default `*/5 * * * *`; `false` turns the job off). One expand-only migration, `admin_allowlist_pending_active_hash`, adds a nullable column.
 
+<a id="row-editor-inputs-upgrade"></a>
+
+- **A field sync file that uses the new sub-field and link-field inputs needs this release (#3944).** Nothing to do when you upgrade. This matters when you sync fields to a site on an older release, or roll back.
+  - **Field sync.** 1.18.x and older refuse a file with a slider or number input on a sub-field, a search or dropdown input on an item's relationship, or any input on a link field. The message is "this field has no choice of editor input". Choose the default card on those fields before you export for such a release.
+  - **Rolling back.** The older release draws the default input, and clears the choice the next time the field is saved. The content itself is not touched.
+  - **What looks different.** A link field's plain text that holds a line break now opens in a several-lines box. Before, the one-line box dropped the break on save.
+  - No migration and no new environment variable. See [More editor inputs inside rows, items and connections](#row-editor-inputs).
+
+<a id="backup-rescan-rollback"></a>
+
+- **After a rescan has added a backup from a destination, don't roll back past v1.14.0 (#3838).** Nothing to do when you upgrade. The entry has the origin `found`, which releases before v1.14.0 can't read. v1.14.0 to v1.18.1 keep the entry and show its origin as `found`. See [Rescan finds backups on your destinations](#backup-rescan-destinations).
+
+<a id="form-check-unusable-alert-upgrade"></a>
+
+- **New security alert kind `form_check_unusable`, on by default (#4017).** No migration, no setting.
+  - **Webhooks.** Existing endpoints, Slack ones included, don't receive `security.form_check_unusable` until an admin ticks it. On a site whose alerts go only by webhook, **Security alerts reach someone** on the security posture page reads **Review** until an endpoint ticks it or **Human verification can't be used** is turned off under **Security alerts**.
+  - **Rolling deploy.** A node on the previous release that picks up this alert logs "names an unknown kind; not sent." and marks it handled, so it is lost. The event still counts, so the site isn't alerted again until its settings are saved with a change or retention deletes the event. After the deploy, look in each site's security log for **Human-verification settings can't be used**.
+  - **Rolling back.** Those events read "Unrecognized event (form_check_unusable)" on the previous release.
+
 ## Added
 
 <a id="editor-changes-list"></a>
@@ -395,6 +414,40 @@ carries the reasoning.
   - **When it clears.** A newer check of the same item on the same endpoint marks older unread notices read. Nothing is sent if the item is published again first.
   - **Page checks panel.** Removing an address moves the keyboard focus to the panel's heading and keeps a form you have open for another address. The panel links to the guide.
   - No migration and no new setting. See [When a withdrawn page is still shown](../webhooks.md#when-a-withdrawn-page-is-still-shown).
+
+<a id="backup-rescan-destinations"></a>
+
+- **Rescan finds backups on your destinations that aren't in History, and adds them (#3838).** After a server or its database was rebuilt, the backups on a destination were still there, but History didn't list them. A platform admin can now select **Rescan** beside **History** on the Backups page, or someone on the server can run `bin/backup rescan --destinations`. See [Rescan for backups missing from History](../backups.md#rescan-for-backups-missing-from-history).
+  - **What is added.** Whole backups that aren't in History and whose newest file is more than 24 hours old. The same backup on several destinations is one entry. It shows as imported and unverified, doesn't count in the backup status, and is never deleted automatically, on this server or on a destination. The entry can't be removed. If another installation keeps its backups in the same place, those are added too.
+  - **What is reported instead.** Incomplete backups, one with an empty `.sha256` file included, and copies whose files or sizes differ or can't be compared.
+  - **Limits.** 500 new backups per rescan, 2 minutes per destination and 10 minutes for all of them. A destination that fails doesn't stop the others. Destinations are only read, disabled ones included.
+  - **Who.** Platform admins, and the server's command line. The page refuses it while the console shares its address with several organizations' sites.
+  - **Security log.** Each rescan is one `backup_rescanned` event in the instance log. That includes `bin/backup rescan` without `--destinations`, which still looks only in this server's backup directory.
+  - **Destinations that can't be listed whole.** A listing now fails, instead of leaving files out, when a server directory can't be read, when a WebDAV or S3 server doesn't tell the size of a file with a backup's name, or when a link or a folder has such a name (server directory and SFTP; folders on WebDAV). Retention is skipped there until that file is moved away, and the Backups page names it. A missing `db/` or `media/` folder still counts as empty.
+  - **Scripts.** `--destinations` adds keys to the JSON of `bin/backup rescan`; without it the keys are as before. In `bin/backup list --json`, a backup found this way has the `origin` `"found"`.
+  - **Plugins.** A backup destination's `list/1` may answer `bytes: nil` when the store doesn't tell a file's size.
+  - **Upgrade and rollback.** No migration and no new setting. After a rollback, v1.14.0 to v1.18.1 keep a found backup and show its origin as `found`. Don't roll back past v1.14.0 once History holds one: older releases can't read that entry.
+
+<a id="row-editor-inputs"></a>
+
+- **More editor inputs inside rows, items and connections (#3944).** #2673 gave sub-fields a choice of input for a select and plain text only. An admin picks the input in the sub-field's or link field's own form, under **Editor input**.
+  - **Slider.** An integer or float sub-field with both a minimum and a maximum offers **Slider**, in a group and in flexible items at any depth. **Set a value** and **Clear** act on that one cell. **Clear** shows on a required sub-field too, so a row can go back to blank.
+  - **Dropdown list.** An item type's relationship sub-field offers **Dropdown list**, with the limit a field of the record has: up to 100 records the editor may read, and the search box past that. The items of one field share a single read when the editor opens.
+  - **Link fields.** A select offers **Dropdown**, **Radio buttons** and **Buttons**; plain text offers **One line** (the default, as before) and **Several lines**. The input shows on both sides of the connection. A number keeps its number box.
+  - **Badge.** A sub-field's or link field's line in the fields list names its input when it isn't the default.
+  - **Schema export.** `x-kiln-widget` can now be `slider` or `number` on a sub-field, `dropdown` or `autocomplete` on an item's relationship, and any of the link-field inputs. Additive.
+  - The rich or plain text choice for sub-fields follows separately.
+  - No migration. Read the [upgrade note](#row-editor-inputs-upgrade) if you use field sync. See [Editor inputs on sub-fields](../extending-content.md#editor-inputs-on-sub-fields) and the section after it, on link fields.
+
+<a id="form-check-unusable-alert"></a>
+
+- **Security alert when a site's own human-verification settings can't be used (#4017).** While they can't, every form on the site that asks for a check holds its entries in Spam, even when the visitor completed the check, and refuses submissions with a file. Spam is deleted after 30 days by default, so real entries could go before anyone looked. Now the first submission that finds the problem records a `form_check_unusable` security event and raises the site alert of the same name: the bell, an email to the site's admins with the cause and the fix, and the webhook event `security.form_check_unusable`.
+  - **Three causes:** the saved secret key can't be decrypted (`secret_unreadable`), the provider refuses it (`secret_refused`), or the provider is no longer available (`provider_gone`).
+  - **What doesn't alert:** a provider outage, a check this server couldn't run, settings that couldn't be read, keys changed while a check was running, and the operator's own keys. A wrong reCAPTCHA secret key doesn't either: Google answers it like a bad token, so visitors get the form back and nothing is held.
+  - **Once per site since the settings were last saved with a change,** not per form or entry, and again once retention deletes the event. Settings repaired without a save (the old `SECRET_KEY_BASE` put back, or `mix kiln.vault.reencrypt`) that later break again don't alert a second time.
+  - If the settings are saved again within the same 15 minutes and still can't be used, the window's summary email says so; the security log has each event with its reason.
+  - The event holds the reason and the id and slug of the form it was noticed on, never a key, the provider's answer or anything from the submission.
+  - On by default; turn it off under **Security alerts** → **Human verification can't be used**. See [Get your forms working again after the alert](../human-verification.md#get-your-forms-working-again-after-the-alert) and the [upgrade note](#form-check-unusable-alert-upgrade).
 
 ## Changed
 
@@ -909,6 +962,15 @@ carries the reasoning.
   - **Many interrupted jobs.** The sweep looked at the oldest 100 each time, so jobs it couldn't settle could keep newer ones waiting. It now goes through all of them, for up to a minute, and the next sweep goes on where it stopped.
   - **The pre-migrate log.** In the detail of an unknown failure, a credential of any type now shows as `***`, as does the argument after a command's credential option. A binary that isn't text shows only its size.
   - No migration and no new environment variable. See [Backups before an editor operation](../backups.md#backups-before-an-editor-operation).
+
+<a id="mcp-write-conflict"></a>
+
+- **An MCP content tool that loses a race to another write says so instead of "could not be found" (#4070).** A tool reads the record and then writes it. When someone saved it or moved it to another workflow state in between, nothing was written, but the model was told that the record could not be found, and could give up on it or create a duplicate. `update_*` and `save_*_working_copy`, for pages, posts and entries, now answer `isError: true` with "This content was changed by someone else while the request was running, so nothing was written. Read it again and retry." `submit_*_for_review` does the same when the state changed; one that meets a mere save still goes through. This is what #4030 did for JSON:API and GraphQL. See [When the record changes during a call](../mcp.md#when-the-record-changes-during-a-call).
+  - A record that was trashed or deleted, or that the key can no longer read, answers "could not be found", as an unknown id does.
+  - **Clearer refusals.** An `expected_lock_version` that doesn't match, a submit of a record that isn't a draft, and a first value for a custom field that someone is changing used to answer "unexpected error occurred". They now say what happened. `save_*_working_copy` on a record that isn't published names `update_*` as the tool to use.
+  - **JSON:API and GraphQL.** A write that sets a first value for a custom field while someone changes that field follows the rule of #4030 too: if the record was trashed meanwhile, or the caller can no longer read it, the answer is not-found.
+  - **Overlays.** An overlay's own MCP update tool that filters on the row gives the conflict answer when its action declares `KilnCMS.CMS.Changes.ReportWriteConflict`. The action must also refuse a record that was in the wrong state when it was read ([overlay contract](../overlay-contract.md)).
+  - No migration and no new setting. A client that matches the old error texts sees new ones.
 
 ## Security
 

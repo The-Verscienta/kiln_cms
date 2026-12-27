@@ -174,7 +174,9 @@ show where it stands now, and tell the person their action did not apply:
   never got that far, because both APIs run it as a bulk update, which drops
   it, and the client was told not-found. A row that moves during such a request
   is now a 409 with code `conflict`
-  (`KilnCMS.CMS.Changes.ReportWriteConflict`).
+  (`KilnCMS.CMS.Changes.ReportWriteConflict`). *Amended 2026-12-26 (#4070):*
+  an MCP tool answers both with a tool error that says what happened, not
+  "unexpected error occurred" or "could not be found".
 
 `NoMatchingTransition` and `StaleRecord` are the same race seen at two
 moments: the first when the held struct was already out of date at request

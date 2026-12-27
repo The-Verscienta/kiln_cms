@@ -273,6 +273,49 @@ changes). They take:
 The working-copy tools refuse a record that is not published; use `update_*`
 for those. A `draft_write` key gets neither the tools nor the action.
 
+### When the record changes during a call
+
+A tool reads the record and then writes it. If someone saves it or moves it to
+another workflow state in between, `update_*` and `save_*_working_copy` are
+refused, and so is `submit_*_for_review` when the state changed. The tool answers
+`isError: true` with (#4070):
+
+```text
+This content was changed by someone else while the request was running, so
+nothing was written. Read it again and retry.
+```
+
+The record is still there: read it again, check that the edit still makes
+sense, and call the tool again. Don't create a new one. Pages, posts and
+entries answer alike.
+
+A `submit_*_for_review` that meets a mere save goes through: the draft enters
+review with the text that was just saved. Send `expected_lock_version` to have
+it refused.
+
+The other refusals to tell it from (a tool may put `0: ` before their text, except
+`could not be found`):
+
+| The answer | What it means |
+|------------|---------------|
+| `could not be found` | No record this key can read has that id. A record that was trashed or deleted, one in another site, and one the key may not read (or may no longer read) all answer this, so the answer never says that such a record exists. |
+| `this content was changed since you read it — it is now version 4 (draft); re-read it and retry` | The `expected_lock_version` you sent is not the record's version. |
+| `This content is in the "published" state, so the submit_for_review action … does not apply` | `submit_*_for_review` on a record that is not a draft. |
+| `0.custom_fields: the custom fields of this content type were being changed while the request was running …` | Someone renamed, reshaped or deleted a field while the call set its first value. Read the type's fields again (`read_field_definitions`) and retry. |
+| `this record is not published, so it has no working copy to hold the change; use the update_* tool to edit it` | `save_*_working_copy` on a record that is not published. |
+
+A race is caught only within one call. To be refused when the record changed
+since you *read* it, a minute ago, say, send `expected_lock_version` with the
+`lock_version` you read. `update_*` and `submit_*_for_review` take it under
+`input`; `save_*_working_copy` does not.
+
+The other write tools never give the conflict answer, because they have no race
+to lose. `update_tag`, `update_category` and `update_content_link` look for the
+row by its id alone, so the last write wins, and `could not be found` means
+that the row is gone. A `create_*` tool writes a new row. One that
+sets a custom field someone is changing at that moment is refused, with an error
+on `custom_fields` that says to save again.
+
 ### Edit a published page from an MCP client
 
 You need a read + write key on an `:editor` or `:admin` account (see the
@@ -328,8 +371,12 @@ What can go wrong:
   a scheduled record goes live with no one publishing it. Leave it unset and
   ask a person to schedule it`. Nothing is written.
 - **`save_page_working_copy` on a page that is not published** (a draft, a
-  page in review, an archived one) answers `isError: true` and holds
-  nothing. Use `update_page`.
+  page in review, an archived one) answers `isError: true` with `this record
+  is not published, so it has no working copy to hold the change; use the
+  update_* tool to edit it`. Nothing is held. Use `update_page`.
+- **Someone changed the page during the call.** The answer says so and nothing
+  is written; read the page again and retry
+  ([When the record changes during a call](#when-the-record-changes-during-a-call)).
 - **Both `block_tree` and `body_markdown`** in one call is refused.
 - **A key in `fields` that the copy doesn't hold** is refused with
   `holds only content fields; save <keys> through :update`.

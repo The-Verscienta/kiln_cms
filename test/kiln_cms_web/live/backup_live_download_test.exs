@@ -206,7 +206,7 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
     end
 
     # #2225: a set a later release recorded with an origin this one doesn't
-    # know (a Rescan's `found`), written by raw SQL. Its row is listed with
+    # know, written by raw SQL. Its row is listed with
     # its files; nothing is offered for it.
     test "a run of an origin this release doesn't know is listed, with no Download", %{
       conn: conn,
@@ -214,9 +214,12 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
     } do
       run = seeded_run!(dir)
 
-      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
-        run.id
-      ])
+      KilnCMS.Repo.query!(
+        "UPDATE backup_runs SET origin = 'elsewhere' WHERE id = $1::text::uuid",
+        [
+          run.id
+        ]
+      )
 
       lv = conn |> log_in(authed_user(:admin)) |> live_ready()
 
@@ -224,6 +227,49 @@ defmodule KilnCMSWeb.BackupLiveDownloadTest do
       refute has_element?(lv, "#download-#{run.id}")
       refute has_element?(lv, ~s|#backup-run-#{run.id} [phx-click="resume_run"]|)
       refute has_element?(lv, ~s|#backup-run-#{run.id} [phx-click="resend_run"]|)
+    end
+
+    # #3838, on this module's page: a rescan's own test needs a destination.
+    @tag :tmp_dir
+    test "Rescan adds a set found on a destination, shown as imported, with no Download", %{
+      conn: conn,
+      tmp_dir: site
+    } do
+      for sub <- ["db", "media"], do: File.mkdir_p!(Path.join(site, sub))
+      env = Application.get_env(:kiln_cms, KilnCMS.Backups)
+      roots = [local_destination_roots: [site]]
+      Application.put_env(:kiln_cms, KilnCMS.Backups, Keyword.merge(env, roots))
+
+      admin = authed_user(:admin)
+
+      Backups.create_backup_destination!(
+        %{name: "Nas", kind: "local", settings: %{"path" => site}},
+        actor: admin
+      )
+
+      KilnCMS.Test.BackupDestinations.destination!(
+        %{name: "Broken", settings: %{"mode" => "ok", "list_mode" => "fail"}},
+        admin
+      )
+
+      file = Path.join([site, "db", "kiln-db-20260101-000000.dump"])
+      File.write!(file, "PGDMP")
+      File.touch!(file, System.os_time(:second) - 30 * 86_400)
+
+      lv = conn |> log_in(admin) |> live_ready()
+      lv |> element("#backup-rescan") |> render_click()
+      await_page(lv)
+
+      assert has_element?(lv, "[data-role=rescan-summary]", "1 backup was added")
+      assert has_element?(lv, "[data-role=rescan-destination][data-state=failed]", "Broken")
+
+      run = Backups.get_run_by_stamp!("20260101-000000", actor: Backups.system())
+      row = "#backup-run-#{run.id}"
+      assert has_element?(lv, row, "unverified (imported)")
+      assert has_element?(lv, "#found-help-#{run.id}")
+      refute has_element?(lv, "#download-#{run.id}")
+      refute has_element?(lv, "#{row} [data-role=offsite-partial]")
+      refute has_element?(lv, ~s|#{row} [phx-click="resume_run"]|)
     end
 
     test "a run pinned to another server's backup directory says so instead", %{

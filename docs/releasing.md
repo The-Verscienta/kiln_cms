@@ -1769,10 +1769,10 @@ stored text.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
-(#2225): it became a `KnownAtom` one release before Rescan adds `:found` for
-a set it finds on a destination, which is restore-only and never pruned
-(ADR 0064). On the release that knows only `:app` and `:imported`, a run with
-any other origin is a foreign set:
+(#2225): it became a `KnownAtom` a release before Rescan added `:found` (#3838)
+for a set it finds on a destination, which is restore-only and never pruned
+(ADR 0064). A run with any origin but `:app` and `:imported`, known or not, is a
+foreign set (`KilnCMS.Backups.Run.foreign?/1`):
 
 - **Kept.** Local retention keeps its files outright, before the in-flight
   and newest-backup rules (`KilnCMS.Backups.Retention` reason `:foreign`), and

@@ -1,7 +1,7 @@
 defmodule KilnCMS.Backups.ForeignOriginTest do
   @moduledoc """
   A run whose `origin` this release doesn't know (#2225): a set a later
-  release's Rescan found and recorded as `origin: 'found'`, met after a
+  release recorded with an origin of its own (`'elsewhere'` here), met after a
   rollback or on an old node in a rolling deploy. Written here by raw SQL,
   as no action of this release can write it.
 
@@ -10,6 +10,9 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
   0064). It is not this installation's last good backup or last attempt,
   never counts as reaching a destination, keeps its local files, and every
   list, log and report path reads it without raising.
+
+  A set this release's own Rescan found (`:found`, #3838) is foreign too:
+  `KilnCMS.Backups.RescanTest`.
 
   `async: false`: it changes the VM-wide `KilnCMS.Backups` env.
   """
@@ -89,7 +92,7 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
     )
   end
 
-  # A run of `stamp` as a later release's Rescan would record it: written
+  # A run of `stamp` as a later release would record it: written
   # through the importer's action, then its origin set by raw SQL to one
   # this release doesn't know.
   defp foreign!(stamp, attrs \\ %{}) do
@@ -117,7 +120,7 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
         actor: Backups.system()
       )
 
-    KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
+    KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'elsewhere' WHERE id = $1::text::uuid", [
       run.id
     ])
 
@@ -130,9 +133,9 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
   test "loads as an UnknownAtom, and the history lists it" do
     run = foreign_hours_ago!(1)
 
-    assert run.origin == %UnknownAtom{value: "found"}
+    assert run.origin == %UnknownAtom{value: "elsewhere"}
 
-    assert [%{origin: %UnknownAtom{value: "found"}}] =
+    assert [%{origin: %UnknownAtom{value: "elsewhere"}}] =
              Backups.list_runs!(actor: Backups.system())
   end
 
@@ -258,20 +261,20 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
       run = foreign_hours_ago!(1)
 
       {0, text} = cli(["list"])
-      assert text =~ ~r/#{run.stamp}\s+succeeded\s+found\s+db/
+      assert text =~ ~r/#{run.stamp}\s+succeeded\s+elsewhere\s*db/
 
       {0, json} = cli(["list", "--json"])
-      assert [%{"origin" => "found", "stamp" => stamp}] = Jason.decode!(json)["runs"]
+      assert [%{"origin" => "elsewhere", "stamp" => stamp}] = Jason.decode!(json)["runs"]
       assert stamp == run.stamp
     end
 
     test "the log and the report render it" do
       run = foreign_hours_ago!(1)
 
-      assert LogText.render_text(run, []) =~ "# Origin: found"
+      assert LogText.render_text(run, []) =~ "# Origin: elsewhere"
 
       report = Report.build(run, [], env: [], site_name: "Kiln Test", org: nil)
-      assert report.origin == %UnknownAtom{value: "found"}
+      assert report.origin == %UnknownAtom{value: "elsewhere"}
       assert ReportMail.subject(report) =~ "Backup report: succeeded on Kiln Test"
       assert %Swoosh.Email{} = ReportMail.build(%{email: "admin@example.com"}, report)
     end

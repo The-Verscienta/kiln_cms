@@ -480,14 +480,18 @@ default. See
   [Moving a file to an older build](#moving-a-file-to-an-older-build) and
   [ADR 0047](decisions/0047-the-field-sync-file-stays-version-1-and-a-new-attribute-does-not-bump-it.md).
 - **A sub-field's widget needs a release that offers it.** A group's
-  sub-field, or a flexible item type's, may carry a widget (issue 2673; see
+  sub-field, a flexible item type's, or a link field may carry a widget (issue
+  2673; see
   [Editor inputs on sub-fields](extending-content.md#editor-inputs-on-sub-fields)). 1.17.x
-  and older offer a sub-field no input, so they refuse such a file with
+  and older offer a sub-field no input. 1.18.x offers one only for a select and
+  plain text, so not a number's `"slider"` or `"number"`, an item reference's
+  `"dropdown"` or `"autocomplete"`, or anything on a link field. A release
+  refuses a file with a widget it doesn't offer, with
   `this field has no choice of editor input` on that sub-field's path, and
-  write nothing. A site that never picks one exports `"widget": null` on every
+  writes nothing. A site that never picks one exports `"widget": null` on every
   sub-field, which every release reads. To move a file to an older build, set
   the sub-fields' `"widget"` to `null` first:
-  `jq '(.. | .group_fields? // empty | .[] | .widget) = null'`.
+  `jq '(.. | (.group_fields?, .link_fields?) // empty | .[] | .widget) = null'`.
 
 ### Flexible fields
 

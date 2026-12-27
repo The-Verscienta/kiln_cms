@@ -34,13 +34,14 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
   A mismatch is `KilnCMS.CMS.Errors.PreconditionFailed` — a 412 over JSON:API.
   It names the current version and state only to a caller who may still read the
   record (`KilnCMS.CMS.CallerVersion`); to anyone else it says what it says of a
-  record that is gone.
+  record that is gone. Over MCP that is the not-found an unknown id gets (#4070).
   """
   use Ash.Resource.Change
 
   require Ash.Query
 
   alias KilnCMS.CMS.CallerVersion
+  alias KilnCMS.CMS.Changes.ReportWriteConflict
   alias KilnCMS.CMS.Errors.PreconditionFailed
 
   @impl true
@@ -76,13 +77,15 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
     else
       told = current && told(changeset, current, context)
 
-      Ash.Changeset.add_error(
-        changeset,
+      error =
         PreconditionFailed.exception(
           lock_version: told && told.lock_version,
           state: told && told.state
         )
-      )
+
+      if told,
+        do: Ash.Changeset.add_error(changeset, error),
+        else: ReportWriteConflict.refuse_gone_over_mcp(changeset, error)
     end
   end
 

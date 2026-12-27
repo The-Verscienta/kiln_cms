@@ -162,6 +162,7 @@ defmodule KilnCMS.Challenge.Gate do
   alias KilnCMS.Accounts.ThrottleStore
   alias KilnCMS.Challenge
   alias KilnCMS.Challenge.SiteSettings
+  alias KilnCMS.Challenge.UnusableSettings
   alias KilnCMS.Security.Cidr
   alias KilnCMS.Security.Recorder
 
@@ -198,6 +199,7 @@ defmodule KilnCMS.Challenge.Gate do
   """
   @spec form(map(), term(), keyword()) :: form_verdict()
   def form(form, token, opts \\ []) do
+    checked_at = DateTime.utc_now()
     config = SiteSettings.for_form(form)
 
     cond do
@@ -207,14 +209,36 @@ defmodule KilnCMS.Challenge.Gate do
       # The site's own settings cannot be used: nobody to ask, and no widget was
       # drawn, so there is nothing the visitor could have done.
       config.held != nil ->
+        if config.held == :provider_gone,
+          do: UnusableSettings.record(form, :provider_gone, checked_at)
+
         decided({:accept, :unavailable}, :form, :unavailable)
 
       true ->
-        verify_form(config, token, opts)
+        verify_form(form, config, token, checked_at, opts)
     end
   end
 
-  defp verify_form(config, token, opts) do
+  @doc """
+  Tells the site's admins (#4017) when `form`'s files are refused because the
+  provider its site chose is gone. Such a form takes no file
+  (`KilnCMS.Forms.Uploads.human_check_enforced?/1`), so a submission refused
+  for that never reaches `form/3`. Does nothing when files are off for any
+  other reason.
+  """
+  @spec files_refused(map()) :: :ok
+  def files_refused(%{challenge: :always} = form) do
+    checked_at = DateTime.utc_now()
+
+    if SiteSettings.for_form(form).held == :provider_gone,
+      do: UnusableSettings.record(form, :provider_gone, checked_at)
+
+    :ok
+  end
+
+  def files_refused(_form), do: :ok
+
+  defp verify_form(form, config, token, checked_at, opts) do
     {result, hostname} =
       Challenge.verify_reporting(config, token, :form,
         hostname?: hostname_check(config),
@@ -224,8 +248,23 @@ defmodule KilnCMS.Challenge.Gate do
     verdict = form_verdict(result)
     if verdict == {:accept, :wrong_host}, do: wrong_host_logged(config, hostname)
 
+    if reason = unusable(config, result),
+      do: UnusableSettings.record(form, reason, checked_at)
+
     decided(verdict, :form, form_decision(verdict))
   end
+
+  # A fault in the site's own settings that lasts until someone changes them
+  # (#4017). Not an outage, a check this node could not run, a row that could
+  # not be read or keys that had just been changed, which pass by themselves;
+  # and never the operator's keys, which are not the site's to fix.
+  defp unusable(%{source: {:site, _org_id}}, {:error, {:unavailable, :secret_unreadable}}),
+    do: :secret_unreadable
+
+  defp unusable(%{source: {:site, _org_id}}, {:error, {:unavailable, :not_configured}}),
+    do: :secret_refused
+
+  defp unusable(_config, _result), do: nil
 
   defp form_decision({:accept, outcome}), do: outcome
   defp form_decision({:refuse, :failed}), do: :failed

@@ -255,18 +255,18 @@ defmodule KilnCMS.Backups.CLITest do
   describe "mode guards" do
     test "under eval, run, rescan and prune are refused, and nothing is called" do
       test = self()
-      importer = fn -> send(test, :imported) end
+      rescan = fn _actor, _opts -> send(test, :rescanned) end
       retention = fn _dir, _opts -> send(test, :retention) end
 
       for command <- ~w(run rescan prune) do
-        assert {1, text} = main([command], mode: :eval, importer: importer, retention: retention)
+        assert {1, text} = main([command], mode: :eval, rescan: rescan, retention: retention)
         assert text =~ "needs the running application"
 
-        {1, decoded} = json([command], mode: :eval, importer: importer, retention: retention)
+        {1, decoded} = json([command], mode: :eval, rescan: rescan, retention: retention)
         assert decoded["error"]["code"] == "needs_running_node"
       end
 
-      refute_received :imported
+      refute_received :rescanned
       refute_received :retention
       assert Backups.in_flight() == nil
     end
@@ -1267,33 +1267,134 @@ defmodule KilnCMS.Backups.CLITest do
   end
 
   describe "rescan" do
-    test "passes the importer's summary through, keys it adds included" do
-      importer = fn ->
-        {:ok, %{imported: 2, pending: 0, skipped: 0, failed: 0, deferred: 0, reevaluated: 1}}
+    defp rescanned(attrs) do
+      Map.merge(
+        %{
+          scope: :local,
+          local: %{
+            summary: %{
+              imported: 2,
+              pending: 0,
+              skipped: 0,
+              failed: 0,
+              deferred: 0,
+              reevaluated: 1
+            },
+            error: nil
+          },
+          destinations: [],
+          registered: [],
+          not_recorded: [],
+          counts: %{registered: 0, failed: 0}
+        },
+        attrs
+      )
+    end
+
+    test "local only without the flag, with the importer's summary passed through" do
+      test = self()
+
+      rescan = fn actor, opts ->
+        send(test, {:asked, actor, opts})
+        {:ok, rescanned(%{})}
       end
 
-      {0, text} = main(["rescan"], importer: importer)
+      {0, text} = main(["rescan"], rescan: rescan)
       assert text =~ "2 imported"
       assert text =~ "1 reevaluated"
+      assert_received {:asked, %KilnCMS.SystemActor{subsystem: :backups}, [destinations: false]}
 
-      {0, decoded} = json(["rescan"], importer: importer)
+      {0, decoded} = json(["rescan"], rescan: rescan)
       assert %{"scope" => "local", "summary" => %{"imported" => 2, "reevaluated" => 1}} = decoded
+      refute Map.has_key?(decoded, "destinations")
     end
 
     test "a failed import exits 1" do
-      importer = fn -> {:ok, %{imported: 0, pending: 0, skipped: 0, failed: 1, deferred: 0}} end
-      {1, decoded} = json(["rescan"], importer: importer)
+      local = %{summary: %{imported: 0, failed: 1}, error: nil}
+      {1, decoded} = json(["rescan"], rescan: fn _, _ -> {:ok, rescanned(%{local: local})} end)
       assert decoded["error"]["code"] == "import_failed"
     end
 
-    test "an importer error exits 1" do
-      {1, decoded} = json(["rescan"], importer: fn -> {:error, :eacces} end)
+    test "an importer error, or a refused rescan, exits 1" do
+      local = %{summary: nil, error: ":eacces"}
+      {1, decoded} = json(["rescan"], rescan: fn _, _ -> {:ok, rescanned(%{local: local})} end)
       assert %{"error" => %{"code" => "rescan_failed"}, "summary" => nil} = decoded
+
+      {1, decoded} = json(["rescan"], rescan: fn _, _ -> {:error, :already_running} end)
+      assert %{"error" => %{"code" => "rescan_failed", "message" => message}} = decoded
+      assert message =~ "already running"
     end
 
-    test "the real importer, against an empty directory" do
+    test "--destinations reports each destination, and exits 1 when one failed" do
+      store = %{key: "dest:a", label: "Nas", kind: "local", state: :listed, sets: 2, error: nil}
+      stamp = "20260101-000000"
+
+      result =
+        rescanned(%{
+          scope: :destinations,
+          destinations: [
+            store,
+            %{store | label: "Off", state: :failed, sets: 0, error: "refused"}
+          ],
+          registered: [%{stamp: stamp, components: [:db], bytes: 2048, destinations: ["Nas"]}],
+          not_recorded: [
+            %{
+              stamp: "20260102-000000",
+              reason: :conflicting,
+              detail: "its copies differ",
+              destinations: ["Nas"]
+            }
+          ]
+        })
+
+      rescan = fn _actor, destinations: true -> {:ok, result} end
+
+      {1, text} = main(["rescan", "--destinations"], rescan: rescan)
+      assert text =~ "Nas: 2 backup(s) there"
+      assert text =~ "Off: failed: refused"
+      assert text =~ "added #{stamp}  db  2.0 KiB  on Nas"
+      assert text =~ "not added 20260102-000000  conflicting: its copies differ"
+
+      {1, decoded} = json(["rescan", "--destinations"], rescan: rescan)
+      assert decoded["error"]["code"] == "destination_failed"
+      assert decoded["scope"] == "destinations"
+
+      assert [%{"name" => "Nas", "state" => "listed"}, %{"error" => "refused"}] =
+               decoded["destinations"]
+
+      assert [%{"stamp" => ^stamp}] = decoded["registered"]
+    end
+
+    test "for real, against an empty directory, each records an event with no actor" do
       {0, decoded} = json(["rescan"])
       assert decoded["summary"]["failed"] == 0
+      {0, decoded} = json(["rescan", "--destinations"])
+      assert decoded["counts"]["registered"] == 0
+
+      events = KilnCMS.Security.list_instance_events!(actor: BackupSchedules.platform_admin())
+      assert [_, _] = events = Enum.filter(events, &(&1.type == :backup_rescanned))
+      assert Enum.all?(events, &(is_nil(&1.actor_id) and &1.metadata["via"] == "release"))
+    end
+
+    test "a found backup is listed as imported in text, and as found in JSON" do
+      {:ok, _run} =
+        Backups.register_found_run(
+          %{
+            stamp: "20260101-000000",
+            trigger: "rescan",
+            status: :succeeded,
+            components: [:db],
+            started_at: ~U[2026-01-01 00:00:00Z],
+            finished_at: ~U[2026-01-01 00:00:00Z],
+            artifacts: [%{kind: :db, name: "kiln-db-20260101-000000.dump", bytes: 1}]
+          },
+          actor: Backups.system()
+        )
+
+      {0, text} = main(["list"])
+      assert text =~ ~r/20260101-000000\s+succeeded\s+imported\s+db/
+      {0, decoded} = json(["list"])
+      assert [%{"origin" => "found"}] = decoded["runs"]
     end
   end
 end

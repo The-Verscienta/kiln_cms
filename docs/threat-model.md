@@ -2527,7 +2527,11 @@ public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
   - *Unusable settings hold.* An unreadable row, a provider that is gone, or a
     secret that doesn't decrypt or that Turnstile refuses, holds every entry. It
     never becomes "not required" or the operator's keys. A wrong reCAPTCHA
-    secret refuses everyone instead, as for the operator.
+    secret refuses everyone instead, as for the operator. Except for the
+    unreadable row, which passes by itself, the site's admins get one
+    `form_check_unusable` alert per save of the settings (#4017), so entries
+    aren't pruned from Spam unseen. Its event names the reason and the form,
+    never a key or anything of the submission.
   - *Cache.* The mode, provider and site key (all public) are cached for five
     minutes and dropped on every node by a save. The secret is never cached. A
     page drawn while the row can't be read is `private, no-store`, so a shared
@@ -5794,7 +5798,8 @@ because other files cite them by number.
     host-key checking or trusting a backup destination, and adopting a
     backup directory on one (the `DestinationConfig` actions and
     `KilnCMS.Backups`' functions); **Back up now**, **Resume** and
-    **Re-send** (the backup lock's request actions); and reading the
+    **Re-send** (the backup lock's request actions); **Rescan** (the
+    `Backups.Run` `rescan` action); and reading the
     instance security log, on its page and as CSV. One rule decides all of
     them (`KilnCMSWeb.Tenant.console_origin_refusal/0`), checked when each
     is asked, so an organization added after a page opened counts. The

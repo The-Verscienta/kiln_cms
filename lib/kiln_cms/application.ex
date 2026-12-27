@@ -203,6 +203,10 @@ defmodule KilnCMS.Application do
       # never the heartbeat or a request. Before Oban and the heartbeat.
       {Task.Supervisor, name: KilnCMS.Backups.InterruptTasks},
       KilnCMS.Backups.Interrupts,
+      # Rescans of the backup destinations (#3838), up to ten minutes each and
+      # going on when the page that asked goes away. Uncapped: only a platform
+      # admin or the command line starts one, and one runs at a time.
+      {Task.Supervisor, name: KilnCMS.Backups.RescanTasks},
       # The directory queues this node's heartbeat paused (#3095), kept
       # apart from it so a restarted heartbeat still resumes them. Before
       # the heartbeat.

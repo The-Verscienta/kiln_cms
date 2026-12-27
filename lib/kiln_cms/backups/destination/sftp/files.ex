@@ -271,9 +271,11 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
   end
 
   @doc """
-  The whole backup files in `subdir`: regular files only, with names a
-  listing may answer (`RemotePath.listed_name?/1`). A missing subdirectory
-  is none; a linked one is refused.
+  The whole backup files in `subdir`: those with names a listing may answer
+  (`RemotePath.listed_name?/1`). A missing subdirectory is none; a linked
+  one is refused. So is one that holds a link, or anything but a regular
+  file, under a backup's name: left out, its backup would be judged by its
+  other files, and a rescan would record half of it as whole (#3838).
   """
   @spec list(Session.t(), Target.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def list(session, target, subdir) do
@@ -310,7 +312,7 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
     end
   end
 
-  # A regular file only: a link or a file gone meanwhile is left out.
+  # A file gone meanwhile is left out.
   defp entry_into(session, dir, subdir, name, {:ok, acc}) do
     case lstat(session, dir <> "/" <> name, "#{subdir}/#{name}") do
       {:ok, %File.Stat{type: :regular} = stat} ->
@@ -319,8 +321,14 @@ defmodule KilnCMS.Backups.Destination.Sftp.Files do
       {:error, _reason} = error ->
         {:halt, error}
 
-      _link_or_gone ->
+      :absent ->
         {:cont, {:ok, acc}}
+
+      {:ok, %File.Stat{type: :symlink}} ->
+        {:halt, {:error, link("#{subdir}/#{name}")}}
+
+      {:ok, %File.Stat{}} ->
+        {:halt, {:error, {:permanent, "#{subdir}/#{name} on the server is not a regular file"}}}
     end
   end
 

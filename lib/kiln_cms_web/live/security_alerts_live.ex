@@ -346,6 +346,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
         "A form's first entry is held in Spam because its human-verification check was completed on a hostname the form doesn't accept. Once per form. On by default."
       )
 
+  defp kind_description(:form_check_unusable),
+    do:
+      gettext(
+        "A form's entry is held in Spam, or one with a file is refused, because this site's own human-verification keys or provider can't be used. Once for the site until those settings are saved again. On by default."
+      )
+
   @impl true
   def render(assigns) do
     ~H"""

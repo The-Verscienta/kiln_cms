@@ -28,15 +28,17 @@ defmodule KilnCMS.Backups.Run do
   is handed over (`Actions.Download`). Nobody else may, the system actor
   included.
 
-  ## Origins this release doesn't know (#2225)
+  ## Foreign sets: `:found`, and origins this release doesn't know (#2225)
 
-  `origin` is a `KilnCMS.Types.KnownAtom`, one release ahead of the first
-  new value (`docs/releasing.md`, "New values in an atom column"): a row a
-  later release writes with an origin outside `[:app, :imported]` (a set
-  Rescan found) loads as `%KilnCMS.Types.UnknownAtom{}`. Such a run is a
-  foreign set, restore-only and never pruned (ADR 0064, and the owner's
-  decision on #2225), so every reader treats it as not this application's
-  run and does nothing destructive with it:
+  A set a rescan of the backup destinations found with no row here
+  (`KilnCMS.Backups.Rescan`, #3838) is recorded as `origin: :found`, through
+  `:register_found`. `origin` is a `KilnCMS.Types.KnownAtom`
+  (`docs/releasing.md`, "New values in an atom column"), so an origin a later
+  release adds loads as `%KilnCMS.Types.UnknownAtom{}`. Both are foreign sets
+  (`foreign?/1`: any origin but `:app` and `:imported`), restore-only and
+  never pruned (ADR 0064, and the owner's decisions on #2225 and #3838), so
+  every reader treats one as not this application's run and does nothing
+  destructive with it:
 
     * local retention keeps its files outright (`:foreign`,
       `KilnCMS.Backups.Retention`) and names them in a `.hold` marker, so
@@ -47,7 +49,8 @@ defmodule KilnCMS.Backups.Run do
       `origin in [:app, :imported]` (`KilnCMS.Backups.status/0`);
     * it is never resumed, canceled, re-sent or downloaded (each of those
       names the origins it acts on) and never reported;
-    * the History, the CLI list and the log show its stored text.
+    * the History, the CLI list and the log show a `:found` one as imported,
+      and an unknown one by its stored text.
 
   Deleting a run's files (#2225) marks them as retention does, through
   `:mark_pruned` with the status `"pruned"`, never with a new destination
@@ -129,6 +132,7 @@ defmodule KilnCMS.Backups.Run do
     CancelResume,
     EnqueuePings,
     MarkFiles,
+    MarkRegistered,
     MergeResend,
     Normalize,
     OwnChain,
@@ -244,6 +248,34 @@ defmodule KilnCMS.Backups.Run do
                origin == :imported and status == :failed and
                  error == ^@interrupted_import_error
              )
+    end
+
+    # A backup set a rescan found on a destination, with no row here (#3838):
+    # one row per stamp, never pruned (`foreign?/1`). As `:import`, a
+    # conflict on the stamp does nothing, so an existing row is never
+    # touched; `registered?` in the returned row's metadata says whether this
+    # call inserted it. No `AfterOutcome`: nobody is mailed a report about a
+    # backup this installation didn't make.
+    create :register_found do
+      accept [
+        :stamp,
+        :trigger,
+        :status,
+        :components,
+        :started_at,
+        :finished_at,
+        :error,
+        :log,
+        :artifacts,
+        :destinations
+      ]
+
+      upsert? true
+      upsert_identity :unique_stamp
+      upsert_fields []
+      change set_attribute(:origin, :found)
+      change Normalize
+      change MarkRegistered
     end
 
     # The worker opens a run before any file lands.
@@ -541,6 +573,16 @@ defmodule KilnCMS.Backups.Run do
       run {KilnCMS.Backups.Run.Actions.Download, audit: true}
     end
 
+    # Look for sets that aren't in history, here and on the destinations
+    # (#3838): `KilnCMS.Backups.Rescan`. Refused while the console shares an
+    # origin with several organizations' sites, before anything is read.
+    action :rescan, :map do
+      argument :destinations, :boolean, allow_nil?: false, default: true
+
+      transaction? false
+      run KilnCMS.Backups.Run.Actions.Rescan
+    end
+
     # A cron-made backup becomes a row, once. `keep_days` (#3113) is cron's
     # window as the run's own manifest recorded it; no other action takes it. `upsert_fields []` makes a
     # conflict on the stamp do nothing, so an existing run — the app's own,
@@ -611,6 +653,7 @@ defmodule KilnCMS.Backups.Run do
              :begin_resend,
              :record_resend,
              :import,
+             :register_found,
              :mark_pruned,
              :reevaluate_interrupted
            ]) do
@@ -642,6 +685,14 @@ defmodule KilnCMS.Backups.Run do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
 
+    # A rescan (#3838): a platform admin's, or the server's own command line's
+    # (`Backups.system/0`). The rows it finds are written by `:register_found`
+    # and `:import`, as the system actor, whoever asked.
+    policy action(:rescan) do
+      authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :backups}
+    end
+
     # Any write action not named above matches no policy and is forbidden.
   end
 
@@ -669,14 +720,15 @@ defmodule KilnCMS.Backups.Run do
       public? true
     end
 
-    # `:app` — this application's worker; `:imported` — found on disk. A
-    # `KnownAtom` (#2225) so a value a later release adds (a rescanned set)
-    # loads as an `UnknownAtom` here rather than failing the read; see
-    # "Origins this release doesn't know" above.
+    # `:app` — this application's worker; `:imported` — found in the local
+    # backup directory; `:found` — found on a destination by a rescan
+    # (#3838). A `KnownAtom` (#2225) so a value a later release adds loads as
+    # an `UnknownAtom` here rather than failing the read; see "Foreign sets"
+    # above.
     attribute :origin, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :app
-      constraints one_of: [:app, :imported]
+      constraints one_of: [:app, :imported, :found]
       public? true
     end
 
@@ -776,6 +828,15 @@ defmodule KilnCMS.Backups.Run do
   identities do
     identity :unique_stamp, [:stamp]
   end
+
+  @doc """
+  Whether a run is a foreign set: one neither this application (`:app`) nor
+  this host's cron (`:imported`) made. True of `:found` and of any origin this
+  release doesn't know, so a value added later is pinned until a release
+  decides otherwise. Retention never deletes a foreign set's files.
+  """
+  @spec foreign?(%{:origin => term(), optional(any()) => any()}) :: boolean()
+  def foreign?(%{origin: origin}), do: origin not in [:app, :imported]
 
   @doc "Every valid status."
   def statuses, do: @statuses

@@ -39,6 +39,7 @@ Site alerts (each one can be turned off on the site's
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a single sign-on domain is saved, verified or removed | Yes |
 | `blocked_ip` | Requests from blocked addresses | A request or socket connect from an address on the site's [block list](ip-blocking.md) is refused by a rule an admin added (see [Blocked addresses](#blocked-addresses-raise-one-alert-per-window)). A temporary rule the scanner guard added raises nothing | Yes |
 | `form_held_wrong_host` | Form entries held for another host | A form's first entry is held in Spam because its human-verification check was completed on a host the form doesn't accept (#2503), one this deployment does not serve or, with the [site's own keys](human-verification.md#which-hostnames-count), one the site does not: almost always a headless site missing from `CHALLENGE_HOSTNAMES`. Once per form, not per entry; the alert names the form, and its email names the fix (see [Review held submissions](human-verification.md#review-held-submissions)). Another form's first hold in the same 15-minute window is only counted in that window's summary: the security log's `form_entry_held_wrong_host` events name every form. A form held while the kind was off does not alert when it is turned back on | Yes |
+| `form_check_unusable` | Human verification can't be used | A submission to a form that asks for a check finds that the [site's own human-verification settings](human-verification.md#a-sites-own-keys) can't be used (#4017): the saved secret key can't be decrypted, the provider refuses it, or the provider is no longer available. The entry is held in Spam, or refused when it carries a file. Once per site since those settings were last saved with a change, not per form or entry. The alert names the form it was noticed on, but every form on the site that asks for a check is affected; its email gives the cause and the fix (see [Get your forms working again after the alert](human-verification.md#get-your-forms-working-again-after-the-alert)). A second one in the same 15-minute window, for example after a save that didn't fix it, comes in that window's summary, whose email says the settings were saved again and still couldn't be used: the security log has each `form_check_unusable` event with its reason. An event recorded while the kind was off does not alert when it is turned back on | Yes |
 | `registration_pending` | Registration waiting | Someone whose registration waits for [approval](account-administration.md#approving-registrations) on the site confirms their address, or the site's own single sign-on queues an account, new or not (whose address the provider verified). Not a sign-up alone: anyone can sign up with an address they don't own. **Sent by webhook only**: the site's standing admins already get the registration notice in the bell and by email, so this alert adds no bell row and no email (#2515) | Yes |
 
 Platform alerts:
@@ -81,6 +82,13 @@ Platform alerts:
   log as `ip_block_refused` and raise nothing either: they are the rule doing
   its job, and the guard already recorded the block. See
   [Blocked addresses](#blocked-addresses-raise-one-alert-per-window).
+- **Human verification that fails for a reason other than the site's own
+  settings.** A provider that is down, a server that couldn't run the check,
+  settings that couldn't be read, or keys changed while a check was running
+  raise no `form_check_unusable`, and neither do the operator's own keys. A
+  wrong reCAPTCHA secret key raises nothing either, because Google answers it
+  like a bad token. See
+  [What does not send the alert](human-verification.md#what-does-not-send-the-alert).
 - **Every other security event**: sign-ins (whichever second factor they
   passed), invitations (`member_invited`, `invitation_revoked`,
   `invitation_accepted`; an accept that raises a member's tier also records
@@ -699,12 +707,12 @@ webhook in this release.
    `security.failed_sign_ins`, `security.lockout`,
    `security.two_factor_disabled`, `security.sso_config_changed`,
    `security.blocked_ip`, `security.form_held_wrong_host`,
-   `security.registration_pending` and
+   `security.form_check_unusable`, `security.registration_pending` and
    `security.alerts_silenced`. **Select all** in
    the group ticks them all. None of them is in the defaults, so an existing
    endpoint receives nothing until you tick them, and an endpoint made before
-   `security.blocked_ip`, `security.form_held_wrong_host` or
-   `security.registration_pending` existed does not
+   `security.blocked_ip`, `security.form_held_wrong_host`,
+   `security.form_check_unusable` or `security.registration_pending` existed does not
    receive it until you tick it. The **Select all** above the whole list leaves them
    out, so an endpoint never picks them up by accident.
 4. Save. The next alert of a ticked kind is delivered to the endpoint within
@@ -811,6 +819,25 @@ check was solved on:
   "target_id": "5e02…",
   "ip": null,
   "metadata": { "form_id": "5e02…", "form_slug": "contact" }
+}
+```
+
+A `security.form_check_unusable` alert's `event` has no person and no address
+either. Its target is the form the problem was noticed on, though every form
+on the site that asks for a check is affected. `reason` is
+`secret_unreadable`, `secret_refused` or `provider_gone`. It never holds a
+key, the provider's answer or anything from the submission:
+
+```jsonc
+// data.event of a security.form_check_unusable alert
+{
+  "id": "7c3f…",
+  "type": "form_check_unusable",
+  "actor_id": null,
+  "target_type": "form",
+  "target_id": "5e02…",
+  "ip": null,
+  "metadata": { "reason": "secret_unreadable", "form_id": "5e02…", "form_slug": "contact" }
 }
 ```
 
@@ -1029,6 +1056,24 @@ What can go wrong:
   that form does not alert again until retention prunes its
   `form_entry_held_wrong_host` event: check the security log for those
   events after the deploy.
+- **Upgrade to the alert for human verification that can't be used**
+  (#4017). No migration and no setting. From the deploy on, a site whose own
+  human-verification settings can't be used raises `form_check_unusable` at
+  the next submission that finds it, by bell and email, by default.
+  Existing webhook endpoints, Slack ones included, don't receive
+  `security.form_check_unusable` until an admin ticks it. On a site whose
+  alerts go only by webhook, the **Security alerts reach someone** posture
+  line reads **Review** ("Some security alerts on this site reach nobody…")
+  until an endpoint ticks it or **Human verification can't be used** is
+  turned off.
+
+  During a rolling deploy, a `form_check_unusable` alert that a node still on
+  the previous release picks up is logged as "Security alert … names an
+  unknown kind; not sent." and stamped, so it is lost. Its event still
+  counts, so the site does not alert again until its settings are saved with
+  a change or retention prunes the event: check each site's security log for
+  **Human-verification settings can't be used** after the deploy. After a
+  rollback those events read "Unrecognized event (form_check_unusable)".
 - **Upgrade to platform notices and the four new rate-limit buckets
   (#2809, #2811).** No migration and no setting. From the deploy on, turning
   off `api_key_rate_limited` sends every platform admin a platform notice,
@@ -1450,7 +1495,8 @@ ways.
 | A blocked-address summary counts far fewer than the refusals | The summary counts client networks (at most 20 per server per window), not requests. `kiln_cms.ip_block.refused.count` counts every refusal. |
 | An API key went over a rate limit and no alert came | That server no longer remembered the key (it forgets one between 2.5 and 5 minutes after the key's last successful request there; see [API keys over a rate limit](#api-keys-over-a-rate-limit)), the route was `/ws/gql`, the limit is not one of the [nine covered](#api-keys-over-a-rate-limit), the key was revoked in the meantime, or a platform admin turned the kind off. |
 | An API key alert for a client that did nothing wrong | Limits are per address: someone else behind the same NAT or proxy used up the limit. |
-| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2503, `security.form_held_wrong_host`) ticked. Tick it, or untick **Requests from blocked addresses** (**Form entries held for another host**). `security.registration_pending` counts only when the site also has no one to get the registration notice (no standing platform admin and no standing site admin, #2515): tick it, give the site a standing admin, or untick **Registration waiting**. |
+| "Security alerts reach someone" says some alerts reach nobody after an upgrade | Alerts go only by webhook on this site, and no endpoint has `security.blocked_ip` (or, from #2503, `security.form_held_wrong_host`; from #4017, `security.form_check_unusable`) ticked. Tick it, or untick **Requests from blocked addresses** (**Form entries held for another host**, **Human verification can't be used**). `security.registration_pending` counts only when the site also has no one to get the registration notice (no standing platform admin and no standing site admin, #2515): tick it, give the site a standing admin, or untick **Registration waiting**. |
+| Form entries are held as "the check couldn't be verified" and no alert came | The site already had its one alert since the settings were last saved: look for **Human-verification settings can't be used** in the security log. Or the cause is one that [doesn't send the alert](human-verification.md#what-does-not-send-the-alert), such as a provider outage, or the kind was off when the event was recorded. |
 | "You don't have permission to change this site's security alerts." | Your role on the site was lowered while the page was open. Reload. |
 | "The security alert settings could not be saved." | The save failed, for example because its notice could not be written; nothing changed. Try again, and check the application log. |
 | "can only be changed by the account holder" | Someone other than the account holder tried to change its security alert email setting. |

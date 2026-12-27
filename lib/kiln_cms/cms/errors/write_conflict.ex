@@ -1,9 +1,9 @@
 defmodule KilnCMS.CMS.Errors.WriteConflict do
   @moduledoc """
-  A write over JSON:API or GraphQL that lost a race to another write: the
+  A write over JSON:API, GraphQL or MCP that lost a race to another write: the
   record changed after the request read it, and it is still there for this
-  caller to read (`KilnCMS.CMS.Changes.ReportWriteConflict`, #4030). Nothing was
-  written.
+  caller to read (`KilnCMS.CMS.Changes.ReportWriteConflict`, #4030, #4070).
+  Nothing was written.
 
   It carries the version and state the record has now, so a client can tell
   what it lost to before it reads the record again.
