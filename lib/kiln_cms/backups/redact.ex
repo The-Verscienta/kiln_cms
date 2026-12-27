@@ -147,6 +147,8 @@ defmodule KilnCMS.Backups.Redact do
     |> text([], max)
   end
 
+  # First, so a list's end is `[]` at any depth (`scrub_list/3`).
+  defp scrub([], _depth), do: []
   defp scrub(_term, 0), do: :...
 
   defp scrub(text, _depth) when is_binary(text) do
@@ -183,8 +185,6 @@ defmodule KilnCMS.Backups.Redact do
     ])
   end
 
-  defp scrub([], _depth), do: []
-
   defp scrub(list, depth) when is_list(list) do
     case charlist(list, @max_chars) do
       [] -> unicode(list) || scrub_list(list, depth, @max_items)
@@ -206,8 +206,9 @@ defmodule KilnCMS.Backups.Redact do
     do: [scrub(head, depth - 1) | scrub_list(tail, depth, left - 1)]
 
   defp scrub_list([_ | _], _depth, _none_left), do: []
-  defp scrub_list([], _depth, _left), do: []
-  defp scrub_list(improper_tail, depth, _left), do: scrub(improper_tail, depth - 1)
+
+  # The end of the list: `[]`, or an improper list's last value.
+  defp scrub_list(tail, depth, _left), do: scrub(tail, depth - 1)
 
   # A charlist with a character past ASCII, which `inspect/2` prints as
   # numbers: redacted text when a pattern finds a credential in it, else

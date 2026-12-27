@@ -185,6 +185,7 @@ defmodule KilnCMS.Backups.RedactTest do
 
     test "improper lists, deep and huge terms are all rendered, bounded" do
       assert Redact.term([1 | :tail], 500) == "[1 | :tail]"
+      refute Redact.term([1 | "https://user:tail-pw@db.example/x"], 500) =~ "tail-pw"
       deep = Enum.reduce(1..100, :x, fn _, acc -> [acc] end)
       assert Redact.term(deep, 500) =~ "[["
       assert String.length(Redact.term(Enum.to_list(1..100_000), 500)) < 200
