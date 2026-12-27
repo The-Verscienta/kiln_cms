@@ -814,7 +814,8 @@ defmodule KilnCMS.MixProject do
       {:ash_paper_trail, "~> 0.6"},
       # 1.13.2 is the floor: GHSA-j7wg-rpxf-4prp (load_fields skips the actor).
       {:ash_graphql, "~> 1.13 and >= 1.13.2"},
-      {:ash_json_api, "~> 1.0"},
+      # 1.9.0 is the floor: GHSA-6f3x-5xr2-7x23 (filters on related routes).
+      {:ash_json_api, "~> 1.9"},
       # MCP server for LLM authoring (write-scoped API keys) — see docs/mcp.md.
       {:ash_ai, "~> 1.5"},
       # Provider-agnostic LLM client behind the optional SEO drafting generator
@@ -847,9 +848,9 @@ defmodule KilnCMS.MixProject do
       {:ex_doc, "~> 0.34", only: :dev, runtime: false},
       {:ash_phoenix, "~> 2.0"},
       {:ash_postgres, "~> 2.0"},
-      # 3.42.1 is the floor: GHSA-rgqh-jxx7-cpm4, GHSA-qmj4-g995-rwcp and the
-      # other 2026-12-15 authorization advisories (3.40.1 was EEF-CVE-2026-118894).
-      {:ash, "~> 3.42 and >= 3.42.1"},
+      # 3.43.0 is the floor: GHSA-387c-69m2-f84c and the other 2026-12-26
+      # authorization advisories.
+      {:ash, "~> 3.43"},
       # The compile-time plugin contract (`Kiln.Plugin`, `Kiln.Block`,
       # `Kiln.FieldType`, …) lives in its own package so a plugin can depend on
       # it without depending on the core, and so ship as a Hex, git or path
