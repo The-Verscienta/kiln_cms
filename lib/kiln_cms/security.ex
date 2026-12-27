@@ -55,6 +55,9 @@ defmodule KilnCMS.Security do
       define :sign_in_events_from_ip, action: :sign_in_from_ip, args: [:ip, :since]
       # The once-per-form check of a wrong-host hold (#2503), as `system/0`.
       define :form_wrong_host_hold_events, action: :form_wrong_host_hold, args: [:form_id]
+      # The once-per-save check of a site whose human-verification settings
+      # can't be used (#4017), as `system/0`.
+      define :form_check_unusable_events, action: :form_check_unusable_since, args: [:since]
       define :get_event, action: :read, get_by: [:id]
       # Security alerts (#2245), read as `alerts_system/0`.
       define :get_event_for_alert, action: :for_alert, get_by: [:id]

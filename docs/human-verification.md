@@ -1204,9 +1204,12 @@ entries are reviewed or deleted.
 A red notice on the same tab, "This site's human-verification settings can't
 be used, so every entry to this form is held in Spam, even when the visitor
 completed the check.", means the site's own settings need a site admin: see
-[When a site's settings can't be used](#when-the-settings-cannot-be-used).
+[When a site's settings can't be used](#when-the-settings-cannot-be-used). The
+site's admins also get
+[an alert](#get-your-forms-working-again-after-the-alert), once for the site.
 
-The first time a form holds an entry for this reason, Kiln also records a
+The first time a form holds an entry whose check was solved on a host it
+doesn't accept, Kiln also records a
 `form_entry_held_wrong_host` [security event](security-events.md) and raises
 the site's `form_held_wrong_host` [security alert](security-alerts.md): the
 bell and an email to the site's admins, and any webhook subscribed to
@@ -1528,6 +1531,82 @@ so every visitor who completes the check gets the form back with "The
 human-verification check didn't pass." and nothing is stored. Send a real entry
 after every change to a reCAPTCHA key.
 
+### Get your forms working again after the alert
+
+When a submission runs into one of the first three rows above, Kiln sends the
+site's admins a [security alert](security-alerts.md) by bell and email: "This
+site's human-verification settings can't be used (noticed on form contact)".
+The form named is only the one it was noticed on. Every form on the site that
+asks for a check has the same problem.
+
+You need the **admin** role on the site.
+
+1. Read the email: it says which of the three it is. So does **Reason** on the
+   **Human-verification settings can't be used** event in the
+   [security log](security-events.md).
+
+   | Reason | What to do |
+   |---|---|
+   | the saved secret key can't be read | Enter the secret key again. If the operator changed `SECRET_KEY_BASE`, they can recover the saved key instead: see [secrets-rotation.md](secrets-rotation.md) |
+   | the provider refuses the secret key | Copy the secret key from your account at the provider and enter it again |
+   | the provider is no longer available | Choose another provider and enter its keys, click **Remove** to use the operator's own, or ask the operator to bring the provider back |
+
+2. Open **Human verification** (`/editor/human-verification`), make the change
+   and click **Save**.
+3. Click **Test the saved keys** if the button is there, then send a real
+   entry from one of your forms. On its **Entries** tab it carries a
+   **Verified** badge.
+4. On each form that asks for a check, open **Entries**, click **Spam** and
+   review what was held ([Review held submissions](#review-held-submissions)).
+   Held entries are deleted with the rest of Spam. Submissions with a file
+   were refused, not stored, so there is nothing to recover for those.
+
+**You get it once.** Kiln records one event per site since the settings were
+last saved, however many forms and entries are affected:
+
+- **A save that changes something starts again.** If the settings still can't
+  be used, the next submission records a new event. Within 15 minutes of the
+  first it comes in the summary, like
+  [any alert](security-alerts.md#one-alert-per-kind-every-15-minutes), whose
+  email says the settings were saved again and still couldn't be used. So
+  don't take silence for a fix: send a real entry. Clicking **Save** with
+  nothing changed doesn't count.
+- **It comes again as a reminder** if nothing was done by the time the
+  security log's
+  [retention](security-events.md#set-how-long-events-are-kept) deletes the
+  event (365 days by default). Spam is usually deleted long before that.
+- **A repair without a save doesn't start again.** If the operator puts the
+  old `SECRET_KEY_BASE` back or runs `mix kiln.vault.reencrypt`, the keys
+  work. If they later stop working, no second alert comes until the settings
+  are saved with a change or the event is deleted.
+
+The alert is on by default. Turn it off under **Security alerts** (**Human
+verification can't be used**); a webhook gets it as
+`security.form_check_unusable` once an admin ticks that event. An event
+recorded while the alert was off does not alert when you turn it back on.
+
+### What does not send the alert
+
+The alert needs a submission: Kiln finds the problem when someone sends a form
+that asks for a check. An entry held in Spam raises it, and so does a refused
+submission with a file, or one sent from the site or an embed to a form that is
+closed because it requires a file and the provider is no longer available. A
+submission that trips the honeypot raises nothing.
+
+These raise nothing either:
+
+- **A problem that passes by itself**: the provider is down,
+  [this server could not run the check](#when-this-server-cannot-run-the-check),
+  the settings couldn't be read, or the keys were changed while the check was
+  running.
+- **The operator's own keys.** A site's admins can't fix those.
+- **A wrong reCAPTCHA secret key.** Google answers it like a bad token, so
+  Kiln can't tell. Visitors get the form back, and nothing is held.
+- **An entry sent without completing the check**, while the secret key can't
+  be read or is refused. It is held as "sent without completing the check"
+  before the key is used. When the provider is no longer available there is no
+  widget to complete, so any entry raises the alert.
+
 ### What a save can refuse
 
 | Message | Meaning |
@@ -1574,6 +1653,12 @@ before you upgrade.
   could not be read, a check was completed on another host. The line for a
   probably wrong reCAPTCHA secret comes at most once per 5-minute window, as
   for your own.
+- **The site's admins are alerted**, not you, when the site's secret key can't
+  be decrypted or is refused, or its provider is no longer available
+  ([the alert](#get-your-forms-working-again-after-the-alert)). A site with no
+  admins of its own sends its alerts to the platform admins. After a
+  `SECRET_KEY_BASE` change that left keys unreadable, or after you remove a
+  provider plugin, expect one from each affected site.
 - **Metrics.** The `[:kiln_cms, :challenge, :verify, :stop]` event carries
   `source`: `:site` or `:operator` ([Observability](observability.md#human-verification)).
 

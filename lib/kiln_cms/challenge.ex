@@ -281,6 +281,9 @@ defmodule KilnCMS.Challenge do
     :crashed
   ]
 
+  # `t:site_fault/0`.
+  @site_faults [:secret_unreadable, :settings_unreadable, :settings_changed]
+
   # What a probe answering this arms the outage window on. Never `:crashed`,
   # which is this node's own task failing and says nothing about the provider.
   # A probe this node could not run is not `:unavailable` at all.
@@ -773,8 +776,19 @@ defmodule KilnCMS.Challenge do
   @type result ::
           :ok
           | {:error, Kiln.Challenge.Provider.refusal() | :missing | :malformed}
-          | {:error, {:unavailable, Kiln.Challenge.Provider.unavailable() | :outage}}
+          | {:error,
+             {:unavailable, Kiln.Challenge.Provider.unavailable() | :outage | site_fault()}}
           | {:error, {:overloaded, overload()}}
+
+  @typedoc """
+  Why a site's own secret (`KilnCMS.Challenge.SiteSettings.secret/1`) was not
+  there to check with: it does not decrypt, its row could not be read, or the
+  site has since saved other keys. Kept apart from `:not_configured`, which
+  with a site's own keys then means only that the provider refused the secret
+  (`KilnCMS.Challenge.Gate` alerts the site for some of these and not for
+  others, #4017). A provider cannot answer one: it is not in its contract.
+  """
+  @type site_fault :: :secret_unreadable | :settings_unreadable | :settings_changed
 
   @typedoc """
   Why this node could not run a check (see "When this node cannot run the
@@ -816,7 +830,8 @@ defmodule KilnCMS.Challenge do
       # Forms hold everything the provider could not answer, so they need no
       # window of their own.
       if action != :form, do: note_outage()
-      if reason == :not_configured, do: log_secret_refused(config)
+
+      if reason in [:not_configured | @site_faults], do: log_secret_refused(config)
     end
 
     # Nothing to note: this node could not run the check, so the provider
@@ -962,6 +977,11 @@ defmodule KilnCMS.Challenge do
   # anything the provider echoed.
   @spec result_class(result()) :: atom()
   def result_class(:ok), do: :passed
+
+  # Counted as they always were: the metric's values are documented.
+  def result_class({:error, {:unavailable, reason}}) when reason in @site_faults,
+    do: :not_configured
+
   def result_class({:error, {:unavailable, reason}}) when is_atom(reason), do: reason
   def result_class({:error, {:overloaded, reason}}) when is_atom(reason), do: reason
   def result_class({:error, reason}) when is_atom(reason), do: reason
@@ -1005,9 +1025,20 @@ defmodule KilnCMS.Challenge do
         |> enforce_claims(action_name(action), hostname?)
 
       {:error, reason} ->
-        {secret_error(reason), nil}
+        {secret_error(config, reason), nil}
     end
   end
+
+  defp secret_error(%Config{source: {:site, _org_id}}, :unreadable),
+    do: {:error, {:unavailable, :secret_unreadable}}
+
+  defp secret_error(%Config{source: {:site, _org_id}}, :changed),
+    do: {:error, {:unavailable, :settings_changed}}
+
+  defp secret_error(%Config{source: {:site, _org_id}}, :settings_unreadable),
+    do: {:error, {:unavailable, :settings_unreadable}}
+
+  defp secret_error(%Config{}, reason), do: secret_error(reason)
 
   # Turnstile answers a wrong secret with a 400, which `Siteverify` reads as
   # the token being refused. With a site's own keys that would turn every

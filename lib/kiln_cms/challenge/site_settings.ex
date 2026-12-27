@@ -247,6 +247,46 @@ defmodule KilnCMS.Challenge.SiteSettings do
   def secret_readable?(%{provider: nil}), do: true
   def secret_readable?(row), do: match?({:ok, _secret}, decrypt(row))
 
+  @typedoc """
+  Why a site's own settings can't be used until someone changes something
+  (#4017): the provider it chose is gone, its stored secret does not decrypt,
+  or the provider refuses the secret.
+  """
+  @type unusable :: :provider_gone | :secret_unreadable | :secret_refused
+
+  @doc """
+  When the settings that are unusable for `reason` were last saved, for a check
+  that began at `checked_at` and found them so.
+
+  `:changed` when the row in force is not the one that check used: it was saved
+  since, removed or switched off, or what was wrong no longer is. (That a
+  provider still refuses the secret is not asked again.) `:error` when the row
+  can't be read. Reads the row now, never the cache.
+  """
+  @spec unusable_since(Ash.UUID.t(), unusable(), DateTime.t()) ::
+          {:ok, DateTime.t()} | :changed | :error
+  def unusable_since(org_id, reason, %DateTime{} = checked_at) do
+    case row(org_id) do
+      {:ok, %SiteChallengeSettings{mode: :inherit, provider: provider} = row}
+      when is_binary(provider) ->
+        if DateTime.compare(row.updated_at, checked_at) != :gt and unusable?(row, reason),
+          do: {:ok, row.updated_at},
+          else: :changed
+
+      {:ok, _nothing_in_force} ->
+        :changed
+
+      :error ->
+        :error
+    end
+  end
+
+  defp unusable?(row, :provider_gone),
+    do: Challenge.site_config(row.org_id, row.provider, row.site_key) == :provider_gone
+
+  defp unusable?(row, :secret_unreadable), do: not secret_readable?(row)
+  defp unusable?(_row, :secret_refused), do: true
+
   @doc """
   Encrypts `secret` for `provider`. The provider is part of what is encrypted:
   a secret that ends up beside another provider's name, however that came about,

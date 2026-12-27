@@ -2766,7 +2766,11 @@ couldn't carry a token). Instead:
   `/editor/security-alerts`) and records *Form entry held: verified on
   another host* in the security log, once per form rather than per entry,
   so the site's admins hear of it before Spam retention deletes the
-  entries.
+  entries. When the site's own settings can't be used, the site's admins get
+  the `form_check_unusable` alert (on by default; **Human verification can't
+  be used**) and the security log records *Human-verification settings can't
+  be used*, once for the site rather than per form; see
+  [Get your forms working again after the alert](human-verification.md#get-your-forms-working-again-after-the-alert).
 
 A browser submission that fails validation gets a `422` carrying the same form
 again (#1683), on-site inside the public layout and embedded inside the iframe
