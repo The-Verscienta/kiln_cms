@@ -7,6 +7,8 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
 
     * `:queue_registration` — `:registration_queued` (`method`: how the account
       was registered, `password` or `site_sso`, from the action's argument);
+    * `:register_member` (ADR 0118) — `:member_registered`, with the same
+      `method`: a site that needs no approval;
     * `:approve_registration` — `:registration_approved` (`role`: the tier the
       membership now grants, `via`: `queue`, the console's decision);
     * `:approve_registration_by_invitation` — `:registration_approved` too
@@ -19,7 +21,18 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
       has run). An erased rejection has **no target**: the event is recorded
       after the erasure, and naming the tombstone would only point at an
       account that no longer identifies anyone. A row rejected by a bulk
-      rejection (#2515) also carries `bulk: true`.
+      rejection (#2515) also carries `bulk: true`;
+    * `:expire_registration` (#2515) — `:registration_rejected` too, with
+      `outcome`: `kept` (the expiry never erases) and `expired: true`: the
+      site's `expire_unconfirmed_after_days` turned an unconfirmed applicant
+      away, and the actor is the system;
+    * `:requeue_expired_registration` (#2515) — `:registration_queued` again,
+      with `requeued: true` and no `method`: a row the expiry turned away
+      waits again because the applicant confirmed their address. The actor
+      is the system (the confirmation link re-queues it) or the applicant
+      (who asked on `/account`). Without `method` it raises no
+      `registration_pending` alert of its own; the confirmation's
+      `registration_confirmed` does that.
 
   None of them is a `role_granted`: a queued row grants nothing, and approving
   one is recorded as what it is. The target is the applicant, and the event
@@ -57,17 +70,25 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
     if record.__metadata__[:registration_outcome] == :erased, do: :erased, else: :kept
   end
 
-  defp type(_record, %{action: %{name: :queue_registration}}), do: :registration_queued
+  defp type(_record, %{action: %{name: :register_member}}), do: :member_registered
+
+  defp type(_record, %{action: %{name: name}})
+       when name in [:queue_registration, :requeue_expired_registration],
+       do: :registration_queued
 
   defp type(_record, %{action: %{name: name}})
        when name in [:approve_registration, :approve_registration_by_invitation],
        do: :registration_approved
 
-  defp type(_record, %{action: %{name: :reject_registration}}), do: :registration_rejected
+  defp type(_record, %{action: %{name: name}})
+       when name in [:reject_registration, :expire_registration],
+       do: :registration_rejected
+
   defp type(_record, _changeset), do: nil
 
-  defp metadata(_record, %{action: %{name: :queue_registration}} = changeset),
-    do: %{"method" => to_string(Ash.Changeset.get_argument(changeset, :method))}
+  defp metadata(_record, %{action: %{name: name}} = changeset)
+       when name in [:queue_registration, :register_member],
+       do: %{"method" => to_string(Ash.Changeset.get_argument(changeset, :method))}
 
   defp metadata(record, %{action: %{name: :approve_registration}}),
     do: %{"role" => record.role, "via" => "queue"}
@@ -90,6 +111,13 @@ defmodule KilnCMS.Security.Changes.RecordRegistration do
     base = %{"outcome" => to_string(outcome(record))}
     if changeset.context[:registration_bulk] == true, do: Map.put(base, "bulk", true), else: base
   end
+
+  # The expiry (#2515) never erases, so the account is always kept.
+  defp metadata(_record, %{action: %{name: :expire_registration}}),
+    do: %{"outcome" => "kept", "expired" => true}
+
+  defp metadata(_record, %{action: %{name: :requeue_expired_registration}}),
+    do: %{"requeued" => true}
 
   defp metadata(_record, _changeset), do: %{}
 end

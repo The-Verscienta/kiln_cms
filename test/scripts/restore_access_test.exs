@@ -3,8 +3,9 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
   `scripts/restore.sh` ending the stored access a restore brings back, against
   a real PostgreSQL server with the real client tools: `db` and `drill` load a
   real `pg_dump -Fc` archive, then end every session and sign-in link
-  (`tokens`), API key and invitation, and check on new connections that none
-  is live, whatever the load returned. `end-access` does the same alone.
+  (`tokens`), API key and invitation, every credential of the updater and
+  every open upgrade request (ADR 0121), and check on new connections that
+  none is live, whatever the load returned. `end-access` does the same alone.
 
   Pinned here: every exit code and when the status line
   `KILN_RESTORE_ACCESS_STATUS=ended-held-and-checked` appears (only after the
@@ -109,6 +110,36 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
       ('00000000-0000-0000-0000-0000000000aa', '#{@marker}@example.com', '$2b$member', 'viewer'),
       ('00000000-0000-0000-0000-0000000000ab', '#{@keeper}', '$2b$keeper', 'admin'),
       ('00000000-0000-0000-0000-0000000000ac', 'editor-#{@marker}@example.com', '$2b$editor', 'editor')
+    """
+  ]
+
+  # What one-button upgrades store (ADR 0121), as the migrations leave the two
+  # tables (only the columns that matter here). `@schema` has neither, so
+  # every other test here restores a backup from before they existed.
+  @upgrades [
+    """
+    CREATE TABLE updater_credentials (id uuid PRIMARY KEY, name text NOT NULL, token_hash bytea NOT NULL,
+      expires_at timestamp NOT NULL, revoked_at timestamp, last_used_at timestamp)
+    """,
+    """
+    CREATE TABLE upgrade_requests (id uuid PRIMARY KEY, target_version text NOT NULL, state text NOT NULL,
+      expires_at timestamp NOT NULL, claim_id text, claimed_by_credential_id uuid)
+    """,
+    """
+    INSERT INTO updater_credentials VALUES
+      ('00000000-0000-0000-0000-0000000000c1', 'live', '\\xc1', now() + interval '30 days', NULL, now()),
+      ('00000000-0000-0000-0000-0000000000c2', 'revoked', '\\xc2', now() + interval '30 days', '2026-01-02 03:04:05', NULL),
+      ('00000000-0000-0000-0000-0000000000c3', 'expired', '\\xc3', now() - interval '1 day', NULL, NULL),
+      ('00000000-0000-0000-0000-0000000000c4', '#{@marker}', '\\xc4', now() + interval '1 day', NULL, NULL)
+    """,
+    """
+    INSERT INTO upgrade_requests VALUES
+      ('00000000-0000-0000-0000-0000000000d1', '1.19.0', 'pending', now() + interval '1 hour', NULL, NULL),
+      ('00000000-0000-0000-0000-0000000000d2', '1.19.1', 'claimed', now() + interval '2 hours', '#{@marker}-claim', '00000000-0000-0000-0000-0000000000c1'),
+      ('00000000-0000-0000-0000-0000000000d3', '1.18.3', 'cancelled', now() - interval '1 day', NULL, NULL),
+      ('00000000-0000-0000-0000-0000000000d4', '1.18.2', 'closed', now() - interval '2 days', 'done', '00000000-0000-0000-0000-0000000000c2'),
+      ('00000000-0000-0000-0000-0000000000d5', '1.18.1', 'expired', now() - interval '3 days', NULL, NULL),
+      ('00000000-0000-0000-0000-0000000000d6', '1.20.0', 'from_a_later_release', now() + interval '1 hour', NULL, NULL)
     """
   ]
 
@@ -408,12 +439,146 @@ defmodule KilnCMS.Scripts.RestoreAccessTest do
       {out, _err, 0} = run(ctx, ["db", dump], dst)
       assert out =~ "absent: public.api_keys"
       assert out =~ "absent: public.invitations"
+      assert out =~ "absent: public.updater_credentials (nothing stored to end)"
+      assert out =~ "absent: public.upgrade_requests (nothing stored to end)"
+
+      assert out =~
+               "checked: tokens=0 api_keys=absent invitations=absent updater_credentials=absent upgrade_requests=absent migration=1"
+
       assert status_lines(out) == [@line]
 
       assert rows(
                dst,
                "SELECT count(*) FROM tokens WHERE purpose NOT IN ('revocation', 'pending_sign_in')"
              ) == [[0]]
+    end
+
+    test "revokes every updater credential and expires every open upgrade request (ADR 0121)",
+         ctx do
+      dump = dump!(ctx, @upgrades)
+
+      for bash <- shells() do
+        dst = target!()
+        {out, err, status} = run(ctx, ["db", dump], dst, bash: bash)
+
+        assert status == 0, bash
+        assert status_lines(out) == [@line]
+        assert out =~ "ended: public.updater_credentials"
+        assert out =~ "ended: public.upgrade_requests"
+
+        assert out =~
+                 "checked: tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1"
+
+        assert_no_row_data(out <> err)
+
+        # Credentials: revoked now, in UTC, expired or not; an earlier
+        # revocation keeps its time. No row is deleted.
+        assert rows(
+                 dst,
+                 """
+                 SELECT name, revoked_at = '2026-01-02 03:04:05',
+                   abs(extract(epoch FROM revoked_at - (now() AT TIME ZONE 'utc'))) < 600
+                 FROM updater_credentials ORDER BY id
+                 """
+               ) == [
+                 ["live", false, true],
+                 ["revoked", true, false],
+                 ["expired", false, true],
+                 [@marker, false, true]
+               ]
+
+        # Requests: whatever had not ended is expired, a state from a later
+        # release included; what had ended stays as it ended. Nothing else
+        # on a row changes.
+        assert rows(dst, "SELECT target_version, state FROM upgrade_requests ORDER BY id") == [
+                 ["1.19.0", "expired"],
+                 ["1.19.1", "expired"],
+                 ["1.18.3", "cancelled"],
+                 ["1.18.2", "closed"],
+                 ["1.18.1", "expired"],
+                 ["1.20.0", "expired"]
+               ]
+
+        assert rows(
+                 dst,
+                 "SELECT claim_id, claimed_by_credential_id::text FROM upgrade_requests WHERE target_version = '1.19.1'"
+               ) == [["#{@marker}-claim", "00000000-0000-0000-0000-0000000000c1"]]
+      end
+    end
+
+    test "end-access ends them in place, and a second run changes nothing", ctx do
+      dst = target!()
+      sql!(dst, @upgrades)
+      confirm = [stdin: "END ALL ACCESS IN #{dst}\n"]
+
+      {out, _err, 0} = run(ctx, ["end-access"], dst, confirm)
+      assert out =~ "ended: public.updater_credentials"
+      assert out =~ "ended: public.upgrade_requests"
+
+      assert rows(dst, "SELECT count(*) FROM updater_credentials WHERE revoked_at IS NULL") ==
+               [[0]]
+
+      assert rows(
+               dst,
+               "SELECT count(*) FROM upgrade_requests WHERE state IN ('pending', 'claimed')"
+             ) == [[0]]
+
+      before = rows(dst, "SELECT id, revoked_at FROM updater_credentials ORDER BY id")
+      {_out, _err, 0} = run(ctx, ["end-access"], dst, confirm)
+      assert rows(dst, "SELECT id, revoked_at FROM updater_credentials ORDER BY id") == before
+    end
+
+    test "an upgrade table in a shape the cleanup cannot update: exit 3, the rest still ended",
+         ctx do
+      for {table, broken} <- [
+            {"updater_credentials",
+             "CREATE TABLE updater_credentials (id uuid PRIMARY KEY, revoked_at text)"},
+            {"upgrade_requests",
+             "CREATE TABLE upgrade_requests (id uuid PRIMARY KEY, state int)"},
+            {"upgrade_requests",
+             "CREATE VIEW upgrade_requests AS SELECT 'pending'::text AS state"}
+          ] do
+        dst = target!()
+        sql!(dst, [broken])
+
+        {out, err, status} =
+          run(ctx, ["end-access"], dst, stdin: "END ALL ACCESS IN #{dst}\n")
+
+        assert status == 3, broken
+        assert status_lines(out <> err) == [], broken
+        assert err =~ "public.#{table} is not a table this script can safely update", broken
+        assert live(dst) == {0, 0, 0}, broken
+      end
+    end
+
+    test "a credential table that refuses the update: exit 3, the requests still expired", ctx do
+      dst = target!()
+
+      sql!(
+        dst,
+        @upgrades ++
+          [
+            "CREATE FUNCTION refuse_updater() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused #{@marker}'; END $$",
+            "CREATE TRIGGER refuse BEFORE UPDATE ON updater_credentials FOR EACH ROW EXECUTE FUNCTION refuse_updater()"
+          ]
+      )
+
+      {out, err, status} = run(ctx, ["end-access"], dst, stdin: "END ALL ACCESS IN #{dst}\n")
+
+      assert status == 3
+      assert status_lines(out <> err) == []
+      assert err =~ "could not end the access stored in public.updater_credentials"
+      assert_no_row_data(out <> err)
+
+      assert rows(dst, "SELECT count(*) FROM updater_credentials WHERE revoked_at IS NULL") ==
+               [[3]]
+
+      assert rows(
+               dst,
+               "SELECT count(*) FROM upgrade_requests WHERE state IN ('pending', 'claimed')"
+             ) == [[0]]
+
+      assert live(dst) == {0, 0, 0}
     end
 
     test "a dump with no tokens table is not a Kiln database: exit 3, the rest still ended",

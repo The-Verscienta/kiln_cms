@@ -32,7 +32,10 @@ four artifacts:
   with no splitting. The embedded form iframe (`/forms/:slug/embed`) loads
   it to mount a human-verification widget, since the embed never loads
   `app.js`, and a form with a field condition loads it wherever it is drawn,
-  to show and hide its fields (#2262, `assets/js/form_enhance.js`). Config:
+  to show and hide its fields (#2262, `assets/js/form_enhance.js`). So does a
+  form with steps (#2266, `assets/js/form_steps.js`) and one with a file
+  field, for a size check before the upload (#2263,
+  `assets/js/form_files.js`). Config:
   the `config :esbuild, kiln_challenge_embed:` block in
   [`config/config.exs`](../config/config.exs).
 - **esbuild**, a third profile, `kiln_public` (#2402), bundles
@@ -61,7 +64,9 @@ Mix aliases tie it together (the `aliases/0` list in [`mix.exs`](../mix.exs)):
     `challenge_static.js`, an embedded form that asks for a
     human-verification check has no widget, so every submission from it is
     held in Spam, and a form with a field condition shows every field (the
-    server still drops what a hidden one sent).
+    server still drops what a hidden one sent). A form with a file field
+    loses its size check in the browser: the server still checks every size,
+    but a visitor uploads a file that is too large before hearing so.
   - `mix esbuild kiln_public --minify`. Without `public.js`, signed-out
     pages load `app.js` instead: they keep working, without the saving.
     Outside dev, whether `public.js` exists is checked once per VM, so a
@@ -75,6 +80,15 @@ Mix aliases tie it together (the `aliases/0` list in [`mix.exs`](../mix.exs)):
 pulling JS dep changes, run `npm install` in `assets/` (or `mix setup`). Node.js
 is therefore a build-time requirement — see [`AGENTS.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/AGENTS.md).
 
+npm runs no install scripts here: `assets/.npmrc` sets `ignore-scripts=true`,
+so a dependency can't execute code on your machine or in the image build by
+being installed. No package in the lockfile needs one. A test fails when a
+lockfile gains a package that has an install script; if you do need such a
+package, list it in that test
+(`test/scripts/lockfile_discipline_test.exs`) and run its build step by name.
+`pre` and `post` hooks of `npm run` are off too, for the same setting covers
+them.
+
 ## Serving model: one script per page, one CSS bundle, no CDN
 
 The root layout links one digested script and the stylesheet, both with
@@ -82,7 +96,7 @@ The root layout links one digested script and the stylesheet, both with
 [`lib/kiln_cms_web/components/layouts/root.html.heex`](../lib/kiln_cms_web/components/layouts/root.html.heex).
 The script is `app.js` or `public.js`, never both; see
 [Which script a page loads](#which-script-a-page-loads). The one other
-script, `challenge_static.js`, is loaded in two places, and nowhere else:
+script, `challenge_static.js`, is loaded by these, and nowhere else:
 
 - by the embedded form iframe, which does not use the root layout, when the
   form asks for a human-verification check;
@@ -96,6 +110,19 @@ script, `challenge_static.js`, is loaded in two places, and nowhere else:
   once. The bundle is about 10.5 KB minified, 4 KB gzipped (it was 4.6 KB
   and 1.8 KB before the form script joined it). It leaves a form inside a
   LiveView alone, so previews show every field.
+- by any form split into steps (#2266), in the same three places, for the
+  step navigation (`assets/js/form_steps.js`);
+- by any form that draws a file field (#2263), in the same three places.
+  `assets/js/form_files.js`, part of the same bundle, refuses a file over
+  5 MB, or files over 8 MB together, before the browser sends anything, by
+  setting the input's custom validity to the sentence the server would
+  answer with. The limits and sentences come from `data-kiln-*` attributes
+  on the input. It is a courtesy only: the server checks every size itself,
+  and without the script a form over 8 MB gets the plain "The files are too
+  large" page (HTTP 413). The form adds its own `<script type="module">`
+  only when neither a condition nor the steps already load the bundle, and
+  a form whose file field is not drawn (the form can't take files) loads
+  nothing for it. `public.js` and `app.js` are unchanged.
 
 CDN delivery was considered and **rejected**:
 
@@ -259,6 +286,31 @@ Each problem is printed on its own line, and the task ends with
 - **SortableJS** powers the `Sortable` hook for drag-and-drop block reordering,
   pushing a `reorder` event with the new `data-sort-id` order.
 - **topbar** shows the live-navigation progress bar.
+- **LiveView's own client: recheck three private details on every upgrade.**
+  None is a public API, and if an upgrade renames one, nothing raises.
+  [`assets/js/form_focus.js`](../assets/js/form_focus.js) keeps the field an
+  editor is typing in correct across a co-editor's save and a reconnect. After a
+  reconnect it deletes `phxPrivate["data-phx-ref-lock"]`, the patched copy
+  LiveView keeps of an element that waits for an answer. A reconnect
+  (`dropPendingRefs` in LiveView's `view.ts`) forgets the wait but not the copy,
+  which would later put old values back in the form. It was read from client
+  1.2.17. So when you bump `phoenix_live_view`, look at
+  `dropPendingRefs` again and run `e2e/tests/editor_stale_inputs.spec.js`; its
+  test "a patch the dropped line left unfinished does not come back later"
+  covers this.
+
+  [`assets/js/form_unsaved.js`](../assets/js/form_unsaved.js) takes the content
+  editor's form out of `phxPrivate.view.pendingForms`. LiveView never replays a
+  form again once a replay got no answer; this lets it try up to three more
+  times. Look at `maybeRecoverForms` in `view.ts`.
+
+  [`assets/js/kept_line.js`](../assets/js/kept_line.js) reconnects a page with
+  unsaved text when the server closes its connection, where LiveView would load
+  the page again. It relies on `liveSocket.disconnect()` calling that reload
+  off, and on `liveSocket.main.channel.state` to know when the page is joined.
+  Look at both when you bump `phoenix_live_view` or `phoenix`.
+
+  `e2e/tests/editor_offline_text.spec.js` covers these two.
 - **heroicons** are compiled into `hero-*` utility classes via the Tailwind
   plugin in [`assets/css/app.css`](../assets/css/app.css).
 

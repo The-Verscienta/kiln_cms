@@ -204,3 +204,59 @@ end
 with {:ok, days} <- Env.integer_in("KILN_SECURITY_LOG_MIN_RETENTION_DAYS", 1, 36_500) do
   config :kiln_cms, :security_log_min_retention_days, days
 end
+
+# ## Registration expiry (#2515)
+#
+# When registrations still unconfirmed after a site's
+# `expire_unconfirmed_after_days` are turned away
+# (`KilnCMS.Accounts.Registrations.ExpiryWorker`). Daily by default; `false`
+# turns it off, and such registrations then wait until an admin rejects them.
+if cron = System.get_env("KILN_REGISTRATION_EXPIRY_CRON") do
+  config :kiln_cms, :registration_expiry_cron, cron
+end
+
+# ## Read-back sweep (#3951)
+#
+# When to pick up read-back checks nobody is looking after
+# (`KilnCMS.Readback.SweepWorker`). Every 10 minutes by default; `false` turns
+# it off, and such a check then stays open.
+if cron = System.get_env("KILN_READBACK_SWEEP_CRON") do
+  config :kiln_cms, :readback_sweep_cron, cron
+end
+
+# ## Media derivation left outstanding (#3295)
+#
+# When media items whose poster, duration or variants could not be derived
+# during a storage outage are asked for again
+# (`KilnCMS.Media.DeriveSweepWorker`). Hourly by default; `false` turns it off,
+# and such an item then waits for an operator.
+if cron = System.get_env("KILN_MEDIA_DERIVE_SWEEP_CRON") do
+  config :kiln_cms, :media_derive_sweep_cron, cron
+end
+
+# ## Files attached to form entries (part of #2263)
+#
+# When files whose form entry is gone, and uploads that never became an entry,
+# are deleted (`KilnCMS.Forms.FileSweepWorker`). Hourly by default; `false`
+# turns it off. A deletion still queues the job for its own files.
+if cron = System.get_env("KILN_FORM_FILE_SWEEP_CRON") do
+  config :kiln_cms, :form_file_sweep_cron, cron
+end
+
+# ## Block event retention
+#
+# At the end of the file: docs/environment-variables.md links to lines here,
+# and an insertion above shifts every anchor below it.
+#
+# When a document's block events (`document_events`) below its newest snapshot
+# older than the retention window are deleted (`KilnCMS.History.PruneWorker`).
+# Daily by default; `false` turns it off, and every event is then kept.
+if cron = System.get_env("KILN_DOCUMENT_EVENT_PRUNE_CRON") do
+  config :kiln_cms, :document_event_prune_cron, cron
+end
+
+# The window, in days. 90 when unset; `0` keeps every event forever. A value
+# outside 0..36500 warns and keeps the default.
+with {:ok, days} <- Env.integer_in("KILN_DOCUMENT_EVENT_RETENTION_DAYS", 0, 36_500) do
+  config :kiln_cms, :document_event_retention_days, days
+end

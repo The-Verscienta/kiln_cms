@@ -65,6 +65,17 @@ defmodule KilnCMS.Firing do
       define :get_provenance_settings, action: :read, get?: true
     end
 
+    # Generated ML-DSA-65 keys (#3829). Read by
+    # `KilnCMS.Provenance.StoredKeys` and `MlDsaKey` as the system; generating
+    # is platform-admin, and `KilnCMS.Provenance.GenerateMlDsaKeyWorker` does it
+    # as the system. Rotate and forget through `MlDsaKey`, which reads the errors.
+    resource KilnCMS.Provenance.SigningKey do
+      define :generate_provenance_signing_key, action: :generate
+      define :list_provenance_signing_keys, action: :read
+      define :rotate_provenance_signing_key, action: :rotate, args: [:replaced_id]
+      define :forget_provenance_signing_key, action: :forget
+    end
+
     resource KilnCMS.Firing.ReferenceEdge do
       define :edges_from, action: :from_source, args: [:from_type, :from_id]
       define :edges_to, action: :to_target, args: [:to_type, :to_id]

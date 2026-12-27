@@ -50,6 +50,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       values kept to copy, and nothing unsaved holding the row open. A
       restore the re-read confirms turns a gone card into a reload offer
       (`:restored`), the way the editor's own gone and restored states work.
+    * **The editor can discard a card for the person** (#3770). When unsaved
+      edits stand in the way of a reload, a restore or a Save, the editor's
+      strip (`KilnCMSWeb.ContentEditor.CardNotice`) sends `discard: true`,
+      which works on a card in a hidden field too. Nothing is written.
 
   The card's inputs sit inside the editor's `<form>`, so they are named under
   `_kiln_inline[<field>][<row key>]`, carry their own `phx-change`, and are
@@ -62,6 +66,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldAccess
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.HiddenFields
@@ -72,6 +77,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
   # The field types the card shows: those the "Add new" form renders.
   @plain_types [:string, :text, :integer, :float, :boolean, :date, :datetime, :url, :select]
+
+  @typedoc """
+  Why a card holds its row in the field: unsaved edits, a save its record's
+  checks or its permissions refused, a save that failed for another reason, or
+  a record that changed since the card read it.
+  """
+  @type held :: :unsaved | :invalid | :forbidden | :failed | :stale
 
   @doc "The field types a card shows (the ones the \"Add new\" form renders)."
   @spec plain_types() :: [atom()]
@@ -143,7 +155,8 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   # ── the component ────────────────────────────────────────────────────────
 
   @impl true
-  def mount(socket), do: {:ok, socket |> assign(:loaded?, false) |> assign(:dirty?, false)}
+  def mount(socket),
+    do: {:ok, socket |> assign(:loaded?, false) |> assign(:dirty?, false) |> assign(:held, false)}
 
   @impl true
   # The parent's Save asking this card to save first (#2283, I3). The card
@@ -174,6 +187,18 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     {:ok, socket}
   end
 
+  # The editor's strip (`CardNotice`) discards this card's edits: the way out
+  # when the card is out of sight, so it also works on a card the row's own
+  # button is not offered on (locked by a peer, or changed elsewhere, which is
+  # read again as its Reload does). Nothing is written.
+  def update(%{discard: true}, socket) do
+    cond do
+      not socket.assigns.dirty? -> {:ok, socket}
+      socket.assigns.status == :stale -> {:ok, open(assign(socket, :loaded?, false))}
+      true -> {:ok, discard(socket)}
+    end
+  end
+
   # The record was trashed or purged somewhere else (#3582): the editor heard
   # it on the record's collab topic (`InlineLifecycle`). The message is only
   # a cue, as it is for the editor: the card re-reads its record as the actor,
@@ -198,11 +223,61 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   def update(%{lifecycle: :restored}, socket), do: {:ok, socket}
 
   def update(assigns, socket) do
+    before = socket.assigns[:actor]
     socket = assign(socket, assigns)
 
-    # Opened once; the picker's later renders only refresh the row's facts.
-    socket = if socket.assigns.loaded?, do: socket, else: open(socket)
+    # Opened once; the picker's later renders only refresh the row's facts,
+    # unless the actor changed.
+    socket =
+      cond do
+        not socket.assigns.loaded? -> open(socket)
+        socket.assigns.actor != before -> open_again(socket)
+        true -> socket
+      end
+
     {:ok, socket}
+  end
+
+  # The editor's role ended while the card was open (`KilnCMSWeb.RoleExpiry`):
+  # the record is read again as the person who is left. What was typed stays
+  # where they may still write it. A record that moved on since the card read it
+  # makes the card stale, as its Save would have found, and one restored from
+  # the trash keeps its offer to reload.
+  defp open_again(%{assigns: %{status: :refused}} = socket), do: socket
+
+  defp open_again(socket) do
+    %{record: held, status: status} = socket.assigns
+    {title, fields} = typed(socket)
+    socket = open(socket)
+
+    if socket.assigns.status == :refused do
+      socket
+    else
+      %{record: current, original: original} = socket.assigns
+      values = merge_values(socket, %{"title" => title, "custom_fields" => fields})
+
+      status =
+        cond do
+          status == :restored -> :restored
+          values == original -> :clean
+          status == :stale or moved_on?(current, held) -> :stale
+          true -> :dirty
+        end
+
+      socket |> assign(:values, values) |> assign(:status, status) |> sync_dirty()
+    end
+  end
+
+  # The values that differ from what the card read, as an input posts them.
+  defp typed(socket) do
+    %{values: values, original: original} = socket.assigns
+
+    fields =
+      Map.reject(values["custom_fields"], fn {name, value} ->
+        value == original["custom_fields"][name]
+      end)
+
+    {if(values["title"] != original["title"], do: values["title"]), fields}
   end
 
   defp open(socket) do
@@ -263,12 +338,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
           FieldDefinition.top_level?(definition),
           definition.field_type in @plain_types,
           definition.name not in hidden,
-          is_nil(Map.get(definition, :default_source)) do
+          not DynamicDefaults.dynamic?(definition) do
         %{
           definition: definition,
           editable?:
             FieldAccess.writable?(grant, [definition.name]) and
-              not (definition.localization == :shared and not FieldLocalization.source?(record))
+              not (FieldDefinition.localization_of(definition) == :shared and
+                     not FieldLocalization.source?(record))
         }
       end
 
@@ -308,7 +384,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     Enum.any?(all, fn definition ->
       FieldDefinition.top_level?(definition) and definition.name not in hidden and
         (definition.field_type not in @plain_types or
-           not is_nil(Map.get(definition, :default_source)))
+           DynamicDefaults.dynamic?(definition))
     end)
   end
 
@@ -351,16 +427,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     do: if(editing?(socket), do: {:noreply, save(socket)}, else: {:noreply, socket})
 
   def handle_event("discard", _params, socket) do
-    if editing?(socket) do
-      {:noreply,
-       socket
-       |> assign(:values, socket.assigns.original)
-       |> assign(:errors, %{})
-       |> assign(:status, :clean)
-       |> sync_dirty()}
-    else
-      {:noreply, socket}
-    end
+    if editing?(socket), do: {:noreply, discard(socket)}, else: {:noreply, socket}
   end
 
   # The card read the record before someone else changed it: drop the draft
@@ -372,6 +439,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp discard(socket) do
+    socket
+    |> assign(:values, socket.assigns.original)
+    |> assign(:errors, %{})
+    |> assign(:status, :clean)
+    |> sync_dirty()
+  end
 
   # An editing card is one that is open, loaded and still connected.
   defp editing?(socket) do
@@ -470,13 +545,16 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       not can_write?(ct, current, actor, tenant) ->
         refuse(socket)
 
-      current.lock_version != held.lock_version or current.state != held.state ->
-        assign(socket, :status, :stale)
+      moved_on?(current, held) ->
+        stale(socket)
 
       true ->
         write(socket, held, title, cf)
     end
   end
+
+  defp moved_on?(current, held),
+    do: current.lock_version != held.lock_version or current.state != held.state
 
   defp write(socket, record, title, cf) do
     %{ct: ct, actor: actor, tenant: tenant} = socket.assigns
@@ -540,18 +618,18 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
     cond do
       Enum.any?(errors, &stale?/1) ->
-        assign(socket, :status, :stale)
+        stale(socket)
 
       Enum.any?(errors, &match?(%Ash.Error.Forbidden.Policy{}, &1)) or
           match?(%Ash.Error.Forbidden{}, error) ->
         socket
         |> assign(:errors, %{base: [gettext("You can't change this record.")]})
-        |> failed()
+        |> failed(:forbidden)
 
       true ->
         socket
         |> assign(:errors, sort_errors(errors, socket.assigns.shown, socket.assigns.hidden))
-        |> failed()
+        |> failed(if(match?(%Ash.Error.Invalid{}, error), do: :invalid, else: :failed))
     end
   end
 
@@ -592,9 +670,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
   defp text(error),
     do: error |> Exception.message() |> ApplyCustomFields.strip_working_copy()
 
-  defp failed(socket) do
+  # What was typed stays, unsaved, until the card is reloaded or discarded.
+  defp stale(socket), do: socket |> assign(:status, :stale) |> notify_dirty(:stale)
+
+  defp failed(socket, held \\ :invalid) do
     socket
     |> assign(:status, :error)
+    |> notify_dirty(held)
     |> push_event("inline_focus", %{id: first_invalid_id(socket)})
   end
 
@@ -616,18 +698,23 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
 
   # ── dirty state, for the picker (and the parent in the next step) ────────
 
-  defp sync_dirty(socket), do: notify_dirty(socket, socket.assigns.status == :dirty)
+  defp sync_dirty(%{assigns: %{status: :dirty}} = socket), do: notify_dirty(socket, :unsaved)
+  defp sync_dirty(%{assigns: %{status: :stale}} = socket), do: notify_dirty(socket, :stale)
+  defp sync_dirty(socket), do: notify_dirty(socket, false)
 
-  defp notify_dirty(socket, dirty?) do
-    if socket.assigns[:dirty?] == dirty? do
+  # `held` (`t:held/0`, or false) goes to the picker, which says it when the
+  # row is asked to leave (#4044).
+  @spec notify_dirty(Phoenix.LiveView.Socket.t(), held() | false) :: Phoenix.LiveView.Socket.t()
+  defp notify_dirty(socket, held) do
+    if socket.assigns.held == held do
       socket
     else
       send_update(KilnCMSWeb.ContentEditor.ReferencePicker,
         id: socket.assigns.picker_id,
-        inline_event: {:dirty, socket.assigns.key, dirty?}
+        inline_event: {:dirty, socket.assigns.key, held}
       )
 
-      assign(socket, :dirty?, dirty?)
+      socket |> assign(:held, held) |> assign(:dirty?, held != false)
     end
   end
 

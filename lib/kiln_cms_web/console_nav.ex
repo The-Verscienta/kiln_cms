@@ -630,6 +630,30 @@ defmodule KilnCMSWeb.ConsoleNav do
             icon: "hero-cpu-chip",
             description: gettext("When something is published, do this."),
             keywords: ["rules", "trigger", "reaction", "workflow", "if this then that"]
+          },
+          # The signature content carries when it leaves (#3829). One set of keys
+          # for every site, so platform admins only, though not in Operations:
+          # that is at seven items.
+          %{
+            platform: true,
+            key: :content_signing,
+            label: gettext("Content signing"),
+            path: ~p"/editor/content-signing",
+            icon: "hero-finger-print",
+            description:
+              gettext("The keys that sign every site's published content, and rotating them."),
+            keywords: [
+              "provenance",
+              "signature",
+              "signing key",
+              "rotate",
+              "revoke",
+              "ml-dsa",
+              "rsa",
+              "post-quantum",
+              "c2pa",
+              "verify"
+            ]
           }
         ]
       },
@@ -687,6 +711,16 @@ defmodule KilnCMSWeb.ConsoleNav do
             icon: "hero-sparkles",
             description: gettext("The AI account and models this site's AI features use."),
             keywords: ["llm", "model", "api key", "openai", "anthropic", "assist", "ask"]
+          },
+          # A site's own human-verification account for its public forms (#2505).
+          # Not under Sign-in & access: it never touches sign-in.
+          %{
+            key: :site_challenge,
+            label: gettext("Human verification"),
+            path: ~p"/editor/human-verification",
+            icon: "hero-shield-check",
+            description: gettext("The check this site's public forms ask visitors to complete."),
+            keywords: ["captcha", "turnstile", "recaptcha", "challenge", "bot", "spam", "forms"]
           }
         ]
       },

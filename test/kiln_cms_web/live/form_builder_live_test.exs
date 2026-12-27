@@ -702,7 +702,79 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
       refute html =~ "address is now"
     end
 
-    test "on an inactive form, or without a slug change, the save just says Saved.",
+    # An inactive form with a closed message answers at its address (#2264),
+    # so its rename breaks links as an active form's does (#3894).
+    test "on an inactive form with a closed message, the save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      new = form.slug <> "-new"
+      assert conn |> get("/forms/#{form.slug}") |> html_response(200) =~ "Back in May."
+
+      html = save_general(lv, %{slug: new, active: "false"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+      assert conn |> get("/forms/#{new}") |> html_response(200) =~ "Back in May."
+      assert conn |> get("/forms/#{form.slug}") |> response(404)
+    end
+
+    test "clearing the closed message in the same save names only the old address",
+         %{conn: conn} do
+      # Blank is no message: the save stores nil, and the new address is a 404.
+      for blank <- ["", "  \n "] do
+        {form, [], lv, _html} =
+          builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+        new = form.slug <> "-new"
+        html = save_general(lv, %{slug: new, active: "false", closed_message: blank})
+
+        assert html =~ "Saved. Links and embed code that use /forms/#{form.slug} no longer work"
+        refute html =~ "address is now"
+        assert conn |> get("/forms/#{new}") |> response(404)
+      end
+    end
+
+    test "activating a form with a closed message in the same save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      new = form.slug <> "-new"
+      html = save_general(lv, %{slug: new, active: "true"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+    end
+
+    test "deactivating a form with a closed message in the same save names both addresses",
+         %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{closed_message: "Back in May."})
+
+      new = form.slug <> "-off"
+      html = save_general(lv, %{slug: new, active: "false"})
+
+      assert html =~ "Saved. The form&#39;s address is now /forms/#{new}."
+      assert html =~ "use /forms/#{form.slug} no longer work"
+    end
+
+    test "a form that did not answer before the save breaks no links by gaining an address",
+         %{conn: conn} do
+      # A whitespace-only message is stored as none, so the form had no page.
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "   "})
+
+      assert form.closed_message == nil
+      assert conn |> get("/forms/#{form.slug}") |> response(404)
+
+      html = save_general(lv, %{slug: form.slug <> "-on", active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+    end
+
+    test "on an inactive form without a closed message, or without a slug change, the save just says Saved.",
          %{conn: conn} do
       {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
 
@@ -712,6 +784,13 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
 
       {form, [], lv, _html} = builder(conn, authed_user(:admin))
       html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "true"})
+      assert html =~ "Saved."
+      refute html =~ "no longer work"
+
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in May."})
+
+      html = save_general(lv, %{name: "Renamed", slug: form.slug, active: "false"})
       assert html =~ "Saved."
       refute html =~ "no longer work"
     end
@@ -807,6 +886,61 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     # that cross-site embedding is off (#562).
     assert html =~ "https://embedder.test"
     refute html =~ "Cross-site embedding is off"
+  end
+
+  describe "what the Embed tab says an inactive form's embed shows (#3984)" do
+    @not_found "#form-embed-not-found"
+    @closed_message "#form-embed-closed-message"
+
+    test "nothing for an active form", %{conn: conn} do
+      {_form, [], lv, _html} = builder(conn, authed_user(:admin), %{closed_message: "Back soon."})
+      open_embed_tab(lv)
+
+      refute has_element?(lv, @not_found)
+      refute has_element?(lv, @closed_message)
+    end
+
+    test "“Form not found” without a closed message, as the embed does", %{conn: conn} do
+      {form, [], lv, _html} = builder(conn, authed_user(:admin), %{active: false})
+      open_embed_tab(lv)
+
+      assert has_element?(lv, @not_found, "the embed shows “Form not found”")
+      refute has_element?(lv, @closed_message)
+
+      assert build_conn() |> get("/forms/#{form.slug}/embed") |> html_response(404) =~
+               "Form not found"
+    end
+
+    test "the closed message when it has one, as the embed does", %{conn: conn} do
+      {form, [], lv, _html} =
+        builder(conn, authed_user(:admin), %{active: false, closed_message: "Back in spring."})
+
+      open_embed_tab(lv)
+
+      assert has_element?(
+               lv,
+               @closed_message,
+               "This form is inactive — the embed shows your message while closed."
+             )
+
+      refute has_element?(lv, @not_found)
+
+      assert build_conn() |> get("/forms/#{form.slug}/embed") |> html_response(200) =~
+               "Back in spring."
+    end
+
+    test "in French", %{conn: conn} do
+      {_form, [], lv, _html} =
+        conn
+        |> Phoenix.ConnTest.init_test_session(%{"locale" => "fr"})
+        |> builder(authed_user(:admin), %{active: false})
+
+      open_embed_tab(lv)
+      assert has_element?(lv, @not_found, "Ce formulaire est inactif")
+    end
+
+    defp open_embed_tab(lv),
+      do: lv |> element(~s(#form-builder-tabs button[phx-value-tab="embed"])) |> render_click()
   end
 
   test "the embed snippet points at the org's own host on a tenant subdomain (#557)",
@@ -1313,7 +1447,12 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
                  authorize?: false
                )
 
-      assert event.metadata == %{"setting" => "form_entries", "updated" => 2}
+      assert event.metadata == %{
+               "setting" => "form_entries",
+               "updated" => 2,
+               "from" => "string",
+               "to" => "name"
+             }
     end
 
     test "when every entry already holds the new key, nothing is said to be renamed (#2344)",

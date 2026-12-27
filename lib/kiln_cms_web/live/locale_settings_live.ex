@@ -155,7 +155,8 @@ defmodule KilnCMSWeb.LocaleSettingsLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's locale settings."),
-      fallback: gettext("Locale fallbacks could not be saved.")
+      fallback: gettext("Locale fallbacks could not be saved."),
+      labels: %{fallbacks: gettext("Fall back to")}
     )
   end
 

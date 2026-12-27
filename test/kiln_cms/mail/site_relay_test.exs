@@ -164,6 +164,9 @@ defmodule KilnCMS.Mail.SiteRelayTest do
       assert config[:tls_options][:verify] == :verify_peer
       assert config[:tls_options][:server_name_indication] == ~c"smtp.example.com"
       assert config[:tls_options][:customize_hostname_check][:match_fun]
+      # #4053: a relay that skips TLS 1.3's middlebox message (GnuTLS-built
+      # Exim) must not fail the handshake. `RelayMiddleboxTest` has the rest.
+      assert config[:tls_options][:middlebox_comp_mode] == false
     end
 
     test "implicit TLS carries the same verification on the socket", %{org: org} do
@@ -173,6 +176,7 @@ defmodule KilnCMS.Mail.SiteRelayTest do
       assert config[:ssl] == true
       assert config[:sockopts][:verify] == :verify_peer
       assert config[:sockopts][:server_name_indication] == ~c"smtp.example.com"
+      assert config[:sockopts][:middlebox_comp_mode] == false
     end
 
     test "no username sends no credentials at all", %{org: org} do

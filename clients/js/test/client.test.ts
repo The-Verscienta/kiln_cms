@@ -388,6 +388,7 @@ describe("revisions", () => {
           state: "draft",
           restored_version_id: "v1",
           revision: { ...revision, id: "v4", action: "restore_version" },
+          left_out: [{ field: "size", reason: "invalid", message: "Size: can't be restored" }],
         },
       },
     });
@@ -399,6 +400,7 @@ describe("revisions", () => {
     expect(call.url.pathname).toBe("/api/content/page/p1/revisions/v1/restore");
     expect(result.restored_version_id).toBe("v1");
     expect(result.revision.action).toBe("restore_version");
+    expect(result.left_out?.map((entry) => entry.field)).toEqual(["size"]);
   });
 
   it("surfaces a read-only key's refusal as KilnHttpError 403", async () => {

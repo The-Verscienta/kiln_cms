@@ -208,7 +208,8 @@ defmodule KilnCMSWeb.BracketedParamsTest do
 
       # A page break (#2266) has no input, so a value posted under its name
       # is ignored like any unknown key, never refused: the 200 is right.
-      for type <- types -- [:checkboxes, :page_break], body <- [["a"], %{"a" => "b"}] do
+      # A file upload (#2263) is refused too, in its own words (below).
+      for type <- types -- [:checkboxes, :page_break, :file], body <- [["a"], %{"a" => "b"}] do
         conn =
           build_conn()
           |> put_req_header("accept", "application/json")
@@ -216,6 +217,19 @@ defmodule KilnCMSWeb.BracketedParamsTest do
 
         key = "f_#{type}"
         assert %{"errors" => %{^key => "is not valid"}} = json_response(conn, 422)
+      end
+
+      # This route takes no file, so anything sent for a file field (text, a
+      # list, a map) is refused with what an API caller can act on: the field
+      # can't be sent here at all. Nothing about the value or the site.
+      for body <- ["a", ["a"], %{"a" => "b"}] do
+        conn =
+          build_conn()
+          |> put_req_header("accept", "application/json")
+          |> post("/api/forms/#{form.slug}", %{"f_file" => body})
+
+        assert %{"errors" => %{"f_file" => "can't be sent through the API"}} =
+                 json_response(conn, 422)
       end
     end
 

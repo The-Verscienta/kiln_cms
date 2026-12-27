@@ -146,8 +146,8 @@ defmodule KilnCMS.IndexNow.FlushWorker do
   end
 
   defp settle({:ok, %{status: status} = response}, rows, settings, _started_at, dropped) do
-    retry? = status in [403, 429] or status >= 500
-    unless retry?, do: destroy(rows, settings.org_id)
+    # Not added to `dropped`: the settings page says it from the status.
+    unless IndexNow.keeps_batch?(status), do: destroy(rows, settings.org_id)
     failed(settings, rows, dropped, status, status_message(status), retry_after(response))
   end
 

@@ -128,11 +128,33 @@ defmodule KilnCMS.Backups.Destination.S3.Client do
   @doc """
   `fun` (answering like `request/7`) retried while transient, within the
   client's deadline: for a request whose `2xx` answer still needs reading
-  (a `CompleteMultipartUpload` can fail with a `200`).
+  (a `CompleteMultipartUpload` can fail with a `200`). `classify` says what
+  an error is (`KilnCMS.Backups.Destination.S3.Errors.retry_class/1` unless
+  given).
   """
-  @spec retry(t(), (-> {:ok, term()} | {:error, term()})) :: {:ok, term()} | {:error, term()}
-  def retry(%__MODULE__{deadline: deadline}, fun),
-    do: Retry.run(fun, &Errors.retry_class/1, deadline: deadline)
+  @spec retry(t(), (-> {:ok, term()} | {:error, term()}), (term() -> Retry.class())) ::
+          {:ok, term()} | {:error, term()}
+  def retry(%__MODULE__{deadline: deadline}, fun, classify \\ &Errors.retry_class/1),
+    do: Retry.run(fun, classify, deadline: deadline)
+
+  @doc """
+  `call/7` for a request whose refusal is an answer, not a failure (#3918):
+  an error `final?` accepts is returned at once, never retried. A store
+  that has no versions API, or keeps a locked version, says so the first
+  time; six tries would only use up the call's time.
+  """
+  @spec call_once_refused(
+          t(),
+          (Error.t() -> boolean()),
+          atom(),
+          atom(),
+          String.t(),
+          [{String.t(), String.t()}]
+        ) :: {:ok, response()} | {:error, Error.t() | :deadline}
+  def call_once_refused(client, final?, operation, method, key, query \\ []) do
+    classify = fn error -> if final?.(error), do: :final, else: Errors.retry_class(error) end
+    retry(client, fn -> request(client, operation, method, key, query, [], "") end, classify)
+  end
 
   @doc """
   One signed request: `{:ok, response}` for a `2xx`, else the classified

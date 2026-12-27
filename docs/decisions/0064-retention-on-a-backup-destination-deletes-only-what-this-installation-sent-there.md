@@ -252,6 +252,117 @@ identity; the backup directory's id is the one Kiln already has); an
 instance-wide adoption setting (there is no backups settings resource, and
 the row is where its effect shows).
 
+## Added 2026-12-24: a plugin that doesn't say in time (#3864)
+
+`location/1` is plugin code, and retention, the Destinations tab and the
+saves asked it in their own process with no limit, so one that blocked held
+the backup or the page with it. It is now asked in a process of its own, all
+the stored destinations at once, under one deadline of a second for the
+whole pass.
+
+An answer that didn't come in time is **not** `:unknown`. `:unknown` is a
+plugin saying it can't tell, and Kiln prunes such a destination as it did
+before `location/1` existed. A timeout says nothing, and the answer that
+didn't come may be the overlap that makes pruning unsafe, so it fails closed:
+the destination isn't pruned on that pass (`location_timed_out`), and
+neither is a plugin destination beside it, and a save that needs the answer
+is refused, to try again. The next pass asks again. A crash stays
+`:unknown`, as documented to adapter authors.
+
+An edit from settings whose place was known to ones that answer `:unknown` is
+refused as well: letting it through made blanking a setting the way to unpin
+a destination. One whose stored settings already answer `:unknown` stays
+editable, since there is no place to hold it to.
+
+## Added 2026-12-24: the other static callbacks (#4043)
+
+`backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and `supports/0`
+are plugin code too, and are now asked the same way: every adapter at once,
+each callback in its own process, under a deadline of a second for the
+lists and another for the adapters. One pass (a page, a save, one
+destination's step) asks once and works from those answers
+(`KilnCMS.Backups.Destination.Answers`). The backup step asks again after
+the files are sent, before it lists or deletes, so an answer from before a
+long upload never licenses a delete.
+
+`supports/0` has three readings, not two. "It can't list and delete" means
+there is no retention there, and clears the notice about it. No answer means
+nothing of the kind: retention is skipped (`plugin_unanswered`), the notice
+stays, and nothing is listed, deleted or recorded as pruned. A crash counts
+as no answer here, unlike for `location/1`: a crashed `location/1` leaves
+the destination as it was before the callback existed, while a crashed
+`supports/0` read as "no" would hide that retention stopped.
+
+Of two adapters with one kind the first registered wins, so a missing list or
+`kind/0` leaves every later adapter in doubt. After a timeout they are given
+nothing, since their destination's credentials could be another plugin's.
+After a crash they are still sent to, as before, but not pruned.
+
+## Added 2026-12-25: versions in a bucket, and a base path looked up once per pass (#3918, #3765)
+
+**A delete on a versioned bucket deleted nothing.** `DeleteObject` without
+a version id adds a delete marker; every version stays and is billed. The
+owner decided Kiln removes the versions of what it prunes. The rule above
+still decides *what* is pruned. This section is only about *how* one file
+of a chosen unit is removed from an S3 destination
+(`KilnCMS.Backups.Destination.S3.Versions`):
+
+- **Exact keys only.** Versions are listed with the file's key as the
+  prefix, and only entries whose key equals it are taken. Nothing is ever
+  deleted by prefix, and no file retention did not choose is touched.
+- **Older versions and delete markers first, the current version last, each
+  by its version id.** A delete without a version id is never sent once
+  versions were listed, so a refused delete can't leave a marker that hides
+  a backup the bucket still holds.
+- **A store that refuses keeps the unit, and that is not a failure.** A
+  locked version, a key without `s3:DeleteObjectVersion` or without
+  `s3:DeleteObject`: the unit is not recorded as pruned, the pass goes on,
+  the next pass tries again, and the run's log names the unit and the
+  reason. No failure notice is raised, since a no-delete key and a locked
+  bucket are set up on purpose.
+- **No governance bypass, ever.** Kiln sends no
+  `x-amz-bypass-governance-retention` header, and the guide never tells
+  the reader to grant `s3:BypassGovernanceRetention`. A lock the server's
+  key can lift is no protection against a server that was taken over.
+- **A key that may not list versions gets today's delete.** If the store's
+  answer then shows a delete marker or a version id, the unit is logged as
+  "versions remain" and not counted as fully pruned. A store without the
+  versions call (`NotImplemented`, `MethodNotAllowed`) is asked once per
+  pass and not retried.
+- **When in doubt, keep.** A truncated listing with no marker to continue
+  from, a listing that never ends, or a file that exists while its version
+  list is empty: nothing is deleted.
+- **Not gone back for:** versions left behind markers by earlier releases,
+  and the Test's probe versions. A lifecycle rule for noncurrent versions
+  is documented for both.
+
+The result is richer than `:ok`, and only the core S3 adapter may give it:
+the plugin SDK's `delete/2` is unchanged, and any other adapter answering
+that way is treated as a failed delete.
+
+Two key policies are documented, and they are opposites: one adds
+`s3:ListBucketVersions` and `s3:DeleteObjectVersion`, and says that
+without Object Lock a stolen key can then destroy every version; the other
+grants no delete at all and leaves retention to a lifecycle rule. Neither
+has been run against a real bucket yet (#3089), and the guide says so.
+
+**An SFTP base path with non-ASCII folders was resolved again for every
+call (#3765).** The server's spelling of each folder (NFC or NFD) is now
+looked up once per retention pass and remembered for that pass only
+(`KilnCMS.Backups.Destination.Pass`), in memory, never stored. The memory
+may save lookups and nothing else:
+
+- a remembered spelling is used only if it is a spelling of the configured
+  path;
+- an error under it is followed by one check that the base is still there;
+  if it is not, the path is looked up once more and the call retried;
+- "the file is already gone" under a remembered spelling is believed only
+  after the path was looked up again and is the same. A folder renamed
+  during a pass therefore never reads as "nothing to prune", and a stale
+  spelling never deletes anywhere else.
+
+WebDAV still resolves per call.
+
 ## When to revisit
 
 - If pruning `BACKUP_RCLONE_REMOTE` should apply to cron-made backups too,

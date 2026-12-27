@@ -1,8 +1,9 @@
 defmodule KilnCMS.Forms.NotificationWorker do
   @moduledoc """
-  Mails a form's `notify_email` a summary of one accepted submission (queued
-  by `KilnCMS.Forms.submit/3`, off the visitor's request path). Every value is
-  visitor-supplied, so the whole table is HTML-escaped. Delivery + backoff
+  Mails a form's `notify_email` about one accepted submission (queued by
+  `KilnCMS.Forms.submit/3`, off the visitor's request path): a table of the
+  answers, or only a link to them (below). Every value is visitor-supplied, so
+  the whole table is HTML-escaped. Delivery + backoff
   mirror the workflow mails (`Mail.deliver_for_worker/2`).
 
   The job carries the form's and the submission's ids, never the submitted
@@ -12,12 +13,25 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
   A job queued by a release before 1.11 carried the `data` itself. This
   release no longer reads that shape (#3445): such a job is cancelled, so it
-  is listed as a delivery failure on /editor/mail rather than completing
-  unsent, and its `data` is dropped from its row (`KilnCMS.Jobs.PrivateArgs`).
+  is listed as a delivery failure on /editor/mail and the site's
+  /editor/site-mail (#3888) rather than completing unsent, and its `data` is dropped from its row (`KilnCMS.Jobs.PrivateArgs`).
   The submission itself is stored and on the form's Entries tab. Upgrading
   from a release before 1.11 means stepping through one from 1.11 to 1.15.1
   first (`docs/releasing.md`, "Rolling back past form mail jobs that carry
   ids").
+
+  ## Without the contents (#3826)
+
+  When `KilnCMS.Forms.NotificationContents.include?/2` says no, the mail says
+  only that a site has a new form submission and links to the form's Entries
+  tab, which the site's admins can open. It holds no answer, field name or
+  submitter address, and not the form's name either: "HIV clinic intake" in a
+  subject line says as much as an answer. `link_mail/2` is never given the
+  submission, so it can't put one in.
+
+  The link needs the site's own host, so this mail reads the organization. If
+  that fails the job fails and retries. The mail with the answers reads
+  nothing more than before.
 
   ## Suppressed addresses (#3051)
 
@@ -33,8 +47,10 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
   import Swoosh.Email
 
-  alias KilnCMS.{CMS, Forms, Mail}
+  alias KilnCMS.{Accounts, CMS, Forms, Mail}
+  alias KilnCMS.Forms.NotificationContents
   alias KilnCMS.Jobs.PrivateArgs
+  alias KilnCMSWeb.Plugs.ConsoleHost
 
   # The cancel reason of a pre-1.11 job, shown on /editor/mail (first line,
   # at most 240 characters with Oban's prefix; no address).
@@ -49,8 +65,9 @@ defmodule KilnCMS.Forms.NotificationWorker do
 
     with {:ok, form} <- notifying_form(form_id, tenant),
          {:ok, submission} <- Forms.delivery_submission(submission_id, tenant),
-         :ok <- Mail.check_suppression(form.notify_email, org_id: tenant) do
-      deliver(job, form, submission.data, tenant)
+         :ok <- Mail.check_suppression(form.notify_email, org_id: tenant),
+         {:ok, mail} <- compose(form, submission) do
+      deliver(job, form, mail, tenant)
     else
       :skip -> :ok
       {:skip, :suppressed} -> suppressed(job, form_id, tenant)
@@ -63,18 +80,22 @@ defmodule KilnCMS.Forms.NotificationWorker do
   # is listed as a delivery failure on /editor/mail instead of vanishing, and
   # the data is dropped from the row like any finished job's.
   def perform(%Oban.Job{args: %{"data" => _data}} = job) do
-    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
+    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), [unsent: true], fn ->
       {:cancel, @legacy_shape}
     end)
   end
 
-  # A job holding neither shape: a legacy job whose `data` was already dropped
-  # (`PrivateArgs.finishing/3` forgets before Oban acks it, so a node lost in
-  # between leaves it executing with no data, and Lifeline re-queues it). On
-  # this release that run was the cancel above, so its mail was not sent, but
-  # an earlier release's run may have sent it: nothing tells them apart.
-  # `:ok`, not `{:cancel, _}`, so a sent mail is not reported as failed; the
-  # warning is the trace left of an unsent one.
+  # The job above, run again: its cancel dropped the data and marked the row
+  # `"unsent"` (`PrivateArgs.finishing/4`), but the node was lost before Oban
+  # recorded it, and Lifeline re-queued the job (#3888). Still unsent, so
+  # cancelled again.
+  def perform(%Oban.Job{args: %{"unsent" => true}}), do: {:cancel, @legacy_shape}
+
+  # A job holding neither shape and no marker: a legacy job whose `data` an
+  # earlier release dropped before its node was lost. A release before 1.16
+  # dropped it once the mail was sent, 1.16 to 1.18 when cancelling it unsent:
+  # nothing tells them apart. `:ok`, not `{:cancel, _}`, so a sent mail is not
+  # reported as failed; the warning is the trace left of an unsent one.
   def perform(%Oban.Job{id: id, args: args}) do
     Logger.warning(
       "form notification job #{id} (form #{args["form_id"]}): submission no longer " <>
@@ -118,12 +139,43 @@ defmodule KilnCMS.Forms.NotificationWorker do
     :ok
   end
 
-  defp deliver(%Oban.Job{id: id}, form, data, tenant) do
+  defp compose(form, submission) do
+    if NotificationContents.include?(form) do
+      {:ok, contents_mail(form, submission.data)}
+    else
+      with {:ok, org} <-
+             Accounts.get_organization(form.org_id,
+               actor: Accounts.system(),
+               authorize_with: :error
+             ) do
+        {:ok, link_mail(form, org)}
+      end
+    end
+  end
+
+  defp contents_mail(form, data) do
     new()
-    |> from(Application.fetch_env!(:kiln_cms, :email_from))
-    |> to(form.notify_email)
     |> subject("New submission: #{form.name}")
     |> html_body(body(form, data))
+  end
+
+  # Takes no submission, on purpose, and names no form: see the moduledoc.
+  defp link_mail(form, org) do
+    url = ConsoleHost.org_url("/editor/forms/#{form.id}?tab=entries", org)
+
+    new()
+    |> subject("New form submission on #{org.name}")
+    |> html_body("""
+    <p><strong>#{h(org.name)}</strong> received a new form submission.</p>
+    <p><a href="#{h(url)}">View it in Kiln</a></p>
+    <p>The answers are not in this email. To read them, sign in as an administrator of the site.</p>
+    """)
+  end
+
+  defp deliver(%Oban.Job{id: id}, form, mail, tenant) do
+    mail
+    |> from(Application.fetch_env!(:kiln_cms, :email_from))
+    |> to(form.notify_email)
     |> Mail.ensure_message_id("form-#{id}")
     # Through the site's own relay when it has one (#1322).
     |> Mail.deliver_for_worker(org_id: tenant)

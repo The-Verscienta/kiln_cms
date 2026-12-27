@@ -78,6 +78,45 @@ defmodule KilnCMS.CMS.Content do
   @doc false
   def use_options, do: @use_options
 
+  # Exactly the states the transitions below name: `AshStateMachine` refuses
+  # to compile a declared `state` attribute whose `one_of` is anything else.
+  @states [:draft, :in_review, :published, :archived]
+
+  @doc """
+  Every workflow state of a content record that this release knows. A row in
+  any other (a newer release wrote it, #3508) loads its `state` as a
+  `KilnCMS.Types.UnknownAtom`: it is never public, no transition leaves it, and
+  the authoring writes refuse it.
+  """
+  @spec states() :: [atom()]
+  def states, do: @states
+
+  @unknown_state_writes [
+    :clear_reference_target,
+    :convert_custom_field,
+    :refresh_computed,
+    :reindex_search_text,
+    :resnapshot_media,
+    :set_embedding,
+    :set_published_version_id,
+    :sync_shared_fields,
+    :set_next_occurrence,
+    :set_oembed_metadata,
+    :purge_expired,
+    :sweep_untitled
+  ]
+
+  @doc """
+  The writes that still run on a record whose `state` this release does not
+  know (#3508): the system's own bookkeeping (search text, embeddings, a
+  cleared reference, computed and shared fields, a recurrence's next date,
+  oEmbed metadata), none of which reads the state or has a person as its
+  caller, and the two deletes that go by date alone. Every other update and
+  destroy is refused, so a new action is refused until it is added here.
+  """
+  @spec unknown_state_writes() :: [atom()]
+  def unknown_state_writes, do: @unknown_state_writes
+
   # A `noindex_default:` / `nofollow_default:` option: a boolean, or absent
   # (false). Anything else fails the build at the caller's `use` line.
   defp robots_default!(value, _key) when is_boolean(value), do: value
@@ -135,10 +174,10 @@ defmodule KilnCMS.CMS.Content do
         locale = Ash.Query.get_argument(query, :locale)
         text = Ash.Query.get_argument(query, :query)
 
-        names
-        |> Enum.map(&name_match(&1, locale, text, KilnCMS.Search.HanGrams.han?(text)))
-        |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-        |> then(&Ash.Query.do_filter(query, guard_first(names_guard(locale, text), &1)))
+        match = name_match(names, locale, text, KilnCMS.Search.HanGrams.han?(text))
+
+        query
+        |> Ash.Query.do_filter(guard_first(names_guard(locale, text), match))
         |> Ash.Query.sort([{:inserted_at, :desc}])
         |> cap_unbounded()
     end
@@ -146,13 +185,13 @@ defmodule KilnCMS.CMS.Content do
 
   # `guard AND match`, in that order in the SQL. Postgres evaluates a
   # boolean expression's operands as written, so the cheap name-lexeme guard
-  # must come first to spare the per-name `EXISTS`, which unpacks
-  # `custom_fields` once per flagged field per row. `Ash.Expr.expr(^guard and
-  # ^match)` does not keep that order: when `match` is itself an `or` (two or
-  # more flagged fields), Ash's `BooleanExpression.optimized_new/3` swaps the
-  # operands, and the guard ran after every `EXISTS` (#3760: `loops=2061` on
-  # each, the guard's InitPlan "never executed"). A fragment is rendered as
-  # written.
+  # must come first to spare the names' `EXISTS`, which unpacks
+  # `custom_fields`. `Ash.Expr.expr(^guard and ^match)` does not promise that
+  # order: when `match` is itself an `or`, Ash's
+  # `BooleanExpression.optimized_new/3` swaps the operands, and while the match
+  # was one `EXISTS` per flagged field, the guard ran after all of them (#3760:
+  # `loops=2061` on each, the guard's InitPlan "never executed"). A fragment is
+  # rendered as written.
   defp guard_first(guard, match) do
     Ash.Expr.expr(fragment("(? AND ?)", ^guard, ^match))
   end
@@ -163,7 +202,7 @@ defmodule KilnCMS.CMS.Content do
   # a Han query's exact name (`han_named/1`) shares its runs of Han instead.
   # `name_lexemes` holds both, generated from the names already stored
   # beside the title in `search_weighted`'s `A` bucket (see the column in
-  # the `postgres` block), so the per-name phrase match below, which unpacks
+  # the `postgres` block), so the phrase match below, which unpacks
   # `custom_fields` and builds a tsquery per name, runs only on the rows
   # that pass a short array overlap — 15 ms to 0.3 ms over 2,000 rows with
   # three name fields, measured on a synthetic catalogue shaped like the
@@ -233,17 +272,26 @@ defmodule KilnCMS.CMS.Content do
     )
   end
 
-  # One flagged field's match, with the Han exactness for a Han query.
-  defp name_match(name, locale, text, true = _han?) do
+  # The flagged fields' match: some value of some field in `names` names the
+  # record. One `EXISTS` for all the fields, over one `jsonb_each` of
+  # `custom_fields`, rather than one per field: a large map is stored out of
+  # line, and each per-field read of it fetched and decompressed the whole of it
+  # again (#3760). `field.name = ANY(names)` is what keeps every other field
+  # out: a value is expanded and compared only after its field's name has
+  # passed.
+  #
+  # A stored map that is not an object has no fields, where `jsonb_each` alone
+  # would raise and take the search down. A field that is a list is matched item
+  # by item, any other value as a one-item list; `null` names nothing.
+  #
+  # A Han query adds the Han exactness (`han_named/1`).
+  defp name_match(names, locale, text, true = _han?) do
     Ash.Expr.expr(
       fragment(
-        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value) WHERE name_alias.value <> '' AND ((SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value) OR kiln_han_runs(name_alias.value) = (SELECT kiln_han_runs(?))))",
+        "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value) WHERE field.name = ANY(?::text[]) AND name_alias.value <> '' AND ((SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value) OR kiln_han_runs(name_alias.value) = (SELECT kiln_han_runs(?))))",
         custom_fields,
-        ^name,
         custom_fields,
-        ^name,
-        custom_fields,
-        ^name,
+        ^names,
         ^locale,
         ^text,
         ^locale,
@@ -252,16 +300,13 @@ defmodule KilnCMS.CMS.Content do
     )
   end
 
-  defp name_match(name, locale, text, false = _han?) do
+  defp name_match(names, locale, text, false = _han?) do
     Ash.Expr.expr(
       fragment(
-        "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value) WHERE name_alias.value <> '' AND (SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value))",
+        "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value) WHERE field.name = ANY(?::text[]) AND name_alias.value <> '' AND (SELECT to_tsvector(kiln_regconfig(?), ?)) @@ phraseto_tsquery(kiln_regconfig(?), name_alias.value))",
         custom_fields,
-        ^name,
         custom_fields,
-        ^name,
-        custom_fields,
-        ^name,
+        ^names,
         ^locale,
         ^text,
         ^locale
@@ -396,34 +441,29 @@ defmodule KilnCMS.CMS.Content do
     |> cap_unbounded()
   end
 
-  # The compound leg's alias half: one match per flagged field, OR-ed, under
-  # the name-lexeme prefilter (`names_span_guard/2`) — none when no field is
-  # flagged.
+  # The compound leg's alias half: one match over every flagged field, unpacked
+  # as `name_match/4` does, under the name-lexeme prefilter
+  # (`names_span_guard/2`) — none when no field is flagged.
   defp compound_names([], _locale, _variants, _spans), do: []
 
   defp compound_names(names, locale, variants, spans) do
-    names
-    |> Enum.map(fn name ->
+    match =
       Ash.Expr.expr(
         fragment(
-          "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(? ->> ?::text) END) AS name_alias(value), LATERAL (SELECT to_tsvector(kiln_regconfig(?), name_alias.value) AS nv, phraseto_tsquery(kiln_regconfig(?), name_alias.value) AS nq WHERE name_alias.value <> '' OFFSET 0) AS n, unnest((SELECT array_agg(to_tsvector(kiln_regconfig(?), u.q) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(q, n)), (SELECT array_agg(phraseto_tsquery(kiln_regconfig(?), u.s) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(s, n))) AS compound(qv, sq) WHERE compound.qv @@ n.nq AND n.nv @@ compound.sq)",
+          "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(?) = 'object' THEN ? ELSE '{}'::jsonb END) AS field(name, held), jsonb_array_elements_text(CASE WHEN jsonb_typeof(field.held) = 'array' THEN field.held ELSE jsonb_build_array(field.held) END) AS name_alias(value), LATERAL (SELECT to_tsvector(kiln_regconfig(?), name_alias.value) AS nv, phraseto_tsquery(kiln_regconfig(?), name_alias.value) AS nq WHERE name_alias.value <> '' OFFSET 0) AS n, unnest((SELECT array_agg(to_tsvector(kiln_regconfig(?), u.q) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(q, n)), (SELECT array_agg(phraseto_tsquery(kiln_regconfig(?), u.s) ORDER BY u.n) FROM unnest(?::text[]) WITH ORDINALITY AS u(s, n))) AS compound(qv, sq) WHERE field.name = ANY(?::text[]) AND compound.qv @@ n.nq AND n.nv @@ compound.sq)",
           custom_fields,
-          ^name,
           custom_fields,
-          ^name,
-          custom_fields,
-          ^name,
           ^locale,
           ^locale,
           ^locale,
           ^variants,
           ^locale,
-          ^spans
+          ^spans,
+          ^names
         )
       )
-    end)
-    |> Enum.reduce(&Ash.Expr.expr(^&2 or ^&1))
-    |> then(&[guard_first(names_span_guard(locale, spans), &1)])
+
+    [guard_first(names_span_guard(locale, spans), match)]
   end
 
   @doc false
@@ -453,7 +493,7 @@ defmodule KilnCMS.CMS.Content do
   # fewer than `limit` rows — that is the entire point.
   #
   # A caller that fuses this leg with others (`KilnCMS.Search.hybrid/3`, and
-  # `semantic_neighbours/3` measuring for it) asks for the floor to be left
+  # `semantic_neighbors/3` measuring for it) asks for the floor to be left
   # to it — `semantic_floor: :caller` in the query context — and gets every
   # row by distance, with the distance loaded, instead. Why the floor belongs
   # after fusion is on `KilnCMS.Search.semantic_max_distance/0`.
@@ -821,6 +861,65 @@ defmodule KilnCMS.CMS.Content do
     sweep_scheduler = Module.concat([resource, Schedulers, SweepUntitled])
     archive_worker = Module.concat([resource, Workers, ArchiveScheduled])
     archive_scheduler = Module.concat([resource, Schedulers, ArchiveScheduled])
+
+    # The two trigger predicates below are written once and used twice: as the
+    # trigger's `where` and as the filter on the action it runs (ADR 0074).
+    # AshOban checks the `where` when its worker reads the record, not when the
+    # action writes, so the action has to repeat it word for word (#3132).
+    purge_due =
+      quote do
+        expr(^ref(:archived_at) <= ago(unquote(@trash_retention_days), :day))
+      end
+
+    sweep_due =
+      quote do
+        expr(
+          ^ref(:state) == :draft and
+            like(^ref(:title), "Untitled %") and
+            fragment("coalesce(cardinality(?), 0) = 0", ^ref(:blocks)) and
+            ^ref(:updated_at) <= ago(unquote(@untitled_sweep_days), :day)
+        )
+      end
+
+    # What every trashing does, by a person (`:destroy`) or by the nightly
+    # sweep (`:sweep_untitled`).
+    trash_changes =
+      quote do
+        # Compare-and-swap on the row (#2332): a second trash of a struct
+        # loaded before the first is refused (`StaleRecord`), so it neither
+        # re-runs `DeleteArtifacts` nor sends a second `deleted`.
+        change filter(expr(is_nil(^ref(:archived_at))))
+        change KilnCMS.CMS.Changes.DeleteArtifacts
+        # A mirror has to hear about a deletion or it keeps serving the
+        # document. A tombstone, not the body: a trashed draft was never
+        # delivered, and its content is not a default subscriber's business.
+        change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
+        # Open editors hear it now rather than on their next write (#2529).
+        change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
+        change KilnCMS.CMS.Changes.BroadcastCalendar
+      end
+
+    # What every hard delete does, by a person (`:purge`) or by the nightly
+    # purge (`:purge_expired`).
+    purge_changes =
+      quote do
+        # Only a row still in the trash (#2531). AshArchival leaves both
+        # actions unfiltered (`exclude_destroy_actions`), so a held struct
+        # whose row someone restored meanwhile hard-deleted live content — no
+        # `deleted` webhook, no artifact cleanup. A miss is a `StaleRecord`,
+        # and the hooks below roll back with it. The mirror of `:restore`.
+        change filter(expr(not is_nil(^ref(:archived_at))))
+        # No FK can reach the chunk table from every content table (#1940).
+        change KilnCMS.CMS.Changes.DeleteChunkEmbeddings
+        # Nor the block event log, which holds the document's bodies.
+        change KilnCMS.CMS.Changes.DeleteBlockEvents
+        # Each connecting `:reference` field's `on_target_delete` rule (R5):
+        # `:restrict` refuses the purge, `:clear` takes this record out of
+        # every referrer's value. `:keep` leaves the broken reference.
+        change KilnCMS.CMS.Changes.ApplyTargetDeleteRules
+        # An editor still open on the trashed row goes to the gone state (#2529).
+        change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :purged}
+      end
 
     accept =
       [:title, :slug, :path_alias] ++
@@ -1469,8 +1568,11 @@ defmodule KilnCMS.CMS.Content do
             # Requires a NON-public audience, so this action can never stand in
             # for `:public_by_slug` — and never returns a row a plain visitor was
             # already entitled to see.
+            # It names the gated audiences this release knows (#3508): one it
+            # does not know may have no teaser at all.
             filter expr(
-                     ^ref(:state) == :published and ^ref(:audience) != :public and
+                     ^ref(:state) == :published and
+                       ^ref(:audience) in ^KilnCMS.CMS.Audiences.gated() and
                        ^ref(:slug) == ^arg(:slug) and ^ref(:locale) == ^arg(:locale) and
                        ^ref(:type_definition_id) == ^arg(:type_definition_id)
                    )
@@ -1612,7 +1714,8 @@ defmodule KilnCMS.CMS.Content do
             argument :locale, :string, allow_nil?: false
 
             filter expr(
-                     ^ref(:state) == :published and ^ref(:audience) != :public and
+                     ^ref(:state) == :published and
+                       ^ref(:audience) in ^KilnCMS.CMS.Audiences.gated() and
                        ^ref(:slug) == ^arg(:slug) and ^ref(:locale) == ^arg(:locale)
                    )
 
@@ -2302,11 +2405,8 @@ defmodule KilnCMS.CMS.Content do
 
         # Friendly datatable: identity + timing. Internal columns (search_text,
         # embedding, embedded_at, lock_version, published_version_id) are
-        # deliberately omitted. `:state` is omitted too: it's added by the
-        # AshStateMachine transformer, which on a clean compile runs *after*
-        # AshAdmin's ValidateTableColumns — so listing it raises "Invalid table
-        # columns: [:state]". `:published_at` conveys publish status here, and the
-        # full `:state` is still shown/editable on the record page.
+        # deliberately omitted. `:state` is omitted too: `:published_at` conveys
+        # publish status here, and the full `:state` is shown on the record page.
         table_columns [:title, :slug, :audience, :locale, :published_at, :updated_at]
 
         format_fields published_at: {KilnCMS.CMS.Admin, :format_datetime, []},
@@ -2543,7 +2643,9 @@ defmodule KilnCMS.CMS.Content do
           end
 
           trigger :purge_trashed do
-            action :purge
+            # Not `:purge`, which ignores the retention window for "Empty
+            # trash": this one deletes only a row still past it (#3132).
+            action :purge_expired
             # `:purgeable`, not `:trashed`: a record a `:restrict` reference
             # field still links to (R5) would refuse its purge every night.
             # It stays in the trash, unscheduled, until it is unlinked; the
@@ -2556,7 +2658,7 @@ defmodule KilnCMS.CMS.Content do
             # Strict-tenancy prep (#419): schedulers scan per org, not globally.
             list_tenants KilnCMS.Accounts.ListOrgIds
 
-            where expr(^ref(:archived_at) <= ago(unquote(@trash_retention_days), :day))
+            where unquote(purge_due)
 
             worker_module_name unquote(purge_worker)
             scheduler_module_name unquote(purge_scheduler)
@@ -2568,18 +2670,15 @@ defmodule KilnCMS.CMS.Content do
           # @untitled_sweep_days into the trash (soft delete — restorable for
           # the retention window above).
           trigger :sweep_untitled do
-            action :destroy
+            # Not `:destroy`, which trashes any live row: this one takes only a
+            # draft that is still an abandoned scaffold (#3132).
+            action :sweep_untitled
             queue :default
             scheduler_cron "45 3 * * *"
             # Strict-tenancy prep (#419): schedulers scan per org, not globally.
             list_tenants KilnCMS.Accounts.ListOrgIds
 
-            where expr(
-                    ^ref(:state) == :draft and
-                      like(^ref(:title), "Untitled %") and
-                      fragment("coalesce(cardinality(?), 0) = 0", ^ref(:blocks)) and
-                      ^ref(:updated_at) <= ago(unquote(@untitled_sweep_days), :day)
-                  )
+            where unquote(sweep_due)
 
             worker_read_action :read
             worker_module_name unquote(sweep_worker)
@@ -2588,10 +2687,11 @@ defmodule KilnCMS.CMS.Content do
         end
       end
 
-      # Let `:trashed` see soft-deleted rows and `:purge` actually hard-delete.
+      # Let `:trashed` see soft-deleted rows, and `:purge` and `:purge_expired`
+      # actually hard-delete. `:sweep_untitled` stays off the list: it trashes.
       archive do
         exclude_read_actions([:trashed, :purgeable])
-        exclude_destroy_actions([:purge])
+        exclude_destroy_actions([:purge, :purge_expired])
       end
 
       postgres do
@@ -2886,18 +2986,18 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Compare-and-swap on the row (#2332): a second trash of a struct
-          # loaded before the first is refused (`StaleRecord`), so it neither
-          # re-runs `DeleteArtifacts` nor sends a second `deleted`.
-          change filter(expr(is_nil(^ref(:archived_at))))
-          change KilnCMS.CMS.Changes.DeleteArtifacts
-          # A mirror has to hear about a deletion or it keeps serving the
-          # document. A tombstone, not the body: a trashed draft was never
-          # delivered, and its content is not a default subscriber's business.
-          change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "deleted", payload: :tombstone}
-          # Open editors hear it now rather than on their next write (#2529).
-          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :trashed}
-          change KilnCMS.CMS.Changes.BroadcastCalendar
+          unquote(trash_changes)
+        end
+
+        # The `sweep_untitled` trigger's own trashing (#3132): `:destroy`, but
+        # only of a row that is still a scaffold nobody touched. A draft edited
+        # or published after the worker read it is a `StaleRecord`, which
+        # AshOban answers by canceling the job. No API routes it.
+        destroy :sweep_untitled do
+          require_atomic? false
+          accept []
+          change filter(unquote(sweep_due))
+          unquote(trash_changes)
         end
 
         create :create do
@@ -2931,10 +3031,14 @@ defmodule KilnCMS.CMS.Content do
           # leading indentation is a code block, not noise.
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
+          # Refuses a custom field hidden from the writer (#2281). BEFORE the
+          # change that reads the payload.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          # Refuses a value for a field that is being renamed, reshaped or
+          # deleted right now (#3875). Here and on every action below that
+          # builds the custom fields; AFTER the change that does.
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields`: the schedule this reads is the coerced
           # value that changeset writes, not the editor's raw parts (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
@@ -2990,11 +3094,29 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # Optimistic concurrency: only apply if the in-memory `lock_version`
           # still matches the row, incrementing it on success. Two editors saving
           # the same draft no longer silently clobber each other — the loser gets
           # a `StaleRecord` error and must reload.
           change optimistic_lock(:lock_version)
+          # The workflow writes (`:publish`, `:unpublish`, …) keep
+          # `lock_version`, so the lock alone would let a struct read before one
+          # of them through, with everything below still judged by its `state`:
+          # the takedown policies (`Checks.LiveOrScheduled`), the gates, and
+          # whether the edit re-fires and is announced. A `scheduled_at` set
+          # since the read is the lock's to catch: a save sets it, and every
+          # save bumps the lock.
+          change KilnCMS.CMS.Changes.StateUnchangedSinceRead
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3012,10 +3134,8 @@ defmodule KilnCMS.CMS.Content do
           argument :block_tree, {:array, :map}
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
           change KilnCMS.CMS.Changes.ApplyBlocksInput
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3134,6 +3254,14 @@ defmodule KilnCMS.CMS.Content do
           require_atomic? false
           change filter(expr(^ref(:state) == :draft))
           change optimistic_lock(:lock_version)
+          # The hidden custom fields' stored values go back under the record
+          # this write is built on (#2281). BEFORE everything that reads them:
+          # a title, a slug and an alias are derived from them too.
+          change KilnCMS.CMS.Changes.RestoreHiddenFields
+          # A change of type leaves behind what the old type did not declare
+          # public, unless private in both. AFTER the restore, which brings the
+          # whole stored map.
+          change KilnCMS.CMS.Changes.LeaveOldTypeFields
           # Clearing the slug regenerates it from the title — see `:create`.
           # A type's `title_template` owns the title (#2287); BEFORE the slug,
           # which follows it, and before `ApplyCustomFields`.
@@ -3151,10 +3279,8 @@ defmodule KilnCMS.CMS.Content do
           unquote_splicing(merge_changes.())
           unquote_splicing(merge_validations.())
 
-          # The hidden custom fields' stored values go back under the record
-          # this write is built on (#2281). BEFORE the change that reads them.
-          change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # AFTER `ApplyCustomFields` — see `:create` (#766).
           change KilnCMS.CMS.Changes.SetNextOccurrence
           change KilnCMS.CMS.Changes.SetSearchText
@@ -3252,6 +3378,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.StageWorkingFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # The held title follows the held fields (#2287); BEFORE the stamp,
           # which compares it with the live title.
           change {KilnCMS.CMS.Changes.DeriveTitle, target: :working_title}
@@ -3304,6 +3431,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.PromoteWorkingCopy
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           # A held rename leaves its 301 now, when the new address goes live.
           change KilnCMS.CMS.Changes.RecordSlugRedirect
           # AFTER `PromoteWorkingCopy`: held custom fields move the schedule.
@@ -3372,6 +3500,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input, and its UPDATE is a
           # compare-and-swap on the current state — see `:return_to_draft` for the
           # full rationale (#873); this closes the same two gaps on the other three
@@ -3390,6 +3520,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input. Without this the action
           # inherits `default_accept` (17 attributes), so `PATCH
           # /:id/return-to-draft` with a populated `attributes` object would write
@@ -3435,6 +3567,12 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
+          # The row's own custom fields and the current definitions, under the
+          # row's lock (#3876): this action takes no optimistic lock, so the
+          # struct may predate a field rename. BEFORE the gates that read them.
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`. Without the filter a publish landing after a
           # concurrent transition would stamp `published_at` + artifacts onto a
@@ -3493,11 +3631,16 @@ defmodule KilnCMS.CMS.Content do
         update :publish_scheduled do
           # Run by the AshOban scheduler once `scheduled_at` has passed.
           require_atomic? false
+          # No content input, as on `:publish`. Without this it inherits
+          # `default_accept`; the same on the two scheduled takedowns below.
+          accept []
           # Same room checkpoint as `:publish`, and for the same reason (#1061).
           # "A scheduled publish is never under an open room" is false: schedule
           # for 09:00, keep editing collaboratively, and the cron fires at 09:00
           # into a live room. FIRST, so the gates below see the merged tree.
           change KilnCMS.CMS.Changes.CheckpointCollabRoom
+          # The row's own custom fields, as on `:publish` (#3876).
+          change KilnCMS.CMS.Changes.RefreshCustomFields
           # Same compliance gate as `:publish` (#356) — a scheduled publish must
           # also satisfy any required consent.
           validate KilnCMS.CMS.Validations.RequiredConsent
@@ -3624,6 +3767,8 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
+          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`.
           accept []
@@ -3651,6 +3796,7 @@ defmodule KilnCMS.CMS.Content do
           # record whose `expiry_action` is `:unpublish` — the scheduled mirror
           # of `:unpublish`, clearing the schedule so the trigger can't re-fire.
           require_atomic? false
+          accept []
           # A compare-and-swap on the trigger's `where` (#2746), as on
           # `:publish_scheduled`: an archive, an unpublish, an extended
           # `unpublish_at` or a switched `expiry_action` since the worker's
@@ -3695,6 +3841,7 @@ defmodule KilnCMS.CMS.Content do
         # published again, by a deadline nobody re-set.
         update :archive_scheduled do
           require_atomic? false
+          accept []
           # The same compare-and-swap as `:unpublish_scheduled` (#2746), on
           # this trigger's `where`.
           change filter(
@@ -3757,7 +3904,7 @@ defmodule KilnCMS.CMS.Content do
           # (#879). `from: [:draft, :in_review, :published]`, so the CAS predicate
           # is "not already archived".
           accept []
-          change filter(expr(^ref(:state) != :archived))
+          change filter(expr(^ref(:state) in [:draft, :in_review, :published]))
           change transition_state(:archived)
           # A published record's pending working copy folds into the row, as
           # on `:unpublish` (docs/working-copy.md); a no-op for every other
@@ -3903,24 +4050,23 @@ defmodule KilnCMS.CMS.Content do
           change KilnCMS.CMS.Changes.BroadcastCalendar
         end
 
-        # Permanent hard delete (bypasses archival). Used by "Empty trash" and the
-        # nightly auto-purge; admin/system only via the destroy policy.
+        # Permanent hard delete (bypasses archival), whatever the row's age:
+        # "Empty trash" and *Delete permanently*. Admin only via the destroy
+        # policy. The nightly purge runs `:purge_expired`.
         destroy :purge do
           require_atomic? false
-          # Only a row still in the trash (#2531). AshArchival leaves `:purge`
-          # unfiltered (`exclude_destroy_actions`), so a held struct whose row
-          # someone restored meanwhile hard-deleted live content — no
-          # `deleted` webhook, no artifact cleanup. A miss is a `StaleRecord`,
-          # and the hooks below roll back with it. The mirror of `:restore`.
-          change filter(expr(not is_nil(^ref(:archived_at))))
-          # No FK can reach the chunk table from every content table (#1940).
-          change KilnCMS.CMS.Changes.DeleteChunkEmbeddings
-          # Each connecting `:reference` field's `on_target_delete` rule (R5):
-          # `:restrict` refuses the purge, `:clear` takes this record out of
-          # every referrer's value. `:keep` leaves the broken reference.
-          change KilnCMS.CMS.Changes.ApplyTargetDeleteRules
-          # An editor still open on the trashed row goes to the gone state (#2529).
-          change {KilnCMS.CMS.Changes.BroadcastContentLifecycle, event: :purged}
+          unquote(purge_changes)
+        end
+
+        # The `purge_trashed` trigger's own hard delete (#3132): `:purge`, but
+        # only of a row still past the retention window. One restored and
+        # trashed again after the worker read it starts a new window, so it is a
+        # `StaleRecord` and AshOban cancels the job. No API routes it.
+        destroy :purge_expired do
+          require_atomic? false
+          accept []
+          change filter(unquote(purge_due))
+          unquote(purge_changes)
         end
 
         # Internal (R5): takes a purged record out of this record's
@@ -3940,6 +4086,8 @@ defmodule KilnCMS.CMS.Content do
           # jobs, which then commit or roll back with the purge.
           change set_context(%{warn_on_transaction_hooks?: false})
           change optimistic_lock(:lock_version)
+          # No `Changes.GuardNewFieldValues` (#3875): this only takes items out of
+          # values the row already holds, which the lock above covers.
           change KilnCMS.CMS.Changes.ClearReferenceTarget
           change KilnCMS.CMS.Changes.SetSearchText
           # Exempt from `Changes.RefuseTrashed`: a trashed referrer is cleared
@@ -3967,6 +4115,10 @@ defmodule KilnCMS.CMS.Content do
         # through document-level semantic search.
         update :set_embedding do
           require_atomic? false
+          # Its argument only: `default_accept` would let a caller write content
+          # past every check `:update` runs. The same on `:reindex_search_text`
+          # and `:set_next_occurrence`.
+          accept []
           argument :embedding, KilnCMS.Search.Vector, allow_nil?: true
           change set_attribute(:embedding, arg(:embedding))
           change set_attribute(:embedded_at, &DateTime.utc_now/0), where: present(:embedding)
@@ -3981,6 +4133,9 @@ defmodule KilnCMS.CMS.Content do
         update :set_published_version_id do
           require_atomic? false
           accept [:published_version_id]
+          # The publish stamped `updated_at` already. A second time, moments
+          # later, gave the row a revision the publish never announced (#3951).
+          change KilnCMS.CMS.Changes.KeepUpdatedAt
         end
 
         # Internal: restore a publication date an importer carried over (#487).
@@ -4098,6 +4253,7 @@ defmodule KilnCMS.CMS.Content do
         # document's own stored content, only the search text summarizing it.
         update :reindex_search_text do
           require_atomic? false
+          accept []
           argument :search_text, :string, allow_nil?: false
           # Optional so a caller that predates it still reindexes; the
           # trigger then falls back to the unweighted vector.
@@ -4129,6 +4285,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change optimistic_lock(:lock_version)
           change KilnCMS.I18n.Changes.ApplySharedFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.SetSearchText
           change {KilnCMS.CMS.Changes.FireArtifacts, only_when: :published}
           change {KilnCMS.CMS.Changes.NotifyWebhooks, event: "updated", only_when: :published}
@@ -4165,6 +4322,7 @@ defmodule KilnCMS.CMS.Content do
           # this write is built on (#2281). BEFORE the change that reads them.
           change KilnCMS.CMS.Changes.RestoreHiddenFields
           change KilnCMS.CMS.Changes.ApplyCustomFields
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # The fire carries the pinned date (`Changes.FireArtifacts`), so the
           # artifact derives exactly what this write stored.
@@ -4191,6 +4349,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, resnapshot: :media}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned
@@ -4219,6 +4378,7 @@ defmodule KilnCMS.CMS.Content do
           accept []
           change KilnCMS.CMS.Changes.UnchangedSinceRead
           change {KilnCMS.CMS.Changes.ApplyCustomFields, convert: true}
+          change KilnCMS.CMS.Changes.GuardNewFieldValues
           change KilnCMS.CMS.Changes.KeepUpdatedAt
           # Exempt from `Changes.RefuseTrashed` (#2533): a contract step must
           # reach trashed rows too. Fired only when the row the write returned
@@ -4243,6 +4403,7 @@ defmodule KilnCMS.CMS.Content do
         # window is shorter than the sweep's period.
         update :set_next_occurrence do
           require_atomic? false
+          accept []
           # Nullable on purpose — an event whose series has ended advances to
           # "nothing coming up", and that is a write of `nil`, not a skip.
           argument :next_occurrence_at, :utc_datetime_usec, allow_nil?: true
@@ -4317,6 +4478,12 @@ defmodule KilnCMS.CMS.Content do
         # later mistaken for a derived one and rewritten by a move.
         change KilnCMS.CMS.Changes.TrackAliasDerivation, on: [:create, :update]
 
+        # An entry's type is its parent's and its children's (#4028): a change
+        # of type is refused while it has either, and a move reads both types
+        # again under a lock. Locks rows, so its hooks come after
+        # `GuardNewFieldValues`'. Nothing to do on a compiled type.
+        change KilnCMS.CMS.Changes.HoldEntryType, on: [:create, :update]
+
         # Block field policies (#51): `editable_by` on a `Kiln.Block` field was
         # enforced only by the editor filtering the fields it renders, so the
         # write API / MCP / GraphQL could set an admin-only field as an editor.
@@ -4355,6 +4522,14 @@ defmodule KilnCMS.CMS.Content do
 
         change KilnCMS.CMS.Changes.RecordChangeSeverity, on: [:update]
 
+        # The block event log (D14): what this write did to the document's
+        # live `blocks`, appended in its transaction. Global, not per action:
+        # `blocks` is also written from `before_action` hooks and by actions
+        # that accept no content. After every change that can touch `blocks`,
+        # so its hook reads the stored row last; no hook at all for a type the
+        # log does not record. See the change module.
+        change KilnCMS.CMS.Changes.RecordBlockEvents, on: [:create, :update]
+
         # What a read restriction hides from an editor (#2281) is left out of
         # the record a write RETURNS too (JSON:API, GraphQL, MCP and the
         # console all serialize it). After the commit, and registered last, so
@@ -4384,6 +4559,21 @@ defmodule KilnCMS.CMS.Content do
           # to migrate legacy rows and then freezing them is the worst of both.
           where changing(:slug)
           message "must be lowercase letters, digits and single hyphens between them"
+        end
+
+        # A record in a state a newer release wrote (#3508) is not written by
+        # this one. Each authoring write decides between "a draft, write the
+        # row" and "live, write the working copy" by asking whether the state
+        # is `:published`, and an unknown state would take the draft path on a
+        # record that may be live to the release that knows it. Trashing,
+        # restoring and purging it are refused for the same reason.
+        #
+        # Every update and destroy is refused but the ones named in
+        # `Content.unknown_state_writes/0`, so an action added later is
+        # refused until someone decides otherwise.
+        validate KilnCMS.CMS.Validations.KnownState do
+          on [:update, :destroy]
+          where negate(action_is(KilnCMS.CMS.Content.unknown_state_writes()))
         end
       end
 
@@ -4415,11 +4605,13 @@ defmodule KilnCMS.CMS.Content do
           authorize_if always()
         end
 
-        # Hard delete (`:purge`) is never available to any API key, whatever its
+        # Hard delete is never available to any API key, whatever its
         # scope or the owning user's role — an automation credential has no
         # business permanently destroying content (the write API doesn't route
         # it either). Reversible removals (soft-delete/unpublish/archive) remain.
-        policy action(:purge) do
+        # `:purge_expired` and `:sweep_untitled` are the nightly triggers' own
+        # actions (#3132): no key runs those either.
+        policy action([:purge, :purge_expired, :sweep_untitled]) do
           forbid_if AshAuthentication.Checks.UsingApiKey
           authorize_if always()
         end
@@ -4521,7 +4713,7 @@ defmodule KilnCMS.CMS.Content do
           # because a bypass would also skip every policy declared below it —
           # including ones a later PR adds, which is the whole thing the system
           # actor is supposed to stop happening. `forbid_unless` narrows this
-          # policy's remaining grant to exactly those two actions before
+          # policy's remaining grant to exactly the actions below before
           # offering it, so nothing else on the resource is affected: for a
           # person the first clause has already decided, and for a system actor
           # every other action forbids here.
@@ -4553,9 +4745,10 @@ defmodule KilnCMS.CMS.Content do
           #     `:group` field (`mix kiln.fields.convert`), as the
           #     `:field_conversion` actor.
           #
-          # None accepts input, and none has a caller that is a person. Keep
-          # the list that way: an action anyone else calls does not belong in
-          # it. Each is admitted to the one subsystem that calls it (#1747).
+          # None accepts a content field, only the value it stores where it
+          # takes one at all, and none has a caller that is a person. Keep the
+          # list that way: an action anyone else calls does not belong in it.
+          # Each is admitted to the one subsystem that calls it (#1747).
           forbid_unless action([
                           :clear_reference_target,
                           :convert_custom_field,
@@ -4588,6 +4781,15 @@ defmodule KilnCMS.CMS.Content do
 
           authorize_if {KilnCMS.Checks.SystemActor,
                         subsystem: :cms_bookkeeping, action: :clear_reference_target}
+        end
+
+        # The derived columns are the system's to write. The policy above admits
+        # an editor to every update action, so these say no to one here. It only
+        # narrows: who else may call them is still decided above. The occurrence
+        # index has no actor (`KilnCMS.Events.Index` runs `authorize?: false`).
+        policy action([:reindex_search_text, :set_embedding, :set_next_occurrence]) do
+          forbid_if KilnCMS.CMS.Checks.EditableContentType
+          authorize_if always()
         end
 
         # Publishing is an admin approval step — editors submit for review
@@ -4827,7 +5029,13 @@ defmodule KilnCMS.CMS.Content do
         # restricts published reads to signed-in users who belong to it (see the
         # read policy). Public on the API so headless clients can label gated
         # content — the policy, not field hiding, is the access boundary.
-        attribute :audience, :atom do
+        #
+        # A `KnownAtom` (#3508): an audience this release doesn't know (a newer
+        # release's, or one since taken out of `config :kiln_cms, :audiences`)
+        # loads, is never `:public`, and is in no reader's audiences
+        # (`KilnCMS.Accounts.Scoping.audiences/2`), so staff alone read the
+        # record.
+        attribute :audience, KilnCMS.Types.KnownAtom do
           constraints one_of: KilnCMS.CMS.Audiences.all()
           default :public
           allow_nil? false
@@ -4996,7 +5204,10 @@ defmodule KilnCMS.CMS.Content do
         # `:flag` is the reason the two scheduler triggers below both exclude
         # it in their `where` — a flagged record is never picked up by either,
         # so no worker has to know how to do nothing.
-        attribute :expiry_action, :atom do
+        #
+        # A `KnownAtom` (#3508): an action this release doesn't know is in
+        # neither `where` either, so it acts as `:flag` does.
+        attribute :expiry_action, KilnCMS.Types.KnownAtom do
           allow_nil? false
           default :unpublish
           public? true
@@ -5059,6 +5270,19 @@ defmodule KilnCMS.CMS.Content do
         # errored before this). Still non-writable; `published_at` remains the
         # editorial recency field for published feeds.
         timestamps(public?: true)
+
+        # Declared rather than left to `AshStateMachine`, to make it a
+        # `KnownAtom` (#3508). Last, where that put it, so the API's field
+        # order holds. A state this release doesn't know is never
+        # `:published`: no delivery read, policy or trigger matches the row,
+        # no transition leaves it, and the authoring writes refuse it (the
+        # validation below).
+        attribute :state, KilnCMS.Types.KnownAtom do
+          allow_nil? false
+          default :draft
+          public? true
+          constraints one_of: KilnCMS.CMS.Content.states()
+        end
       end
 
       relationships do

@@ -141,11 +141,28 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
   when none of `field_definitions` is a `:user` field.
   """
   def site_people(org, field_definitions) do
+    for person <- site_roster(org, field_definitions), do: {user_label(person), person.id}
+  end
+
+  @doc """
+  The accounts `site_people/2` is built from, sorted by `user_label/1`, with
+  only `id`, `name` and `email` read: the content list's person filter
+  (`KilnCMSWeb.EditorLive.PersonFilter`, #3937) builds its own labels from the
+  same roster, so the two cannot offer different people. `[]`, with no read,
+  when none of `field_definitions` is a `:user` field.
+  """
+  def site_roster(org, field_definitions) do
     if Enum.any?(field_definitions, &(&1.field_type == :user)) do
-      org
-      |> KilnCMS.Accounts.Scoping.users_with_tier([:admin, :editor, :viewer])
-      |> Enum.sort_by(&user_label/1)
-      |> Enum.map(&{user_label(&1), &1.id})
+      query =
+        org
+        |> KilnCMS.Accounts.Scoping.users_with_tier_query([:admin, :editor, :viewer])
+        |> Ash.Query.select([:id, :name, :email])
+
+      # authorize?: false — the roster read of `Scoping.users_with_tier/2`
+      # (`User`'s read policy is self-only, and a roster is about other
+      # people), narrowed to the three attributes a label needs (#1402).
+      people = KilnCMS.Accounts.list_users!(query: query, authorize?: false)
+      Enum.sort_by(people, &user_label/1)
     else
       []
     end
@@ -372,7 +389,7 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
   def field_label("nofollow"), do: gettext("Do not follow links")
 
   def field_label(field) do
-    case Regex.run(~r/\[([a-z_]+)\]$/, field) do
+    case Regex.run(~r/\[([^\[\]]+)\]$/, field) do
       [_, "body"] -> gettext("Text block")
       [_, name] -> dsl_label(name)
       nil -> dsl_label(field)
@@ -461,6 +478,32 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
       >
         <.icon name="hero-lock-closed-mini" class="size-3" />{c.name}
       </button>
+    </div>
+    """
+  end
+
+  attr :name, :string, required: true, doc: "the input's form name, its lock's key"
+  attr :locked_fields, :any, required: true
+  attr :cursors, :map, required: true
+  slot :inner_block, required: true
+
+  # What goes around one input that takes the field lock: the ring and the
+  # click that opens the takeover dialog while somebody else is in it, and
+  # their badge. The input itself takes `field_attrs/1` and is readonly while
+  # `field_locked?/2`. Only the input and its label go inside: a button here
+  # would open the dialog too.
+  #
+  # Not for the inputs of a block inside a column. They are no form inputs and
+  # store their text by their own `phx-blur`, which `field_attrs/1` would
+  # replace.
+  def lockable_field(assigns) do
+    ~H"""
+    <div
+      class={["relative", lock_ring(@locked_fields, @name)]}
+      {takeover_attrs(@locked_fields, @name)}
+    >
+      {render_slot(@inner_block)}
+      <.field_cursors field={@name} cursors={@cursors} />
     </div>
     """
   end

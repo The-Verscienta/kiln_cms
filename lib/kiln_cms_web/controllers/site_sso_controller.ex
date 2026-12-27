@@ -128,7 +128,14 @@ defmodule KilnCMSWeb.SiteSsoController do
          )
 
   # Reached only once the site's provider vouched for the address, so saying
-  # why tells its owner nothing a stranger could use.
+  # why tells its owner nothing a stranger could use. The same sentence for an
+  # address with an account and one without.
+  defp message(:registration_closed),
+    do:
+      gettext(
+        "Registration is closed on this site, so its single sign-on admits only people who already belong to it. If you were invited, use the link in your invitation email."
+      )
+
   defp message(:restore_held),
     do: gettext("This account can't sign in until an administrator approves it.")
 

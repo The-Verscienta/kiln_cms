@@ -186,6 +186,38 @@ defmodule KilnCMS.Social.AnnouncerTest do
       assert post.error =~ "default locale"
     end
 
+    test "content that is not published is skipped, not posted", ctx do
+      account = account(ctx)
+      unpublished = CMS.unpublish_post!(published_post(ctx), %{}, actor: ctx.actor)
+      archived = CMS.archive_post!(published_post(ctx), %{}, actor: ctx.actor)
+
+      in_review =
+        ctx
+        |> published_post()
+        |> CMS.unpublish_post!(%{}, actor: ctx.actor)
+        |> CMS.submit_post_for_review!(%{}, actor: ctx.actor)
+
+      test_pid = self()
+
+      Req.Test.stub(KilnCMS.Social, fn conn ->
+        send(test_pid, :posted)
+        Req.Test.json(conn, %{"id" => "1"})
+      end)
+
+      for record <- [unpublished, in_review, archived] do
+        assert {:ok, post} = Announcer.announce(record, account, automation_rule_id: nil)
+
+        assert post.state == :skipped
+        assert post.error =~ "not published"
+      end
+
+      # Never live: the ledger is keyed on a publish, so there is no row either.
+      new = CMS.create_post!(%{title: "New", slug: slug()}, actor: ctx.actor)
+      assert {:error, _} = Announcer.announce(new, account, automation_rule_id: nil)
+
+      refute_received :posted
+    end
+
     test "a skip still records what would have been posted", ctx do
       record = published_post(ctx, %{audience: :member, title: "Members only"})
 

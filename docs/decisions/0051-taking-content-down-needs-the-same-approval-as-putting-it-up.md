@@ -4,7 +4,9 @@
   (merged 2026-11-08). It is written after the fact, so it argues against the
   code as it is now. Amended 2026-11-13 by
   [#2894](https://github.com/The-Verscienta/kiln_cms/issues/2894) (the
-  calendar no longer offers a drag it would refuse, see "Amendment").
+  calendar no longer offers a drag it would refuse, see "Amendment"), and
+  2026-12-21 (an update of a record whose state has changed is refused, see the
+  second "Amendment").
 - **References** — [#2134](https://github.com/The-Verscienta/kiln_cms/issues/2134),
   the decision, and [#2472](https://github.com/The-Verscienta/kiln_cms/pull/2472),
   which built it; [#2475](https://github.com/The-Verscienta/kiln_cms/issues/2475),
@@ -129,6 +131,18 @@ handle is worked out when the calendar loads its dates, so a page loaded
 before the switch or a role changed can still offer a drag, and the policy
 refuses it on drop as before. "Add to release" with an Unpublish action is
 still offered to every editor, for the reason given above.
+
+## Amendment (2026-12-21): the row judged is the row written
+
+The dates are still judged on the row as it was read, and that is now also the
+row the update writes. `:update` carries
+`KilnCMS.CMS.Changes.StateUnchangedSinceRead` beside its optimistic lock, so a
+record that was published, unpublished or archived after the read is refused as
+stale (`Ash.Error.Changes.StaleRecord`), for every actor. Before this, the
+workflow writes kept `lock_version`, so an update from an older copy of a draft
+could still set the dates after the record went live. One scheduled since is
+refused by the lock, because a save sets `scheduled_at`. The scheduled twins and
+the internal bookkeeping actions no longer accept either date as input.
 
 How to take content down, step by step, is in
 [Take content down](../take-content-down.md). The permissions are in the

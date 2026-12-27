@@ -167,6 +167,106 @@ defmodule KilnCMS.Social.ReactionTest do
     assert entry.state == :skipped
   end
 
+  describe "a document that is not published when the job runs" do
+    setup do
+      test_pid = self()
+
+      Req.Test.stub(KilnCMS.Social, fn conn ->
+        send(test_pid, :posted)
+        Req.Test.json(conn, %{"id" => "remote-1"})
+      end)
+
+      :ok
+    end
+
+    defp on(ctx, trigger) do
+      Automation.create_rule!(
+        %{
+          name: "On #{trigger}",
+          trigger_event: trigger,
+          action: :social_post,
+          config: %{"provider" => "mastodon"}
+        },
+        actor: ctx.actor,
+        tenant: ctx.org_id
+      )
+    end
+
+    test "is skipped by a rule on unpublish", ctx do
+      post = publish(ctx)
+      account(ctx)
+      on(ctx, :unpublished)
+
+      held = CMS.save_post_working_copy!(reload(post), %{title: "Held title"}, actor: ctx.actor)
+      CMS.unpublish_post!(held, %{}, actor: ctx.actor)
+      drain_oban()
+
+      assert [%{state: :skipped, error: error}] = ledger(ctx)
+      assert error =~ "not published"
+      refute_received :posted
+    end
+
+    test "is skipped by a rule on submit for review", ctx do
+      post = publish(ctx)
+      account(ctx)
+      on(ctx, :in_review)
+
+      reload(post)
+      |> CMS.unpublish_post!(%{}, actor: ctx.actor)
+      |> CMS.submit_post_for_review!(%{}, actor: ctx.actor)
+
+      drain_oban()
+
+      assert [%{state: :skipped}] = ledger(ctx)
+      refute_received :posted
+    end
+
+    test "is skipped by a publish job that runs after the unpublish", ctx do
+      account(ctx)
+      rule(ctx)
+
+      %{title: "Brief", slug: "react-#{System.unique_integer([:positive])}"}
+      |> CMS.create_post!(actor: ctx.actor)
+      |> CMS.publish_post!(%{}, actor: ctx.actor)
+      |> CMS.unpublish_post!(%{}, actor: ctx.actor)
+
+      drain_oban()
+
+      assert [%{state: :skipped}] = ledger(ctx)
+      refute_received :posted
+    end
+
+    test "is told apart on a dynamic type too", ctx do
+      account(ctx)
+      rule(ctx)
+
+      type =
+        CMS.create_type_definition!(
+          %{name: "react#{System.unique_integer([:positive])}", label: "Recipe"},
+          actor: ctx.actor
+        )
+
+      entry = fn title ->
+        %{
+          type_definition_id: type.id,
+          title: title,
+          slug: "react-#{System.unique_integer([:positive])}"
+        }
+        |> CMS.create_entry!(actor: ctx.actor)
+        |> CMS.publish_entry!(%{}, actor: ctx.actor)
+      end
+
+      gone = CMS.unpublish_entry!(entry.("Gone"), %{}, actor: ctx.actor)
+      live = entry.("Live")
+      drain_oban()
+
+      states = Map.new(ledger(ctx), &{&1.content_id, &1.state})
+      assert states == %{gone.id => :skipped, live.id => :posted}
+    end
+
+    defp reload(post), do: CMS.get_post!(post.id, authorize?: false)
+  end
+
   test "the rule's template is used", ctx do
     account(ctx)
     rule(ctx, %{"provider" => "mastodon", "template" => "New: {{title}} {{url}}"})

@@ -313,6 +313,10 @@ defmodule KilnCMS.Accounts.PasswordPolicy do
     Enum.max_by([own, on_org], &Enum.find_index(@tiers, fn tier -> tier == &1 end))
   end
 
+  # A role this release does not know (#3508) is no tier, and
+  # `RoleGrant.effective_role/1` answers `nil` for it. It may be a privileged
+  # one where it was written, so its password meets the strictest rules.
+  defp normalize(nil), do: :admin
   defp normalize(tier) when tier in @tiers, do: tier
   defp normalize(_other), do: :none
 

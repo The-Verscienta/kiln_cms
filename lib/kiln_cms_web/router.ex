@@ -186,6 +186,8 @@ defmodule KilnCMSWeb.Router do
     # Headless draft mode (#1887): a preview token becomes a read grant for the
     # one record it names. After the auth plugs, so it adds to the actor.
     plug KilnCMSWeb.Plugs.PreviewGrant
+    # Which API this is, for the answer to a write that lost a race (409).
+    plug KilnCMSWeb.Plugs.JsonApiSurface
     # `If-Match` on a single-record write → the action's version check (412).
     plug KilnCMSWeb.Plugs.IfMatch
     # `X-Kiln-On-Behalf-Of` on a create: provenance for a draft-write key (#2273).
@@ -215,6 +217,18 @@ defmodule KilnCMSWeb.Router do
   pipeline :api_auth do
     plug :accepts, ["json"]
     plug KilnCMSWeb.Plugs.RateLimit, :auth
+  end
+
+  # The updater's own routes (ADR 0121), and nothing else's: the program
+  # outside the app that swaps the image presents a credential of its own
+  # (`Bearer kilnup_…`, `KilnCMS.Security.UpdaterCredential`). Never `:api`:
+  # `ApiKeyAuth` there answers 401 for a bearer it does not know. No session,
+  # no JWT, no API key, so nothing but that credential is read. On the `:auth`
+  # bucket, like the other routes that judge a credential themselves.
+  pipeline :updater do
+    plug :accepts, ["json"]
+    plug KilnCMSWeb.Plugs.RateLimit, :auth
+    plug KilnCMSWeb.Plugs.UpdaterAuth
   end
 
   # MCP (Model Context Protocol) — LLM authoring clients (docs/mcp.md).
@@ -307,8 +321,9 @@ defmodule KilnCMSWeb.Router do
     #
     # Nothing is lost: a remembered visitor who opens an authoring URL is
     # redirected here by `:live_user_required`, is signed in by this plug, and
-    # `:live_no_user` sends them straight on. One extra redirect, and the
-    # credential is only read on the surface that exists to establish sessions.
+    # `Plugs.ReturnTo` below sends them straight back. Two extra redirects, and
+    # the credential is only read on the surface that exists to establish
+    # sessions.
     #
     # Ahead of `load_from_session` so the sign-in is resolved within the same
     # request. Safe there because the plug is a no-op when the session already
@@ -340,6 +355,16 @@ defmodule KilnCMSWeb.Router do
     # cookie, on the response that establishes it (#1823) — for the session
     # list in settings, and so signing that session out retires the cookie too.
     plug KilnCMSWeb.Plugs.SessionTracking
+    # A visitor the remember-me cookie just signed in goes on to the console
+    # page that sent them here. Last, so the session is judged and marked first.
+    plug KilnCMSWeb.Plugs.ReturnTo, :resume
+  end
+
+  # The console page a signed-out visitor asked for, kept so that signing in
+  # goes back to it. Its own pipeline, for the console's scope only: it writes
+  # the session, which `:browser` must not (#699, public pages are cacheable).
+  pipeline :console_return_to do
+    plug KilnCMSWeb.Plugs.ReturnTo, :remember
   end
 
   # Preview endpoint — authorized by a signed token, not a session/bearer.
@@ -547,7 +572,7 @@ defmodule KilnCMSWeb.Router do
   # below this one holds the signed-in routes that are not the console
   # (`/account`, the billing handoffs), which the allowlist leaves alone.
   scope "/", KilnCMSWeb do
-    pipe_through [:admin_allowlist, :browser]
+    pipe_through [:admin_allowlist, :browser, :console_return_to]
 
     # First-run setup wizard (#1317). Anonymous by necessity — it exists to
     # create the account everything else authenticates as. The route-level gate
@@ -758,6 +783,10 @@ defmodule KilnCMSWeb.Router do
       # site (a canceled backup). Platform admins only: the page refuses anyone
       # else at mount, and `Security.InstanceEvent`'s policy decides every row.
       live "/editor/instance-security-log", InstanceSecurityLogLive, :index
+      # The keys that sign published content, and rotating the ML-DSA-65 one
+      # (#3829). Platform admins only: the page refuses anyone else at mount and
+      # on each event, and `Provenance.SigningKey`'s policies decide the writes.
+      live "/editor/content-signing", ContentSigningLive, :index
       # Which security events alert the site's admins, and how (#2245).
       # Admin-only by the tier gate AND the `CMS.SiteSecurityAlerts` policy.
       live "/editor/security-alerts", SecurityAlertsLive, :index
@@ -803,6 +832,10 @@ defmodule KilnCMSWeb.Router do
       # A site's own AI provider, key and models (#1557). Org-scoped; the
       # operator's AI config (`SEO_MODEL` and friends) stays underneath.
       live "/editor/site-ai", SiteAiLive, :index
+      # A site's own human-verification keys for its public forms (#2505).
+      # Org-scoped; the operator's `CHALLENGE_*` stays underneath, and is the only
+      # one sign-in and registration use.
+      live "/editor/human-verification", SiteChallengeLive, :index
       live "/editor/newsletter", NewsletterLive, :index
       # Paid memberships (#337 Phase 2). Instance-wide provider credentials plus
       # per-site tiers, so the page itself gates on `platform_admin?` — see the
@@ -889,6 +922,10 @@ defmodule KilnCMSWeb.Router do
     # controller (submissions are visitor-provided data, frequently PII;
     # FormSubmission's own policy is admin-only).
     get "/editor/forms/:id/entries/export.csv", FormEntriesExportController, :export_csv
+
+    # One file attached to a form entry (part of #2263): admin-gated in the
+    # controller and by `FormFile`'s own policy.
+    get "/editor/forms/:id/entries/:entry_id/files/:file_id", FormFileDownloadController, :show
 
     # Analytics export (#618, phase 1) — streamed file downloads, editor-gated
     # (not admin-only like governance above: `AnalyticsLive` itself is
@@ -1068,6 +1105,20 @@ defmodule KilnCMSWeb.Router do
     pipe_through :api_auth
 
     post "/rotate", ApiKeyRotationController, :rotate
+  end
+
+  # The updater (ADR 0121): read and claim the open upgrade request, write a
+  # report. Deliberately NOT behind the admin allowlist: the updater runs on
+  # the host and calls the site's public address, and its credential has
+  # networks of its own (`allowed_cidrs`). `:no_store` first, so the 401 and
+  # the 429 carry it too. No cross-origin access: `KilnCMSWeb.Plugs.ApiCORS`
+  # leaves `/api/updater` alone.
+  scope "/api/updater", KilnCMSWeb do
+    pipe_through [:no_store, :updater]
+
+    get "/request", UpdaterController, :show
+    post "/request/claim", UpdaterController, :claim
+    post "/reports", UpdaterController, :report
   end
 
   # MCP server for LLM authoring clients (docs/mcp.md). The tool list comes

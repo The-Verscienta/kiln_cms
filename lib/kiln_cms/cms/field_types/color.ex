@@ -91,5 +91,5 @@ defmodule KilnCMS.CMS.FieldTypes.Color do
 
   defp validation(_definition), do: %{}
 
-  defp message, do: "must be a hex colour such as #ff8800"
+  defp message, do: dgettext("errors", "must be a hex colour such as #ff8800")
 end

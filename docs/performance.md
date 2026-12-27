@@ -167,8 +167,8 @@ metric "headless API p95 under 50 ms" (#1546).
     every content-cache fill stores through `KilnCMS.Cache.FillGuard`: each clear (one key,
     a prefix, or the whole cache, on the saving node and on every node that receives a
     cluster message) leaves a mark, and a fill that began before a mark is served once and
-    not stored. Expect one extra miss right after a save, and
-    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_content_cache"` rising with
+    not stored. Expect
+    `kiln_cms.cache.fill_discarded.count` with `cache="kiln_cms_content_cache"` to rise with
     your write rate. If the mark store is unavailable, content fills go uncached and read
     the database until it is back; they are never served stale.
   - A fire evicts the document's artifact on every other node, and an unpublish or purge
@@ -218,7 +218,7 @@ the cron triggers (`config/config.exs`):
 queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, webhooks: 3,
          scheduling: 5, link_check: 3, federation: 3, push: 3, backups: 1, backup_steps: 1,
          occurrence_backfill: 1, billing_sweeper: 1, billing_maintenance: 1, backup_operations: 3,
-         default: 10]
+         readback: 3, media_maintenance: 1, default: 10]
 ```
 
 | Queue        | Workers                                                |
@@ -226,7 +226,8 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `firing`     | `FireWorker`, `RefireWorker`                           |
 | `search`     | `EmbeddingWorker`, `BlockEmbeddingWorker`, `MeilisearchWorker` |
 | `mail`       | `WorkflowMailWorker`, `Backups.ReportWorker` and `Backups.ReportMailWorker` (backup reports) |
-| `media`      | `VariantWorker`                                        |
+| `media`      | `VariantWorker`, `AVWorker`, `AVStripWorker`, `StagedUploadCleanup` |
+| `media_maintenance` | `Media.DeriveSweepWorker`: every hour, asks again for the poster, duration or variants of media whose job was lost to a storage outage ([media-pipeline.md](media-pipeline.md#after-a-storage-outage)), and for the metadata strip of held uploads. `Media.QuarantineReaper`: every hour, removes held uploads that can't be stripped. `Forms.FileSweepWorker`: every hour and after a deletion, deletes the files of form entries that are gone. All three check each store first and can wait up to 10 seconds on one that hangs, so they are apart from `media`, whose slots uploads need |
 | `webhooks`   | `DeliveryWorker`, `Backups.PingWorker` (a backup schedule's ping URL) |
 | `newsletter` | `SendWorker`, `MailWorker` (newsletter fan-out)        |
 | `billing`    | `WebhookWorker` (inbound payment webhooks)             |
@@ -240,6 +241,7 @@ queues: [firing: 5, search: 5, mail: 3, newsletter: 3, billing: 3, media: 3, web
 | `billing_sweeper` | The billing webhook sweeper's AshOban scheduler and worker jobs (`Billing.WebhookEvent`'s `redrive` and `give_up` triggers, every ten minutes): re-enqueue a provider event left with no job, or give up on it ([memberships.md](memberships.md#the-webhook-sweeper)) |
 | `billing_maintenance` | Billing's scheduled upkeep (#3303, #3304): the daily purge of settled provider webhook events past retention ([memberships.md](memberships.md#retention-of-recorded-events)) and the hourly membership reconcile, which calls the payment provider for each stale membership ([memberships.md](memberships.md#reconciling-memberships-with-the-provider)). Apart from `billing_sweeper` so a slow provider never holds up the webhook sweeper |
 | `backup_operations` | `Backups.Before.OperationWorker`: the editor operations that back up first, Empty trash and deleting a form that has submissions. Each job holds its slot while it waits for its backup, up to 2 hours (job timeout 150 minutes), so at most 3 run at once instance-wide and the request refuses a fourth ([backups.md](backups.md#backups-before-risky-operations-2228)) |
+| `readback`   | `Readback.CheckWorker` (looks at a consumer's page after its webhook is acknowledged, paced per host; a look holds its slot for up to 30 seconds), `Readback.OpenWorker` (opens checks for a change made inside another transaction) and `Readback.SweepWorker` (every ten minutes, picks up checks whose webhook or job was lost). Apart from the sweep, idle until an admin approves a page address under **Webhooks → Page checks** |
 | `scheduling` | Every-minute AshOban triggers (scheduled publish, scheduled unpublish/embargo) |
 | `default`    | Daily AshOban triggers (trash purge, untitled sweep), and the boot-time and cron jobs that have no queue of their own, among them `Jobs.PrivateArgsScrub` (drops private args from finished jobs, ten minutes after boot and daily), `Backups.OperationHoldSweepWorker` (moves along backup holds, every 5 minutes), `Backups.OperationHoldKeepWorker` (removes an ended hold's `.keep`) and `Accounts.ErasureBackfill` |
 
@@ -253,13 +255,13 @@ the other direction: a large newsletter blast must not starve transactional `mai
 inbound payment webhook must not queue behind one — a delayed entitlement event is a paying
 member locked out of what they just bought.
 
-The `backup_steps`, `occurrence_backfill`, `billing_sweeper` and `billing_maintenance` queues are isolated for the
-version they run under rather than for load: during a rolling deploy, a node of the previous
-release still polls `default`, and would run a newer release's job with the older code, or
+The `backup_steps`, `occurrence_backfill`, `billing_sweeper`, `billing_maintenance`,
+`backup_operations`, `readback` and `media_maintenance` queues are isolated for the version they run under rather
+than for load: during a rolling deploy, a node of the previous release still polls `default`, and would run a newer release's job with the older code, or
 fail a job whose worker module it does not have. A deployment that builds Oban's `queues:`
-list itself must carry all four, or their jobs are queued and never run.
+list itself must carry all seven, or their jobs are queued and never run.
 
-**Pool sizing.** Total worker concurrency above is 53, plus 1 for the backup directory queue
+**Pool sizing.** Total worker concurrency above is 61, plus 1 for the backup directory queue
 each node starts at runtime, all sharing the Ecto pool with web requests. Size `POOL_SIZE` (in `config/runtime.exs`) so jobs and web requests don't starve
 each other:
 
@@ -354,14 +356,20 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
   scan to 0.04 ms.
 - **The compound and alias legs check names cheaply first** (#3760). The compound leg
   matches a query that writes a name spaced or joined differently (`huangqi` for Huang
-  Qi); the alias leg matches a query that contains a record's flagged name. Each tests a
-  row's names with one `EXISTS` per flagged field, which unpacks `custom_fields` every
-  time, so both put a check on the row's stored name lexemes in front of it. Two things
-  changed:
+  Qi); the alias leg matches a query that contains a record's flagged name. Testing a
+  row's names unpacks its `custom_fields`, so both put a check on the row's stored name
+  lexemes in front of it:
   - **The check runs first.** With two or more flagged fields, the SQL used to put it
     after the `EXISTS`, so it spared nothing: on one production install with three
     flagged fields, every row ran all three, about 0.5 s for one compound read over 2,000
     herbs that matched nothing. It now comes first.
+  - **A row's flagged fields are read together.** The rows that pass used to have
+    `custom_fields` read again for each flagged field. A large map is stored out of line,
+    so each read fetched and decompressed all of it. One `EXISTS` now covers every flagged
+    field. On 2,060 synthetic records with three flagged fields, about 47 KB of
+    `custom_fields` each and nearly every row passing the check, an alias read went from
+    33–77 ms to 28–59 ms. With maps of about 150 bytes there is nothing to save, and the
+    same alias reads take 1–3 ms longer (7–20 ms to 8–23 ms).
   - **The compound check is stricter.** It used to pass a row holding any one lexeme of
     any rewrite, which on a catalog of short pinyin syllables is most rows. Now a row
     passes only if it holds every lexeme of at least one rewrite, and the title half
@@ -381,6 +389,8 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
   time is the `gate` entry in `Server-Timing`, and `fuzzy` is the trigram reads alone, so
   a slow `fuzzy` and a slow gate no longer look the same
   ([api.md](api.md#search-budget-and-server-timing)).
+  A search over several content types splits the query into the gate's terms when the
+  first type needs them, and the other types reuse them instead of asking again.
 - **Analytics off the request.** The `search_queries` upsert runs on the task supervisor.
 - **A budget per search** (#2166). `query_budget` (`config :kiln_cms, KilnCMS.Search`,
   milliseconds, default **1500**, `:infinity` for none) caps how long one sweep may take.

@@ -65,7 +65,7 @@ defmodule KilnCMS.Search.MeasureFloorTaskTest do
   defp junk(query), do: %{"query" => query, "expected" => [], "class" => "junk"}
 
   defp distance(type, query, opts) do
-    {:ok, [%{distance: distance} | _]} = KilnCMS.Search.semantic_neighbours(type, query, opts)
+    {:ok, [%{distance: distance} | _]} = KilnCMS.Search.semantic_neighbors(type, query, opts)
     distance
   end
 

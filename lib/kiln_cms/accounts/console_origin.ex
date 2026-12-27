@@ -15,7 +15,8 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
     * **every write**, except the closed list in `power_reducing/0`: actions
       that only take power away, so a script running them can't gain
       anything, and an operator under attack can still stop a backup, revoke
-      a key or end a grant. A write added later is refused until someone adds
+      a key or the updater's credential, end a grant or withdraw an upgrade
+      request. A write added later is refused until someone adds
       it here on purpose;
     * **reads of personal data**, the resources in `personal_data/0`. A
       refused read falls through to the resource's own policies (a user still
@@ -26,7 +27,8 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
       mail and billing settings, plugin health) stay open: they carry no
       account's data, and the operator needs them to see what is wrong.
 
-  A generic action counts as a write unless `operational_reads/0` names it.
+  A generic action counts as a write unless `operational_reads/0` names it, or
+  the closed list `power_neutral/0` does: a trigger that gives a script nothing.
   An action this can't classify (no action in the context) counts as a write.
 
   Both platform-power routes ask `refuses?/1`:
@@ -75,7 +77,12 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
       {Accounts.Invitation, :revoke},
       # Delete or reorder backup destinations.
       {Backups.DestinationConfig, :destroy},
-      {Backups.DestinationConfig, :reorder}
+      {Backups.DestinationConfig, :reorder},
+      # Withdraw a pending upgrade request (ADR 0121). Asking for one stays
+      # refused.
+      {KilnCMS.Security.UpgradeRequest, :cancel},
+      # Revoke the updater's credential. Minting one stays refused.
+      {KilnCMS.Security.UpdaterCredential, :revoke}
     ]
   end
 
@@ -112,6 +119,26 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
   end
 
   @doc """
+  Generic actions that are not reads, yet neither give power nor take it, so
+  platform-admin power still authorizes them under a shared origin (#3863).
+
+  `PluginHealthReport :check` makes the node ask hex.pm and the notices feed
+  about its own plugins, now rather than when the cache runs out. A script
+  that ran it would gain nothing: it learns only that a check started, chooses
+  neither what is asked nor where, and can make a node ask at most once a
+  minute. Opening System, or reading the security posture, starts the same
+  round on a cold cache anyway. Its one endpoint takes a bearer token only,
+  never the session a script on a site's pages could ride, but the rule is
+  about the action, not the channel.
+
+  Closed by design, as `power_reducing/0` is: pinned by a test. An action that
+  sends what its caller says, or changes anything a person or a later action
+  reads, does not belong here.
+  """
+  @spec power_neutral() :: [{module(), atom()}]
+  def power_neutral, do: [{KilnCMS.Security.PluginHealthReport, :check}]
+
+  @doc """
   Whether platform-admin power is refused for the action under authorization
   in `context` (a policy check's context: `resource` and `action`) on this
   node right now. Classifies first and counts organizations only for an
@@ -141,14 +168,15 @@ defmodule KilnCMS.Accounts.ConsoleOrigin do
 
   @doc """
   Whether the refusal covers `action` on `resource`, before asking whether it
-  is on: a read of `personal_data/0`, or any write outside `power_reducing/0`.
+  is on: a read of `personal_data/0`, or any write outside `power_reducing/0`
+  and `power_neutral/0`.
   `action` is an action struct (or anything else, which counts as a write).
   """
   @spec covered?(module() | nil, term()) :: boolean()
   def covered?(resource, %{type: :read}), do: resource in personal_data()
 
   def covered?(resource, %{type: :action, name: name}),
-    do: {resource, name} not in operational_reads() and {resource, name} not in power_reducing()
+    do: {resource, name} not in (operational_reads() ++ power_neutral() ++ power_reducing())
 
   def covered?(resource, %{type: type, name: name}) when type in [:create, :update, :destroy],
     do: {resource, name} not in power_reducing()

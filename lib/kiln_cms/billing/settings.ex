@@ -129,6 +129,8 @@ defmodule KilnCMS.Billing.Settings do
     update :clear_credentials do
       accept []
       require_atomic? false
+      # Before the clear, which goes by the row as locked.
+      change get_and_lock_for_update()
       change KilnCMS.Billing.Settings.Changes.ClearCredentials
     end
   end

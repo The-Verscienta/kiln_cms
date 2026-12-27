@@ -7,7 +7,8 @@
 #   docker compose --profile cache   up -d   # + Dragonfly (multi-node shared cache)
 #   docker compose --profile search  up -d   # + Meilisearch
 #   docker compose --profile storage up -d   # + MinIO (S3-compatible)
-#   docker compose --profile all     up -d   # everything
+#   docker compose --profile antivirus up -d # + ClamAV (3 to 4 GB of memory)
+#   docker compose --profile all     up -d   # everything but ClamAV
 
 services:
   postgres:
@@ -86,8 +87,28 @@ services:
       timeout: 5s
       retries: 10
 
+  # Malware scanner (docs/environment-variables.md, "malware scanner"). Nothing
+  # in Kiln uses it until forms can take file uploads. Point the app at it with
+  # CLAMAV_HOST=127.0.0.1.
+  # It needs 3 to 4 GB of memory, so it is not part of the "all" profile. clamd
+  # has no password and no encryption: the port is bound to loopback.
+  # The first start downloads the signatures and takes a few minutes.
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: kiln_clamav
+    profiles: ["antivirus"]
+    environment:
+      # Without these, clamd answers OK for a file it gave up on or can't open.
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
+    ports:
+      - "127.0.0.1:${CLAMAV_PORT:-3310}:3310"
+    volumes:
+      - clamav_data:/var/lib/clamav
+
 volumes:
   postgres_data:
   dragonfly_data:
   meili_data:
   minio_data:
+  clamav_data:

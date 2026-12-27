@@ -83,9 +83,10 @@ no-op, so it's safe to schedule a cron entry before picking a destination.
 
 ## After an upgrade that changes markup
 
-An export copies the stored artifacts, so it carries whatever markup they
-were fired with. When a release changes rendered output without an edit (its
-upgrade notes then suggest `mix kiln.refire_all`), the artifacts change only
+An export copies the stored artifacts, so it carries whatever markup and keys
+they were fired with. When a release changes rendered output without an edit
+(its upgrade notes then suggest `mix kiln.refire_all`; 1.18, which adds
+`updated_at` to `json.json`, is one), the artifacts change only
 when they are re-fired, and an exported tree changes only when you export
 again:
 
@@ -102,7 +103,7 @@ again:
    `--org-id <uuid>` for that one site, or enqueue
    `KilnCMS.Firing.StaticExportWorker`). Files are overwritten in place.
 
-An export taken while the sweep is still running mixes old and new markup.
+An export taken while the sweep is still running mixes old and new bodies.
 
 ## Scope & follow-ons
 

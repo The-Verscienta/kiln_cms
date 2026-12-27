@@ -401,7 +401,7 @@ defmodule KilnCMSWeb.PluginHealthJSONTest do
     assert body["counts"] |> Map.values() |> Enum.sum() == length(body["plugins"])
   end
 
-  test "the check's body is the version and the state, for every state warm/1 answers" do
+  test "the check's body is the version and the state, for every state a 202 carries" do
     for state <- [:started, :in_flight, :floored, :disabled, :nothing_to_check] do
       assert PluginHealthJSON.check(%{state: state}) == %{
                "version" => 1,

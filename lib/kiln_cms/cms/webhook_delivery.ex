@@ -107,9 +107,13 @@ defmodule KilnCMS.CMS.WebhookDelivery do
         # A failed retraction is kept (#1926): it is what the document's
         # governance trail shows, and pruning it would quietly turn a
         # consumer still serving withdrawn content back into "nothing lost".
+        #
+        # The statuses are named (#3508), so a row whose status a newer
+        # release added is kept: whether it may go is that release's to say.
         where expr(
                 inserted_at <= ago(^@retention_days, :day) and
-                  not (retraction == true and status == :failed)
+                  (status in [:pending, :succeeded] or
+                     (status == :failed and retraction == false))
               )
 
         worker_read_action :read
@@ -326,7 +330,9 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     # The payload as dispatched (already serializer-shaped).
     attribute :payload, :map, allow_nil?: false, default: %{}, public?: true
 
-    attribute :status, :atom do
+    # A `KnownAtom` (#3508): a row whose status this release doesn't know is
+    # not sent, pruned, scrubbed or offered for redelivery here.
+    attribute :status, KilnCMS.Types.KnownAtom do
       constraints one_of: [:pending, :succeeded, :failed]
       default :pending
       allow_nil? false

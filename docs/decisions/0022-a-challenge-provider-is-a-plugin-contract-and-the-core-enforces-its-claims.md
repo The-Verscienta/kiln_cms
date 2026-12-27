@@ -5,7 +5,9 @@
   (the contract is unchanged, but a provider's "unavailable", crash or timeout
   may now count as this node being unable to run the check; see
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
-  "Amendment (2026-11-30)").
+  "Amendment (2026-11-30)"). Amended 2026-12-23 by
+  [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505) (a site may
+  pick a provider for its own forms; see "Amendment (2026-12-23)").
 - **References** — [#2249](https://github.com/The-Verscienta/kiln_cms/issues/2249)
   (the third of three parts), following
   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md)
@@ -136,7 +138,35 @@ listed above.
 
 ## Follow-ups
 
-1. Per-site keys and a settings page for forms:
-   [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505).
+1. Per-site keys and a settings page for forms: shipped with
+   [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505), see
+   "Amendment (2026-12-23)".
 2. A self-hosted proof-of-work provider:
    [#2506](https://github.com/The-Verscienta/kiln_cms/issues/2506).
+
+## Amendment (2026-12-23, #2505): a site picks from the built-ins and the operator's plugin provider
+
+A site may set its own provider and keys for its public forms
+([ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
+"Amendment (2026-12-23)"). The provider contract is unchanged.
+
+- **The operator still names the plugin provider.** A site picks from
+  Turnstile, reCAPTCHA and the one plugin provider `CHALLENGE_PROVIDER` names
+  (`KilnCMS.Challenge.site_providers/0`), whether or not the operator set keys
+  for it. Installing a plugin still offers its provider to nobody: its script
+  runs on public pages, so vetting it stays the operator's act.
+- **A provider that is gone holds, rather than turning the check off.** When
+  the operator names another provider or removes the plugin, the forms of a
+  site that picked it hold their entries. The operator's own missing provider
+  still leaves the check off, as decided above: that rule keeps a typo from
+  locking people out of sign-in, and holding a form entry locks nobody out.
+- **The descriptor is memoised per provider id.** The operator's provider and
+  several sites' are now in use at once, so the memo holds an entry for each
+  id. It stays small: an id gets there only as the operator's or as one a site
+  may pick.
+- **Only a built-in provider's keys can be tested from the console.** As with
+  the outage probe, a plugin's `verify/2` is never called for a token nobody
+  submitted.
+
+**Rejected.** Offering every installed plugin's provider to sites: a site admin
+could then run a script the operator never chose.

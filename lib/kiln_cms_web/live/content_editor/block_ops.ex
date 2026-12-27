@@ -596,16 +596,27 @@ defmodule KilnCMSWeb.ContentEditor.BlockOps do
   # `col_update_child` would otherwise stage the edit and only the save-time
   # refusal would stop it.
   defp put_nested_field(socket, id, child_id, field, value) do
-    if nested_field_locked?(socket, id, child_id, field) do
-      socket
-    else
-      bc =
-        update_columns(socket.assigns.block_children, id, fn blocks ->
-          Enum.map(blocks, &maybe_put_field(&1, child_id, field, value))
-        end)
+    if nested_field_locked?(socket, id, child_id, field),
+      do: socket,
+      else: apply_children(socket, children_with(socket, id, child_id, field, value))
+  end
 
-      apply_children(socket, bc)
-    end
+  # The same for the replay of the form after a reconnect (#3972), which puts
+  # the children into the form with everything else it brings. That is every
+  # child on the page, so one nobody touched keeps the value it has.
+  def stage_nested_field(socket, id, child_id, field, value) do
+    child = find_child(socket.assigns.block_children, id, child_id)
+
+    if is_nil(child) or nested_field_untouched?(child, field, value) or
+         nested_field_locked?(socket, id, child_id, field),
+       do: socket,
+       else: assign(socket, :block_children, children_with(socket, id, child_id, field, value))
+  end
+
+  defp children_with(socket, id, child_id, field, value) do
+    update_columns(socket.assigns.block_children, id, fn blocks ->
+      Enum.map(blocks, &maybe_put_field(&1, child_id, field, value))
+    end)
   end
 
   defp nested_field_locked?(socket, id, child_id, field) do

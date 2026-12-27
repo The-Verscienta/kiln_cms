@@ -6,7 +6,8 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
   doubled period Ash's `InvalidAttribute` adds to a message that already ends
   in one. An `InvalidAttribute` reads "<Label>: <its message>.", translated,
   with no "Invalid value provided for" or "Value: …" around it (#3859): the
-  caller's label, else the attribute humanised.
+  caller's label, else the attribute humanised. An `InvalidArgument` and a
+  `Required` read the same way (#3865).
   """
   use KilnCMS.DataCase, async: true
 
@@ -107,7 +108,7 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
       error = invalid("must be less than or equal to %{number}", vars: [number: 5])
 
       assert ash_error_message(error, labels: %{name: "Nom"}) ==
-               "Nom: doit être inférieur ou égal à 5."
+               "Nom : doit être inférieur ou égal à 5."
     end)
   end
 
@@ -116,8 +117,71 @@ defmodule KilnCMSWeb.AshErrorMessageTest do
              "Name: une liste déroulante doit lister au moins une option."
   end
 
-  test "an attribute error without a message keeps Ash's sentence" do
-    assert ash_error_message(invalid(nil)) == "Invalid value provided for name."
+  test "an error without a message says the field is invalid, never the value" do
+    for message <- [nil, ""] do
+      error = invalid(message, value: "secret-ish")
+      assert ash_error_message(error, labels: %{name: "Label"}) == "Label: is invalid."
+    end
+
+    error = Ash.Error.Changes.InvalidArgument.exception(field: :name, value: "secret-ish")
+    assert ash_error_message(error) == "Name: is invalid."
+  end
+
+  test "a refused argument reads like an attribute, without its value (#3865)" do
+    for module <- [
+          Ash.Error.Changes.InvalidArgument,
+          Ash.Error.Action.InvalidArgument,
+          Ash.Error.Query.InvalidArgument
+        ] do
+      error =
+        module.exception(
+          field: :password,
+          message: "must have at least %{min} characters",
+          vars: [min: 8],
+          value: "hunter2"
+        )
+
+      assert ash_error_message(error, labels: %{password: "Secret"}) ==
+               "Secret: must have at least 8 characters."
+    end
+  end
+
+  test "an argument whose label is false is its message alone (#3865)" do
+    error =
+      Ash.Error.Changes.InvalidArgument.exception(field: :user_id, message: "no such account")
+
+    assert ash_error_message(error, labels: %{user_id: false}) == "No such account."
+  end
+
+  test "a missing attribute or argument is named by its label, translated (#3865)" do
+    for module <- [Ash.Error.Changes.Required, Ash.Error.Query.Required],
+        type <- [:attribute, :argument] do
+      error = module.exception(field: :grace_days, type: type)
+
+      assert ash_error_message(error) == "Grace days: is required."
+      assert ash_error_message(error, labels: %{grace_days: "Grace"}) == "Grace: is required."
+
+      Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
+        assert ash_error_message(error, labels: %{grace_days: "Délai"}) ==
+                 "Délai : est obligatoire."
+      end)
+    end
+  end
+
+  test "fields required together are each said to be required (#3865)" do
+    all = [fields: [:host, :port], message: "exactly %{exactly} of %{keys} must be present"]
+
+    error =
+      Ash.Error.Changes.InvalidChanges.exception(all ++ [vars: [exactly: 2, keys: "host,port"]])
+
+    assert ash_error_message(error, labels: %{host: "SMTP host"}) ==
+             "SMTP host: is required. Port: is required."
+
+    # One of the two would do: not "each is required".
+    error =
+      Ash.Error.Changes.InvalidChanges.exception(all ++ [vars: [exactly: 1, keys: "host,port"]])
+
+    assert ash_error_message(error) =~ "exactly 1 of"
   end
 
   test "an ellipsis is kept" do

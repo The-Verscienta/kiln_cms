@@ -33,6 +33,26 @@ defmodule KilnCMS.SiteSsoFixtures do
     }
   end
 
+  @doc """
+  An ML-DSA-65 signing key and its public JWK (RFC 9964, with `kid`), for the
+  operator's provider (#4002). Needs a `:crypto` with ML-DSA.
+  """
+  def ml_dsa_signing_key(kid \\ "test-key") do
+    {public, private} = :crypto.generate_key(:mldsa65, [])
+
+    %{
+      private: private,
+      kid: kid,
+      public: %{
+        "kty" => "AKP",
+        "alg" => "ML-DSA-65",
+        "use" => "sig",
+        "kid" => kid,
+        "pub" => Base.url_encode64(public, padding: false)
+      }
+    }
+  end
+
   @doc "A switched-on provider for `org`."
   def provider!(org, attrs \\ %{}) do
     %{issuer: @issuer, client_id: @client_id, client_secret: @client_secret, label: "Acme staff"}
@@ -91,8 +111,8 @@ defmodule KilnCMS.SiteSsoFixtures do
   Serve the provider from `Req.Test`: discovery, keys, and a token endpoint
   whose ID token carries `claims` (merged over a valid default set, `nonce`
   included when given). `opts`: `:discovery` overrides, `:jwks` (defaults to the
-  key's own), `:sign_with` (a different key), `:alg`, `:test_pid` (receives
-  `{:token_request, conn_body}`).
+  key's own), `:sign_with` (a different key), `:test_pid` (receives
+  `{:token_request, conn_body}`), and `id_token/3`'s.
   """
   def stub_provider!(key, claims, opts \\ []) do
     discovery = discovery(Keyword.get(opts, :discovery, %{}))
@@ -120,7 +140,13 @@ defmodule KilnCMS.SiteSsoFixtures do
     })
   end
 
-  @doc "An ID token signed by `key`, over valid defaults merged with `claims`."
+  @doc """
+  An ID token signed by `key`, over valid defaults merged with `claims`.
+  `opts`: `:alg` (`"RS256"` by default, `"HS256"`, `"ML-DSA-65"` or `"none"`),
+  `:client_secret` (what `HS256` signs with, the site provider's by default),
+  `:header` (merged into an ML-DSA-65 token's header) and `:tamper` (a function
+  of the finished token).
+  """
   def id_token(key, claims, opts \\ []) do
     # Assent validates exp and iat against the OS clock. The VM's corrected
     # clock can lag it after a wall-clock jump during a long test run.
@@ -139,22 +165,39 @@ defmodule KilnCMS.SiteSsoFixtures do
         claims
       )
 
-    case Keyword.get(opts, :alg, "RS256") do
-      "HS256" ->
-        hmac = JOSE.JWK.from_oct(@client_secret)
-
-        {_meta, token} =
-          hmac |> JOSE.JWT.sign(%{"alg" => "HS256"}, payload) |> JOSE.JWS.compact()
-
-        token
-
-      "RS256" ->
-        {_meta, token} =
-          key.jwk
-          |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => key.kid}, payload)
-          |> JOSE.JWS.compact()
-
-        token
-    end
+    opts
+    |> Keyword.get(:alg, "RS256")
+    |> sign(key, payload, opts)
+    |> Keyword.get(opts, :tamper, & &1).()
   end
+
+  defp sign("HS256", _key, payload, opts) do
+    hmac = opts |> Keyword.get(:client_secret, @client_secret) |> JOSE.JWK.from_oct()
+    {_meta, token} = hmac |> JOSE.JWT.sign(%{"alg" => "HS256"}, payload) |> JOSE.JWS.compact()
+    token
+  end
+
+  defp sign("RS256", key, payload, _opts) do
+    {_meta, token} =
+      key.jwk
+      |> JOSE.JWT.sign(%{"alg" => "RS256", "kid" => key.kid}, payload)
+      |> JOSE.JWS.compact()
+
+    token
+  end
+
+  # JOSE doesn't know ML-DSA, and refuses to make an unsigned token.
+  defp sign("ML-DSA-65", key, payload, opts) do
+    header =
+      Map.merge(%{"alg" => "ML-DSA-65", "kid" => key.kid}, Keyword.get(opts, :header, %{}))
+
+    input = encode_part(header) <> "." <> encode_part(payload)
+    signature = :crypto.sign(:mldsa65, :none, input, key.private)
+    input <> "." <> Base.url_encode64(signature, padding: false)
+  end
+
+  defp sign("none", key, payload, _opts),
+    do: encode_part(%{"alg" => "none", "kid" => key.kid}) <> "." <> encode_part(payload) <> "."
+
+  defp encode_part(map), do: map |> JSON.encode!() |> Base.url_encode64(padding: false)
 end

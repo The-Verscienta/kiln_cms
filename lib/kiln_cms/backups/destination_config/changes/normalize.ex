@@ -17,7 +17,7 @@ defmodule KilnCMS.Backups.DestinationConfig.Changes.Normalize do
   use Ash.Resource.Change
 
   alias KilnCMS.Backups.Destination
-  alias KilnCMS.Backups.DestinationConfig.Fields
+  alias KilnCMS.Backups.Destination.Answers
 
   # The settings, by kind, that are put in NFC (#3426).
   @nfc %{"sftp" => ["path"]}
@@ -26,9 +26,27 @@ defmodule KilnCMS.Backups.DestinationConfig.Changes.Normalize do
   def change(changeset, _opts, _context) do
     kind = Ash.Changeset.get_attribute(changeset, :kind)
 
-    changeset
-    |> normalize(:name, &trim/1)
-    |> normalize(:settings, &settings(&1, types(kind), Map.get(@nfc, kind, [])))
+    changeset = normalize(changeset, :name, &trim/1)
+
+    # The adapter's fields are asked for only when there are settings to cast:
+    # a page asks what an admin may do with every row, through this change.
+    if Ash.Changeset.changing_attribute?(changeset, :settings),
+      do: cast_settings(changeset, kind),
+      else: changeset
+  end
+
+  # The answers read here are left for `Validations.AdapterSettings`, so one
+  # save waits for a slow plugin once, and is judged by what cast it (#4043).
+  defp cast_settings(changeset, kind) do
+    Answers.once(fn ->
+      types = types(kind)
+      changeset = normalize(changeset, :settings, &settings(&1, types, Map.get(@nfc, kind, [])))
+
+      if kind in Destination.core_kinds(),
+        do: changeset,
+        else:
+          Ash.Changeset.set_context(changeset, %{backup_destination_answers: Answers.current()})
+    end)
   end
 
   defp normalize(changeset, field, fun) do
@@ -43,11 +61,10 @@ defmodule KilnCMS.Backups.DestinationConfig.Changes.Normalize do
   defp trim(value), do: value
 
   # `%{name => type}` of the adapter's fields; empty when it is not installed
-  # (the validation refuses that).
+  # or didn't answer (the validation refuses both).
   defp types(kind) do
     with true <- is_binary(kind),
-         {:ok, module} <- Destination.adapter(kind),
-         {:ok, fields} <- Fields.of(module) do
+         {:ok, fields} <- Destination.fields(kind) do
       Map.new(fields, &{&1.name, &1.type})
     else
       _ -> %{}

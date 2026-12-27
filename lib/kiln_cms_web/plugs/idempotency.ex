@@ -20,6 +20,10 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
        idempotency_request_in_progress`, `retry-after: 1`. A claim nobody has
        settled for `@stale_after_seconds` is treated as abandoned (its request
        crashed before it could answer) and taken over.
+    5. **Same key, a status this release doesn't know** (a newer release wrote
+       it, #3508) — the same `409`, with `retry-after: 60`. Never taken over and
+       never replayed, even past its 24 hours: it ends when the hourly prune
+       deletes the row.
 
   Which responses are kept: every 2xx, and the 4xx that describe the request
   itself (a validation error, a 404, a 412). Not a 401 / 403 (the caller may fix
@@ -32,6 +36,7 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
   import Plug.Conn
 
   alias KilnCMS.Accounts.IdempotentRequest
+  alias KilnCMS.Types.UnknownAtom
 
   require Logger
 
@@ -39,6 +44,7 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
   @replayed_header "idempotency-replayed"
   @methods ["POST", "PATCH"]
   @stale_after_seconds 60
+  @unknown_retry_after_seconds 60
   @max_body_bytes 1_000_000
   @replayed_response_headers ["content-type", "etag", "location"]
   @not_kept [401, 403, 409, 429]
@@ -107,6 +113,17 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
       {:existing, %{status: :completed} = record} ->
         replay(conn, record)
 
+      # A status a newer release wrote (#3508). Whether the write ran is not
+      # known here, so it is neither run again nor answered from the row.
+      {:existing, %{status: %UnknownAtom{}}} ->
+        conn
+        |> put_resp_header("retry-after", "#{@unknown_retry_after_seconds}")
+        |> refuse(
+          409,
+          "idempotency_request_in_progress",
+          "This server can't tell yet whether the request with this Idempotency-Key finished."
+        )
+
       {:existing, _in_progress} ->
         conn
         |> put_resp_header("retry-after", "1")
@@ -146,8 +163,8 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
            tenant: tenant
          ) do
       {:ok, %IdempotentRequest{} = record} ->
-        if expired?(record) or abandoned?(record),
-          do: reclaim(record, fingerprint, tenant),
+        if reclaimable?(record),
+          do: reclaim(record, fingerprint, tenant, attempt),
           else: {:existing, record}
 
       # Pruned between the failed insert and this read: claim afresh — but
@@ -161,7 +178,7 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
     end
   end
 
-  defp reclaim(record, fingerprint, tenant) do
+  defp reclaim(record, fingerprint, tenant, attempt) do
     # authorize?: false — a system table with a forbid-all policy, as in `claim/4`.
     record
     |> Ash.Changeset.for_update(:reclaim, %{fingerprint: fingerprint},
@@ -171,9 +188,27 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
     |> Ash.update()
     |> case do
       {:ok, record} -> {:claimed, record}
-      {:error, _} -> {:existing, record}
+      {:error, error} -> lost_reclaim(error, record, fingerprint, tenant, attempt)
     end
   end
+
+  # Somebody took the row over, settled it or pruned it since the read: answer
+  # from what it says now. After three rounds it is busy, so it is in progress.
+  defp lost_reclaim(error, record, fingerprint, tenant, attempt) do
+    if stale?(error) and attempt < 3,
+      do: existing(record.scope, record.key, fingerprint, tenant, attempt + 1),
+      else: {:existing, %{record | status: :in_progress}}
+  end
+
+  defp stale?(%{errors: errors}),
+    do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
+
+  defp stale?(_error), do: false
+
+  # Never one in a status this release doesn't know, whatever its age (#3508):
+  # taking it over would run the write again. The hourly prune ends it.
+  defp reclaimable?(%{status: %UnknownAtom{}}), do: false
+  defp reclaimable?(record), do: expired?(record) or abandoned?(record)
 
   defp expired?(record),
     do:
@@ -207,7 +242,9 @@ defmodule KilnCMSWeb.Plugs.Idempotency do
       |> log_failure()
     else
       # authorize?: false — a system table with a forbid-all policy, as in `claim/4`.
-      record |> Ash.destroy(authorize?: false, tenant: tenant) |> log_failure()
+      record
+      |> Ash.destroy(action: :release, authorize?: false, tenant: tenant)
+      |> log_failure()
     end
 
     conn

@@ -329,7 +329,8 @@ defmodule KilnCMS.CMS.UniqueValuesTest do
   end
 
   describe "restoring" do
-    test "a version restore re-checks the value it brings back", %{admin: admin} do
+    # Left out rather than refused (#3995).
+    test "a version restore leaves out a value another record took", %{admin: admin} do
       record = post!(admin, "V-1")
       {:ok, record} = CMS.update_post(record, %{custom_fields: %{"sku" => "V-2"}}, actor: admin)
       post!(admin, "V-1")
@@ -341,10 +342,13 @@ defmodule KilnCMS.CMS.UniqueValuesTest do
 
       assert version
 
-      assert record
-             |> CMS.restore_post_version(%{version_id: version.id}, actor: admin)
-             |> message() =~
-               "another record already uses"
+      restored = CMS.restore_post_version!(record, %{version_id: version.id}, actor: admin)
+
+      assert [%{field: "sku", reason: :taken, message: message}] =
+               KilnCMS.CMS.Changes.RestoreVersion.left_out(restored)
+
+      refute message =~ "V-1"
+      refute Map.has_key?(restored.custom_fields, "sku")
     end
 
     test "restoring from the trash re-checks", %{admin: admin} do

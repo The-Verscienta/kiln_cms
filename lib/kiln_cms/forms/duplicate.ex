@@ -59,6 +59,7 @@ defmodule KilnCMS.Forms.Duplicate do
   alias KilnCMS.Forms
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.NotificationContents
 
   @typedoc """
   What happened to the copy's autoresponder: `:copied` (on, like the
@@ -314,6 +315,9 @@ defmodule KilnCMS.Forms.Duplicate do
     # form already uses the deployment's zone in its place
     # (`DateLimits.time_zone/1`), and so does a copy without one.
     |> Map.update!(:time_zone, &if(Events.known_time_zone?(&1), do: &1))
+    # A choice a later release stored is refused as input too: the copy gets
+    # what this release treats it as.
+    |> Map.put(:notify_contents, NotificationContents.choice(form))
   end
 
   # A slug no form of this site has yet: `contact-copy`, `contact-copy-2`, …

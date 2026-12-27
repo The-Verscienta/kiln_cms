@@ -96,7 +96,7 @@ defmodule KilnCMS.Search do
 
   A sweep normally takes tens of milliseconds, so the budget is not a target.
   It caps the tail: a query embedded while the serving is still compiling, a
-  nearest-neighbour scan on a cold index, a pool queue during a deploy. Those
+  nearest-neighbor scan on a cold index, a pool queue during a deploy. Those
   used to hold a request for as long as they took (27.6 s was measured in
   production around a deploy, #2166). The query embedding gets half of the
   budget, and at most `batch_size/0` budgeted embeddings (and
@@ -308,7 +308,7 @@ defmodule KilnCMS.Search do
   documents by their nearest block, so the section the query is about can
   vouch for the document whatever its opening says. On by default wherever
   semantic search is on, because the rows are already there; one extra
-  indexed nearest-neighbour query per content type per search is the cost.
+  indexed nearest-neighbor query per content type per search is the cost.
   `block_leg: false` switches it off. Block rows exist for **fired**
   (published) documents only, so a draft is reached by the other legs alone.
   """
@@ -404,7 +404,7 @@ defmodule KilnCMS.Search do
   Maximum cosine distance a semantic hit may have and still count as a match,
   or `nil` (the default) for no floor.
 
-  Nearest-neighbour search always returns neighbours. Without a floor the
+  Nearest-neighbor search always returns neighbors. Without a floor the
   semantic leg answers *every* query with its full candidate set, however
   unrelated — a search for gibberish comes back as confident-looking as a real
   one, and because `hybrid/3` fuses that leg in, "no results" becomes
@@ -435,7 +435,7 @@ defmodule KilnCMS.Search do
   from that record's long prose. Filtering the leg *before* fusion made the
   floor the judge of every row, including the rows the keyword leg was about
   to vouch for: on an entity-heavy corpus, "pad thai tom yum" kept two
-  marginal neighbours and dropped both named records, so the leg fed fusion
+  marginal neighbors and dropped both named records, so the leg fed fusion
   noise and withheld the answers (the 2026-09-04 search-ranking report, D2).
   A junk query still returns nothing — with no lexical hit every fused hit is
   semantic-only, and every one of them is over the floor.
@@ -465,9 +465,9 @@ defmodule KilnCMS.Search do
   — rows of `query`, `expected` slugs, `class`, and optionally `type` and
   `locale`; a `junk` row expects nothing) and reports each expected record's
   distance against its nearest competitor, each junk query's nearest
-  neighbour, and the cutoff between the two bands, per class
+  neighbor, and the cutoff between the two bands, per class
   (`Mix.Tasks.Kiln.Search.MeasureFloor`; the numbers behind it are
-  `semantic_neighbours/3`, which runs the same leg hybrid search does).
+  `semantic_neighbors/3`, which runs the same leg hybrid search does).
   Re-run it when the corpus has grown or the embedder changes, then set the
   value between the bands:
 
@@ -684,7 +684,7 @@ defmodule KilnCMS.Search do
 
   A typo and a junk query look alike to every number `hybrid/3` has. Both
   come back with an empty keyword leg, both are answered by the legs that
-  always answer — the semantic legs' nearest neighbours, the any-term
+  always answer — the semantic legs' nearest neighbors, the any-term
   relaxation's one shared word, the trigram guesses — and both score in the
   same band. Measured on a production deployment's held-out set, a cutoff
   that rejected junk rejected every typo with it, in Kiln and in Meilisearch
@@ -1014,7 +1014,7 @@ defmodule KilnCMS.Search do
     if Code.ensure_loaded?(EXLA), do: [compiler: EXLA], else: []
   end
 
-  # `Ash.Query.filter/2` is a macro — for `semantic_neighbours/3`.
+  # `Ash.Query.filter/2` is a macro — for `semantic_neighbors/3`.
   require Ash.Expr
   require Ash.Query
 
@@ -1355,7 +1355,7 @@ defmodule KilnCMS.Search do
   # or not at all.
   defp run_named_leg(:fuzzy, c, ran) do
     {keyword, _relaxed, _han} = leg_value(ran, :keyword)
-    {gate_micros, evidence} = gate_evidence(c.resource, c.query, c.locale, keyword, c.read_opts)
+    {gate_micros, evidence} = gate_evidence(c, keyword)
 
     fuzzy =
       if c.filters == %{} and length(keyword) < @fuzzy_fallback_threshold do
@@ -1971,20 +1971,42 @@ defmodule KilnCMS.Search do
   # matched). A type with no `search_vector` has an empty keyword leg and
   # nothing for the gate to read either; it is answered ungated, as it was,
   # though the attempt is still timed.
-  defp gate_evidence(resource, query, locale, [], read_opts) do
+  defp gate_evidence(c, []) do
     case term_gate() do
       gate when is_map(gate) ->
-        :timer.tc(fn -> assess_terms(resource, query, locale, read_opts, gate) end)
+        :timer.tc(fn ->
+          assess_terms(c.resource, c.query, c.locale, c.read_opts, gate, gate_terms(c))
+        end)
 
       nil ->
         {nil, nil}
     end
   end
 
-  defp gate_evidence(_resource, _query, _locale, _keyword, _read_opts), do: {nil, nil}
+  defp gate_evidence(_c, _keyword), do: {nil, nil}
 
-  defp assess_terms(resource, query, locale, read_opts, gate) do
-    KilnCMS.Search.TermEvidence.assess(resource, query, locale, read_opts, gate)
+  # The query's terms are the same for every section the gate judges: the
+  # query's words under one locale's text-search config, nothing of a section
+  # or of the reader. So a sweep's first section to need them reads them and
+  # the others reuse them (#3760). Read on first need, inside a leg, so a
+  # sweep whose keyword legs all matched reads none, and the budget covers the
+  # read. Two sections that need them at the same moment may each read them,
+  # for the same answer. `nil` outside a sweep: `TermEvidence.assess/6` reads
+  # its own.
+  defp gate_terms(%{opts: opts} = c) do
+    with shared when shared != nil <- Keyword.get(opts, :gate_terms),
+         [] <- :ets.lookup(shared, :terms) do
+      terms = KilnCMS.Search.TermEvidence.terms(c.query, c.locale)
+      :ets.insert(shared, {:terms, terms})
+      terms
+    else
+      [{:terms, terms}] -> terms
+      nil -> nil
+    end
+  end
+
+  defp assess_terms(resource, query, locale, read_opts, gate, terms \\ nil) do
+    KilnCMS.Search.TermEvidence.assess(resource, query, locale, read_opts, gate, terms)
   rescue
     error ->
       if missing_search_vector?(error), do: nil, else: reraise(error, __STACKTRACE__)
@@ -2537,33 +2559,36 @@ defmodule KilnCMS.Search do
 
   @doc """
   The nearest rows of `type` to `query` with their raw cosine distances —
-  `semantic_neighbours/3` reduced to titles, for a quick look in `iex`.
+  `semantic_neighbors/3` reduced to titles, for a quick look in `iex`.
 
       iex> KilnCMS.Search.semantic_distances(:page, "reishi mushroom")
       {:ok, [{"Ling Zhi", 0.31}, {"Medicinal Mushrooms", 0.42}, {"Sitemap", 0.83}]}
 
-  Same options and same caveats as `semantic_neighbours/3`; the measurement
+  Same options and same caveats as `semantic_neighbors/3`; the measurement
   proper is `mix kiln.search.measure_floor`.
   """
   @spec semantic_distances(module() | atom() | Ash.Query.t(), String.t(), keyword()) ::
           {:ok, [{String.t(), float()}]} | {:error, term()}
   def semantic_distances(type, query, opts \\ []) when is_binary(query) do
-    with {:ok, rows} <- semantic_neighbours(type, query, opts) do
+    with {:ok, rows} <- semantic_neighbors(type, query, opts) do
       {:ok, Enum.map(rows, &{&1.title, &1.distance})}
     end
   end
 
   @typedoc """
-  One row of `semantic_neighbours/3`: a record's identity and its raw cosine
+  One row of `semantic_neighbors/3`: a record's identity and its raw cosine
   distance from the query.
   """
-  @type neighbour :: %{
+  @type neighbor :: %{
           id: Ash.UUID.t(),
           slug: String.t(),
           locale: String.t(),
           title: String.t() | nil,
           distance: float()
         }
+
+  @typedoc "The old spelling of `t:neighbor/0`; use that instead."
+  @type neighbour :: neighbor()
 
   @doc """
   The nearest embedded rows of `type` to `query`, nearest first, each with its
@@ -2589,9 +2614,9 @@ defmodule KilnCMS.Search do
   to reuse one embedding across several types (as `hybrid/3` accepts) instead
   of embedding the query here; plus `:actor` / `:authorize?` / `:tenant`.
   """
-  @spec semantic_neighbours(module() | atom() | Ash.Query.t(), String.t(), keyword()) ::
-          {:ok, [neighbour()]} | {:error, term()}
-  def semantic_neighbours(type, query, opts \\ []) when is_binary(query) do
+  @spec semantic_neighbors(module() | atom() | Ash.Query.t(), String.t(), keyword()) ::
+          {:ok, [neighbor()]} | {:error, term()}
+  def semantic_neighbors(type, query, opts \\ []) when is_binary(query) do
     read_opts = Keyword.take(opts, [:actor, :authorize?, :tenant])
     locale = Keyword.get(opts, :locale) || KilnCMS.I18n.default_locale()
 
@@ -2601,25 +2626,32 @@ defmodule KilnCMS.Search do
         else: :search_semantic
 
     type
-    |> neighbour_base()
-    |> neighbour_slug(Keyword.get(opts, :slug))
+    |> neighbor_base()
+    |> neighbor_slug(Keyword.get(opts, :slug))
     |> Ash.Query.limit(Keyword.get(opts, :limit, 20))
     |> Ash.Query.set_context(semantic_context(opts))
     |> Ash.Query.for_read(action, %{query: query, locale: locale})
     |> Ash.read(read_opts)
     |> case do
-      {:ok, rows} -> {:ok, Enum.map(rows, &neighbour_row/1)}
+      {:ok, rows} -> {:ok, Enum.map(rows, &neighbor_row/1)}
       error -> error
     end
   end
 
-  defp neighbour_base(%Ash.Query{} = query), do: query
-  defp neighbour_base(type), do: type |> search_resource() |> Ash.Query.new()
+  @doc "The old spelling of `semantic_neighbors/3`."
+  @deprecated "Use semantic_neighbors/3 instead"
+  @spec semantic_neighbours(module() | atom() | Ash.Query.t(), String.t(), keyword()) ::
+          {:ok, [neighbor()]} | {:error, term()}
+  def semantic_neighbours(type, query, opts \\ []) when is_binary(query),
+    do: semantic_neighbors(type, query, opts)
 
-  defp neighbour_slug(query, nil), do: query
-  defp neighbour_slug(query, slug), do: Ash.Query.filter(query, slug == ^slug)
+  defp neighbor_base(%Ash.Query{} = query), do: query
+  defp neighbor_base(type), do: type |> search_resource() |> Ash.Query.new()
 
-  defp neighbour_row(row) do
+  defp neighbor_slug(query, nil), do: query
+  defp neighbor_slug(query, slug), do: Ash.Query.filter(query, slug == ^slug)
+
+  defp neighbor_row(row) do
     %{
       id: row.id,
       slug: row.slug,
@@ -3230,20 +3262,7 @@ defmodule KilnCMS.Search do
   # hits whatever the clock says — a search with no records to show is not a
   # partial result — but its reranker runs only inside what is left.
   defp run_global(sections, query, deadline, embedded) do
-    outcomes =
-      sections
-      |> Enum.map(fn
-        {key, {:content, resource, opts}} ->
-          {key, fn sweep -> collect_legs(resource, query, opts, sweep) end}
-
-        {key, run} ->
-          {key, fn _sweep -> run.() end}
-      end)
-      |> Budget.run(deadline,
-        concurrency: section_concurrency(),
-        stall_timeout: @section_timeout,
-        grace: cut_grace()
-      )
+    outcomes = run_first_round(sections, query, deadline)
 
     {content, plain} =
       Enum.split_with(sections, &match?({_key, {:content, _resource, _opts}}, &1))
@@ -3277,6 +3296,31 @@ defmodule KilnCMS.Search do
       partial: partial(collected, fused, embedded, Enum.filter(plain, &cut?(outcomes, &1))),
       timings: sweep_timings(collected, fused)
     }
+  end
+
+  # `shared` is where the sections share the gate's terms (`gate_terms/1`).
+  # Public: each section may run in a task of its own.
+  defp run_first_round(sections, query, deadline) do
+    shared = :ets.new(:gate_terms, [:public])
+
+    try do
+      sections
+      |> Enum.map(fn
+        {key, {:content, resource, opts}} ->
+          opts = Keyword.put(opts, :gate_terms, shared)
+          {key, fn sweep -> collect_legs(resource, query, opts, sweep) end}
+
+        {key, run} ->
+          {key, fn _sweep -> run.() end}
+      end)
+      |> Budget.run(deadline,
+        concurrency: section_concurrency(),
+        stall_timeout: @section_timeout,
+        grace: cut_grace()
+      )
+    after
+      :ets.delete(shared)
+    end
   end
 
   defp cut?(outcomes, {key, _run}), do: match?({:cut, _}, outcomes[key])

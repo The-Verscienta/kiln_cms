@@ -33,6 +33,9 @@ defmodule KilnCMSWeb.ArtifactPointInTimeTest do
     body = json_response(conn, 200)
 
     assert body["title"] == "Original"
+    # Version rows do not record `updated_at`, so the historical body leaves it
+    # out (#3951): not null, and not today's value.
+    refute Map.has_key?(body, "updated_at")
     assert [pub_at] = get_resp_header(conn, "x-kiln-published-at")
     assert pub_at =~ ~r/^\d{4}-\d{2}-\d{2}T/
   end
@@ -126,6 +129,7 @@ defmodule KilnCMSWeb.ArtifactPointInTimeTest do
       assert body["title"] == "Original"
       # The public type name, never the shared `entry` storage tier.
       assert body["type"] == type
+      refute Map.has_key?(body, "updated_at")
     end
 
     test "the historical index is scoped to ONE dynamic type", %{

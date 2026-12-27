@@ -96,6 +96,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Billing.Settings, :secret_key_encrypted},
       {KilnCMS.Billing.Settings, :webhook_secret_encrypted},
       {KilnCMS.CMS.SiteAiProvider, :api_key_encrypted},
+      {KilnCMS.CMS.SiteChallengeSettings, :secret_encrypted},
       {KilnCMS.CMS.SiteMailRelay, :password_encrypted},
       {KilnCMS.CMS.SiteSsoProvider, :client_secret_encrypted},
       {KilnCMS.CMS.SiteMeilisearch, :api_key_encrypted},
@@ -105,6 +106,8 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Federation.SiteFederation, :private_key_encrypted},
       {KilnCMS.Mail.Settings, :dkim_private_key_encrypted},
       {KilnCMS.Provenance.Settings, :private_key_encrypted},
+      {KilnCMS.Provenance.SigningKey, :private_key_encrypted},
+      {KilnCMS.Provenance.SigningKey, :sealed_public_key},
       {KilnCMS.Social.Account, :credential_encrypted},
       # `Vault.EncryptedBinary`: plaintext in memory, ciphertext in the column.
       {KilnCMS.Accounts.User, :totp_secret},
@@ -129,6 +132,8 @@ defmodule KilnCMS.Keys.VaultRotationTest do
         "an HMAC of a crawler claim's client address (KilnCMS.Keys.ClientDigest), not ciphertext",
       {KilnCMS.Security.CrawlerSighting, :network_hash} =>
         "an HMAC of the claim's client network (KilnCMS.Keys.ClientDigest), not ciphertext",
+      {KilnCMS.Security.UpdaterCredential, :token_hash} =>
+        "a SHA-256 hash of the updater's token, not ciphertext",
       {KilnCMS.Accounts.User, :legacy_totp_secret} =>
         "the plaintext column from before the TOTP secrets were encrypted, emptied by the backfill",
       {KilnCMS.Accounts.User, :legacy_totp_pending_secret} =>

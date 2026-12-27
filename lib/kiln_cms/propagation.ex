@@ -208,8 +208,9 @@ defmodule KilnCMS.Propagation do
   end
 
   @doc """
-  Settle record `id` when every expected delivery is terminal and the purge is
-  not pending: stamp the latencies, once, and emit the telemetry event.
+  Settle record `id` when every expected delivery is terminal and so is the
+  purge (a purge status this release doesn't know is not): stamp the latencies,
+  once, and emit the telemetry event.
   `:ok` whether or not it was ready.
 
   Always as `KilnCMS.Webhooks.system/0`, whoever calls it: the readiness check
@@ -238,10 +239,14 @@ defmodule KilnCMS.Propagation do
   end
 
   defp ready?(%{completed_at: %DateTime{}}), do: false
-  defp ready?(%{cdn_status: :pending}), do: false
 
-  defp ready?(record),
-    do: record.deliveries_succeeded + record.deliveries_failed >= record.endpoints_expected
+  # The purge's settled states are named (#3508): a status a newer release
+  # added may mean the purge is still running, as `:pending` does.
+  defp ready?(%{cdn_status: status} = record)
+       when status in [:not_configured, :acknowledged, :failed],
+       do: record.deliveries_succeeded + record.deliveries_failed >= record.endpoints_expected
+
+  defp ready?(_record), do: false
 
   defp complete(record, actor) do
     attrs = %{

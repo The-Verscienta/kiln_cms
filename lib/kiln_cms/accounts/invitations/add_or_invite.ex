@@ -33,7 +33,8 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
   carried onto a membership of its own (`Invitations.carry_and_relist/5`) and
   kept: the outcome is `:kept_legacy_tier`, its `membership` the carried row,
   and the notice mail names that tier. The picked custom role is not applied
-  then (it belongs to the lower tier); the admin changes the row with Edit
+  then (it belongs to the lower tier), and `custom_role_dropped?` in the result
+  says whether there was one (#3180); the admin changes the row with Edit
   afterwards if they meant to lower it. A pick at or above the standing tier
   is an ordinary `:added`. An add to another site carries the legacy tier onto
   the default site first, as it always has, and then writes the pick.
@@ -152,9 +153,19 @@ defmodule KilnCMS.Accounts.Invitations.AddOrInvite do
     with {:ok, {outcome, membership}} <- result do
       retire_pending(args, opts)
       notify(user, membership, opts)
-      {:ok, %{outcome: outcome, membership: membership}}
+      {:ok, added(outcome, membership, args)}
     end
   end
+
+  # The carried row has no custom role, so one that was picked is one it lacks.
+  defp added(:kept_legacy_tier, membership, args),
+    do: %{
+      outcome: :kept_legacy_tier,
+      membership: membership,
+      custom_role_dropped?: not is_nil(args.role_id)
+    }
+
+  defp added(outcome, membership, _args), do: %{outcome: outcome, membership: membership}
 
   defp committed({:ok, added}), do: added
   defp committed({:error, error}), do: Repo.rollback(error)

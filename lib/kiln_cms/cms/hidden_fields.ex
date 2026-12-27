@@ -32,7 +32,7 @@ defmodule KilnCMS.CMS.HiddenFields do
   @spec names(map(), struct(), term()) :: [String.t()]
   def names(actor, %{} = document, tenant \\ nil) do
     org_id = org_id(document, tenant)
-    type = ContentTypes.type_name_for(document)
+    type = ContentTypes.grant_key(document)
 
     case Scoping.field_read_grant(actor, org_id, type) do
       nil -> []
@@ -45,12 +45,28 @@ defmodule KilnCMS.CMS.HiddenFields do
   is the key `PrivateFields.all/1` files its fields under (a type atom, or a
   dynamic type's definition id) and `type` its grant key (`ContentTypes`).
   """
-  @spec names_for_scope(map(), Ash.UUID.t(), atom() | Ash.UUID.t(), String.t() | nil) ::
+  @spec names_for_scope(map(), Ash.UUID.t(), atom() | Ash.UUID.t(), String.t() | :unknown | nil) ::
           [String.t()]
   def names_for_scope(actor, org_id, scope, type) do
     case Scoping.field_read_grant(actor, org_id, type) do
       nil -> []
       read -> restricted(actor, org_id, type, read, Map.get(PrivateFields.all(org_id), scope, []))
+    end
+  end
+
+  @doc """
+  Like `names/3` among `definitions`, those of `document`'s type as read with a
+  write: what it stores would outlast a cache that was behind. For any actor:
+  `[]` for one who is not an editor.
+  """
+  @spec names_among(term(), struct(), [struct()]) :: [String.t()]
+  def names_among(actor, %{org_id: org_id} = document, definitions) do
+    if is_map(actor) and Scoping.effective_tier(actor, org_id) == :editor do
+      type = ContentTypes.grant_key(document)
+      read = Scoping.field_read_grant(actor, org_id, type)
+      FieldAccess.hidden_names(definitions, read, Scoping.field_grant(actor, org_id, type))
+    else
+      []
     end
   end
 
@@ -66,19 +82,34 @@ defmodule KilnCMS.CMS.HiddenFields do
   resolve against the definitions the actor may see
   (`Preparations.CustomFieldQuery`).
 
-  `true` only when the actor is restricted somewhere the query can reach: the
-  query's type for a compiled resource, any dynamic type for the shared entry
-  tier.
+  `true` only for an actor a read restriction hides something from, on any type
+  of the site: a filter can name the map of a related record
+  (`filter[category][posts][custom_fields]`), so the query's own type does not
+  bound what it asks about.
   """
   @spec probes_hidden?(map(), Ash.Query.t(), term()) :: boolean()
   def probes_hidden?(actor, %Ash.Query{} = query, tenant) do
-    touches_custom_fields?(query) and restricted_somewhere?(actor, query.resource, tenant)
+    touches_custom_fields?(query) and restricted_somewhere?(actor, tenant)
+  end
+
+  # Only a type with a private field can have one hidden, and `all/1` lists
+  # exactly those.
+  defp restricted_somewhere?(actor, tenant) do
+    org_id = Accounts.org_id(tenant)
+
+    org_id
+    |> PrivateFields.all()
+    |> Enum.any?(fn {scope, names} ->
+      type = if is_atom(scope), do: to_string(scope), else: ContentTypes.grant_key(scope, org_id)
+      read = Scoping.field_read_grant(actor, org_id, type)
+      read != nil and restricted(actor, org_id, type, read, names) != []
+    end)
   end
 
   @doc """
   Does `query` filter or sort on the whole `custom_fields` map? The syntactic
   half of `probes_hidden?/3`, for `Preparations.MaskPrivateFields`, which asks
-  the same question of a reader below editor about the site's private fields.
+  the same question of a reader below editor.
   """
   @spec touches_custom_fields?(Ash.Query.t()) :: boolean()
   def touches_custom_fields?(query) do
@@ -96,6 +127,8 @@ defmodule KilnCMS.CMS.HiddenFields do
 
   defp probe?(%Ash.Query.Not{expression: expression}), do: probe?(expression)
 
+  defp probe?(%Ash.Query.Exists{expr: expression}), do: probe?(expression)
+
   defp probe?(%{__predicate__?: true} = predicate) do
     operands =
       [Map.get(predicate, :left), Map.get(predicate, :right)] ++
@@ -111,13 +144,22 @@ defmodule KilnCMS.CMS.HiddenFields do
   defp custom_fields?(%{name: :custom_fields}), do: true
   defp custom_fields?(_other), do: false
 
-  defp restricted_somewhere?(actor, resource, tenant) do
+  @doc """
+  Does a read restriction hide any private field from `actor` on `resource`?
+  Any dynamic type's counts for the shared entry tier.
+  """
+  @spec restricted?(map(), module(), term()) :: boolean()
+  def restricted?(actor, resource, tenant) do
     org_id = Accounts.org_id(tenant)
 
     if function_exported?(resource, :__kiln_dynamic_entry__, 0) do
       org_id
-      |> ContentTypes.dynamic_all()
-      |> Enum.any?(&(names_for_scope(actor, org_id, &1.definition.id, to_string(&1.type)) != []))
+      |> PrivateFields.all()
+      |> Map.keys()
+      |> Enum.filter(&is_binary/1)
+      |> Enum.any?(
+        &(names_for_scope(actor, org_id, &1, ContentTypes.grant_key(&1, org_id)) != [])
+      )
     else
       names_for_scope(
         actor,
@@ -214,6 +256,30 @@ defmodule KilnCMS.CMS.HiddenFields do
   end
 
   def drop_changes(changes, _hidden), do: changes
+
+  @doc "A version's dumped `changes` map without any custom fields, in either place."
+  @spec drop_all_changes(term()) :: term()
+  def drop_all_changes(%{} = changes) when not is_struct(changes) do
+    changes
+    |> Map.delete("custom_fields")
+    |> map_value("working_fields", &Map.delete(&1, "custom_fields"))
+  end
+
+  def drop_all_changes(changes), do: changes
+
+  @doc """
+  A version's `changes` with `keep` applied to each custom fields map in it, the
+  same two places as `drop_changes/2`. One at a time: which names a snapshot may
+  show depends on what else it holds (`PrivateFields.keep_snapshot/4`).
+  """
+  @spec keep_changes(term(), (map() -> map())) :: term()
+  def keep_changes(%{} = changes, keep) when not is_struct(changes) do
+    changes
+    |> map_value("custom_fields", keep)
+    |> map_value("working_fields", &map_value(&1, "custom_fields", keep))
+  end
+
+  def keep_changes(changes, _keep), do: changes
 
   defp map_value(map, key, fun) do
     case Map.get(map, key) do

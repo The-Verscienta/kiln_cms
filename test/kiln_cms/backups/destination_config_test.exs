@@ -921,6 +921,11 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
                Backups.test_destination(row.id, actor: platform_admin())
 
       assert tested.last_test_fingerprint == server.fingerprint
+
+      # The security log names it too (#3768).
+      assert [%{metadata: metadata}] = events(:backup_destination_tested)
+      assert metadata["ok"] == true
+      assert metadata["fingerprint"] == server.fingerprint
     end
 
     test "a failed Test records none", %{server: server} do
@@ -935,6 +940,11 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
                Backups.test_destination(row.id, actor: platform_admin())
 
       assert tested.last_test_fingerprint == nil
+
+      assert [failed] =
+               Enum.filter(events(:backup_destination_tested), &(&1.metadata["ok"] == false))
+
+      refute Map.has_key?(failed.metadata, "fingerprint")
     end
 
     test "a Test in flight across a re-trust records the key it ran under, and proves nothing",
@@ -948,7 +958,13 @@ defmodule KilnCMS.Backups.DestinationConfigTest do
       assert_receive {:sftp_auth, :password, _user}, 5_000
       retrusted = trust!(row, @other, server.fingerprint)
 
-      assert {:ok, %{last_test_ok: true}} = Task.await(task, 10_000)
+      assert {:ok, %{last_test_ok: true} = returned} = Task.await(task, 10_000)
+
+      # What the Test answers is the row as it is now, with its own outcome
+      # (#3768): the key trusted meanwhile, not the one it began with.
+      assert returned.host_key["fingerprint"] == @other
+      assert returned.last_test_fingerprint == server.fingerprint
+
       tested = Backups.get_backup_destination!(row.id, actor: admin)
       assert tested.last_test_fingerprint == server.fingerprint
       assert tested.host_key["fingerprint"] == @other

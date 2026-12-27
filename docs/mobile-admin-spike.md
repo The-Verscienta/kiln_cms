@@ -261,7 +261,10 @@ Honest limits. Each is filed, so closing #65 doesn't bury them:
   site sets an **App icon URL** in `/editor/branding`; the server fetches it on
   save and measures it (`KilnCMS.Branding.AppIcon`), and only a **square PNG or
   JPEG of at least 512×512** is used. The measured edge is stored alongside the
-  URL and is what the manifest declares.
+  URL and is what the manifest declares. Kiln fetches and measures the image
+  again every night; after two failed nights in a row it goes back to the stock
+  icons and keeps the URL. The icon comes back on the next night it can be
+  measured, or sooner if you save `/editor/branding`.
 
   PNG or JPEG is narrower than the media library accepts, and iOS is the reason:
   `apple-touch-icon` has no format negotiation and no second candidate, and iOS

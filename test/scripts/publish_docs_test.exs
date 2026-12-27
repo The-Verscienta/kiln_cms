@@ -12,6 +12,10 @@ defmodule KilnCMS.Scripts.PublishDocsTest do
   """
   use ExUnit.Case, async: true
 
+  # Several tests here render every guide: about 25 s alone on a CI runner, and
+  # it shares one with the rest of its shard.
+  @moduletag timeout: 240_000
+
   alias KilnCMS.HTMLSanitizer
 
   @public_groups [
@@ -484,11 +488,18 @@ defmodule KilnCMS.Scripts.PublishDocsTest do
   # makes an image block of. It reads the publisher's own parse, so code
   # (fenced or indented), HTML comments and nesting count exactly as they do
   # there, and decides from that tree independently of `blocks/2`, the code
-  # under test.
+  # under test. Markdown spells every image with `![`, so a guide without one is
+  # not parsed a second time: over every guide that took a slow CI runner past
+  # the test's minute.
   defp standalone_local_image?(markdown, source) do
-    markdown
-    |> KilnPublish.Markdown.parse(source)
-    |> Enum.any?(fn
+    String.contains?(markdown, "![") and
+      markdown
+      |> KilnPublish.Markdown.parse(source)
+      |> Enum.any?(&standalone_local_image_node?(&1, source))
+  end
+
+  defp standalone_local_image_node?(node, source) do
+    case node do
       {"p", _attrs, children, _meta} ->
         case Enum.reject(children, &(is_binary(&1) and String.trim(&1) == "")) do
           [{"img", attrs, _, _}] ->
@@ -501,7 +512,7 @@ defmodule KilnCMS.Scripts.PublishDocsTest do
 
       _top_level_node ->
         false
-    end)
+    end
   end
 
   defp fixture_doc(dir, blocks) do

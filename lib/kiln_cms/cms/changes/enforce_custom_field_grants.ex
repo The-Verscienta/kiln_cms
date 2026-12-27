@@ -17,7 +17,13 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
       creates ungoverned.
     * **Hidden keys.** A private field the editor's `field_read_grants` hides
       from them (`FieldAccess.hidden_names/3`) cannot be written by them
-      either, on a create or an update.
+      either: sent at all, on a create or an update, it is refused
+      (`refuse_hidden/2`, which `Changes.RestoreHiddenFields` calls ahead of
+      everything that reads the payload).
+
+  A write that gives an entry **another type** is held to both types' rules: a
+  custom field must be granted under each, and one either type hides from the
+  editor can't be sent.
 
   A restricted editor also may not run `:restore_version` for a type they hold
   a read restriction on: a restore rewrites `custom_fields` wholesale and would
@@ -25,6 +31,10 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
   refused it by `EnforceFieldGrants`.)
 
   ## What counts as a change
+
+  For a field the editor may read. A hidden one is never compared, neither with
+  the stored value nor with a default: whatever is sent for it, a blank
+  included, gets the same answer.
 
   Only the keys the editor **supplied**, compared **after coercion** against the
   stored value, the way `KilnCMS.I18n.Validations.SharedFieldsReadOnly` judges a
@@ -64,10 +74,15 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
 
   @impl true
   def change(changeset, _opts, %{actor: %{} = actor} = context) do
-    case restriction(changeset, actor) do
-      nil -> changeset
-      restriction -> enforce(changeset, restriction, context)
-    end
+    old = old_restriction(changeset, actor)
+
+    changeset =
+      case restriction(changeset, actor) do
+        nil -> changeset
+        restriction -> enforce(changeset, restriction, context)
+      end
+
+    if old, do: enforce_old(changeset, old, context), else: changeset
   end
 
   def change(changeset, _opts, _context), do: changeset
@@ -88,19 +103,28 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
   """
   @spec restriction(Ash.Changeset.t(), map()) :: restriction() | nil
   def restriction(changeset, actor) do
+    type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
+    restriction(changeset, actor, ContentTypes.grant_key(changeset), type_id)
+  end
+
+  # The same under the type the entry has before this write, if that changes it.
+  defp old_restriction(changeset, actor) do
+    if ContentTypes.changes_type?(changeset) do
+      type_id = changeset.data.type_definition_id
+      restriction(changeset, actor, ContentTypes.grant_key(changeset.data), type_id)
+    end
+  end
+
+  defp restriction(changeset, actor, type, type_id) do
     with :editor <- Scoping.effective_tier(actor, changeset),
-         type when is_binary(type) <- ContentTypes.type_name_for(changeset) do
+         false <- is_nil(type) do
       write = Scoping.field_grant(actor, changeset, type)
       read = Scoping.field_read_grant(actor, changeset, type)
       per_key? = FieldAccess.per_key?(write)
 
       if per_key? or read != nil do
         definitions =
-          ApplyCustomFields.definitions(
-            changeset.resource,
-            Ash.Changeset.get_attribute(changeset, :type_definition_id),
-            changeset.to_tenant
-          )
+          ApplyCustomFields.definitions(changeset.resource, type_id, changeset.to_tenant)
 
         %{
           write: write,
@@ -112,6 +136,40 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
       end
     else
       _not_restricted -> nil
+    end
+  end
+
+  @doc """
+  Refuses each of the `hidden` fields the write sends, and takes them out of the
+  payload, so that nothing after this (coercion, the unique check, a comparison)
+  answers for their values.
+  """
+  @spec refuse_hidden(Ash.Changeset.t(), [String.t()]) :: Ash.Changeset.t()
+  def refuse_hidden(changeset, hidden) do
+    case Enum.filter(hidden, &(&1 in sent(changeset))) do
+      [] -> changeset
+      names -> names |> Enum.reduce(leave_out(changeset, names), &add_violation(&2, [&1]))
+    end
+  end
+
+  # What was cast from the input as well: Ash drops a change equal to the data.
+  defp sent(changeset) do
+    for %{} = fields <- [
+          Map.get(changeset.attributes, :custom_fields),
+          Map.get(changeset.casted_attributes, :custom_fields)
+        ],
+        key <- Map.keys(fields),
+        do: to_string(key)
+  end
+
+  defp leave_out(changeset, names) do
+    case Ash.Changeset.fetch_change(changeset, :custom_fields) do
+      {:ok, %{} = fields} ->
+        rest = Map.reject(fields, fn {key, _value} -> to_string(key) in names end)
+        Ash.Changeset.force_change_attribute(changeset, :custom_fields, rest)
+
+      _not_changed ->
+        changeset
     end
   end
 
@@ -135,6 +193,27 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
     end
   end
 
+  # The payload is in the new type's fields, so those say what it changes. The
+  # new type's own rule may have refused a path already.
+  defp enforce_old(changeset, old, context) do
+    if judged?(changeset) and (old.per_key? or old.hidden != []) do
+      type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
+      new = ApplyCustomFields.definitions(changeset.resource, type_id, changeset.to_tenant)
+
+      changeset
+      |> changed_paths(%{old | definitions: new}, context)
+      |> Enum.reject(&allowed?(&1, old))
+      |> Enum.map(&violation/1)
+      |> Enum.reject(&already?(changeset, &1))
+      |> Enum.reduce(changeset, &Ash.Changeset.add_error(&2, &1))
+    else
+      changeset
+    end
+  end
+
+  defp already?(changeset, violation),
+    do: Enum.any?(changeset.errors, &(Map.get(&1, :message) == violation[:message]))
+
   # Only a write that carries `custom_fields` has keys to judge (an update that
   # leaves it alone only refreshes computed fields).
   defp judged?(changeset) do
@@ -146,12 +225,7 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
 
   # The paths (`["name"]`, `["group", "sub"]`) the editor's payload moves.
   defp changed_paths(changeset, restriction, context) do
-    # A default the payload left the field blank for (#2286) is the system's
-    # value, not the editor's edit.
-    supplied =
-      (ApplyCustomFields.supplied_keys(changeset) || []) --
-        ApplyCustomFields.defaulted_keys(changeset)
-
+    supplied = supplied(changeset)
     new = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
     old = current(changeset, context)
 
@@ -160,6 +234,13 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
         definition.name in supplied,
         path <- paths(definition, Map.get(new, definition.name), Map.get(old, definition.name)),
         do: path
+  end
+
+  # A default the payload left the field blank for (#2286) is the system's
+  # value, not the editor's edit.
+  defp supplied(changeset) do
+    (ApplyCustomFields.supplied_keys(changeset) || []) --
+      ApplyCustomFields.defaulted_keys(changeset)
   end
 
   # A throwaway run of the real coercion (its errors are the real change's to
@@ -305,11 +386,13 @@ defmodule KilnCMS.CMS.Changes.EnforceCustomFieldGrants do
       (not restriction.per_key? or FieldAccess.writable?(restriction.write, path))
   end
 
-  defp add_violation(changeset, path) do
-    Ash.Changeset.add_error(changeset,
+  defp add_violation(changeset, path), do: Ash.Changeset.add_error(changeset, violation(path))
+
+  defp violation(path) do
+    [
       field: :custom_fields,
       message:
         "#{FieldAccess.key(path)} cannot be changed: outside your field grant for this content type"
-    )
+    ]
   end
 end

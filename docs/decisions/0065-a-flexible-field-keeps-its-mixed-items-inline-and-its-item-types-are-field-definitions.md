@@ -1,6 +1,7 @@
 # 0065. A flexible field keeps its mixed items inline, and its item types are field definitions
 
-- **Status** — accepted (2026-11-16). PR 5 of 7 (the API and typed export) is done;
+- **Status** — accepted (2026-11-16); amended 2026-12-20 (the check-then-act
+  window is closed, see "Deleting an item type"). PR 5 of 7 (the API and typed export) is done;
   PRs 4 to 7 of the plan are tracked in `docs/flexible-content-plan.md`.
 - **References** — [#2282](https://github.com/The-Verscienta/kiln_cms/issues/2282)
   (PR 1 of `docs/flexible-content-plan.md`, section 9: the model and the
@@ -192,6 +193,14 @@ in which case `SyncFieldValues` removes the items in the destroy's own transacti
   `ApplyCustomFields` on the next write that names the field (the editor shows
   it as a locked card and drops it on save, see below). A purge that fails
   rolls the destroy back.
+
+  *Amended 2026-12-20 ([#3875](https://github.com/The-Verscienta/kiln_cms/issues/3875)):*
+  this window is closed. A save that adds an item shares a lock with the
+  destroy ([ADR 0120](0120-a-save-that-gives-a-custom-field-its-first-value-shares-a-lock-with-that-fields-rename-and-is-refused-not-moved.md)).
+  One that commits first has its item removed with the type; one that comes
+  later waits for the destroy and is refused as changed elsewhere, so no orphan
+  item is stored. During a rolling deploy this holds only between nodes that
+  run the release with #3875.
 
 ### Write strictness: strict, drop, import
 
@@ -439,7 +448,8 @@ decisions, and the reason beside each:
   sub-fields and `fields` the rest. An item naming a type the site no longer
   defines is `nil`, so it drops out, as any value that does not fit does. The
   nesting cap is `FieldDefinition.max_flexible_depth/0`, not the group cap.
-  Both `settings` and `fields` carry `GraphqlLimits.list_complexity/3`.
+  Both `settings` and `fields` are priced as lists of five rows
+  (`GraphqlLimits.custom_values_complexity/3`).
 - **Schema export: the union is a def, the field carries a `$ref`.** Each
   field's items become `flex_<type>_<field>` (a `oneOf` over `flex_*` member
   defs, one per item type, discriminated by `_type`), not an inline union per
@@ -473,11 +483,30 @@ decisions, and the reason beside each:
 now a `$ref` to the union: a validating consumer is stricter (closed members,
 `_type` required). There is no migration.
 
-**Left open.** `fields(names:)` prices every name at the whole selection, so the
-generated fragment is over the default `max_complexity` of 200 with or without
-flexible items (one `multiple` string field: 631; with a flexible field: 1241).
-That predates this PR and is a follow-up, so no test asserts the fragment's
-complexity.
+**Closed later: the fragment's cost (#3346).** `fields(names:)` priced every
+name at the whole selection, so no generated fragment with a list, group or
+flexible field ran under the complexity cap of 200 (one `multiple` string field:
+631; with a flexible field: 1241). The cap stays at 200. What changed:
+
+- **A value is priced at its dearest type, not at all of them.** A value has one
+  object type, so `GraphqlLimits` counts what every value selects plus the most
+  expensive `... on X`. That never undercuts what the selection resolves for a
+  value, and never exceeds the old price. It does not look a name's kind up:
+  that would read the definitions before the document is accepted and show a
+  stranger the kind of a private field.
+- **The fragment reads each field in its own call.** The price cannot tell which
+  name has which kind, so a string list sharing a call with a flexible field
+  costs as much as it: the mix below would cost 349 for its three such fields in
+  one call, and costs 141 in three.
+  `<Type>CustomFields` therefore has a property per field, not one `fields`.
+- **The fragment selects only the kinds a field holds**, from annotations on the
+  `graphql: true` export (`x-kiln-graphql-item-kind`, `-sub-kinds`,
+  `-setting-kinds`). A value of a kind it does not select has a `__typename` and
+  a `name` alone, and the Swift and Kotlin models decode it as unknown, so a
+  sub-field added later does not break a shipped app.
+- **The mix that fits is stated and tested**: ten scalars, a string list, a
+  group and a flexible field with settings, for one record (151). A larger type splits the
+  query (`docs/headless-graphql-api.md`).
 
 ## What was rejected
 

@@ -186,7 +186,7 @@ defmodule KilnCMS.Security.AlertMail do
       end
 
     "<p>At #{escape(data.occurred_at)} (UTC), an entry to #{form} was held in Spam because " <>
-      "its human-verification check was completed on a site this deployment doesn't serve. " <>
+      "its human-verification check was completed on a hostname the form doesn't accept. " <>
       "If a headless site sends this form, ask whoever runs the server to add its hostname " <>
       "to CHALLENGE_HOSTNAMES; if it doesn't, someone may be posting to the form from a site " <>
       "of their own. Held entries are deleted with the rest of Spam, so review them on the " <>

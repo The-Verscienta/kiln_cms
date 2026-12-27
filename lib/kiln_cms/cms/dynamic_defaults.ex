@@ -49,6 +49,7 @@ defmodule KilnCMS.CMS.DynamicDefaults do
 
   alias KilnCMS.CMS.Computed.Context
   alias KilnCMS.CMS.Conditions
+  alias KilnCMS.CMS.FieldDefinition
 
   @sources [:today, :now, :current_user, :site_locale, :copy_of]
 
@@ -73,9 +74,13 @@ defmodule KilnCMS.CMS.DynamicDefaults do
   def sources_for(type) when type in @copy_types, do: [:copy_of]
   def sources_for(_type), do: []
 
-  @doc "Whether `definition` carries a dynamic default."
+  @doc """
+  Whether `definition` carries a dynamic default. One whose source a newer
+  release wrote (#3890) does not: nothing here can answer it, so the field is
+  left to its static `default`, if any.
+  """
   @spec dynamic?(map()) :: boolean()
-  def dynamic?(definition), do: not is_nil(Map.get(definition, :default_source))
+  def dynamic?(definition), do: not is_nil(FieldDefinition.default_source_of(definition))
 
   @doc """
   `definitions` with each dynamic default settled for this write, and the names
@@ -122,8 +127,8 @@ defmodule KilnCMS.CMS.DynamicDefaults do
   end
 
   # A dynamic source stands in for `default`; with no create to default, none.
-  defp strip(%{default_source: nil} = definition), do: definition
-  defp strip(definition), do: %{definition | default: nil}
+  defp strip(definition),
+    do: if(dynamic?(definition), do: %{definition | default: nil}, else: definition)
 
   defp value(%{default_source: :today}, ctx, _by_name), do: Date.to_iso8601(ctx.today)
 
@@ -157,11 +162,13 @@ defmodule KilnCMS.CMS.DynamicDefaults do
   # A copy of a source the payload left blank is that source's own default —
   # one hop only (`Validations.DefaultSource` refuses a source that itself
   # copies).
-  defp source_default(%{default_source: source} = definition, ctx, by_name)
-       when source not in [nil, :copy_of],
-       do: value(definition, ctx, by_name)
+  defp source_default(nil, _ctx, _by_name), do: nil
 
-  defp source_default(_definition, _ctx, _by_name), do: nil
+  defp source_default(definition, ctx, by_name) do
+    if FieldDefinition.default_source_of(definition) in [nil, :copy_of],
+      do: nil,
+      else: value(definition, ctx, by_name)
+  end
 
   defp blank_payload?(nil), do: true
   defp blank_payload?(value) when is_binary(value), do: String.trim(value) == ""

@@ -43,6 +43,13 @@ defmodule KilnCMSWeb.AccountsLive do
   boxes must start from the stored set, or saving the panel unchanged clears it
   (#2783).
 
+  ## Erased accounts
+
+  An erased account's page shows one note in place of the platform access,
+  audiences and temporary role panels, because the actions refuse all three
+  (`KilnCMS.Accounts.Errors.AccountErased`). A page loaded before the erasure
+  still has them; the first refusal reloads it (#3023, #3034).
+
   ## Accounts held after a restore
 
   A database restore holds every staff account but the admin the operator
@@ -74,6 +81,9 @@ defmodule KilnCMSWeb.AccountsLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   require Ash.Expr
 
   alias KilnCMS.Accounts
@@ -81,6 +91,8 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Accounts.AdminSignInUnlock
   alias KilnCMS.Accounts.Changes.ResetSecondFactor
+  alias KilnCMS.Accounts.Errors.AccountErased
+  alias KilnCMS.Accounts.Errors.ErasureFailed
   alias KilnCMS.Accounts.Errors.NothingToReset
   alias KilnCMS.Accounts.Errors.PlatformAdminTarget
   alias KilnCMS.Accounts.RestoreHold
@@ -89,6 +101,7 @@ defmodule KilnCMSWeb.AccountsLive do
   alias KilnCMS.Accounts.SignOutEveryone
   alias KilnCMS.Accounts.SiteAudiences
   alias KilnCMS.CMS.Changes.SaverVerifiedSecondFactor
+  alias KilnCMS.ErrorSummary
   alias KilnCMSWeb.ConsoleOriginComponents
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PromotionWarning
@@ -246,7 +259,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -293,7 +306,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -327,7 +340,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -348,7 +361,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, gettext("Temporary role ended."))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -361,7 +374,7 @@ defmodule KilnCMSWeb.AccountsLive do
          put_flash(socket, :info, gettext("Sent a reset link to %{email}.", email: account.email))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -380,7 +393,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, approved_message(user))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, write_refused(socket, error)}
     end
   end
 
@@ -408,7 +421,7 @@ defmodule KilnCMSWeb.AccountsLive do
          )}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -456,7 +469,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply, reload_account(socket, gettext("Signed out of every session."))}
 
       {:error, error} ->
-        {:noreply, put_flash(socket, :error, ash_error_message(error))}
+        {:noreply, put_flash(socket, :error, error_message(error))}
     end
   end
 
@@ -486,7 +499,7 @@ defmodule KilnCMSWeb.AccountsLive do
         {:noreply,
          socket
          |> assign(:removing, nil)
-         |> put_flash(:error, ash_error_message(error))}
+         |> put_flash(:error, removal_error(error, disposition))}
     end
   end
 
@@ -543,8 +556,82 @@ defmodule KilnCMSWeb.AccountsLive do
       true ->
         socket
         |> assign(:resetting_second_factor, nil)
-        |> put_flash(:error, ash_error_message(error))
+        |> write_refused(error)
     end
+  end
+
+  # A refusal about the account itself (`:id`, `:user_id`, `:status`) is a whole
+  # sentence, so it gets no subject; a refused field gets its label (#3865).
+  defp error_message(error) do
+    ash_error_message(error,
+      labels: %{
+        id: false,
+        user_id: false,
+        status: false,
+        role: gettext("Platform role"),
+        granted_role: gettext("Grant role"),
+        granted_role_expires_at: gettext("Expires"),
+        audiences: gettext("Audiences"),
+        code: gettext("Code from your authenticator app")
+      }
+    )
+  end
+
+  # Why an account was not deleted. A failure that is no refusal is named by its
+  # kind only: its message can quote the account's row.
+  @doc false
+  # Public for the test of the last kind, which no step reports any more.
+  @spec removal_error(term(), String.t()) :: String.t()
+  def removal_error(error, disposition) do
+    failed = ErasureFailed.find(error)
+
+    cond do
+      failed ->
+        gettext(
+          "The account wasn't erased: step %{step} failed (%{error}). The server log shows where. You can run the deletion again.",
+          step: failed.step,
+          error: failed.error
+        ) <> content_stays(disposition)
+
+      ErrorSummary.foreign?(error) ->
+        gettext("The account wasn't erased (%{error}). You can run the deletion again.",
+          error: ErrorSummary.describe(error)
+        ) <> content_stays(disposition)
+
+      true ->
+        error_message(error)
+    end
+  end
+
+  # The content goes first (`AccountRemoval`), and a failed erasure does not
+  # bring it back.
+  defp content_stays("keep"), do: ""
+
+  defp content_stays("archive"),
+    do: " " <> gettext("Any of its content already archived stays archived.")
+
+  defp content_stays("trash"),
+    do: " " <> gettext("Any of its content already moved to the trash stays there.")
+
+  # Erased after this page loaded: reloaded, the panels that could only be
+  # refused again give way to the note that says why (#3023, #3034).
+  defp write_refused(socket, error) do
+    if account_erased?(error) do
+      reload_account(
+        socket,
+        gettext("This account was erased after this page loaded, so nothing was changed."),
+        :error
+      )
+    else
+      put_flash(socket, :error, error_message(error))
+    end
+  end
+
+  defp account_erased?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%AccountErased{}, &1))
   end
 
   defp platform_admin_refusal?(error) do
@@ -1079,9 +1166,13 @@ defmodule KilnCMSWeb.AccountsLive do
       </section>
 
       <.restore_hold_panel :if={restore_held?(@account)} {assigns} />
-      <.access_panel {assigns} />
-      <.audiences_panel {assigns} />
-      <.temporary_role_panel {assigns} />
+      <%= if @account.anonymized_at do %>
+        <.erased_note />
+      <% else %>
+        <.access_panel {assigns} />
+        <.audiences_panel {assigns} />
+        <.temporary_role_panel {assigns} />
+      <% end %>
       <.sites_panel {assigns} />
       <.danger_panel {assigns} />
     </div>
@@ -1153,6 +1244,21 @@ defmodule KilnCMSWeb.AccountsLive do
     """
   end
 
+  # In place of the platform access, audiences and temporary role panels: every
+  # write they offer is refused for an erased account (`Errors.AccountErased`),
+  # ending a leftover grant included (#3023, #3034).
+  defp erased_note(assigns) do
+    ~H"""
+    <section id="account-erased" class="card card-pad">
+      <p class="text-sm text-base-content/70">
+        {gettext(
+          "This account was erased. It can't be given a platform role, a temporary role or audiences."
+        )}
+      </p>
+    </section>
+    """
+  end
+
   defp access_panel(assigns) do
     ~H"""
     <section class="card card-pad space-y-4">
@@ -1163,6 +1269,11 @@ defmodule KilnCMSWeb.AccountsLive do
             "The standing role, which applies instance-wide. A per-site tier overrides it on that site."
           )}
         </p>
+        <p :if={@memberships != []} class="mt-2 text-sm text-warning-ink" id="access-has-memberships">
+          {gettext(
+            "This account belongs to a site, so only Admin changes what it can do here. To make it an editor or a viewer, change its tier on that site's Team page."
+          )}
+        </p>
       </div>
 
       <form phx-submit="save_access" id="access-form" class="space-y-4">
@@ -1171,7 +1282,7 @@ defmodule KilnCMSWeb.AccountsLive do
           value={to_string(@account.role)}
           type="select"
           label={gettext("Platform role")}
-          options={role_options()}
+          options={RoleDisplay.role_options(@account.role)}
         />
         <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
           {gettext("Save access")}
@@ -1267,6 +1378,15 @@ defmodule KilnCMSWeb.AccountsLive do
         <p class="text-sm text-base-content/70">
           {gettext(
             "A higher role that expires on its own. The standing role above is untouched, so nothing has to run on time for the elevation to end."
+          )}
+        </p>
+        <p
+          :if={@memberships != []}
+          class="mt-2 text-sm text-warning-ink"
+          id="temporary-role-has-memberships"
+        >
+          {gettext(
+            "This account belongs to a site, so only a temporary Admin role changes what it can do here. For a temporary editor, use that site's Team page."
           )}
         </p>
       </div>
@@ -1370,7 +1490,11 @@ defmodule KilnCMSWeb.AccountsLive do
           access={@default_site_access}
         />
         <p class="text-xs text-base-content/60">
-          {gettext("No memberships: on the default site this account uses its platform role.")}
+          <%= if @account.anonymized_at do %>
+            {gettext("No memberships. This account was erased, so it has no access to any site.")}
+          <% else %>
+            {gettext("No memberships: on the default site this account uses its platform role.")}
+          <% end %>
         </p>
       </div>
 

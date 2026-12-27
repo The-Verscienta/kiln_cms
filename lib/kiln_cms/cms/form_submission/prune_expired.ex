@@ -26,6 +26,9 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
   run carries on from there. The action itself is not transactional for that
   reason.
 
+  A batch that left attached files behind queues their deletion in its own
+  transaction (`KilnCMS.Forms.Files.sweep_released/1`).
+
   It runs only after this action's own policy admitted the caller (admins,
   and the retention prune's `:form_retention` system actor). When anything
   was deleted, **one** `form_entries_deleted` security event (`reason`
@@ -48,6 +51,7 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.CMS.FormSubmission
+  alias KilnCMS.Forms.Files
   alias KilnCMS.Forms.Retention
   alias KilnCMS.Security.Recorder
 
@@ -155,6 +159,7 @@ defmodule KilnCMS.CMS.FormSubmission.PruneExpired do
         from(s in "form_submissions", where: s.id in subquery(due))
         |> KilnCMS.Repo.delete_all()
 
+      :ok = Files.sweep_released(org_id)
       deleted
     end)
   rescue

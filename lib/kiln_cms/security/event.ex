@@ -101,10 +101,44 @@ defmodule KilnCMS.Security.Event do
     # An admin replaced a webhook endpoint's signing secret (#2383). The
     # target is the endpoint; never the secret or the URL.
     :webhook_secret_rotated,
+    # A webhook endpoint added or deleted (#3800), or given another URL,
+    # switched on or off or subscribed to other events (#4031): where the
+    # site's content is sent, and which of it. The target is the endpoint;
+    # never the URL, old or new, nor the secret.
+    :webhook_endpoint_changed,
+    # A custom role's per-field grants changed (#3800): on the Team page, by a
+    # grants import, or by making or deleting a role that carries some. The
+    # target is the role. Never written for a write that left both maps as
+    # they were, nor for a field rename that moves the entry naming it.
+    :role_field_grants_changed,
+    # One person's own per-field grants changed (#4031), on their membership
+    # of the site or on their account. The target is the account. Never
+    # written for a write that left both maps as they were, nor for a field
+    # rename that moves the entry naming it.
+    :member_field_grants_changed,
+    # The custom role of a membership changed (#4042): assigned, replaced or
+    # taken away, by any write of the membership or by deleting the role. The
+    # target is the account. Ids only, never the role's name.
+    :member_custom_role_changed,
     # A content-list download (#2377), `GET /editor/content/export.csv|json`:
     # written when the stream ends, finished or not. What was asked for and
     # how far it got; never a cell value or the filter text.
     :content_exported,
+    # A form's entries downloaded as CSV (#3816): written when the download
+    # ends, finished or not. The target is the form; never an entry's data.
+    :form_entries_exported,
+    # A content item's governance trail downloaded, or the site's content
+    # health list (#3816). The target is the item for a trail, none for the
+    # list.
+    :governance_exported,
+    # Content downloaded for translation as XLIFF (#4042), unpublished text
+    # included. The target is the item when there was one, none for a batch;
+    # never the text or a file name.
+    :translations_exported,
+    # This log downloaded as CSV (#4042): written when the download ends,
+    # finished or not. The instance log's own download is an instance event of
+    # the same name.
+    :security_log_exported,
     # Form entries deleted in bulk (#2265): by the daily retention prune, one
     # per form that lost any (no person), or by an admin's erasure request,
     # one per request even when nothing matched. Never the address asked
@@ -147,7 +181,15 @@ defmodule KilnCMS.Security.Event do
     # after the confirmation commits, one per site where they wait. The
     # person and the target are the applicant. Raises the site's
     # `registration_pending` alert.
-    :registration_confirmed
+    :registration_confirmed,
+    # Someone signed up on a site that needs no approval, or an account with
+    # no membership there came in through the site's own single sign-on (ADR
+    # 0118, `OrgMembership.:register_member`). They are a viewer on the site.
+    # Not a `role_granted`: nobody granted anything. Raises no alert.
+    :member_registered,
+    # A file attached to a form entry downloaded by an admin (part of #2263).
+    # The target is the file's row; never its name, nor the entry's data.
+    :form_file_downloaded
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -188,7 +230,9 @@ defmodule KilnCMS.Security.Event do
     # `created` / `updated` / `deleted` / `prune` / `data_loss` only for the
     # field-definition import screen (#2438): how many rows it wrote, and
     # whether the admin confirmed pruning or a change that drops values.
-    org_setting_changed: ~w(setting created updated deleted prune data_loss),
+    # `from` / `to` only for a form entry key rename (#3800): the form field's
+    # old and new machine name.
+    org_setting_changed: ~w(setting created updated deleted prune data_loss from to),
     # `fetch_metadata`: true when the tripping request carried browser Fetch
     # Metadata, a client claim (`KilnCMS.Security.ScannerGuard`).
     ip_auto_blocked: ~w(reason count window_minutes block_minutes fetch_metadata),
@@ -207,11 +251,19 @@ defmodule KilnCMS.Security.Event do
     # or "unavailable" (#2511: the counters could not be cleared; not spent).
     sign_in_unlock_refused: ~w(reason),
     sign_in_pause_lifted: ~w(was_locked),
-    registration_queued: ~w(method),
+    # `requeued`: true when a registration the expiry turned away waits again
+    # because the applicant confirmed their address (#2515,
+    # `OrgMembership.:requeue_expired_registration`); such an event carries
+    # no `method`, so it raises no `registration_pending` alert of its own.
+    registration_queued: ~w(method requeued),
     registration_approved: ~w(role via),
     # `bulk`: true on each row of a bulk rejection (#2515); absent otherwise.
-    registration_rejected: ~w(outcome bulk),
+    # `expired`: true when the site's expiry turned an unconfirmed applicant
+    # away (#2515, `OrgMembership.:expire_registration`); absent otherwise.
+    registration_rejected: ~w(outcome bulk expired),
     registration_confirmed: [],
+    # `method`: "password" or "site_sso".
+    member_registered: ~w(method),
     # `revoked`: how many keys of the lineage the detection revoked.
     api_key_reuse_detected: ~w(name revoked),
     # `rule`: the block rule that matched, as stored (full; an alert masks it,
@@ -235,6 +287,32 @@ defmodule KilnCMS.Security.Event do
     socket_session_ended: ~w(surface),
     # `format`: the endpoint's delivery format, "kiln" or "slack".
     webhook_secret_rotated: ~w(format),
+    # `change`: "created", "repointed" (another URL), "updated" (the switch or
+    # the events, same URL) or "removed". `format`: as above. `added` /
+    # `removed`: how many events, only when the set changed. `enabled`: only
+    # when an update switched it. `unpublished_events`: names of the events
+    # carrying unpublished content its URL receives now and did not before
+    # `form_events`: likewise, the events carrying what visitors typed into a
+    # form (`KilnCMS.Security.Changes.RecordWebhookEndpointChange`).
+    webhook_endpoint_changed:
+      ~w(change format added removed enabled unpublished_events form_events),
+    # Counts, never a field, type or role name. `change`: "created", "updated"
+    # or "deleted" (the role). `added` / `removed`: grant entries.
+    # `write_types` / `read_types`: types whose write or read grant changed.
+    # `widened`: whether the role allows anything it did not before
+    # (`KilnCMS.Security.Changes.RecordRoleFieldGrants`).
+    role_field_grants_changed: ~w(change added removed write_types read_types widened),
+    # As above, for one person's own grants. `change` is what was done to the
+    # membership ("updated" for an account). `level`: "site" (a membership) or
+    # "platform" (the account). `widened`: whether the grants allow anything
+    # they did not before; absent for a removed membership
+    # (`KilnCMS.Security.Changes.RecordMemberFieldGrants`).
+    member_field_grants_changed: ~w(change added removed write_types read_types widened level),
+    # `change`: "assigned", "changed" or "removed". `role_id` /
+    # `previous_role_id`: the custom role held after and before, absent for
+    # none; never its name. `via`: "membership_removed" or "role_deleted";
+    # absent otherwise (`KilnCMS.Security.Changes.RecordMemberCustomRole`).
+    member_custom_role_changed: ~w(change role_id previous_role_id via),
     # `type`: the export's type scope ("all" or a type's identifier).
     # `format`: "csv" or "json". `rows`: rows written. `columns`: the field
     # column names, comma-joined, whole names only up to the value cap;
@@ -243,14 +321,32 @@ defmodule KilnCMS.Security.Event do
     # "time_limit", "row_limit" or "failed". `selected`: how many ids an
     # `ids=` selection named; absent for a filtered export.
     content_exported: ~w(type format rows columns column_count include_private outcome selected),
+    # `rows`: entries written. `outcome`: "complete" or "disconnected".
+    # `state`: the status the download was filtered by; absent for all.
+    form_entries_exported: ~w(form_id form_slug rows outcome state),
+    # `kind`: "trail" (one content item) or "health" (the site's unhealthy
+    # content). `format`: "csv" or "json". `type`: the item's content type, for
+    # a trail. `rows`: items listed, for the health list.
+    governance_exported: ~w(kind format type rows),
+    # `format`: "xliff". `type`: the content types in the file, comma-joined.
+    # `rows`: how many content items. `target_locale`: the language they were
+    # exported to be translated into.
+    translations_exported: ~w(format type rows target_locale),
+    # `format`: "csv". `type`: the event type the download was filtered by;
+    # absent for all. `rows`: events written. `outcome`: "complete",
+    # "disconnected", "row_limit" or "failed". That it was filtered by a
+    # person is not kept: metadata names nobody.
+    security_log_exported: ~w(format type rows outcome),
     # `reason`: "retention" or "erasure". `form_id`/`form_slug`: the form a
     # retention prune deleted from; absent for an erasure, which spans the
     # site's forms.
     form_entries_deleted: ~w(deleted form_id form_slug reason),
     # `outcome`: "joined", "raised" or "already_member". `role`: the tier the
     # invitee now holds on the site. `via`: how the address was proved,
-    # "link" (the mailed token) or "sso".
-    invitation_accepted: ~w(outcome role via),
+    # "link" (the mailed token) or "sso". `custom_role`: "not_applied" when the
+    # invitation named a custom role and changed nothing (#3180); absent
+    # otherwise.
+    invitation_accepted: ~w(outcome role via custom_role),
     # How many of each factor the reset removed: `totp` (0 or 1),
     # `recovery_codes` and `passkeys`. `via`: "release" when it was done on
     # the server (`KilnCMS.Release.reset_second_factor/2`, #3844); absent
@@ -281,7 +377,9 @@ defmodule KilnCMS.Security.Event do
     # `form_id` / `form_slug`: the form the entry was held on. Never the
     # submitter's address, the entry's values, or the host the provider
     # reported (anyone can solve a check on a site of their own choosing).
-    form_entry_held_wrong_host: ~w(form_id form_slug)
+    form_entry_held_wrong_host: ~w(form_id form_slug),
+    # Ids only: a file's name can be a person's.
+    form_file_downloaded: ~w(form_id entry_id file_id)
   }
 
   @max_metadata_keys 8

@@ -338,7 +338,7 @@ defmodule KilnCMS.CMS.SectionLayoutsTest do
       layout!(admin, "Slay Identity")
       # Another field of the type this release cannot load: the prune's read
       # of the type's fields fails outright.
-      NewerReleaseRows.field_width!(field!(admin, "slay_other", nil).id)
+      NewerReleaseRows.unloadable_field!(field!(admin, "slay_other", nil).id)
 
       assert {:error, error} =
                CMS.update_field_definition(latin, %{section: "Slay Names"}, actor: admin)

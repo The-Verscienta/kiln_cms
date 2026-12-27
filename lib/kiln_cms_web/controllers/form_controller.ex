@@ -95,6 +95,27 @@ defmodule KilnCMSWeb.FormController do
   refused: counting entries is a read of visitor data the schema does not
   make.
 
+  ## Files (#2263)
+
+  A `:file` field takes one file, on the HTML routes only
+  (`KilnCMS.Forms.Uploads`). The rendered form is then `multipart/form-data`.
+
+    * The schema lists the field with `type: "file"`, `supported: false`
+      (every other field reads `true`), `accept` and `max_bytes`: a headless
+      front end can show that the field exists, and can't send it.
+    * `POST /api/forms/:slug` takes no file, whatever the body's type. A form
+      with a required file field is refused with a 422 and
+      `code: "file_upload_unsupported"`; a file sent for an optional one is an
+      error on that field.
+    * While the form can't take files (its site can't, or the form is not
+      held to a human check), a form with a required file field is
+      closed on the HTML routes (`{:closed, :uploads_off}`), and the schema's
+      `accepting` is false. `POST /api/forms/:slug` never answers that
+      reason: it refuses such a form as above, open or not.
+    * A request whose files are over 8 MB together never reaches this
+      controller: the endpoint's parser answers 413, which
+      `KilnCMSWeb.ErrorHTML` words for a form.
+
   ## Steps (#2266)
 
   A form split by page breaks is answered in steps. The schema's `fields`
@@ -108,12 +129,14 @@ defmodule KilnCMSWeb.FormController do
   use KilnCMSWeb, :controller
 
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.Forms
   alias KilnCMS.Forms.Availability
   alias KilnCMS.Forms.DateLimits
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.Logic
   alias KilnCMS.Forms.Redirect
+  alias KilnCMS.Forms.Uploads
   alias KilnCMS.I18n
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.Embed
@@ -189,7 +212,7 @@ defmodule KilnCMSWeb.FormController do
 
       form ->
         conn
-        |> KilnCMSWeb.SharedCache.put_public("public, max-age=#{@embed_max_age_seconds}")
+        |> put_embed_cache(form)
         # The page is rendered through gettext in the URL's locale
         # (`Plugs.UrlLocale`, #2595), or the `?locale=` the snippet asked for
         # (`put_embed_locale/2`, #2597). It used to fall back to the session's on
@@ -200,6 +223,14 @@ defmodule KilnCMSWeb.FormController do
         |> put_view(KilnCMSWeb.FormHTML)
         |> render(:embed, form: form, action: pinned_action(conn.assigns.locale, form))
     end
+  end
+
+  # Never shared while the site's own verification settings could not be read
+  # (#2505): the page has no widget, and the next one will.
+  defp put_embed_cache(conn, form) do
+    if form |> SiteSettings.for_form() |> SiteSettings.transient?(),
+      do: put_resp_header(conn, "cache-control", "private, no-store"),
+      else: KilnCMSWeb.SharedCache.put_public(conn, "public, max-age=#{@embed_max_age_seconds}")
   end
 
   # The embed's language. The URL's prefix (`/fr/forms/<slug>/embed`) wins, as
@@ -268,7 +299,7 @@ defmodule KilnCMSWeb.FormController do
   defp challenge_sources(nil), do: %{}
 
   defp challenge_sources(form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     if Challenge.form_required?(config, form),
       do: Challenge.csp_sources(config, :forms),
@@ -281,8 +312,11 @@ defmodule KilnCMSWeb.FormController do
 
   # The active form by its slug, else an inactive one with a closed message
   # (#2264), which renders that message and nothing else.
+  #
+  # Pinned to the human-verification settings in force now (#2505), so the
+  # policy, the widget, the schema and the verdict of one response agree.
   defp active_or_closed(slug, org_id),
-    do: Forms.get_active(slug, org_id) || Forms.get_closed(slug, org_id)
+    do: SiteSettings.pin(Forms.get_active(slug, org_id) || Forms.get_closed(slug, org_id))
 
   def schema(conn, %{"slug" => slug}) do
     case active_or_closed(slug, Tenant.current_org_id(conn)) do
@@ -310,7 +344,7 @@ defmodule KilnCMSWeb.FormController do
   # not (nil while it does).
   defp schema_head(form) do
     {accepting, closed_message} =
-      case Availability.status(form) do
+      case Availability.render_status(form) do
         :open -> {true, nil}
         {:closed, reason} -> {false, Availability.closed_text(form, reason)}
       end
@@ -362,7 +396,12 @@ defmodule KilnCMSWeb.FormController do
         step: schema_step(field),
         # Additive, like the rest: null unless the field has a limit.
         limits: DateLimits.schema(field, form),
-        condition: schema_condition(condition)
+        condition: schema_condition(condition),
+        # Additive (#2263): false for a file field, which this API can't
+        # take; `accept` and `max_bytes` are null for every other type.
+        supported: not Uploads.file_field?(field),
+        accept: if(Uploads.file_field?(field), do: Uploads.accept_attribute()),
+        max_bytes: if(Uploads.file_field?(field), do: Uploads.max_bytes())
       }
     end)
   end
@@ -393,9 +432,10 @@ defmodule KilnCMSWeb.FormController do
   defp whole_or_float(value), do: value
 
   # What a headless front end needs to draw the widget itself (#2249), or nil
-  # when the form asks for no check.
+  # when the form asks for no check, or the site's own settings cannot be used
+  # and there is no widget to draw (what it is sent is then held).
   defp schema_challenge(form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     with true <- Challenge.form_required?(config, form),
          %{} = widget <- Challenge.widget(config, :form) do
@@ -430,7 +470,7 @@ defmodule KilnCMSWeb.FormController do
     # was posted from, and since #648 that is the *form's* policy — which needs
     # the form. `run/3` reads `conn` and returns a result; it does not build one,
     # so nothing is lost by resolving the header after it.
-    result = run(conn, slug, params)
+    result = run(conn, slug, params, [])
     conn = if embedded?, do: put_saved_embed_csp(conn, submitted_form(result)), else: conn
 
     case result do
@@ -611,7 +651,7 @@ defmodule KilnCMSWeb.FormController do
   # The re-render draws a fresh widget when the form asks for one (#2249), so
   # its policy must allow the provider; any other refusal keeps the strict one.
   defp widen_for_challenge(conn, form) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(form)
 
     if Challenge.form_required?(config, form),
       do: ChallengeCsp.widen_for_forms(conn, config),
@@ -663,9 +703,22 @@ defmodule KilnCMSWeb.FormController do
   def submit_json(conn, %{"slug" => slug}) do
     params = submission_params(conn)
 
-    case run(conn, slug, params) do
+    # `uploads: false`: this route takes no file (#2263), whatever the body's
+    # type. A multipart body is parsed like any other, and its files refused.
+    case run(conn, slug, params, uploads: false) do
       :not_found ->
         ApiError.send(conn, :not_found, "not_found", "Form not found.")
+
+      {:unsupported, _form, :file_upload} ->
+        conn
+        |> put_status(422)
+        |> json(%{
+          ok: false,
+          code: "file_upload_unsupported",
+          errors: %{
+            "form" => "has a required file upload, which can't be sent through the API"
+          }
+        })
 
       {:ok, form, submission} ->
         body =
@@ -701,13 +754,20 @@ defmodule KilnCMSWeb.FormController do
 
   # `challenge` in a JSON submission's answer (#2249): only when the form asks
   # for a check. A tripped honeypot was never verified, and answers as the real
-  # thing would have — "verified" with a token, "held" without one.
+  # thing would have — "verified" with a token, "held" without one, and "held"
+  # either way while the site has no provider to ask (`config.held`). A secret
+  # that does not decrypt is only found by the check itself, like an outage of the
+  # provider, and those answer "verified" here.
   defp json_challenge(_form, %{challenge: :passed}, _params), do: "verified"
   defp json_challenge(_form, %{challenge: held}, _params) when not is_nil(held), do: "held"
 
   defp json_challenge(form, :discarded, params) do
-    if Challenge.form_required?(Challenge.config(), form) do
-      if Forms.challenge_token(params) in [nil, ""], do: "held", else: "verified"
+    config = SiteSettings.for_form(form)
+
+    if Challenge.form_required?(config, form) do
+      if config.held != nil or Forms.challenge_token(params, form) in [nil, ""],
+        do: "held",
+        else: "verified"
     end
   end
 
@@ -734,7 +794,8 @@ defmodule KilnCMSWeb.FormController do
   # The form a `run/3` result was about, if it found one — the thank-you page's
   # framing policy comes from it (#648).
   #
-  # No catch-all: `run/3` is twenty lines below and returns exactly these four,
+  # No catch-all: `run/4` is twenty lines below and returns exactly these four
+  # on the HTML route (`{:unsupported, …}` only with `uploads: false`),
   # and a fourth one added later should fail loudly in the suite rather than
   # quietly fall back to the deployment policy on a public route.
   defp submitted_form({:ok, form, _submission}), do: form
@@ -742,7 +803,7 @@ defmodule KilnCMSWeb.FormController do
   defp submitted_form({:closed, form, _reason}), do: form
   defp submitted_form(:not_found), do: nil
 
-  defp run(conn, slug, params) do
+  defp run(conn, slug, params, extra) do
     case active_or_closed(slug, Tenant.current_org_id(conn)) do
       nil ->
         :not_found
@@ -751,13 +812,20 @@ defmodule KilnCMSWeb.FormController do
         {:closed, form, :inactive}
 
       form ->
-        opts = [locale: Params.string(params, "locale"), remote_ip: client_ip(conn)]
+        opts =
+          [
+            locale: Params.string(params, "locale"),
+            remote_ip: client_ip(conn),
+            # Who a file's bytes are charged to (#2263); never stored.
+            client_key: KilnCMSWeb.RateLimit.client_key(conn.remote_ip)
+          ] ++ extra
 
         case Forms.submit(form, params, opts) do
           # A tripped honeypot reports success too (see the moduledoc for
           # the one answer it cannot mimic).
           {:ok, submission_or_discarded} -> {:ok, form, submission_or_discarded}
           {:error, {:closed, reason}} -> {:closed, form, reason}
+          {:error, {:unsupported, what}} -> {:unsupported, form, what}
           {:error, errors} -> {:error, form, errors}
         end
     end

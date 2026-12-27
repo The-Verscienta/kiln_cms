@@ -135,6 +135,20 @@ publish. Only an admin ships a release, whatever **Team → Publishing** says.
 Others see *Scheduling and publishing a release need admin access.*
 See [Content releases](content-releases.md).
 
+## Check that the page is gone from the sites Kiln feeds
+
+Taking a page down tells every connected site to drop it. To see whether it
+did, an admin opens **Governance** (`/editor/governance`), then the page:
+
+- **What readers saw** has a row for the withdrawal, with the time each
+  webhook endpoint answered. That says the site heard about it.
+- **What consumer pages showed** says what the site's own page answered when
+  Kiln requested it afterwards, such as **Change seen** or **Still shown**. It
+  has rows only once an admin has approved the page address, and a page that
+  answers 404 counts only if an earlier check saw the document there. Set it
+  up before you need it
+  ([Check that the page really changed](webhooks.md#check-that-the-page-really-changed)).
+
 ## What a refusal means
 
 If the switch was turned off, or your role changed, after the page loaded,

@@ -29,7 +29,8 @@ defmodule KilnCMS.Config.RuntimeProvenanceTest do
 
   @vars ~w(KILN_PROVENANCE_ENABLED KILN_PROVENANCE_KEY_FILE KILN_PROVENANCE_RETIRED_KEY_FILES
            KILN_PROVENANCE_SIGNER KILN_PROVENANCE_ORIGIN KILN_PROVENANCE_AI_DISCLOSURE
-           KILN_PROVENANCE_REVOKED_KEY_IDS)
+           KILN_PROVENANCE_REVOKED_KEY_IDS KILN_PROVENANCE_ML_DSA_KEY_FILE
+           KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES)
 
   # runtime.exs's :prod branch reads these and raises without them.
   @prod_env %{
@@ -160,6 +161,42 @@ defmodule KilnCMS.Config.RuntimeProvenanceTest do
 
     test "unset writes nothing, leaving the compiled :env binding in force" do
       assert {:not_written, _} = read(:signing_key, %{})
+    end
+  end
+
+  describe "KILN_PROVENANCE_ML_DSA_KEY_FILE" do
+    test "sets the ML-DSA-65 key's :file source, and leaves the RSA one alone" do
+      env = %{"KILN_PROVENANCE_ML_DSA_KEY_FILE" => " /run/secrets/ml-dsa.pem "}
+
+      assert {{:file, %{"path" => "/run/secrets/ml-dsa.pem"}}, _} =
+               read(:ml_dsa_signing_key, env)
+
+      assert {:not_written, _} = read(:signing_key, env)
+    end
+
+    test "unset or blank writes nothing" do
+      assert {:not_written, _} = read(:ml_dsa_signing_key, %{})
+
+      assert {:not_written, _} =
+               read(:ml_dsa_signing_key, %{"KILN_PROVENANCE_ML_DSA_KEY_FILE" => "  "})
+    end
+  end
+
+  describe "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES" do
+    @var "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES"
+
+    test "is off unless turned on, and warns about a value it can't read" do
+      assert {true, _} = read(:require_both_signatures, %{@var => " On "})
+      assert {false, _} = read(:require_both_signatures, %{@var => "no"})
+      assert {:not_written, _} = read(:require_both_signatures, %{})
+      assert {:not_written, stderr} = read(:require_both_signatures, %{@var => "both"})
+      assert stderr =~ "#{@var} is set to an unrecognized value"
+      assert {:not_written, _} = read(:require_both_signatures, %{@var => "true"}, :test)
+    end
+
+    test "is false in the compiled config" do
+      assert Keyword.fetch!(merged(%{}), :require_both_signatures) == false
+      assert Keyword.fetch!(merged(%{@var => "true"}), :require_both_signatures) == true
     end
   end
 

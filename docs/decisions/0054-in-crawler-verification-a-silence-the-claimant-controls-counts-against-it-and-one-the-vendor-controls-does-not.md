@@ -12,7 +12,14 @@
   another address failed. Amended 2026-11-30 by
   [#3451](https://github.com/The-Verscienta/kiln_cms/issues/3451): an
   unanswered forward query keeps the exemption only for one of the engine's
-  documented crawl hosts (see "Amendment (2026-11-30, #3451)"). An
+  documented crawl hosts (see "Amendment (2026-11-30, #3451)"). Amended
+  2026-12-23 by [#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840):
+  an answered PTR query is an answer for the resolver-health signal, whatever
+  the forward query did (see "Amendment (2026-12-23, #2840)"). Amended
+  2026-12-24 by [#4013](https://github.com/The-Verscienta/kiln_cms/issues/4013):
+  the resolver's time ends 100 ms before the lookup's deadline, so a lookup
+  that runs out of time always ends the same way (see "Amendment (2026-12-24,
+  #4013)"). An
   unverifiable claim no longer keeps it without limit either
   ([ADR 0095](0095-a-search-engine-claim-nothing-can-prove-counts-toward-the-404-guard-only-on-evidence-a-real-crawler-cannot-produce.md),
   #3450, #3503).
@@ -21,10 +28,10 @@
   built it; [#2841](https://github.com/The-Verscienta/kiln_cms/issues/2841),
   which asked for this record; #2254 and
   [#2591](https://github.com/The-Verscienta/kiln_cms/pull/2591) for the
-  verifier itself; the open questions
+  verifier itself; the questions this record left open,
   [#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840) and
-  [#2838](https://github.com/The-Verscienta/kiln_cms/issues/2838) (see the
-  last section);
+  [#2838](https://github.com/The-Verscienta/kiln_cms/issues/2838) (see "Not
+  decided here");
   [ADR 0055](0055-a-fresh-published-list-proves-a-duckduckbot-claim-false-on-its-own-and-a-stale-one-decides-nothing.md)
   for the claims a published list decides instead.
 - **Changelog** — the Unreleased section of [CHANGELOG.md](../../CHANGELOG.md) (quoted from its long form in `docs/changelog/v1.13.0.md`):
@@ -153,7 +160,7 @@ way. Here the guard fails toward exempting, which is toward not blocking.
   last-answer time `resolver_failing?/1` reads, and it advances the
   consecutive-errors warning, though the resolver did answer.
   [#2840](https://github.com/The-Verscienta/kiln_cms/issues/2840), question 1,
-  decides it.
+  decides it. *Decided 2026-12-23: it is an answer. See the amendment below.*
 - **Rotation inside one IPv6 `/64`.** The guard counts IPv6 per `/64`, but a
   claim is checked per address, and pending and skipped claims keep the
   exemption. A scanner sending each request from a fresh address in its `/64`
@@ -217,3 +224,93 @@ but not verification, until the table is updated. So while that vendor's zone
 does not answer, and this node's resolver does, its real crawlers' misses
 count. A real crawler whose name is already outside the table is in the same
 position.
+
+## Amendment (2026-12-23, #2840): an answered PTR query is an answer
+
+This settles the first question under "Not decided here". The owner decided
+(#2840, 2026-12-18) that a lookup whose PTR query was answered and whose
+forward query then got no answer counts as healthy. The health signal asks
+whether this node's resolver answers, and it did. The silence that followed
+is in the zone the name belongs to, whoever controls it.
+
+- **The rule.** Any answer to the PTR query, "no such record" included,
+  refreshes the last-answer time `resolver_failing?/1` reads. It does not
+  matter whether the forward queries were confirmed, contradicted or never
+  answered, or whether they had their full budget. A PTR query that errors is
+  still no answer.
+- **One rule for both signals.** The consecutive-errors warning ("20 DNS
+  lookups in a row") uses the same test, so such a lookup resets its count.
+  The canary does too: it asks only whether `:canary_address`'s PTR query was
+  answered.
+- **A lookup killed at its deadline is still unanswered,** even when its PTR
+  query had been answered and only the forward query was running. The kill
+  leaves nothing but a timeout to read. When the time runs out this is close
+  to chance: the resolver's own timeout and the kill fall within about a
+  millisecond of each other, and a resolver that returns first is read as
+  answered. Both outcomes were "unanswered" before; now they differ. *No
+  longer chance since 2026-12-24: see the amendment below.*
+- **What the claim itself is read as does not change.** `check/3` still
+  answers `:forward_error` or `:error` as decided above.
+
+**The costs.**
+
+- A node whose PTR queries work and whose forward queries all fail no longer
+  logs the warning, although it verifies no crawler by DNS. (If the forward
+  queries run its lookups into the deadline, some are killed and still count
+  toward it.) The `:lookup` telemetry event still shows the failure: every
+  such lookup for a name under the claimed engine's domain has `result`
+  `:timeout` or `:error`.
+- On such a node the resolver reads as healthy, so PTR silences count, and so
+  do forward silences for a name that is not a documented crawl host. The
+  "partial recursion outage" consequence above now covers this case.
+- A forward query starved by a slow PTR answer reads as `:error` for every
+  engine, Google, Bing and Apple included. Such a claim used to stay exempt
+  once the canary had failed; now its own PTR answer makes the resolver read
+  as healthy, so its misses count for at least the health window. An
+  overloaded resolver produces this for real crawlers.
+- A lookup vouches for the resolver when its own `/64` is marked. See
+  [ADR 0086](0086-an-ipv6-64-that-produced-claimant-controlled-negative-evidence-loses-the-404-exemption-for-unproven-claims.md)'s
+  amendment of the same date.
+
+A claimant gains nothing by it. Whoever controls a reverse zone could already
+refresh the signal with any answered PTR query, and a healthy reading makes
+the guard count more, not less.
+
+**Rejected:** keeping the warning on the old rule while the health signal
+takes the new one. One node would then log that DNS is failing while the
+guard treats its resolver as working.
+
+## Amendment (2026-12-24, #4013): the resolver's time ends before the kill
+
+The previous amendment left one outcome close to chance: a lookup whose
+forward query used all the time left ended either as the resolver's own
+timeout (answered) or as the kill (unanswered), about a millisecond apart.
+
+- **The rule.** The resolver's time ends 100 ms before the lookup's deadline:
+  2.9 of the 3 seconds. The margin is fixed, not a setting; a deadline under
+  200 ms gives up half of itself instead. The kill stays, for a resolver that
+  does not return in the time it was given.
+- **The outcome.** A lookup that runs out of time ends as the resolver's
+  timeout, and what that means depends only on the PTR query:
+  - *The PTR query was answered and a forward query ran out:* **answered**.
+    It refreshes the last-answer time and resets the consecutive-errors
+    count. The claim reads as `:forward_error` if the forward query had its
+    full budget and `:error` if it did not, as decided above.
+  - *The PTR query itself ran out:* **unanswered**, and `:error`. No PTR
+    answer came, so nothing vouches for the resolver.
+- **A full budget is measured to the end of the resolver's time,** not to the
+  deadline, because that is the time the forward query really gets. The PTR
+  answer must now arrive within 1.9 seconds, not 2, for a forward silence to
+  be the engine's.
+- **A killed lookup is still unanswered,** but it now means a resolver that
+  overran its time, not a slow zone.
+
+**The costs.** A lookup has 100 ms less for DNS. And where PTR queries are
+answered and every forward query fails, no lookup is killed any more, so the
+warning is never logged there; the `:lookup` telemetry event still shows the
+failure. The previous amendment's other costs, which held for some of the
+lookups that ran out of time, now hold for all of them.
+
+**Rejected:** reading a killed lookup as answered when its PTR query had been.
+The kill would have to recover what the dead process knew, and a resolver that
+overruns its time is not evidence of one that works.

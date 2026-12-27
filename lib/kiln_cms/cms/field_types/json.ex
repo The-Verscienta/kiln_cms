@@ -61,8 +61,12 @@ defmodule KilnCMS.CMS.FieldTypes.Json do
          {:ok, decoded} <- Jason.decode(value) do
       cast(decoded, definition)
     else
-      false -> {:error, "must be valid JSON of at most #{div(@max_bytes, 1024)} KB"}
-      {:error, _decode_error} -> {:error, "must be valid JSON"}
+      false ->
+        {:error,
+         dgettext("errors", "must be valid JSON of at most %{max} KB", max: div(@max_bytes, 1024))}
+
+      {:error, _decode_error} ->
+        {:error, dgettext("errors", "must be valid JSON")}
     end
   end
 
@@ -71,14 +75,22 @@ defmodule KilnCMS.CMS.FieldTypes.Json do
          true <- byte_size(Jason.encode!(normalized)) <= @max_bytes do
       {:ok, normalized}
     else
-      :too_deep -> {:error, "is nested more than #{@max_depth} levels deep"}
-      :too_many -> {:error, "has more than #{@max_nodes} values"}
-      false -> {:error, "must be at most #{div(@max_bytes, 1024)} KB"}
-      :error -> {:error, "must be valid JSON"}
+      :too_deep ->
+        {:error, dgettext("errors", "is nested more than %{max} levels deep", max: @max_depth)}
+
+      :too_many ->
+        {:error, dgettext("errors", "has more than %{max} values", max: @max_nodes)}
+
+      false ->
+        {:error, dgettext("errors", "must be at most %{max} KB", max: div(@max_bytes, 1024))}
+
+      :error ->
+        {:error, dgettext("errors", "must be valid JSON")}
     end
   end
 
-  def cast(_value, _definition), do: {:error, "must be a JSON object or array"}
+  def cast(_value, _definition),
+    do: {:error, dgettext("errors", "must be a JSON object or array")}
 
   # Walks the term once, counting values and depth (so a bomb stops at the
   # limit, not at the bottom), and returns it with atom keys as strings. Anything

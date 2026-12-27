@@ -234,6 +234,7 @@ defmodule KilnCMS.OrgSettingsTest do
       KilnCMS.CMS.SiteAiProvider,
       KilnCMS.CMS.SiteBotBudgets,
       KilnCMS.CMS.SiteBranding,
+      KilnCMS.CMS.SiteChallengeSettings,
       KilnCMS.CMS.SiteCodeInjection,
       KilnCMS.CMS.SiteCompliance,
       KilnCMS.CMS.SiteEditorialSettings,

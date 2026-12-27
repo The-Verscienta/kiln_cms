@@ -44,6 +44,71 @@ defmodule KilnCMSWeb.CoreComponentsTest do
     end
   end
 
+  # #3804: the hint was a bare paragraph no control named, and a caller's own
+  # `aria-describedby` became a second attribute that browsers ignore.
+  describe "input/1 hints" do
+    @controls [
+      {"text", %{}},
+      {"select", %{options: [{"A", "a"}]}},
+      {"textarea", %{}},
+      {"password", %{}},
+      {"revealable password", %{type: "password", reveal: true}},
+      # #4022: a checkbox dropped its hint.
+      {"checkbox", %{}}
+    ]
+
+    # `described_by/1` reads the raw markup: an HTML parser drops a duplicate
+    # attribute, which is the defect.
+    defp described_by(html) do
+      ~r/aria-describedby="([^"]*)"/
+      |> Regex.scan(html, capture: :all_but_first)
+      |> List.flatten()
+    end
+
+    for {name, extra} <- @controls do
+      @assigns Map.merge(%{type: name, id: "f", label: "F", hint: "Help."}, extra)
+
+      test "a #{name} is described by its hint" do
+        html = render_input(@assigns)
+
+        assert described_by(html) == ["f-hint"]
+
+        assert html |> LazyHTML.from_fragment() |> LazyHTML.query("p#f-hint") |> LazyHTML.text() ==
+                 "Help."
+      end
+
+      test "a #{name} is described by its hint, then its errors" do
+        assert described_by(render_input(Map.put(@assigns, :errors, ["is invalid"]))) ==
+                 ["f-hint f-error"]
+      end
+
+      test "a #{name} joins the caller's description in, once" do
+        assigns =
+          Map.merge(@assigns, %{errors: ["is invalid"], "aria-describedby": "mine"})
+
+        assert described_by(render_input(assigns)) == ["f-hint mine f-error"]
+
+        assert described_by(render_input(Map.drop(assigns, [:hint, :errors]))) == ["mine"]
+      end
+
+      # A revealable password without an id raises.
+      if !extra[:reveal] do
+        test "a #{name} without an id names no hint or errors" do
+          html = render_input(Map.merge(@assigns, %{id: nil, errors: ["is invalid"]}))
+
+          assert described_by(html) == []
+          assert html =~ "Help."
+          assert html =~ "is invalid"
+          refute html =~ ~s(id="-)
+        end
+      end
+    end
+
+    test "a caller's empty description leaves no attribute" do
+      assert described_by(render_input(%{type: "text", id: "f", "aria-describedby": nil})) == []
+    end
+  end
+
   describe "button/1" do
     defp render_button(assigns),
       do:

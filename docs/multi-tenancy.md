@@ -27,6 +27,27 @@ arrive knowing a token or a payment id rather than a host — are marked
 `multitenancy :bypass` action by action, and then scope themselves to the org
 of the row they found.
 
+### Fail-open builds are single-site only
+
+A build compiled with `config :kiln_cms, :strict_tenancy, false` fails open: a
+read or write that forgets its tenant is not refused, and a read then answers
+with every org's rows. The admin check (`KilnCMS.CMS.Checks.OrgAdmin`) does not
+make up for it. It judges the site the request is on (the default org when
+there is no tenant), not the rows that come back, so an admin of the default
+org would be handed other orgs' settings, webhook endpoints and logs by such a
+read (#3807).
+
+**Run a fail-open build with one organization only.** With one org there are no
+other rows to return. Every release Kiln publishes is compiled strict, and so
+is your own build unless you changed the setting; before you add a second org,
+make sure it is not set to `false`, and recompile if it was. The setting is
+read when Kiln is compiled, so it cannot be changed at run time: a release
+started with a different value from the one it was compiled with refuses to
+boot. Webhook
+endpoint writes refuse another site's endpoint in such a build too
+([webhooks.md](webhooks.md#calling-the-endpoint-actions-from-code)); reads are
+not filtered.
+
 ## How a request finds its org
 
 `KilnCMSWeb.Tenant.fetch_org/1` resolves the org from the request's **host**,
@@ -117,8 +138,17 @@ admin everywhere. Details: [granular-rbac.md](granular-rbac.md), "Per-org
 capability tiers".
 
 An account with **no membership at all** keeps its global role on the default
-org only, and has no tier on any other org. Removing someone from the only site
-they belonged to deletes their membership, so it leaves them in this state.
+org only, and has no tier on any other org. Two kinds of account are in this
+state: one from before memberships, or from a release that didn't give sign-ups
+one, and one created by the deployment's own single sign-on (`OIDC_*`).
+Everyone who signs up with a password gets a membership on the site they
+signed up on
+([Which site a sign-up belongs to](account-administration.md#which-site-a-sign-up-belongs-to)).
+Removing someone from the only site they belonged to deletes their membership,
+so it leaves them as a viewer in this state too, unless the default site
+requires approval: then a rejected membership stays and they hold nothing
+anywhere
+([Remove someone and keep them out](account-administration.md#remove-someone-and-keep-them-out)).
 The mention roster follows the same rule (#3047): on any org but the default
 one, such an account is not suggested by `@`, not resolved from an `@name`
 and not mailed by a mention. A platform admin with no membership stays
@@ -135,8 +165,11 @@ so once any org requires one, every member of it has to be able to reach the
 main host.
 
 A membership has a `status`. Every membership is `:active` unless it came from
-a password sign-up on a site that [requires approval](account-administration.md#approving-registrations):
-that row is `:pending` until a site admin approves it (it becomes `:active`) or
+a password sign-up on a site that [requires approval](account-administration.md#approving-registrations),
+from the site's own single sign-on where
+[that waits too](account-administration.md#hold-new-single-sign-on-accounts-too),
+or is what a last removal left (`:rejected`, above). A sign-up's
+row is `:pending` until a site admin approves it (it becomes `:active`) or
 rejects it (`:rejected`, kept). A row that is not active grants nothing on its
 site (no tier, no audiences, no scope) but still makes the account
 affiliated, so it has no access on any other site either. The `for_org` read

@@ -20,6 +20,8 @@ defmodule KilnCMSWeb.Plugs.RememberMeSignIn do
 
   alias KilnCMSWeb.SignInMarker
 
+  @restored :kiln_remember_me_restored?
+
   @impl true
   def init(opts), do: opts
 
@@ -29,8 +31,15 @@ defmodule KilnCMSWeb.Plugs.RememberMeSignIn do
     conn = AshAuthentication.Phoenix.Plug.sign_in_with_remember_me(conn, opts)
 
     case get_session(conn, "user_token") do
-      token when is_binary(token) and token != before -> SignInMarker.put(conn, "remember_me")
-      _unchanged -> conn
+      token when is_binary(token) and token != before ->
+        conn |> SignInMarker.put("remember_me") |> put_private(@restored, true)
+
+      _unchanged ->
+        conn
     end
   end
+
+  @doc "Whether this request's remember-me cookie is what signed the visitor in."
+  @spec restored?(Plug.Conn.t()) :: boolean()
+  def restored?(conn), do: Map.get(conn.private, @restored, false)
 end

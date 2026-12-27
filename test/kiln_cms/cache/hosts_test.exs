@@ -5,8 +5,7 @@ defmodule KilnCMS.Cache.HostsTest do
 
   The lookup is held by a `KilnCMS.Test.Latch` inside the resolver the test
   passes to `KilnCMS.Cache.Hosts.fetch/2`, the bust is sent while it is held,
-  and the lookup is released after the bust has run on both ends (the local
-  delete and this node's own `KilnCMS.Cache.ClusterBust` subscriber).
+  and the lookup is released after the bust has run.
 
   `async: false`: the host cache is one named Cachex instance per node.
   """
@@ -39,12 +38,8 @@ defmodule KilnCMS.Cache.HostsTest do
     task
   end
 
-  # The write's bust, the way `BustSiteUrls` sends it, run to completion on
-  # this node's subscriber too before the held lookup goes on.
-  defp bust!(host) do
-    :ok = ClusterBust.broadcast_in(Hosts.cache_name(), [host])
-    _ = :sys.get_state(ClusterBust)
-  end
+  # The write's bust, the way `BustSiteUrls` sends it.
+  defp bust!(host), do: :ok = ClusterBust.broadcast_in(Hosts.cache_name(), [host])
 
   defp release_and_await(task) do
     assert [_lookup] = Latch.release_all(@latch)

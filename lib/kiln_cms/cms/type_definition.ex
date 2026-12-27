@@ -139,6 +139,17 @@ defmodule KilnCMS.CMS.TypeDefinition do
       validate KilnCMS.CMS.Validations.TitleTemplate
       change KilnCMS.CMS.Changes.EnqueueTitleRegeneration
       validate KilnCMS.CMS.Validations.SeoPatternTokens
+
+      # A field rename rewrites these (`Changes.RenameFieldReferences`), so an
+      # edit of one from a struct read before it is refused as stale (#4027).
+      change {KilnCMS.CMS.Changes.AttributesUnchangedSinceRead,
+              attributes: [
+                :slug_pattern,
+                :alias_pattern,
+                :title_template,
+                :seo_title_pattern,
+                :seo_description_pattern
+              ]}
     end
 
     # Soft-delete (AshArchival): the type disappears from the registry but its
@@ -152,6 +163,10 @@ defmodule KilnCMS.CMS.TypeDefinition do
     update :restore do
       accept []
       require_atomic? false
+      # Only a row still archived (#3901), as `MediaItem`'s `:restore`: a held
+      # struct whose row someone restored meanwhile, or one that was never
+      # archived, is a `StaleRecord` rather than a restore that "succeeds".
+      change filter(expr(not is_nil(^ref(:archived_at))))
       change set_attribute(:archived_at, nil)
     end
 

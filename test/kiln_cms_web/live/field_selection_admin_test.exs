@@ -205,6 +205,7 @@ defmodule KilnCMSWeb.FieldSelectionAdminTest do
       |> render_change()
 
       lv |> form("#edit-field-#{field.id}") |> render_submit()
+      render_async(lv, 2_000)
 
       saved = CMS.get_field_definition!(field.id, authorize?: false)
       assert {saved.field_type, saved.selection} == {:string, nil}

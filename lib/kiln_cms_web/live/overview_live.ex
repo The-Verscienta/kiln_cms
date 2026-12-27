@@ -112,7 +112,10 @@ defmodule KilnCMSWeb.OverviewLive do
          put_flash(
            socket,
            :error,
-           ash_error_message(error, fallback: gettext("Your choice could not be saved."))
+           ash_error_message(error,
+             fallback: gettext("Your choice could not be saved."),
+             labels: %{editors_can_publish: gettext("Publishing")}
+           )
          )}
     end
   end
@@ -188,7 +191,10 @@ defmodule KilnCMSWeb.OverviewLive do
          put_flash(
            socket,
            :error,
-           ash_error_message(error, fallback: gettext("The home page could not be created."))
+           ash_error_message(error,
+             fallback: gettext("The home page could not be created."),
+             labels: %{title: gettext("Title"), slug: gettext("Slug")}
+           )
          )}
     end
   end
@@ -628,7 +634,7 @@ defmodule KilnCMSWeb.OverviewLive do
               class="block text-xs text-base-content/70"
             >
               {gettext(
-                "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE and add the stored key's public half (public_key_pem in provenance_settings) to KILN_PROVENANCE_RETIRED_KEY_FILES, so what it signed still verifies."
+                "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
               )}
             </span>
           <% else %>
@@ -688,6 +694,49 @@ defmodule KilnCMSWeb.OverviewLive do
           <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
             <a
               href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md"
+              target="_blank"
+              rel="noopener"
+              class="underline"
+            >
+              {gettext("How provenance works")}
+              <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+            </a>
+          </span>
+        </.overview_strip>
+
+        <%!-- Both signatures are required of a manifest and there is no
+              ML-DSA-65 key to make the second with (#3829), so what is
+              published now reads `unverifiable`. --%>
+        <.overview_strip
+          :if={@provenance_both_advice}
+          id="overview-provenance-both-signatures"
+          tone_class="border-warning/30 bg-warning/5"
+          icon="hero-finger-print"
+          icon_class="text-warning-ink"
+        >
+          <span class="block text-sm font-medium">
+            {gettext(
+              "Newly published content can't be verified: two signatures are required, and there is no ML-DSA-65 key to make the second."
+            )}
+          </span>
+          <span class="block text-xs text-base-content/70">
+            {@provenance_both_advice}
+          </span>
+          <span class="block text-xs text-base-content/70">
+            {gettext(
+              "Until then, you can set KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES to false. Once there is a key, re-fire what was published without one."
+            )}
+          </span>
+          <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
+            <.link
+              id="overview-provenance-content-signing"
+              navigate={~p"/editor/content-signing"}
+              class="underline"
+            >
+              {gettext("Content signing")}
+            </.link>
+            <a
+              href="https://github.com/The-Verscienta/kiln_cms/blob/main/docs/provenance.md#require-both-signatures"
               target="_blank"
               rel="noopener"
               class="underline"
@@ -1306,6 +1355,21 @@ defmodule KilnCMSWeb.OverviewLive do
     |> assign(:provenance_unsigned?, status in [:missing, :undecryptable])
     |> assign(:provenance_undecryptable?, status == :undecryptable)
     |> assign(:provenance_revoked_key, revoked_key)
+    |> assign(
+      :provenance_both_advice,
+      if(socket.assigns.platform_admin?,
+        do: both_signatures_advice(KilnCMS.Provenance.both_signatures_problem())
+      )
+    )
+  end
+
+  # What to do about it, or nil when there is nothing wrong. Rotating is offered
+  # only for a stored key that can be: a mounted one can't.
+  defp both_signatures_advice(nil), do: nil
+
+  defp both_signatures_advice(problem) do
+    rotatable? = is_nil(KilnCMS.Provenance.MlDsaKey.state().rotation_refusal)
+    KilnCMSWeb.ContentSigningPhrases.ml_dsa_advice(problem, rotatable?)
   end
 
   # Platform admins only (#2219): the strips are theirs alone, and the status

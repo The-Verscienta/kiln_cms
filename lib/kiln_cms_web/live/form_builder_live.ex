@@ -16,6 +16,9 @@ defmodule KilnCMSWeb.FormBuilderLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Errors.FormEntryLimit
@@ -27,11 +30,14 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.Forms.EmbedPolicy
   alias KilnCMS.Forms.FieldOrder
   alias KilnCMS.Forms.Logic
+  alias KilnCMS.Forms.NotificationContents
   alias KilnCMS.Forms.Redirect
   alias KilnCMS.Forms.Retention
   alias KilnCMS.Forms.RetentionWorker
+  alias KilnCMS.Forms.Uploads
   alias KilnCMSWeb.BackupComponents
   alias KilnCMSWeb.FormConditionsBuilder
+  alias KilnCMSWeb.FormEntryFiles
   alias KilnCMSWeb.FormRedirectMessages
   alias KilnCMSWeb.FormRetentionOptions
 
@@ -64,6 +70,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     "closed_message" => :general,
     "retention_days" => :general,
     "notify_email" => :notifications,
+    "notify_contents" => :notifications,
     "success_message" => :confirmations,
     "redirect_url" => :confirmations,
     "autoresponder_enabled" => :confirmations,
@@ -98,7 +105,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   }
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     actor = socket.assigns.current_user
 
     case CMS.get_form(id, actor: actor, tenant: socket.assigns.current_org) do
@@ -111,6 +118,11 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign(:tab, :fields)
          |> select_field(nil)
          |> assign(:submissions, [])
+         # The files of the entries on screen (#2263), by entry and by the
+         # field name each was sent under; empty for anyone but a site admin.
+         |> assign(:entry_files, %{})
+         # Opened on Entries by a link, before the socket has loaded them.
+         |> assign(:entries_pending, false)
          # The entries `max_entries` counts (#2264), read with the Entries tab
          # when the form has a limit; nil otherwise.
          |> assign(:accepted_count, nil)
@@ -151,13 +163,47 @@ defmodule KilnCMSWeb.FormBuilderLive do
          |> assign_challenge()
          |> assign_embed_policy(form)
          |> assign_redirect_status(form)
-         |> reload_fields()}
+         |> reload_fields()
+         |> open_tab(params["tab"])}
 
       {:error, _error} ->
         {:ok,
          socket
          |> put_flash(:error, gettext("That form doesn't exist."))
          |> push_navigate(to: ~p"/editor/forms")}
+    end
+  end
+
+  # `?tab=entries`: a notification mail without the answers links here
+  # (#3826). Entries are loaded only once the socket is connected, so the
+  # page's first HTML, which a browser may keep on disk, never holds what
+  # visitors submitted.
+  defp open_tab(socket, tab) do
+    case Map.get(@tabs, tab, :fields) do
+      :entries ->
+        socket = socket |> assign(:tab, :entries) |> assign(:entries_pending, true)
+        if connected?(socket), do: reload_submissions(socket), else: socket
+
+      tab ->
+        assign(socket, :tab, tab)
+    end
+  end
+
+  # A platform role has ended for someone who is still an admin of this site
+  # (`KilnCMSWeb.RoleExpiry`; without that the page leaves). It stays open rather
+  # than joining again because what is typed into the tabs not on screen is held
+  # by this process alone (`@form_draft`). Nothing here is drawn for a platform
+  # admin alone.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(socket) do
+    %{form: form, current_user: actor, current_org: org} = socket.assigns
+
+    case KilnCMSWeb.RoleExpiry.reread(fn ->
+           CMS.get_form(form.id, actor: actor, tenant: org)
+         end) do
+      {:ok, _form} -> {:ok, assign(socket, :actor, actor)}
+      :undecided -> :undecided
+      {:error, _refused} -> {:leave, :admin}
     end
   end
 
@@ -180,9 +226,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
       %{type: :url, label: gettext("Web address"), icon: "hero-link"},
       %{type: :number, label: gettext("Number (range)"), icon: "hero-calculator"},
       %{type: :rating, label: gettext("Rating"), icon: "hero-star"},
-      %{type: :hidden, label: gettext("Hidden field"), icon: "hero-eye-slash"}
+      %{type: :hidden, label: gettext("Hidden field"), icon: "hero-eye-slash"},
+      %{type: :file, label: gettext("File upload"), icon: "hero-paper-clip"}
     ]
   end
+
+  # The types the settings panel offers for a field of `type`. A file upload
+  # (#2263) and any other kind are never changed into each other (the
+  # resource refuses it): what is stored for one means nothing to the other.
+  defp type_choices(:file), do: Enum.filter(palette(), &(&1.type == :file))
+  defp type_choices(_type), do: Enum.reject(palette(), &(&1.type == :file))
 
   # Types whose value is picked from `options`.
   @choice_types [:select, :radio, :checkboxes]
@@ -190,9 +243,16 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # Types with no free-text input to put a placeholder in. A browser's time
   # and date-and-time pickers never show one.
   defp no_placeholder?(type),
-    do: type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden, :time, :datetime]
+    do:
+      type in [:boolean, :select, :radio, :checkboxes, :rating, :hidden, :time, :datetime, :file]
 
   defp starter_options, do: [gettext("Option 1"), gettext("Option 2")]
+
+  # What a new field of `type` starts with beyond its name and label. A file
+  # upload (#2263) carries no options, placeholder, default or range at all.
+  defp starter_attrs(:file), do: %{}
+  defp starter_attrs(type) when type in @choice_types, do: %{options: starter_options()}
+  defp starter_attrs(_type), do: %{options: []}
 
   # --- tabs --------------------------------------------------------------------
 
@@ -211,14 +271,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
     entry = Enum.find(palette(), &(Atom.to_string(&1.type) == type))
 
     if entry do
-      attrs = %{
-        form_id: socket.assigns.form.id,
-        name: KilnCMS.Forms.unique_field_name(Atom.to_string(entry.type), fields),
-        label: entry.label,
-        field_type: entry.type,
-        options: if(entry.type in @choice_types, do: starter_options(), else: []),
-        position: next_position(fields)
-      }
+      attrs =
+        Map.merge(
+          %{
+            form_id: socket.assigns.form.id,
+            name: KilnCMS.Forms.unique_field_name(Atom.to_string(entry.type), fields),
+            label: entry.label,
+            field_type: entry.type,
+            position: next_position(fields)
+          },
+          starter_attrs(entry.type)
+        )
 
       case CMS.create_form_field(attrs, actor_opts(socket)) do
         {:ok, field} ->
@@ -378,6 +441,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
       {:noreply,
        socket
        |> assign(:form, form)
+       |> assign_uploads_off()
        |> drop_saved_draft(params)
        |> assign_embed_policy(form)
        |> assign_redirect_status(form)
@@ -432,7 +496,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
            socket,
            :error,
            ash_error_message(error,
-             forbidden: gettext("You don't have permission to change this form.")
+             forbidden: gettext("You don't have permission to change this form."),
+             labels: setting_labels()
            )
          )}
     end
@@ -490,7 +555,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   end
 
   def handle_event("select_all_visible", _params, socket) do
-    ids = socket.assigns.submissions |> Enum.map(& &1.id) |> MapSet.new()
+    ids = for s <- socket.assigns.submissions, markable?(s), into: MapSet.new(), do: s.id
     {:noreply, assign(socket, :selected_submissions, ids)}
   end
 
@@ -593,23 +658,30 @@ defmodule KilnCMSWeb.FormBuilderLive do
     do:
       put_flash(socket, :error, gettext("The entries could not be changed. Nothing was written."))
 
-  # A slug change moves an active form's public page, its embed document and
-  # its API path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect`
-  # points at content records, never at a form. So the save says which
-  # address stopped answering, at the moment it happens. A form that was
-  # inactive had no public address to break.
-  defp saved_message(%{active: true, slug: old}, %{slug: new} = form) when old != new do
-    if form.active do
-      gettext(
-        "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
-        new: new,
-        old: old
-      )
-    else
-      gettext(
-        "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
-        old: old
-      )
+  # A slug change moves a form's public page, its embed document and its API
+  # path, and Kiln leaves no redirect behind (#2339): `CMS.Redirect` points at
+  # content records, never at a form. So the save says which address stopped
+  # answering, at the moment it happens. That goes by whether the form answered
+  # before the save, which an inactive one with a closed message did (#3894);
+  # any other inactive form had no public address to break. The new address is
+  # named only when it answers after the save.
+  defp saved_message(%{slug: old} = before, %{slug: new} = form) when old != new do
+    cond do
+      not Availability.answers_publicly?(before) ->
+        gettext("Saved.")
+
+      Availability.answers_publicly?(form) ->
+        gettext(
+          "Saved. The form's address is now /forms/%{new}. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+          new: new,
+          old: old
+        )
+
+      true ->
+        gettext(
+          "Saved. Links and embed code that use /forms/%{old} no longer work: Kiln does not redirect them.",
+          old: old
+        )
     end
   end
 
@@ -618,21 +690,43 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # The form's public page (#2138), on the org's own host like the snippet.
   defp public_url(form, org), do: KilnCMSWeb.Tenant.base_url(org) <> "/forms/" <> form.slug
 
-  # Whether `/forms/<slug>` answers: an active form, or an inactive one with a
-  # saved closed message (`Form`'s `:closed_by_slug`).
-  defp answers_publicly?(%{active: true}), do: true
-  defp answers_publicly?(form), do: Map.get(form, :closed_message) not in [nil, ""]
-
-  # Whether a form on this deployment can ask for human verification (#2249),
-  # and whether its provider makes visitors interact (#2508), read from the
-  # configuration in effect now.
+  # Whether a form on this site can ask for human verification (#2249), whose
+  # settings decide that (#2505), and whether its provider makes visitors
+  # interact (#2508), read from the configuration in effect now.
   defp assign_challenge(socket) do
-    config = KilnCMS.Challenge.config()
+    {status, config} = SiteSettings.resolve(socket.assigns.current_org.id)
 
     socket
+    |> assign(:challenge_status, status)
+    |> assign(:challenge_broken, status == :held or secret_unreadable?(status, config))
     |> assign(:challenge_available, KilnCMS.Challenge.forms_available?(config))
     |> assign(:challenge_interactive, interactive?(config))
   end
+
+  # The site's own secret no longer decrypts, so everything its forms are sent
+  # is held while the page still looks fine.
+  defp secret_unreadable?(:site, config),
+    do: SiteSettings.secret(config) == {:error, :unreadable}
+
+  defp secret_unreadable?(_status, _config), do: false
+
+  defp challenge_unavailable_text(:none),
+    do:
+      gettext(
+        "No human-verification provider is set up. A site admin can add this site's own keys, or the operator can set one up for every site."
+      )
+
+  defp challenge_unavailable_text(:site_off),
+    do: gettext("Human verification is turned off for every form on this site.")
+
+  defp challenge_unavailable_text(:held),
+    do: gettext("This site's human-verification settings can't be used right now.")
+
+  defp challenge_unavailable_text(_not_allowed),
+    do:
+      gettext(
+        "Human verification isn't available on this deployment. Ask the operator to configure it."
+      )
 
   defp interactive?(%{descriptor: %{interactive: interactive}}), do: interactive == true
   defp interactive?(_config), do: false
@@ -729,6 +823,13 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp stored_value(form, "active"), do: to_string(form.active)
   defp stored_value(form, "challenge"), do: to_string(form.challenge)
   defp stored_value(form, "autoresponder_enabled"), do: to_string(form.autoresponder_enabled)
+
+  # A choice a later release stored shows as "omit", which is how this release
+  # treats it, so saving the tab stores `:omit` in its place: the answers stay
+  # out of the mail either way.
+  defp stored_value(form, "notify_contents"),
+    do: form |> NotificationContents.choice() |> to_string()
+
   defp stored_value(form, "embed_mode"), do: embed_mode(form)
   defp stored_value(form, "embed_origins"), do: embed_origins_value(form)
   defp stored_value(form, "opens_at"), do: local_input(form.opens_at, DateLimits.time_zone(form))
@@ -784,6 +885,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> assign(:draft_base, rebased)
     |> assign(:draft_conflicts, Map.put(socket.assigns.draft_conflicts, tab, message))
     |> assign(:form, fresh)
+    |> assign_uploads_off()
     |> assign_embed_policy(fresh)
     |> assign_redirect_status(fresh)
     |> assign(:page_title, fresh.name)
@@ -791,7 +893,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
   # A settings input's name, as its label says it.
   # Each setting's label, by attribute, for a refused save's flash (#3859).
-  defp setting_labels,
+  @doc false
+  # Public for the Forms page, which creates and duplicates forms (#3865).
+  @spec setting_labels() :: %{atom() => String.t()}
+  def setting_labels,
     do:
       Map.new(@draft_tabs, fn {key, _tab} -> {String.to_existing_atom(key), draft_label(key)} end)
 
@@ -809,6 +914,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp draft_label("closed_message"), do: gettext("Message while closed")
   defp draft_label("retention_days"), do: gettext("Keep entries")
   defp draft_label("notify_email"), do: gettext("Notify email")
+  defp draft_label("notify_contents"), do: gettext("What the email contains")
   defp draft_label("success_message"), do: gettext("Success message")
   defp draft_label("redirect_url"), do: gettext("Redirect after submission (optional)")
   defp draft_label("autoresponder_enabled"), do: gettext("Email the submitter a confirmation")
@@ -1113,6 +1219,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp status_badge_class(:new), do: "bg-info/15 text-info-ink"
   defp status_badge_class(:reviewed), do: "bg-success/15 text-success-ink"
   defp status_badge_class(:spam), do: "bg-error/15 text-error-ink"
+  # A status a newer release wrote (#3508), labelled by its stored text.
+  defp status_badge_class(_unknown), do: "bg-base-content/10 text-base-content/70"
 
   # The General tab's availability badge (#2264), by the schedule and the
   # `active` flag; whether the form is full shows on the Entries tab.
@@ -1127,19 +1235,31 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp status_label(:new), do: gettext("New")
   defp status_label(:reviewed), do: gettext("Reviewed")
   defp status_label(:spam), do: gettext("Spam")
+  defp status_label(unknown), do: to_string(unknown)
+
+  # An entry in a status only a newer release knows is not re-marked here
+  # (#3508); `FormSubmission`'s two re-marks refuse it as well.
+  defp markable?(%{status: status}), do: status in [:new, :reviewed, :spam]
 
   # What human verification decided for a submission (#2249).
   defp challenge_label(:passed), do: gettext("Verified")
-  defp challenge_label(_held), do: gettext("Held")
+
+  defp challenge_label(held) when held in [:missing, :wrong_host, :unavailable],
+    do: gettext("Held")
+
+  # An outcome a newer release added (#3508) may be a pass: its stored text.
+  defp challenge_label(unknown), do: to_string(unknown)
 
   defp challenge_title(:passed), do: gettext("Passed the human-verification check.")
   defp challenge_title(:missing), do: gettext("Held: sent without completing the check.")
 
   defp challenge_title(:wrong_host),
-    do: gettext("Held: the check was completed on a site this deployment doesn't serve.")
+    do: gettext("Held: the check was completed on a hostname this form doesn't accept.")
 
   defp challenge_title(:unavailable),
-    do: gettext("Held: the verification service couldn't be reached.")
+    do: gettext("Held: the check couldn't be verified.")
+
+  defp challenge_title(unknown), do: to_string(unknown)
 
   # Why a stored field's name is reserved, for its settings panel.
   defp reserved_name_note(name) do
@@ -1280,10 +1400,42 @@ defmodule KilnCMSWeb.FormBuilderLive do
   defp reload_fields(socket) do
     all = CMS.form_fields_for!(socket.assigns.form.id, actor_opts(socket))
 
+    fields = KilnCMS.Forms.known_fields(all)
+
     socket
     |> assign(:all_fields, all)
-    |> assign(:fields, KilnCMS.Forms.known_fields(all))
+    |> assign(:fields, fields)
+    |> assign_uploads_off()
   end
+
+  # Why this form can't take files now (#2263), asked only for a form that
+  # has a file field; nil when it can. Asked again whenever the fields or the
+  # form's own settings (its human check) change.
+  defp assign_uploads_off(socket) do
+    fields = socket.assigns[:fields] || []
+
+    reason =
+      if Enum.any?(fields, &Uploads.file_field?/1),
+        do: Uploads.form_off_reason(socket.assigns.form)
+
+    assign(socket, :uploads_off, reason)
+  end
+
+  # For the builder alone: the public form says only that it is closed.
+  defp uploads_off_text(:no_scanner),
+    do: gettext("File uploads are off: no malware scanner is set up.")
+
+  defp uploads_off_text(:no_pdf_tool),
+    do: gettext("File uploads are off: the server can't clean PDFs (qpdf is missing or too old).")
+
+  defp uploads_off_text(:no_private_storage),
+    do: gettext("File uploads are off: the site's storage has no private area.")
+
+  # The form's own reason: a file is read only after a passed human check.
+  defp uploads_off_text(:no_human_check),
+    do: gettext("File uploads are off: file uploads need a human check on this form.")
+
+  defp megabytes(bytes), do: div(bytes, 1_000_000)
 
   defp reload_submissions(socket) do
     submissions =
@@ -1295,16 +1447,39 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
     socket
     |> assign(:submissions, submissions)
+    |> assign(
+      :entry_files,
+      FormEntryFiles.for_entries(
+        socket.assigns.form.id,
+        Enum.map(submissions, & &1.id),
+        socket.assigns.actor,
+        socket.assigns.current_org.id
+      )
+    )
+    |> assign(:entries_pending, false)
     |> assign(:accepted_count, accepted_count(socket))
     |> assign(:held_wrong_host, held_wrong_host(socket))
+  end
+
+  defp entry_file(entry_files, submission, key), do: get_in(entry_files, [submission.id, key])
+
+  # An entry's files that none of its values stands for: the key they were
+  # stored under was renamed in the entry since.
+  defp unlisted_files(entry_files, submission) do
+    data = if is_map(submission.data), do: submission.data, else: %{}
+
+    entry_files
+    |> Map.get(submission.id, %{})
+    |> Enum.reject(fn {key, _file} -> Map.has_key?(data, key) end)
+    |> Enum.sort_by(&elem(&1, 0))
   end
 
   @held_count_cap 1000
 
   defp held_count_cap, do: @held_count_cap
 
-  # Spam entries held because their check was solved on a host this
-  # deployment doesn't serve (#2503): the sign of a headless site missing from
+  # Spam entries held because their check was solved on a host the form's keys
+  # don't cover (#2503): the sign of a headless site missing from
   # `CHALLENGE_HOSTNAMES`, whose every submission lands here and is deleted
   # with the rest of Spam. A refused read counts none. Such a site sends every
   # submission here, so the read stops past `@held_count_cap` ids and the
@@ -1417,7 +1592,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
     |> put_flash(
       :error,
       gettext("Couldn't save the new order, so nothing was moved: %{reason}",
-        reason: ash_error_message(error)
+        reason: ash_error_message(error, labels: field_labels())
       )
     )
   end
@@ -1869,8 +2044,71 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # builder's own sentence for a policy refusal.
   defp field_error_message(error) do
     ash_error_message(error,
-      forbidden: gettext("You don't have permission to edit form fields.")
+      forbidden: gettext("You don't have permission to edit form fields."),
+      labels: field_labels()
     )
+  end
+
+  defp notify_contents_options do
+    default =
+      if NotificationContents.include_by_default?(),
+        do: gettext("This installation's default (the submitted answers)"),
+        else: gettext("This installation's default (only a link to the form's entries)")
+
+    [
+      {default, "default"},
+      {gettext("The submitted answers"), "include"},
+      {gettext("Only a link to the form's entries in Kiln"), "omit"}
+    ]
+  end
+
+  # Whether the choice the select shows leaves the answers out.
+  defp omits_answers?("omit"), do: true
+  defp omits_answers?("default"), do: not NotificationContents.include_by_default?()
+  defp omits_answers?(_choice), do: false
+
+  # Whether the confirmation mail copies answers into itself, as saved. One
+  # goes out only on a form with an email field (`Autoresponder.eligible?/3`).
+  defp mails_answers_to_submitter?(%{autoresponder_enabled: true} = form, fields) do
+    Enum.any?(fields, &(&1.field_type == :email)) and
+      Enum.any?(
+        [form.autoresponder_subject, form.autoresponder_body],
+        &String.contains?(&1 || "", "[field:")
+      )
+  end
+
+  defp mails_answers_to_submitter?(_form, _fields), do: false
+
+  @doc false
+  # A form field's attributes as the field settings label them (#3865), for a
+  # flash about a refused one. The Forms page names them too, when a field
+  # can't be duplicated.
+  @spec field_labels() :: %{atom() => String.t()}
+  def field_labels do
+    %{
+      label: gettext("Label"),
+      name: gettext("Machine name"),
+      # A field's name is unique per form, and that collision reports on
+      # `form_id`.
+      form_id: gettext("Machine name"),
+      field_type: gettext("Type"),
+      width: gettext("Width"),
+      required: gettext("Required"),
+      options: gettext("Options"),
+      min_value: gettext("Min"),
+      max_value: gettext("Max"),
+      step: gettext("Step"),
+      no_past: gettext("No past dates"),
+      earliest_date: gettext("Earliest date"),
+      latest_date: gettext("Latest date"),
+      earliest_time: gettext("Earliest time"),
+      latest_time: gettext("Latest time"),
+      slot_minutes: gettext("Slot length (minutes)"),
+      placeholder: gettext("Placeholder"),
+      default_value: gettext("Default value"),
+      help_text: gettext("Help text"),
+      condition: gettext("Conditional logic")
+    }
   end
 
   defp autoresponder_token_hint(form, fields) do
@@ -1966,6 +2204,77 @@ defmodule KilnCMSWeb.FormBuilderLive do
     </p>
     """
   end
+
+  # One value of an entry. A file field's value is its file's name (#2263):
+  # with the file's row, which only a site admin's read returns, the name is a
+  # link that saves the file. Never a preview: a stranger sent it.
+  attr :value, :any, required: true
+  attr :file, :map, default: nil
+
+  defp entry_value(assigns) do
+    ~H"""
+    <a
+      :if={@file}
+      href={~p"/editor/forms/#{@file.form_id}/entries/#{@file.form_submission_id}/files/#{@file.id}"}
+      download
+      class="link inline-flex items-center gap-1 text-primary-ink"
+    >
+      <.icon name="hero-paper-clip" class="size-3.5 shrink-0" />
+      {KilnCMS.Forms.display_value(@value)}
+      <span class="sr-only">{gettext("(download)")}</span>
+    </a>
+    <span :if={!@file}>{KilnCMS.Forms.display_value(@value)}</span>
+    """
+  end
+
+  # What an admin has to know about a file upload field (#2263), and why the
+  # site can't take files when it can't.
+  attr :uploads_off, :atom, default: nil
+
+  defp file_field_notes(assigns) do
+    ~H"""
+    <div id="fs-file-notes" class="space-y-1.5">
+      <p
+        :if={@uploads_off}
+        id="fs-file-uploads-off"
+        role="note"
+        class="flex items-start gap-1 text-xs text-warning-ink"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+        <span>{uploads_off_text(@uploads_off)} {uploads_off_effect()}</span>
+      </p>
+      <p id="fs-file-limits" class="text-xs text-base-content/70">
+        {gettext(
+          "One file per field: PDF, Word, Excel, PowerPoint or an image. Up to %{file} MB per file and %{total} MB for all the files of one submission.",
+          file: megabytes(Uploads.max_bytes()),
+          total: megabytes(Uploads.max_total_bytes())
+        )}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext("A signed PDF loses its signature: its metadata is removed.")}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext("Word, Excel and PowerPoint files keep their author and company names.")}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext(
+          "Not available to API (headless) submissions: a form with a required file field can't be submitted through the API."
+        )}
+      </p>
+      <p class="text-xs text-base-content/70">
+        {gettext(
+          "During an upgrade, add file fields only once every server runs the new release: an older one skips the field."
+        )}
+      </p>
+    </div>
+    """
+  end
+
+  defp uploads_off_effect,
+    do:
+      gettext(
+        "While they are off, a form with a required file field is closed, and an optional file field is not shown."
+      )
 
   # The field settings' "Conditional logic" section (#2262): show or hide the
   # field, all/any, and one row per test. Its own form, so its events never
@@ -2267,7 +2576,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   which shows the message (#2264, #3813); any other inactive
                   form says so instead of showing an address that 404s. --%>
             <a
-              :if={answers_publicly?(@form)}
+              :if={Availability.answers_publicly?(@form)}
               id="form-public-url"
               href={public_url(@form, @current_org)}
               target="_blank"
@@ -2278,14 +2587,14 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <span class="sr-only">{gettext("(opens in a new tab)")}</span>
             </a>
             <p
-              :if={!@form.active && answers_publicly?(@form)}
+              :if={!@form.active && Availability.answers_publicly?(@form)}
               id="form-public-closed"
               class="text-xs text-base-content/70"
             >
               {gettext("Inactive: its page shows your message while closed.")}
             </p>
             <p
-              :if={!answers_publicly?(@form)}
+              :if={!Availability.answers_publicly?(@form)}
               id="form-public-url"
               class="text-xs text-base-content/60"
             >
@@ -2514,6 +2823,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {gettext("Reserved name")}
                   </p>
                   <.condition_badge field={field} fields={@fields} />
+                  <%!-- A file field the site can't take files for (#2263). --%>
+                  <p
+                    :if={field.field_type == :file and @uploads_off}
+                    id={"canvas-field-uploads-off-#{field.id}"}
+                    class="mt-1 flex items-start gap-1 text-xs font-medium text-warning-ink"
+                  >
+                    <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+                    <span>{uploads_off_text(@uploads_off)} {uploads_off_effect()}</span>
+                  </p>
                 </div>
               </div>
 
@@ -2691,7 +3009,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                         class="field-select mt-1"
                       >
                         <option
-                          :for={entry <- palette()}
+                          :for={entry <- type_choices(selected.field_type)}
                           value={entry.type}
                           selected={
                             to_string(entry.type) ==
@@ -2730,6 +3048,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     />
                     {gettext("Required")}
                   </label>
+
+                  <.file_field_notes :if={selected.field_type == :file} uploads_off={@uploads_off} />
 
                   <div :if={selected.field_type in [:select, :radio, :checkboxes]}>
                     <label for="fs-options" class="font-medium">
@@ -2959,7 +3279,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <.setting_errors key="placeholder" errors={@field_errors} />
                   </div>
 
-                  <div>
+                  <div :if={selected.field_type != :file}>
                     <label for="fs-default" class="font-medium">{gettext("Default value")}</label>
                     <input
                       id="fs-default"
@@ -3189,9 +3509,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   id="gf-challenge-help"
                   class="text-xs text-base-content/70"
                 >
-                  {gettext(
-                    "Human verification isn't available on this deployment. Ask the operator to configure it."
-                  )}
+                  {challenge_unavailable_text(@challenge_status)}
+                  <.link
+                    :if={@challenge_status != :not_allowed}
+                    id="gf-challenge-settings"
+                    navigate={~p"/editor/human-verification"}
+                    class="link font-medium text-primary-ink"
+                  >
+                    {gettext("Human verification settings")}
+                  </.link>
                   <.learn_more
                     id="gf-challenge-docs"
                     doc="human-verification.md"
@@ -3409,6 +3735,50 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   {gettext("Each submission is mailed here. Leave blank for no notification.")}
                 </p>
               </div>
+              <%!-- With the answers, or only a link to them (#3826). --%>
+              <div>
+                <label for="nf-contents" class="text-sm font-medium">
+                  {gettext("What the email contains")}
+                </label>
+                <select
+                  id="nf-contents"
+                  name="form[notify_contents]"
+                  aria-describedby="nf-contents-help"
+                  class="field-input mt-1"
+                >
+                  {Phoenix.HTML.Form.options_for_select(
+                    notify_contents_options(),
+                    shown(@form_draft, "notify_contents", stored_value(@form, "notify_contents"))
+                  )}
+                </select>
+                <div id="nf-contents-help" class="mt-1 space-y-1 text-xs text-base-content/70">
+                  <p>
+                    {gettext(
+                      "Email passes through servers Kiln doesn't control. If this form collects health or other sensitive data, send only a link. That email names your site, not the form, and only an administrator of this site can open the entries."
+                    )}
+                    <.learn_more
+                      id="nf-contents-docs"
+                      section="choose-what-the-notification-contains"
+                    />
+                  </p>
+                  <p
+                    :if={
+                      omits_answers?(
+                        shown(
+                          @form_draft,
+                          "notify_contents",
+                          stored_value(@form, "notify_contents")
+                        )
+                      ) and mails_answers_to_submitter?(@form, @fields)
+                    }
+                    id="nf-contents-autoresponder"
+                  >
+                    {gettext(
+                      "This form's confirmation email still sends the visitor the answers its text names with [field:…]. Change that on the Confirmations tab."
+                    )}
+                  </p>
+                </div>
+              </div>
               <.draft_conflict conflicts={@draft_conflicts} tab={:notifications} />
               <.button type="submit" variant="primary">{gettext("Save")}</.button>
             </form>
@@ -3585,10 +3955,23 @@ defmodule KilnCMSWeb.FormBuilderLive do
           <section :if={@tab == :embed} class="card card-pad max-w-2xl space-y-2">
             <label class="text-sm font-medium">{gettext("Embed on another site")}</label>
 
-            <p :if={!@form.active} class="text-xs text-warning">
+            <%!-- The saved form, not the draft: an unsaved closed message is
+                 not what the embed shows yet. --%>
+            <p
+              :if={!Availability.answers_publicly?(@form)}
+              id="form-embed-not-found"
+              class="text-xs text-warning"
+            >
               {gettext(
                 "This form is inactive — the embed shows “Form not found” until you activate it."
               )}
+            </p>
+            <p
+              :if={!@form.active && Availability.answers_publicly?(@form)}
+              id="form-embed-closed-message"
+              class="text-xs text-base-content/70"
+            >
+              {gettext("This form is inactive — the embed shows your message while closed.")}
             </p>
 
             <p :if={is_nil(@embed_origins_label)} class="text-xs text-warning">
@@ -3765,6 +4148,27 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 {gettext("Deactivate this form")}
               </button>
             </div>
+            <%!-- #2505: only a site admin can fix this, and Spam is deleted. --%>
+            <div
+              :if={@challenge_broken and @form.challenge == :always}
+              id="entries-challenge-broken"
+              role="alert"
+              class="flex items-start gap-2 rounded border border-error/40 bg-error/10 p-3 text-sm"
+            >
+              <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-error-ink" />
+              <p>
+                {gettext(
+                  "This site's human-verification settings can't be used, so every entry to this form is held in Spam, even when the visitor completed the check. Held entries are deleted with the rest of Spam, so review them before then."
+                )}
+                <.link
+                  id="entries-challenge-settings"
+                  navigate={~p"/editor/human-verification"}
+                  class="link font-medium text-primary-ink"
+                >
+                  {gettext("Human verification settings")}
+                </.link>
+              </p>
+            </div>
             <div
               :if={@held_wrong_host > 0}
               id="entries-held-wrong-host"
@@ -3775,12 +4179,12 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <p>
                 <%= if @held_wrong_host > held_count_cap() do %>
                   {gettext(
-                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
+                    "More than 1,000 entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then."
                   )}
                 <% else %>
                   {ngettext(
-                    "%{count} entry in Spam was held because its human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
-                    "%{count} entries in Spam were held because their human-verification check was completed on a site this deployment doesn't serve. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entry in Spam was held because its human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
+                    "%{count} entries in Spam were held because their human-verification check was completed on a hostname this form doesn't accept. If a headless site sends this form, ask the operator to add its hostname to CHALLENGE_HOSTNAMES. Held entries are deleted with the rest of Spam, so review them before then.",
                     @held_wrong_host
                   )}
                 <% end %>
@@ -3882,8 +4286,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
               </button>
             </div>
 
+            <p
+              :if={@entries_pending}
+              id="form-submissions-loading"
+              role="status"
+              class="text-sm text-base-content/70"
+            >
+              {gettext("Loading entries…")}
+            </p>
+
             <.empty_state
-              :if={@submissions == []}
+              :if={@submissions == [] and not @entries_pending}
               id="form-submissions-empty"
               icon="hero-inbox-arrow-down"
               title={gettext("No submissions yet")}
@@ -3909,6 +4322,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <input
+                      :if={markable?(submission)}
                       type="checkbox"
                       phx-click="toggle_select"
                       phx-value-id={submission.id}
@@ -3964,7 +4378,10 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       </span>
                     </dt>
                     <dd class="min-w-0 break-words text-base-content/80">
-                      {KilnCMS.Forms.display_value(value)}
+                      <.entry_value
+                        value={value}
+                        file={entry_file(@entry_files, submission, field.name)}
+                      />
                     </dd>
                   </div>
                 </dl>
@@ -3980,14 +4397,35 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <div :for={{key, value} <- orphaned} class="flex gap-2">
                       <dt class="font-mono text-xs">{key}</dt>
                       <dd class="min-w-0 break-words text-base-content/80">
-                        {KilnCMS.Forms.display_value(value)}
+                        <.entry_value
+                          value={value}
+                          file={entry_file(@entry_files, submission, key)}
+                        />
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+                <% unlisted = unlisted_files(@entry_files, submission) %>
+                <div
+                  :if={unlisted != []}
+                  id={"submission-#{submission.id}-files"}
+                  class="mt-2 rounded border border-dashed border-base-content/20 p-2"
+                >
+                  <p class="text-xs font-medium text-base-content/70">
+                    {gettext("Files sent under a field name this entry no longer has")}
+                  </p>
+                  <dl class="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                    <div :for={{key, file} <- unlisted} class="flex gap-2">
+                      <dt class="font-mono text-xs">{key}</dt>
+                      <dd class="min-w-0 break-words text-base-content/80">
+                        <.entry_value value={file.filename} file={file} />
                       </dd>
                     </div>
                   </dl>
                 </div>
                 <div class="mt-2 flex items-center gap-2 text-xs">
                   <button
-                    :if={submission.status != :spam}
+                    :if={submission.status in [:new, :reviewed]}
                     type="button"
                     phx-click="mark_submission_spam"
                     phx-value-id={submission.id}
@@ -3996,7 +4434,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     {gettext("Mark as spam")}
                   </button>
                   <button
-                    :if={submission.status != :reviewed}
+                    :if={submission.status in [:new, :spam]}
                     type="button"
                     phx-click="mark_submission_reviewed"
                     phx-value-id={submission.id}

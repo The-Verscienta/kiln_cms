@@ -75,6 +75,7 @@ defmodule KilnCMS.Billing.Entitlements do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountLock
   alias KilnCMS.Accounts.LegacyAffiliation
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Membership
   alias KilnCMS.CMS.Audiences
@@ -133,19 +134,17 @@ defmodule KilnCMS.Billing.Entitlements do
   # and the recompute returns the error, so the membership transition around
   # it rolls back too and Oban retries (#1659). Inside that transition's
   # transaction this joins it; called on its own it is its own transaction.
+  #
+  # `AfterCommit.deferring/1` for the same two cases: a changed membership drops
+  # its holder's sockets, and they join again at once, so that must follow the
+  # commit and not happen at all on a rollback. Inside a transition's
+  # transaction `RecordTransition` holds it (`AfterCommit.capture/1`).
   @spec persist(Ash.Resource.Record.t(), [atom()], [atom()], [atom()], %{
           optional(Ash.UUID.t()) => [atom()]
         }) :: :ok | {:error, term()}
   def persist(user, before, desired, managed, by_org) do
-    KilnCMS.Repo.transaction(fn ->
-      with :ok <- lock_account(user.id),
-           {:ok, _user} <- write_user(user, before, desired),
-           :ok <- write_org_memberships(user, managed, by_org) do
-        :ok
-      else
-        :erased -> :ok
-        {:error, reason} -> KilnCMS.Repo.rollback(reason)
-      end
+    AfterCommit.deferring(fn ->
+      KilnCMS.Repo.transaction(fn -> write_all(user, before, desired, managed, by_org) end)
     end)
     |> case do
       {:ok, :ok} ->
@@ -162,6 +161,17 @@ defmodule KilnCMS.Billing.Entitlements do
         )
 
         {:error, reason}
+    end
+  end
+
+  defp write_all(user, before, desired, managed, by_org) do
+    with :ok <- lock_account(user.id),
+         {:ok, _user} <- write_user(user, before, desired),
+         :ok <- write_org_memberships(user, managed, by_org) do
+      :ok
+    else
+      :erased -> :ok
+      {:error, reason} -> KilnCMS.Repo.rollback(reason)
     end
   end
 
@@ -351,7 +361,7 @@ defmodule KilnCMS.Billing.Entitlements do
       with {:ok, membership} <-
              LegacyAffiliation.ensure_default_membership(user,
                authorize?: false,
-               context: @audit_context
+               context: write_context()
              ),
            do: {:ok, [membership]}
     else
@@ -371,7 +381,7 @@ defmodule KilnCMS.Billing.Entitlements do
       # billing-managed part of it changes.
       case Accounts.update_org_membership(membership, %{audiences: desired},
              authorize?: false,
-             context: @audit_context
+             context: write_context()
            ) do
         {:ok, _membership} -> :ok
         {:error, reason} -> {:error, reason}
@@ -418,10 +428,18 @@ defmodule KilnCMS.Billing.Entitlements do
   # legacy account `affiliate_legacy/3` has just carried onto the default site
   # resolves through that row.
   defp may_create?(user_id, org_id) do
-    case KilnCMS.Accounts.RegistrationPolicy.approval_required(org_id) do
-      {:ok, false} -> {:ok, true}
-      {:ok, true} -> {:ok, let_in?(user_id, org_id)}
-      {:error, :unavailable} -> {:error, :registration_settings_unavailable}
+    # Closed (`registration_closed`) is judged as approval is: no first
+    # membership for an account that holds nothing on the site.
+    case KilnCMS.Accounts.RegistrationPolicy.settings(org_id) do
+      {:ok, %{registration_closed: closed?, approval_required: required?}}
+      when closed? or required? ->
+        {:ok, let_in?(user_id, org_id)}
+
+      {:ok, _open} ->
+        {:ok, true}
+
+      {:error, :unavailable} ->
+        {:error, :registration_settings_unavailable}
     end
   end
 
@@ -445,7 +463,7 @@ defmodule KilnCMS.Billing.Entitlements do
              audiences: audiences
            },
            authorize?: false,
-           context: @audit_context,
+           context: write_context(),
            upsert?: true,
            upsert_identity: :unique_membership,
            upsert_fields: []
@@ -466,10 +484,20 @@ defmodule KilnCMS.Billing.Entitlements do
     end
   end
 
+  # `@audit_context`, for a write made inside `persist/5`'s transaction:
+  # dropping a member's sockets goes through `AfterCommit`, which holds it until
+  # the commit.
+  defp write_context, do: Map.merge(@audit_context, AfterCommit.context())
+
   # Sorted + deduped, so equality comparisons are meaningful and stored order is
   # stable across recomputes.
+  #
+  # Atoms only: an audience this release does not know (a
+  # `KilnCMS.Types.UnknownAtom`, #3508) grants nothing and is refused as input,
+  # so it takes no part in the comparison. A recompute that changes nothing
+  # else leaves it stored; one that writes the column writes it without.
   defp normalize(audiences) when is_list(audiences),
-    do: audiences |> Enum.uniq() |> Enum.sort()
+    do: audiences |> Enum.filter(&is_atom/1) |> Enum.uniq() |> Enum.sort()
 
   defp normalize(_audiences), do: []
 end

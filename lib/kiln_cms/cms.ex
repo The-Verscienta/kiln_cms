@@ -522,6 +522,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_pages, action: :trashed
       define :restore_page, action: :restore
       define :purge_page, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_page, action: :purge_expired
+      define :sweep_untitled_page, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Page.Version do
@@ -572,6 +576,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_posts, action: :trashed
       define :restore_post, action: :restore
       define :purge_post, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_post, action: :purge_expired
+      define :sweep_untitled_post, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Post.Version do
@@ -639,6 +647,10 @@ defmodule KilnCMS.CMS do
       define :list_trashed_entries, action: :trashed
       define :restore_entry, action: :restore
       define :purge_entry, action: :purge
+      # The nightly triggers' own actions (#3132); interfaces so a test can run
+      # one as the scheduler would.
+      define :purge_expired_entry, action: :purge_expired
+      define :sweep_untitled_entry, action: :sweep_untitled
     end
 
     resource KilnCMS.CMS.Entry.Version do
@@ -664,10 +676,41 @@ defmodule KilnCMS.CMS do
       define :increment_media_downloads, action: :increment_downloads
       # The media pipeline's own writes and scan (#1659) — `KilnCMS.Media.system/0`.
       define :record_media_processing, action: :record_processing
+      define :request_media_derivation, action: :request_derivation
+      define :complete_media_derivation, action: :complete_derivation
+      define :record_media_poster, action: :record_poster, args: [:poster]
+      define :record_media_derivation_attempt, action: :record_derivation_attempt
+      define :abandon_media_derivation, action: :abandon_derivation
+
+      define :list_media_derivation_due,
+        action: :derivation_due,
+        args: [:requested_before, :give_up_days, :now]
+
+      define :list_media_derivation_given_up,
+        action: :derivation_given_up,
+        args: [:give_up_days, :now]
+
+      define :record_media_strip_attempt, action: :record_strip_attempt
+      define :count_media_strip_attempt, action: :count_strip_attempt
+      define :excuse_media_strip_attempt, action: :excuse_strip_attempt
+      define :list_media_strip_due, action: :strip_due, args: [:requested_before, :now]
       define :release_media_quarantine, action: :release_quarantine
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend
       define :list_expired_quarantined_media, action: :quarantine_expired, args: [:cutoff]
       define :purge_quarantined_media_item, action: :purge_quarantined
+    end
+
+    # Which volume or bucket the media files are in (#4021, #4024):
+    # system-only, no API surface.
+    resource KilnCMS.CMS.StorageMarker do
+      define :get_storage_marker,
+        action: :for_store,
+        args: [:store, :copy],
+        not_found_error?: false
+
+      define :establish_storage_marker, action: :establish, args: [:store, :copy, :marker]
+      define :record_storage_marker, action: :record, args: [:store, :copy, :marker]
+      define :forget_storage_marker, action: :forget
     end
 
     # Cached on-the-fly transforms (`KilnCMS.Media.Derivatives`) — system-only,
@@ -699,6 +742,29 @@ defmodule KilnCMS.CMS do
       define :complete_propagation, action: :complete
       define :completed_propagations_since, action: :completed_since, args: [:kind, :since]
       define :open_propagations_since, action: :open_since, args: [:kind, :since]
+    end
+
+    # Read-back checks (#3951): the approval an admin gives per endpoint and
+    # content type, and what the consumer's pages then showed. The results are
+    # written by `KilnCMS.Readback` alone.
+    resource KilnCMS.CMS.ReadbackTarget do
+      define :list_readback_targets, action: :read
+      define :get_readback_target, action: :read, get_by: [:id]
+      define :create_readback_target, action: :create
+      define :update_readback_target, action: :update
+      define :destroy_readback_target, action: :destroy
+    end
+
+    resource KilnCMS.CMS.ReadbackCheck do
+      define :list_readback_checks, action: :read
+      define :get_readback_check, action: :read, get_by: [:id]
+      define :open_readback_check, action: :open
+      define :acknowledge_readback_check, action: :acknowledge
+      define :record_readback_look, action: :record_look
+      define :supersede_readback_check, action: :supersede
+      define :mark_readback_check_not_delivered, action: :mark_not_delivered
+      define :requeue_readback_check, action: :requeue
+      define :expire_readback_check, action: :expire
     end
 
     # The delivery ledger — written by the pipeline, read by /editor/webhooks.
@@ -848,6 +914,16 @@ defmodule KilnCMS.CMS do
       define :save_site_ai_provider, action: :save
       define :update_site_ai_provider, action: :update
       define :reset_site_ai_provider, action: :destroy
+    end
+
+    # A site's own human-verification keys for its public forms (#2505). Read
+    # through `KilnCMS.Challenge.SiteSettings`, which owns the precedence rule
+    # and the fail direction — never directly.
+    resource KilnCMS.CMS.SiteChallengeSettings do
+      define :list_site_challenge_settings, action: :read
+      define :save_site_challenge_settings, action: :save
+      define :update_site_challenge_settings, action: :update
+      define :reset_site_challenge_settings, action: :destroy
     end
 
     # The version twin: "who added that script, and when". Registered because
@@ -1010,6 +1086,7 @@ defmodule KilnCMS.CMS do
       define :list_releases, action: :read
       define :list_editable_releases, action: :editable
       define :list_releases_by_state, action: :by_state, args: [:state]
+      define :list_releases_in_unknown_state, action: :in_unknown_state
       define :list_releases_in_window, action: :in_window, args: [:from, :to]
       define :schedule_release, action: :schedule
       define :unschedule_release, action: :unschedule
@@ -1153,6 +1230,25 @@ defmodule KilnCMS.CMS do
       define :destroy_form_submission, action: :destroy
     end
 
+    # Files attached to form entries (part of #2263). Written by
+    # `KilnCMS.Forms.Files` and deleted by `KilnCMS.Forms.FileSweepWorker`; no
+    # person writes one.
+    resource KilnCMS.CMS.FormFile do
+      define :get_form_file_for_download,
+        action: :for_download,
+        args: [:form_id, :form_submission_id, :id]
+
+      define :list_form_files, action: :read
+      define :list_due_form_files, action: :due, args: [:claimed_before, :limit]
+      define :register_form_file, action: :register
+      define :mark_form_file_stored, action: :mark_stored
+      define :attach_form_file, action: :attach, args: [:form_id, :form_submission_id]
+      define :release_form_file, action: :release
+      define :claim_form_file, action: :claim
+      define :start_form_file_delete, action: :start_delete
+      define :remove_form_file, action: :remove
+    end
+
     # Per-org disallowed-keyword list for the form spam scorer (#477).
     resource KilnCMS.CMS.FormSpamSettings do
       define :list_form_spam_settings, action: :read
@@ -1220,6 +1316,7 @@ defmodule KilnCMS.CMS do
     resource KilnCMS.CMS.SiteRegistration do
       define :list_site_registration, action: :read
       define :save_site_registration, action: :save
+      define :update_site_registration, action: :update
       define :reset_site_registration, action: :destroy
     end
 

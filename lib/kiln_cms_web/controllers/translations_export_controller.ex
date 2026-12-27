@@ -20,11 +20,22 @@ defmodule KilnCMSWeb.TranslationsExportController do
   A batch is capped at `KilnCMS.CMS.Xliff.max_batch/0` records — the facade owns
   what an export is, so the cap lives there and both this route and the
   dashboard's selection read it rather than each carrying their own number.
+
+  ## The security log
+
+  Every file sent leaves a `translations_exported` entry in the site's security
+  log (#4042), since it can carry unpublished text: who, from where, the content
+  types, how many items and the target language; never the text or the file name. The item is the
+  target when there was one. Best-effort: a failed audit write is logged and
+  counted (`[:kiln_cms, :security, :event_failed]`), never turned into a failed
+  download. A refusal and a HEAD record nothing.
   """
   use KilnCMSWeb, :controller
 
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Xliff
+  alias KilnCMS.Security.Changes.RecordAudienceChange
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.Params
 
   def export(conn, params) do
@@ -42,9 +53,6 @@ defmodule KilnCMSWeb.TranslationsExportController do
     end
   end
 
-  # Not HTML: an XLIFF attachment with an explicit content type and
-  # disposition, so no browser renders it as a document.
-  # sobelow_skip ["XSS.SendResp"]
   defp send_xliff(conn, result, entries) do
     slug =
       case entries do
@@ -57,7 +65,52 @@ defmodule KilnCMSWeb.TranslationsExportController do
     conn
     |> put_resp_content_type("application/xliff+xml")
     |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
-    |> send_resp(200, result.xliff)
+    |> send_recorded(result, entries)
+  end
+
+  # Recorded in `after`, because the server raises when the client drops
+  # mid-answer, with much of the file delivered.
+  #
+  # Not HTML: an XLIFF attachment with an explicit content type and
+  # disposition, so no browser renders it as a document.
+  # sobelow_skip ["XSS.SendResp"]
+  defp send_recorded(conn, result, entries) do
+    send_resp(conn, 200, result.xliff)
+  after
+    record(conn, result, entries)
+  end
+
+  # `Plug.Head` has turned a HEAD into a GET by now; the endpoint kept the
+  # fact. Its answer has no body, so nothing left the server.
+  defp record(%{private: %{kiln_head?: true}}, _result, _entries), do: :ok
+
+  defp record(conn, result, entries) do
+    Recorder.record_after_commit(
+      :translations_exported,
+      [
+        tenant: KilnCMSWeb.Tenant.current_org_id(conn),
+        user: conn.assigns[:current_user],
+        request: Recorder.request_context(conn),
+        metadata: %{
+          "format" => "xliff",
+          "type" => types(entries),
+          "rows" => length(entries),
+          "target_locale" => result.target_locale
+        }
+      ] ++ target(entries)
+    )
+  end
+
+  defp target([{_kind, record}]), do: [target_type: "content", target_id: record.id]
+  defp target(_batch), do: []
+
+  # The records' own types, not the query string's.
+  defp types(entries) do
+    entries
+    |> Enum.map(fn {_kind, record} -> ContentTypes.type_name_for(record) end)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> RecordAudienceChange.join()
   end
 
   defp require_editor(conn) do

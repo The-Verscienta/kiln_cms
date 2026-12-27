@@ -1,6 +1,9 @@
 defmodule KilnCMS.Provenance.Signer do
   @moduledoc """
-  RSA signing/verification for provenance manifests (#340).
+  RSA signing/verification for provenance manifests (#340) and everything
+  governance signs. RSA only: a manifest's ML-DSA-65 signature is made with
+  `KilnCMS.Provenance.MlDsaKey`'s key and checked by
+  `KilnCMS.Provenance.Verdict`.
 
   Reuses the DKIM signing infrastructure (`KilnCMS.Keys`): the same RSA key
   handling that signs outbound mail signs content manifests. The key source is
@@ -8,8 +11,13 @@ defmodule KilnCMS.Provenance.Signer do
   so an operator can either reuse the DKIM key (`:dkim`) or point at a dedicated
   content-signing key.
 
-  Signatures are RSASSA-PKCS1-v1_5 over SHA-256 — deterministic, so re-deriving
-  a manifest for the same immutable artifact yields the same signature.
+  Signatures are RSASSA-PKCS1-v1_5 over SHA-256, so the same payload always gets
+  the same one. A manifest's ML-DSA-65 signature is not like that.
+
+  Governance (history anchors, checkpoints, version signatures) calls `sign/1`
+  and `key_id/0`, and has the one signature whatever the setting on manifests
+  (`KilnCMS.Provenance.require_both_signatures?/0`) says.
+  `KilnCMS.Provenance.manifest_for/2` signs with `signing_key/0`.
 
   Signing always uses the *active* key; verification resolves the key named by
   the signature's `key_id` through `KilnCMS.Provenance.KeyRegistry`, so a
@@ -17,7 +25,35 @@ defmodule KilnCMS.Provenance.Signer do
   """
 
   alias KilnCMS.Keys
+  alias KilnCMS.Keys.Signing
+  alias KilnCMS.Provenance
   alias KilnCMS.Provenance.KeyRegistry
+
+  @doc """
+  The active RSA key and its id, resolved together, for signing a manifest.
+  `KilnCMS.Provenance.MlDsaKey.fetch/0` is its ML-DSA-65 counterpart.
+
+  Inside a `KeyRegistry.with_cache/1` scope it is resolved once and a failure is
+  kept too, so one fire signs every surface alike. Revocation is read on every
+  call. A key file that parses and whose signatures don't verify is an error.
+  """
+  @spec signing_key() ::
+          {:ok, %{key_id: String.t(), private_key: Signing.PrivateKey.t()}} | {:error, term()}
+  def signing_key do
+    with {:ok, %{key_id: key_id}} = resolved <-
+           KeyRegistry.cached({__MODULE__, :signing}, &read_signing_key/0),
+         :ok <- KeyRegistry.check_revoked(key_id),
+         do: resolved
+  end
+
+  defp read_signing_key do
+    # `rsa_private_key/1` first, so a file that holds no RSA key is refused in
+    # the same words as everywhere else.
+    with {:ok, pem} <- Keys.fetch(:provenance),
+         {:ok, record} <- Keys.rsa_private_key(pem),
+         {:ok, private_key} <- Signing.private_from_pem(pem),
+         do: {:ok, %{key_id: own_key_id(record), private_key: private_key}}
+  end
 
   @doc """
   Sign a canonical payload binary. Returns `{:ok, base64_signature}` or an
@@ -60,31 +96,56 @@ defmodule KilnCMS.Provenance.Signer do
   @doc """
   The public key material consumers need to verify manifests offline.
 
-  Returns `{:ok, %{alg, key_id, public_key_pem, public_key_b64, keys, revoked}}`.
+  Returns `{:ok, %{alg, key_id, public_key_pem, public_key_b64, keys,
+  additional_keys, revoked, required_signatures}}`.
   The top-level fields describe the **active** key; `keys` lists every key that
   can still verify something we published — the active one plus each
   registered retired key — so a consumer holding a manifest signed before a
   rotation looks its `signature.key_id` up here instead of failing.
 
+  `additional_keys` lists the ML-DSA-65 keys the same way, for the signatures a
+  manifest carries beside its RSA one (#3829). Apart from `keys`, because a
+  consumer that loads each of those as an RSA key would fail on one. Left out,
+  not empty, when a stored or mounted key can't be read: an empty list would tell a
+  consumer to drop a key it already has.
+
   `revoked` lists the ids of revoked keys (ids only), so a consumer that cached
-  one of them learns to stop trusting it. A revoked key is never in `keys`, and
+  one of them learns to stop trusting it. A revoked key is in neither list, and
   a revoked active key is `{:error, {:revoked_key_id, id}}`.
+
+  `required_signatures` is what this instance asks of a manifest
+  (`KilnCMS.Provenance.required_signatures/0`), so someone checking a copy of one
+  can ask the same.
   """
   @spec public_key_info() :: {:ok, map()} | {:error, term()}
-  def public_key_info do
+  def public_key_info, do: KeyRegistry.with_cache(&read_public_key_info/0)
+
+  defp read_public_key_info do
     with {:ok, current} <- KeyRegistry.current() do
       {:ok,
-       %{
+       Map.merge(trust_info(), %{
          "alg" => "rsa-sha256",
          "key_id" => current.key_id,
          "public_key_pem" => current.pem,
          "public_key_b64" => current.der_b64,
          "keys" => [
-           describe(current, "active") | Enum.map(KeyRegistry.retired(), &describe(&1, "retired"))
-         ],
-         "revoked" => KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort()
-       }}
+           describe(current, "rsa-sha256", "active")
+           | Enum.map(KeyRegistry.retired(), &describe(&1, "rsa-sha256", "retired"))
+         ]
+       })}
     end
+  end
+
+  @doc """
+  The part of `public_key_info/0` that holds with no active RSA key:
+  `additional_keys` (left out when unread), `revoked` and `required_signatures`.
+  """
+  @spec trust_info() :: map()
+  def trust_info do
+    Map.merge(additional_keys(), %{
+      "revoked" => KeyRegistry.revoked() |> MapSet.to_list() |> Enum.sort(),
+      "required_signatures" => Provenance.required_signatures()
+    })
   end
 
   @doc "Stable fingerprint of the active signing key: `sha256:<hex>` over the SPKI DER."
@@ -100,10 +161,20 @@ defmodule KilnCMS.Provenance.Signer do
       |> Keys.rsa_public_key_der_b64()
       |> KeyRegistry.key_id()
 
-  defp describe(entry, status) do
+  defp additional_keys do
+    case KeyRegistry.read_additional() do
+      {:ok, keys} ->
+        %{"additional_keys" => Enum.map(keys, &describe(&1, &1.alg, Atom.to_string(&1.status)))}
+
+      {:incomplete, _keys} ->
+        %{}
+    end
+  end
+
+  defp describe(entry, alg, status) do
     %{
       "key_id" => entry.key_id,
-      "alg" => "rsa-sha256",
+      "alg" => alg,
       "status" => status,
       "public_key_pem" => entry.pem,
       "public_key_b64" => entry.der_b64

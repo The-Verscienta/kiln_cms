@@ -175,6 +175,7 @@ defmodule KilnCMSWeb.InviteLiveTest do
 
       assert info =~ "already a member of"
       assert info =~ "as an editor; nothing changed"
+      refute info =~ "custom role"
       refute info =~ "joined"
       assert membership(owner.id, site.id).role == :editor
       assert Invitations.peek(token) == nil
@@ -209,7 +210,40 @@ defmodule KilnCMSWeb.InviteLiveTest do
 
       assert info =~ "already a member of"
       assert info =~ "as an editor, and that is unchanged"
+      refute info =~ "custom role"
       assert membership(squatter.id, site.id).role == :editor
+    end
+
+    @tag :console_host_declared
+    test "a custom role that was not applied is said on both paths, unnamed (#3180)",
+         %{conn: conn, site: site} do
+      role =
+        Accounts.create_role!(%{name: "Night desk #{uniq()}", org_id: site.id},
+          actor: user(:admin)
+        )
+
+      attrs = %{organization_id: site.id, role: :viewer, role_id: role.id}
+      said = "a custom role, which was not applied; ask the administrator who invited you"
+
+      {invitation, token} = invite!(attrs)
+      owner = user(:viewer, %{email: to_string(invitation.email)})
+      member!(owner, site.id, :editor)
+
+      assert %{"info" => info} = accept_click(conn, token)
+      assert info =~ "as an editor; nothing changed"
+      assert info =~ said
+      refute info =~ "Night desk"
+
+      {invitation, token} = invite!(attrs)
+      squatter = user(:viewer, %{email: to_string(invitation.email), confirmed_at: nil})
+      member!(squatter, site.id, :editor)
+
+      {:ok, view, _html} = live(conn, ~p"/auth/invite/#{token}")
+      assert {:error, {:redirect, %{to: "/sign-in"}}} = submit_password(view)
+      assert %{"info" => info} = assert_redirect(view, "/sign-in")
+      assert info =~ "as an editor, and that is unchanged"
+      assert info =~ said
+      refute info =~ "Night desk"
     end
   end
 

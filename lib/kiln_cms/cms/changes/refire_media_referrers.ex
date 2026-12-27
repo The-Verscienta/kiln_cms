@@ -3,7 +3,8 @@ defmodule KilnCMS.CMS.Changes.RefireMediaReferrers do
   Re-fires the published documents that point at a media item when a write
   changes what its delivered shape (`KilnCMS.Media.Snapshot`) is built from —
   most often `KilnCMS.Media.VariantWorker` recording the variants and
-  dimensions it derived after the upload, or a moved focal point.
+  dimensions it derived after the upload, a moved focal point, or a change of
+  audience, which moves the file its `url` names.
 
   A fired `:json` artifact embeds that shape for every `:media` custom field
   and every `image`/`gallery` block, re-read at fire time
@@ -31,13 +32,19 @@ defmodule KilnCMS.CMS.Changes.RefireMediaReferrers do
   alias KilnCMS.Firing.References
   alias KilnCMS.Media.Snapshot
 
+  # `:audience` as well as what the shape is built from: gating an item, or
+  # making it public again, moves its file and clears its variants inside the
+  # action (`Changes.MigrateMediaStorage`), after this change has looked at
+  # what the caller changed.
+  @fields [:audience | Snapshot.rendered_fields()]
+
   @impl true
   def change(changeset, _opts, _context) do
     cond do
       changeset.context[:skip_media_cache_bust] ->
         changeset
 
-      Enum.any?(Snapshot.rendered_fields(), &Ash.Changeset.changing_attribute?(changeset, &1)) ->
+      Enum.any?(@fields, &Ash.Changeset.changing_attribute?(changeset, &1)) ->
         Ash.Changeset.after_transaction(changeset, fn
           _changeset, {:ok, item} ->
             References.invalidate(item.org_id, :media, item.id, [])

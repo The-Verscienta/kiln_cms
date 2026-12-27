@@ -30,6 +30,7 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
   require Ash.Query
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.SiteSso
   alias KilnCMS.Accounts.SiteSso.Admission
   alias KilnCMS.Accounts.User
@@ -66,12 +67,11 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
     )
   end
 
-  defp member!(user, org, role) do
-    Ash.Seed.seed!(Accounts.OrgMembership, %{
-      user_id: user.id,
-      organization_id: org.id,
-      role: role
-    })
+  defp member!(user, org, role, attrs \\ %{}) do
+    Ash.Seed.seed!(
+      Accounts.OrgMembership,
+      Map.merge(%{user_id: user.id, organization_id: org.id, role: role}, attrs)
+    )
   end
 
   defp claims(email, extra \\ %{}),
@@ -262,16 +262,132 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       assert token_count(b_admin) == before
     end
 
-    test "any membership elsewhere refuses, even a viewer's", %{
+    test "a plain viewer membership elsewhere is no access, so it doesn't refuse (ADR 0118)", %{
       org: org,
       other: other,
       domain: domain
     } do
-      reader = user!("reader@#{domain}")
-      member!(reader, org, :editor)
-      member!(reader, other, :viewer)
+      member = user!("reader@#{domain}")
+      member!(member, org, :editor)
+      member!(member, other, :viewer)
 
-      assert {:error, :access_elsewhere} = Admission.admit(org.id, claims("reader@#{domain}"))
+      assert {:ok, %{id: id}} = Admission.admit(org.id, claims("reader@#{domain}"))
+      assert id == member.id
+
+      # With no row here, it becomes a viewer of this site by signing in.
+      stranger = user!("stranger@#{domain}")
+      member!(stranger, other, :viewer)
+
+      assert {:ok, _user} = Admission.admit(org.id, claims("stranger@#{domain}"))
+      assert Scoping.effective_tier(stranger, org.id) == :viewer
+
+      # A temporary tier that has run out no longer counts.
+      lapsed = user!("lapsed@#{domain}")
+
+      member!(lapsed, other, :viewer, %{
+        granted_role: :editor,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60)
+      })
+
+      assert {:ok, _user} = Admission.admit(org.id, claims("lapsed@#{domain}"))
+    end
+
+    test "anything a membership elsewhere carries refuses, a viewer's too", %{
+      org: org,
+      other: other,
+      domain: domain
+    } do
+      custom_role = Ash.Seed.seed!(Accounts.Role, %{name: "Desk", org_id: other.id})
+
+      carried = [
+        editor: %{role: :editor},
+        admin: %{role: :admin},
+        live_grant: %{
+          granted_role: :editor,
+          granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+        },
+        audiences: %{audiences: [:member]},
+        custom_role: %{role_id: custom_role.id},
+        editable_types: %{editable_types: ["post"]},
+        readable_types: %{readable_types: ["post"]},
+        field_grants: %{field_grants: %{"post" => ["title"]}},
+        field_read_grants: %{field_read_grants: %{"post" => []}},
+        # What an approval would grant counts before it is given.
+        pending_with_audiences: %{status: :pending, audiences: [:member]},
+        rejected_with_audiences: %{status: :rejected, audiences: [:member]},
+        pending_with_role: %{status: :pending, role_id: custom_role.id}
+      ]
+
+      for {what, attrs} <- carried do
+        email = "#{String.replace(to_string(what), "_", "-")}@#{domain}"
+        member!(user!(email), other, :viewer, attrs)
+
+        assert {what, Admission.admit(org.id, claims(email))} ==
+                 {what, {:error, :access_elsewhere}}
+      end
+    end
+
+    test "a registration on another site that carries nothing doesn't refuse, at any stage", %{
+      org: org,
+      other: other,
+      domain: domain
+    } do
+      Ash.Seed.seed!(CMS.SiteRegistration, %{org_id: other.id, approval_required: true})
+      other_admin = user!("other-admin@example.com")
+      member!(other_admin, other, :admin)
+      email = "applicant@#{domain}"
+      password = "applicant-pass-123"
+
+      {:ok, applicant} =
+        AshAuthentication.Strategy.action(
+          AshAuthentication.Info.strategy!(User, :password),
+          :register,
+          %{"email" => email, "password" => password, "password_confirmation" => password},
+          tenant: other.id
+        )
+
+      row = fn -> Accounts.get_org_membership!(applicant.id, other.id, authorize?: false) end
+      assert row.().status == :pending
+
+      # Until the address is confirmed the account is nobody's to sign in to.
+      assert {:error, :unconfirmed_account} = Admission.admit(org.id, claims(email))
+
+      magic_link = AshAuthentication.Info.strategy!(User, :magic_link)
+      {:ok, token} = AshAuthentication.Strategy.MagicLink.request_token_for(magic_link, applicant)
+      {:ok, _} = AshAuthentication.Strategy.action(magic_link, :sign_in, %{"token" => token}, [])
+
+      admitted_as_reader = fn status ->
+        assert row.().status == status
+        assert {:ok, signed_in} = Admission.admit(org.id, claims(email))
+        assert signed_in.id == applicant.id
+        assert Scoping.effective_tier(signed_in, org.id) == :viewer
+        # Signing in here decides nothing there.
+        assert row.().status == status
+        signed_in
+      end
+
+      assert Scoping.effective_tier(admitted_as_reader.(:pending), other.id) == :none
+
+      {:ok, _} = Accounts.reject_registration(row.(), actor: other_admin)
+      assert Scoping.effective_tier(admitted_as_reader.(:rejected), other.id) == :none
+
+      {:ok, _} = Accounts.approve_registration(row.(), actor: other_admin)
+      admitted_as_reader.(:active)
+    end
+
+    test "every membership column is either weighed by the rule or known not to grant anything" do
+      weighed =
+        ~w(role role_id granted_role granted_role_expires_at audiences editable_types
+           readable_types field_grants field_read_grants)a
+
+      grants_nothing =
+        ~w(id organization_id user_id status decided_at expired_at created_account
+           self_registered inserted_at updated_at)a
+
+      columns = Accounts.OrgMembership |> Ash.Resource.Info.attributes() |> Enum.map(& &1.name)
+
+      assert Enum.sort(columns) == Enum.sort(weighed ++ grants_nothing),
+             "a new OrgMembership column: decide whether SiteSso.Admission.plain_viewer?/1 must weigh it"
     end
 
     test "a platform admin is refused, by standing role or by a live temporary grant",
@@ -360,7 +476,7 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
          %{org: org, domain: domain} do
       assert {:ok, user} = Admission.admit(org.id, claims("plain@#{domain}"))
 
-      assert [%{status: :active, role: :viewer, created_account: false}] =
+      assert [%{status: :active, role: :viewer, created_account: true}] =
                Accounts.list_memberships_for_user!(user.id, authorize?: false)
 
       assert queued_events(org, user) == []
@@ -491,9 +607,9 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
   end
 
   describe "a legacy account and the approval queue (#3179)" do
-    # Only a brand-new account is ever queued, as a `:viewer`: an existing
-    # account is admitted by the rules or refused, never given a pending row,
-    # so approving a registration has no legacy tier to lower.
+    # An account that holds more than a new viewer would is carried or refused,
+    # never given a pending row, so approving a registration has no legacy
+    # tier to lower.
     setup do
       default = Accounts.default_org()
       default_domain = F.unique_domain("legacy-default")
@@ -514,7 +630,10 @@ defmodule KilnCMS.Accounts.SiteSsoTest do
       assert {:ok, signed_in} = Admission.admit(default.id, claims(to_string(legacy.email)))
       assert signed_in.id == legacy.id
 
-      assert Accounts.list_memberships_for_user!(legacy.id, authorize?: false) == []
+      # Its tier is carried onto a membership of its own (ADR 0118).
+      assert [%{status: :active, role: :editor}] =
+               Accounts.list_memberships_for_user!(legacy.id, authorize?: false)
+
       assert queued_events(default, legacy) == []
 
       assert KilnCMS.Accounts.Scoping.effective_tier(

@@ -75,6 +75,8 @@ defmodule KilnCMS.StubBillingProvider do
       {:error, reason} -> {:error, reason}
       # Crash the caller, to prove a webhook worker settles an exception.
       {:raise, message} -> raise message
+      # Answer per subscription, in the shapes above bar these two.
+      fun when is_function(fun, 1) -> fun.(id)
       {:throw, value} -> throw(value)
       nil -> {:ok, subscription(id, "active")}
       subscription -> {:ok, subscription}

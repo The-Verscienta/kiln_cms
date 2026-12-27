@@ -245,6 +245,53 @@ defmodule KilnCMSWeb.InboxLiveTest do
       # Scheduled publishing has no acting user, so no name is invented.
       assert html =~ "Published"
     end
+
+    # #2515: a registration notice links to its site's console URL. On the
+    # console it is read on that is a live link to its path; on another host,
+    # or this host on another port, it is a plain link to the URL. "This
+    # console" is the URI the LiveView itself was joined with.
+    test "a registration notice on this console is a live link, elsewhere a plain one",
+         %{conn: conn} do
+      me = authed_user("Ada")
+      conn = log_in(conn, me)
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/inbox")
+      here = :sys.get_state(lv.pid).socket.host_uri
+
+      cases = [
+        {URI.to_string(%{here | path: "/editor/registrations", query: "page=2"}), :live},
+        {"https://other-site.example.test/editor/registrations", :plain},
+        {URI.to_string(%{here | port: here.port + 1, path: "/editor/registrations"}), :plain}
+      ]
+
+      for {url, _kind} <- cases do
+        notify(me, %{
+          event: :registration_pending,
+          content_type: "registration_queue",
+          title: url,
+          actor_name: nil,
+          details: %{"console_url" => url}
+        })
+      end
+
+      {:ok, _lv, html} = live(conn, ~p"/editor/inbox")
+      doc = Floki.parse_document!(html)
+
+      for {url, kind} <- cases do
+        assert [link] =
+                 doc |> Floki.find("#main a.min-w-0") |> Enum.filter(&(Floki.text(&1) =~ url))
+
+        case kind do
+          :live ->
+            assert Floki.attribute(link, "href") == ["/editor/registrations?page=2"]
+            assert Floki.attribute(link, "data-phx-link") == ["redirect"]
+
+          :plain ->
+            assert Floki.attribute(link, "href") == [url]
+            assert Floki.attribute(link, "data-phx-link") == []
+        end
+      end
+    end
   end
 
   # An event a newer release added (#2509), read by this one during a rolling

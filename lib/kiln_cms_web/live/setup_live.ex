@@ -22,12 +22,14 @@ defmodule KilnCMSWeb.SetupLive do
   require Logger
 
   alias KilnCMS.Accounts.Bootstrap
+  alias KilnCMS.Accounts.BreachedPassword
   alias KilnCMS.Branding
   alias KilnCMS.CMS
   alias KilnCMS.CMS.EditorialSettings
   alias KilnCMS.CMS.StarterContent
   alias KilnCMS.CMS.Validations.BrandTokens
   alias KilnCMS.StorableText
+  alias KilnCMSWeb.AuthPasswordInput
 
   @impl true
   def mount(_params, _session, socket) do
@@ -51,6 +53,7 @@ defmodule KilnCMSWeb.SetupLive do
          "theme" => "standard",
          "editors_publish" => "true"
        })
+       |> assign(:breach_hint, BreachedPassword.enabled?())
        |> assign(:admin_error, nil)
        |> assign(:site_error, nil)
        |> assign(:preview, nil)}
@@ -341,6 +344,7 @@ defmodule KilnCMSWeb.SetupLive do
               autocomplete="username"
             />
             <.input
+              id="setup-admin-name"
               name="admin[name]"
               type="text"
               value={@admin["name"]}
@@ -356,6 +360,12 @@ defmodule KilnCMSWeb.SetupLive do
               label={gettext("Password")}
               autocomplete="new-password"
               hint={gettext("At least 8 characters.")}
+              aria-describedby={@breach_hint && "setup-breach-hint"}
+            />
+            <AuthPasswordInput.breach_hint
+              id="setup-breach-hint"
+              show={@breach_hint}
+              refusable={true}
             />
             <.input
               id="setup-admin-password-confirmation"
@@ -391,6 +401,7 @@ defmodule KilnCMSWeb.SetupLive do
               errors={List.wrap(@site_error)}
             />
             <.input
+              id="setup-site-brand-color"
               name="site[brand_color]"
               type="text"
               value={@site["brand_color"]}
@@ -419,6 +430,7 @@ defmodule KilnCMSWeb.SetupLive do
             </div>
 
             <.input
+              id="setup-site-theme"
               name="site[theme]"
               type="select"
               value={@site["theme"]}

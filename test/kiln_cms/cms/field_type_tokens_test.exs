@@ -247,7 +247,7 @@ defmodule KilnCMS.CMS.FieldTypeTokensTest do
       # And the entry created above still resolves each field separately.
       definitions = CMS.field_definitions_for_definition!(type.id, authorize?: false)
       extra = Slugs.type_token_definitions(definitions)
-      context = Slugs.record_context(entry)
+      context = Slugs.record_context(entry, definitions)
 
       assert KilnCMS.Slug.Pattern.expand("[field:location.label]", context, extra) == "london"
       assert KilnCMS.Slug.Pattern.expand("[field:meeting.label]", context, extra) == "leeds"

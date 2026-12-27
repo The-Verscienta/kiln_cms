@@ -228,7 +228,19 @@ defmodule KilnCMSWeb.ExperimentsLive do
   # sentence is page-specific.
   defp experiment_error(error) do
     ash_error_message(error,
-      forbidden: gettext("You don't have permission to change experiments on this site.")
+      forbidden: gettext("You don't have permission to change experiments on this site."),
+      labels: %{
+        # The name is unique per site, and that collision reports on `org_id`.
+        org_id: gettext("Name"),
+        name: gettext("Name"),
+        content_type: gettext("Content type"),
+        document_id: gettext("Document"),
+        goal: gettext("Counts as a conversion"),
+        goal_form_id: gettext("Goal form"),
+        goal_funnel_id: gettext("Goal funnel"),
+        goal_content_type: gettext("Goal content type"),
+        goal_document_id: gettext("Goal document id")
+      }
     )
   end
 

@@ -234,11 +234,6 @@ defmodule KilnCMS.Backups.DestinationConfig do
               when: &Audit.adoptions_changed?/2}
     end
 
-    # A Test's outcome (`KilnCMS.Backups.test_destination/2`), recorded after
-    # the adapter call and outside its transaction. The `:backups` system
-    # actor's alone, so no person can mark a destination as tested. The
-    # platform admin who pressed Test is the event's actor, passed in the
-    # changeset context by `test_destination/2`.
     # A platform admin trusting an SFTP server's host key (#2222, ADR 0079),
     # from a scan (`KilnCMS.Backups.scan_destination_host_key/2`).
     # `previous_fingerprint` is what was stored when the scan began: the
@@ -269,6 +264,11 @@ defmodule KilnCMS.Backups.DestinationConfig do
               metadata: &Audit.host_key_trusted/2}
     end
 
+    # A Test's outcome (`KilnCMS.Backups.test_destination/2`), recorded after
+    # the adapter call and outside its transaction. The `:backups` system
+    # actor's alone, so no person can mark a destination as tested. The
+    # platform admin who pressed Test is the event's actor, passed in the
+    # changeset context by `test_destination/2`.
     update :record_test_result do
       accept []
       require_atomic? false
@@ -297,7 +297,9 @@ defmodule KilnCMS.Backups.DestinationConfig do
     # An SFTP server refused for offering another key than the trusted one
     # (#3427), on any contact: a backup, retention, a Test. Stamped only
     # while the row still trusts `fingerprint`, the key that contact
-    # expected, so a refusal of a key since replaced changes nothing. The
+    # expected, so a refusal of a key since replaced changes nothing, and
+    # never back past a later refusal. `refused_at` is when it was refused,
+    # for a stamp written late (#3767); now when not given. The
     # `:backups` system actor's alone (`Sftp.HostKeyAlert.refused/2`); the
     # security event is `Sftp.HostKeyAlert.mismatch/4`'s.
     update :record_host_key_refused do
@@ -305,6 +307,7 @@ defmodule KilnCMS.Backups.DestinationConfig do
       require_atomic? false
 
       argument :fingerprint, :string, allow_nil?: false
+      argument :refused_at, :utc_datetime_usec
 
       change Changes.RecordHostKeyRefused
       change Changes.KeepUpdatedAt

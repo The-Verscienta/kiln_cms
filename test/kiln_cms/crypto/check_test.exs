@@ -6,6 +6,7 @@ defmodule KilnCMS.Crypto.CheckTest do
   alias KilnCMS.Backups.Destination.Sftp
   alias KilnCMS.Crypto.{Capabilities, Check}
   alias KilnCMS.Crypto.Check.Row
+  alias KilnCMS.Test.NoMiddleboxTLSServer
   alias KilnCMS.Test.SftpServer
 
   @hybrid_tls :x25519mlkem768
@@ -304,6 +305,43 @@ defmodule KilnCMS.Crypto.CheckTest do
 
         assert %Row{status: :fail, detail: "the relay does not offer STARTTLS"} =
                  Check.probe({:smtp, "SMTP relay", "127.0.0.1", port, :starttls}, 5_000)
+      end
+
+      # #4053: GnuTLS-built Exim leaves out TLS 1.3's optional
+      # middlebox-compatibility message. Kiln's relay connection turns the
+      # mode off, and so must the probe, or it reports a relay that accepts
+      # the hybrid as refusing it.
+      @tag :no_middlebox_hybrid
+      test "passes a relay that skips the middlebox message, on STARTTLS and implicit TLS" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+        front = NoMiddleboxTLSServer.starttls_front!(server)
+
+        assert %Row{status: :pass, detail: "accepts x25519mlkem768"} =
+                 Check.probe({:smtp, "SMTP relay", "127.0.0.1", front, :starttls}, 5_000)
+
+        assert %Row{status: :pass, detail: "accepts x25519mlkem768"} =
+                 Check.probe({:smtp, "SMTP relay", "127.0.0.1", server.port, :implicit}, 5_000)
+      end
+
+      @tag :no_middlebox_hybrid
+      test "still fails such a relay when it offers only classical groups" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519", "P-256"])
+        front = NoMiddleboxTLSServer.starttls_front!(server)
+
+        assert %Row{status: :fail, detail: "refuses x25519mlkem768" <> _} =
+                 Check.probe({:smtp, "SMTP relay", "127.0.0.1", front, :starttls}, 5_000)
+      end
+
+      # The flag is the SMTP probe's alone: the site and Postgres probes keep
+      # OTP's default, as Kiln's own connections to them do.
+      @tag :no_middlebox_hybrid
+      test "the site probe does not take the flag" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+
+        assert %Row{status: :fail, detail: detail} =
+                 Check.probe({:tls, "Site (inbound)", "127.0.0.1", server.port}, 5_000)
+
+        assert detail =~ "unexpected_message"
       end
 
       test "goes straight to TLS on a relay with implicit TLS" do

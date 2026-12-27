@@ -3,7 +3,7 @@
 // The `:json` fired-artifact shape served by
 // `GET /api/content/:type/:slug?surface=json`.
 //
-// Artifact format version: 4
+// Artifact format version: 5
 
 
 // MARK: - Shared
@@ -850,7 +850,7 @@ public indirect enum Block: Codable, Hashable, Sendable {
 /// A published `Recipe` as fired to the `:json` surface.
 public struct RecipeDocument: Codable, Hashable, Sendable {
     public let blocks: [Block]
-    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.
+    /// Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.
     public let customFields: CustomFields
     /// Plain-text renditions of the `:text` custom fields marked `deliver_plain`: the stored value with its HTML tags removed, entities decoded and whitespace collapsed (to one line, unless the field keeps its breaks). `null` where the record holds no value.
     public let customFieldsPlain: CustomFieldsPlain?
@@ -867,8 +867,10 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
     public let social: Social?
     public let title: String?
     public let type: String
+    /// When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with "at or after", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5.
+    public let updatedAt: String?
 
-    public init(blocks: [Block], customFields: CustomFields, customFieldsPlain: CustomFieldsPlain? = nil, customFieldsPortable: CustomFieldsPortable? = nil, id: String, inheritedFields: [String: JSONValue]? = nil, locale: String? = nil, robots: Robots? = nil, slug: String? = nil, social: Social? = nil, title: String? = nil, type: String) {
+    public init(blocks: [Block], customFields: CustomFields, customFieldsPlain: CustomFieldsPlain? = nil, customFieldsPortable: CustomFieldsPortable? = nil, id: String, inheritedFields: [String: JSONValue]? = nil, locale: String? = nil, robots: Robots? = nil, slug: String? = nil, social: Social? = nil, title: String? = nil, type: String, updatedAt: String? = nil) {
         self.blocks = blocks
         self.customFields = customFields
         self.customFieldsPlain = customFieldsPlain
@@ -881,6 +883,7 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
         self.social = social
         self.title = title
         self.type = type
+        self.updatedAt = updatedAt
     }
 
     enum CodingKeys: String, CodingKey {
@@ -896,6 +899,7 @@ public struct RecipeDocument: Codable, Hashable, Sendable {
         case social
         case title
         case type
+        case updatedAt = "updated_at"
     }
 
     public struct CustomFields: Codable, Hashable, Sendable {

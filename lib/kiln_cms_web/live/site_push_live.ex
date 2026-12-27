@@ -141,7 +141,8 @@ defmodule KilnCMSWeb.SitePushLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's push key."),
-      fallback: gettext("The push key could not be saved.")
+      fallback: gettext("The push key could not be saved."),
+      labels: %{subject: gettext("Contact for push services"), public_key: false}
     )
   end
 

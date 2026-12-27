@@ -6,11 +6,18 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   `custom_fields` is a public attribute, so JSON:API, GraphQL and MCP serve
   it as read. A private field's value is for the site's editors and admins,
   so for anyone else — an anonymous caller, a viewer, an API key without
-  editor rights — the key is simply not there.
+  editor rights — the key is simply not there. Such a reader gets only the
+  keys the type's definitions declare and do not mark private, so a key no
+  definition declares is not there either.
+
+  Nor may they filter or sort on the whole map: the answer would depend on
+  the keys left out (`Preparations.RefuseCustomFieldsProbe` refuses the same
+  through a taxonomy term or a media item). The per-field `custom_filter` / `custom_sort` resolve
+  against the same definitions, so an undeclared key is unknown there.
 
   Declared beside `MaskUnreadableReferences` on the resource's top-level
-  `preparations`, so it runs on every read action, and skipped by the same
-  rule, for the same reason: a value that could feed a write is returned
+  `preparations`, so it runs on every read action and on a load of a record
+  already read (`Preparations.ReturnedRecords`), and skipped by the same rule, for the same reason: a value that could feed a write is returned
   whole.
 
     * `authorize?: false` reads (firing, workers, internal plumbing) — the
@@ -23,16 +30,19 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   (`field_read_grants`, #2281) is served the record without the private fields
   that restriction hides (`KilnCMS.CMS.HiddenFields`), in `custom_fields` and in
   the held working copy's `"custom_fields"`. A write built on such a record
-  puts them back (`Changes.RestoreHiddenFields`). Admins and the skips above
-  still see everything.
+  puts them back (`Changes.RestoreHiddenFields`), as it does for the one writer
+  below editor, a `:draft_write` API key. Admins and the skips above still see
+  everything.
 
-  The stored value is never changed. The private names come from the site's
+  The stored value is never changed. The names come from the site's
   cached map (`PrivateFields.all/1`), so a read costs no definitions query.
   """
   use Ash.Resource.Preparation
 
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.HiddenFields
+  alias KilnCMS.CMS.Preparations.RefuseCustomFieldsProbe
+  alias KilnCMS.CMS.Preparations.ReturnedRecords
   alias KilnCMS.CMS.PrivateFields
 
   @impl true
@@ -48,9 +58,8 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
         query
         |> ensure_keys()
         |> refuse_probe(mode)
-        |> Ash.Query.after_action(fn query, records ->
-          {:ok, mask(records, mode, query.tenant)}
-        end)
+        |> keep_loaded(mode)
+        |> ReturnedRecords.mask(fn records, query -> mask(records, mode, query.tenant) end)
     end
   end
 
@@ -74,8 +83,19 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
         &Ash.Resource.Info.attribute(query.resource, &1)
       )
 
-    Ash.Query.ensure_selected(query, keys)
+    query |> ReturnedRecords.only_loaded() |> Ash.Query.ensure_selected(keys)
   end
+
+  # An editor's restriction is decided per record type; one that hides nothing
+  # here leaves their loads as they are.
+  defp keep_loaded(query, {:editor, actor}) do
+    if ReturnedRecords.load?(query) and
+         HiddenFields.restricted?(actor, query.resource, query.tenant),
+       do: ReturnedRecords.keep_loaded(query),
+       else: query
+  end
+
+  defp keep_loaded(query, :private), do: ReturnedRecords.keep_loaded(query)
 
   # A filter or sort on the whole `custom_fields` map would answer questions
   # about the keys an editor's read restriction hides. Checked once the query
@@ -94,62 +114,65 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
     end)
   end
 
-  # Below editor the same two are oracles for a PRIVATE key: the value is
-  # dropped from the response, but whether the row matched a guessed map, or
-  # where it sorted, is not. Refused wherever the site has a private field at
-  # all — the shared entry tier reaches every dynamic type, and a per-type
-  # answer would itself say which types hold one.
+  # Below editor the same two are oracles for a key the response leaves out:
+  # whether the row matched a guessed map, or where it sorted, still depends on
+  # its value. Always refused, whatever the site declares: a stored key no
+  # definition declares is known only from the rows, and an answer that varied
+  # with the site's fields would itself say something about them.
   defp refuse_probe(query, :private) do
     Ash.Query.before_action(query, fn query ->
-      if HiddenFields.touches_custom_fields?(query) and private_fields?(query.tenant) do
-        Ash.Query.add_error(query,
-          field: :custom_fields,
-          message: "cannot be filtered or sorted as a whole: use custom_filter and custom_sort"
-        )
+      if HiddenFields.touches_custom_fields?(query),
+        do: RefuseCustomFieldsProbe.refuse(query),
+        else: query
+    end)
+  end
+
+  defp mask(records, :private, tenant), do: keep_public(records, tenant)
+
+  defp mask(records, {:editor, actor}, tenant) do
+    hidden = per_type(records, &HiddenFields.names(actor, &1, tenant))
+    Enum.map(records, &HiddenFields.drop(&1, Map.fetch!(hidden, type_key(&1))))
+  end
+
+  @doc """
+  `records` as a reader below editor may be given them: `custom_fields` with only
+  the keys the record's type publicly declares. Shared with
+  `Changes.MaskHiddenFields`, for the record a write returns.
+  """
+  @spec keep_public([struct()], term()) :: [struct()]
+  def keep_public(records, tenant) do
+    # A record with nothing in its map, or whose map was not read, costs no
+    # lookup.
+    public =
+      records
+      |> Enum.filter(&custom_values?/1)
+      |> per_type(&PrivateFields.public_names_for(&1, tenant))
+
+    Enum.map(records, fn record ->
+      if custom_values?(record) do
+        names = Map.fetch!(public, type_key(record))
+        %{record | custom_fields: PrivateFields.keep(record.custom_fields, names)}
       else
-        query
+        record
       end
     end)
   end
 
-  defp private_fields?(tenant) do
-    tenant |> KilnCMS.Accounts.org_id() |> PrivateFields.all() |> map_size() > 0
+  # What a reader may see depends on the record's type, not the record: decided
+  # once per `{org, type definition}` in the batch, so a page of rows costs the
+  # lookups of one (an editor's grant resolution reads the actor's membership,
+  # and a lookup made inside a transaction may miss the cache every time).
+  defp per_type(records, names) do
+    records
+    |> Enum.uniq_by(&type_key/1)
+    |> Map.new(&{type_key(&1), names.(&1)})
   end
 
-  defp mask(records, :private, tenant), do: Enum.map(records, &mask_private(&1, tenant))
+  defp type_key(record),
+    do: {Map.get(record, :org_id), Map.get(record, :type_definition_id)}
 
-  # What an editor's read restriction hides depends on the record's type, not
-  # the record: decided once per `{org, type definition}` in the batch, so a
-  # page of rows costs the lookups of one (the grant resolution reads the
-  # actor's membership).
-  defp mask(records, {:editor, actor}, tenant) do
-    {masked, _memo} =
-      Enum.map_reduce(records, %{}, fn record, memo ->
-        key = {Map.get(record, :org_id), Map.get(record, :type_definition_id)}
+  defp custom_values?(%{custom_fields: %{} = values}),
+    do: not is_struct(values) and values != %{}
 
-        {hidden, memo} =
-          case memo do
-            %{^key => hidden} ->
-              {hidden, memo}
-
-            _ ->
-              hidden = HiddenFields.names(actor, record, tenant)
-              {hidden, Map.put(memo, key, hidden)}
-          end
-
-        {HiddenFields.drop(record, hidden), memo}
-      end)
-
-    masked
-  end
-
-  defp mask_private(record, tenant) do
-    case Map.get(record, :custom_fields) do
-      values when is_map(values) and not is_struct(values) and map_size(values) > 0 ->
-        %{record | custom_fields: PrivateFields.drop_for(values, record, tenant)}
-
-      _ ->
-        record
-    end
-  end
+  defp custom_values?(_record), do: false
 end

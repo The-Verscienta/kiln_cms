@@ -98,5 +98,5 @@ defmodule KilnCMS.CMS.FieldTypes.Email do
   defp label_char?(char) when char < 128, do: char in ?a..?z or char in ?0..?9
   defp label_char?(char), do: Regex.match?(~r/\A[\p{L}\p{N}]\z/u, <<char::utf8>>)
 
-  defp message, do: "must be an email address (e.g. name@example.com)"
+  defp message, do: dgettext("errors", "must be an email address (e.g. name@example.com)")
 end

@@ -134,6 +134,77 @@ defmodule KilnCMS.CMS.PromotionTest do
            )
   end
 
+  test "promote!/2 re-files the moved entries' block events under the compiled type" do
+    actor = admin()
+    definition = define_type!(actor)
+    bystander = define_type!(actor)
+    heading = fn text -> %{"_type" => "heading", "text" => text, "level" => 2} end
+
+    events =
+      &KilnCMS.History.events_for!(&1, &2.id,
+        actor: KilnCMS.History.system(),
+        tenant: definition.org_id
+      )
+
+    entry =
+      ContentTypes.create!(
+        definition.name,
+        %{title: "Logged", slug: slug(), blocks: [heading.("One")]},
+        actor: actor
+      )
+
+    [one] = KilnCMS.History.replay(:entry, entry.id)
+    {:ok, entry} = CMS.update_entry(entry, %{blocks: [one, heading.("Two")]}, actor: actor)
+    before = KilnCMS.History.replay(:entry, entry.id)
+    assert [%{kind: :snapshot}, %{kind: :block_added}] = events.(:entry, entry)
+
+    unrelated =
+      ContentTypes.create!(
+        bystander.name,
+        %{title: "Stays", slug: slug(), blocks: [heading.("Mine")]},
+        actor: actor
+      )
+
+    # Another site's event that names the same id is not this promotion's.
+    other_org = KilnCMS.OrgFixtures.org("promotion-events-other")
+
+    Ash.Seed.seed!(KilnCMS.History.DocumentEvent, %{
+      org_id: other_org.id,
+      document_type: :entry,
+      document_id: entry.id,
+      seq: 1,
+      kind: :snapshot,
+      payload: %{"blocks" => []}
+    })
+
+    assert {:ok, %{entries: 1}} = Promotion.promote!(definition.name, into: :page)
+
+    assert [%{document_type: :entry}] =
+             KilnCMS.History.events_for!(:entry, entry.id,
+               actor: KilnCMS.History.system(),
+               tenant: other_org.id
+             )
+
+    # The same events, under the type the document is now saved and purged as.
+    assert events.(:entry, entry) == []
+    assert [%{kind: :snapshot, seq: 1}, %{kind: :block_added, seq: 2}] = events.(:page, entry)
+    assert KilnCMS.History.replay(:page, entry.id) == before
+
+    # An entry that did not move keeps its log where it was.
+    assert [%{kind: :snapshot}] = events.(:entry, unrelated)
+    assert events.(:page, unrelated) == []
+
+    # The log is at the moved row: its next save is a diff, not a new baseline.
+    page = CMS.get_page!(entry.id, actor: actor)
+    [one, _two] = before
+    CMS.update_page!(page, %{blocks: [one]}, actor: actor)
+
+    assert [%{kind: :snapshot}, %{kind: :block_added}, %{kind: :block_removed, seq: 3}] =
+             events.(:page, entry)
+
+    assert KilnCMS.History.replay(:page, entry.id) == [one]
+  end
+
   test "promote! demands a compiled target and guides toward the generator" do
     actor = admin()
     definition = define_type!(actor)
@@ -177,5 +248,199 @@ defmodule KilnCMS.CMS.PromotionTest do
     refute opts[:plural]
     assert opts[:excerpt] == true
     assert opts[:published] == true
+  end
+
+  # A promoted document's old versions keep the dynamic type's id; its fields
+  # are the compiled type's own now.
+  test "a version from before the promotion restores as one of the type's own" do
+    actor = admin()
+    editor = Ash.Seed.update!(admin(), %{role: :editor})
+    definition = define_type!(actor)
+
+    [old, new, code] =
+      for name <- ~w(old new code), do: "#{name}#{slug()}" |> String.replace("-", "")
+
+    field = fn attrs ->
+      %{type_definition_id: definition.id, label: "F", field_type: :string}
+      |> Map.merge(attrs)
+      |> CMS.create_field_definition!(actor: actor)
+    end
+
+    renamed = field.(%{name: old})
+    field.(%{name: code, private: true})
+
+    entry =
+      ContentTypes.create!(
+        definition.name,
+        %{title: "First", slug: slug(), custom_fields: %{old => "OLD", code => "PRIVATE"}},
+        actor: actor
+      )
+
+    {:ok, entry} = ContentTypes.transition(definition.name, "publish", entry, actor: actor)
+    then_at = DateTime.utc_now()
+    CMS.update_field_definition!(renamed, %{name: new}, actor: actor)
+    {:ok, _counts} = Promotion.promote!(definition.name, into: :page)
+
+    [first | _] =
+      CMS.list_page_versions!(
+        actor: actor,
+        query: [filter: [version_source_id: entry.id], sort: [version_inserted_at: :asc]]
+      )
+
+    page =
+      entry.id
+      |> CMS.get_page!(actor: actor)
+      |> CMS.update_page!(%{custom_fields: %{new => "NEW", code => "CHANGED"}}, actor: actor)
+
+    for restorer <- [actor, editor] do
+      plan =
+        KilnCMS.CMS.Changes.RestoreVersion.preview(page, first.id,
+          actor: restorer,
+          tenant: page.org_id
+        )
+
+      assert plan.custom_fields == %{new => "OLD", code => "PRIVATE"}
+      assert plan.dropped == []
+    end
+
+    assert CMS.restore_page_version!(page, %{version_id: first.id}, actor: editor).custom_fields ==
+             %{new => "OLD", code => "PRIVATE"}
+
+    {:ok, body, _at} =
+      KilnCMS.Firing.PointInTime.read(page.org_id, KilnCMS.CMS.Page, page.id, :json, then_at)
+
+    assert body["custom_fields"] == %{old => "OLD"}
+  end
+
+  # The names of an earlier type's day mean what that type declared, and only
+  # history says which type that was.
+  test "a promoted document's versions of another type are judged by that type" do
+    actor = admin()
+    editor = Ash.Seed.update!(admin(), %{role: :editor})
+    [earlier, promoted] = [define_type!(actor), define_type!(actor)]
+    [code, note] = for name <- ~w(code note), do: String.replace("#{name}#{slug()}", "-", "")
+
+    for {type, name, private} <- [
+          {earlier, code, true},
+          {earlier, note, false},
+          {promoted, code, false},
+          {promoted, note, false}
+        ] do
+      CMS.create_field_definition!(
+        %{
+          type_definition_id: type.id,
+          label: "F",
+          field_type: :string,
+          name: name,
+          private: private
+        },
+        actor: actor
+      )
+    end
+
+    entry =
+      ContentTypes.create!(
+        earlier.name,
+        %{title: "First", slug: slug(), custom_fields: %{code => "PRIVATE", note => "ONE"}},
+        actor: actor
+      )
+
+    {:ok, entry} = ContentTypes.transition(earlier.name, "publish", entry, actor: actor)
+    in_earlier = DateTime.utc_now()
+    Process.sleep(5)
+
+    input = %{type_definition_id: promoted.id, custom_fields: %{code => "OWN"}}
+    entry = CMS.update_entry!(entry, input, actor: actor)
+
+    {:ok, entry} = ContentTypes.transition(promoted.name, "unpublish", entry, actor: actor)
+    {:ok, entry} = ContentTypes.transition(promoted.name, "publish", entry, actor: actor)
+    {:ok, _counts} = Promotion.promote!(promoted.name, into: :page)
+    page = CMS.get_page!(entry.id, actor: actor)
+    page = CMS.update_page!(page, %{custom_fields: %{note => "THREE"}}, actor: actor)
+
+    [first, _publish, moved | _] =
+      CMS.list_page_versions!(
+        actor: actor,
+        query: [filter: [version_source_id: entry.id], sort: [version_inserted_at: :asc]]
+      )
+
+    preview =
+      &KilnCMS.CMS.Changes.RestoreVersion.preview(page, &1.id,
+        actor: editor,
+        tenant: page.org_id
+      )
+
+    assert %{custom_fields: %{^note => "ONE"} = fields, dropped: [^code]} = preview.(first)
+    refute Map.has_key?(fields, code)
+
+    # The promoted type's own come back in full.
+    assert %{custom_fields: fields, dropped: []} = preview.(moved)
+    assert fields == %{code => "OWN", note => "ONE"}
+
+    for {as_of, shown} <- [
+          {in_earlier, %{note => "ONE"}},
+          {DateTime.utc_now(), %{code => "OWN", note => "THREE"}}
+        ] do
+      {:ok, body, _at} =
+        KilnCMS.Firing.PointInTime.read(page.org_id, KilnCMS.CMS.Page, page.id, :json, as_of)
+
+      refute inspect(body) =~ "PRIVATE"
+      assert body["custom_fields"][code] == shown[code]
+      assert body["custom_fields"][note]
+    end
+  end
+
+  test "a promoted document's history is masked by the type each version had" do
+    actor = admin()
+    [earlier, promoted] = [define_type!(actor), define_type!(actor)]
+    code = String.replace("code#{slug()}", "-", "")
+
+    for {type, private} <- [{earlier, true}, {promoted, false}] do
+      CMS.create_field_definition!(
+        %{
+          type_definition_id: type.id,
+          label: "F",
+          field_type: :string,
+          name: code,
+          private: private
+        },
+        actor: actor
+      )
+    end
+
+    owner = Ash.Seed.update!(admin(), %{role: :viewer})
+    fields = %{title: "First", slug: slug(), custom_fields: %{code => "PRIVATE"}}
+    entry = ContentTypes.create!(earlier.name, fields, actor: actor)
+    moved = %{type_definition_id: promoted.id, custom_fields: %{code => "OWN"}}
+    CMS.update_entry!(entry, moved, actor: actor)
+    {:ok, _counts} = Promotion.promote!(promoted.name, into: :page)
+
+    page = CMS.get_page!(entry.id, actor: actor)
+    CMS.update_page!(page, %{custom_fields: %{code => "LATER"}}, actor: actor)
+
+    editor = &Ash.Seed.update!(admin(), %{role: :editor, field_read_grants: &1})
+
+    shown = fn reader ->
+      [actor: reader, query: [filter: [version_source_id: entry.id]]]
+      |> CMS.list_page_versions!()
+      |> Enum.flat_map(&List.wrap(&1.changes["custom_fields"][code]))
+      |> Enum.sort()
+    end
+
+    assert shown.(editor.(%{})) == ["LATER", "OWN", "PRIVATE"]
+    assert shown.(editor.(%{earlier.name => []})) == ["LATER", "OWN"]
+    # Below editor nobody but a draft-write key gets here: its reader's view.
+    context = %Ash.Resource.Preparation.Context{actor: owner, authorize?: true}
+
+    {:ok, versions} =
+      KilnCMS.CMS.Page.Version
+      |> Ash.Query.new(tenant: page.org_id)
+      |> KilnCMS.CMS.Preparations.MaskVersionFields.prepare([], context)
+      |> Ash.read(authorize?: false)
+
+    mine =
+      for v <- versions, v.version_source_id == entry.id, do: v.changes["custom_fields"][code]
+
+    assert mine |> Enum.reject(&is_nil/1) |> Enum.sort() == ["LATER", "OWN"]
   end
 end

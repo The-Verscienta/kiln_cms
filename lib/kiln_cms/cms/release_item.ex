@@ -270,14 +270,15 @@ defmodule KilnCMS.CMS.ReleaseItem do
     read :pending_in_going_live_release do
       description """
       The pending item, if any, that puts one content record live with a
-      release that is scheduled or publishing (`/mcp` edit guard).
+      release that is scheduled or publishing (`/mcp` edit guard), or in a
+      state this release of Kiln does not know, which may be either (#3508).
       """
 
       argument :content_id, :uuid, allow_nil?: false
 
       filter expr(
                content_id == ^arg(:content_id) and status == :pending and
-                 release.state in ^KilnCMS.CMS.ContentRelease.going_live_states()
+                 release.state not in ^KilnCMS.CMS.ContentRelease.not_going_live_states()
              )
     end
 

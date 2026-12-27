@@ -23,7 +23,11 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
       its value is whatever the client sends);
     * a field is never retyped to or from `:page_break`, and a `:page_break` (#2266) asks nothing: it is never `required` and has
       no options, placeholder, default value, range or condition. Its label
-      is the step's title and its help text the step's description.
+      is the step's title and its help text the step's description;
+    * a `:file` field (#2263) has no options, placeholder, default value or
+      range, and a field is never retyped to or from `:file`: the answers
+      already stored for it would be read as the other kind, and a text
+      answer names no stored file.
 
   ## Default values
 
@@ -112,7 +116,7 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
     }
 
     Enum.find_value(
-      [&page_break/1, &options/1, &range/1, &default_value/1, &date_limits/1, &hidden/1],
+      [&page_break/1, &file/1, &options/1, &range/1, &default_value/1, &date_limits/1, &hidden/1],
       :ok,
       fn check ->
         case check.(attrs) do
@@ -349,6 +353,36 @@ defmodule KilnCMS.CMS.Validations.FormFieldConfig do
   end
 
   defp present?(value), do: is_binary(value) and String.trim(value) != ""
+
+  # --- file --------------------------------------------------------------------
+
+  # Like a page break: what is stored for one kind means nothing to the other.
+  defp file(%{type: type, retyped_from: from})
+       when from == :file or (type == :file and not is_nil(from)),
+       do:
+         error(
+           :field_type,
+           gettext("a file upload and another kind of field can't be changed into each other")
+         )
+
+  defp file(%{type: :file} = attrs) do
+    Enum.find_value(file_rules(attrs), :ok, fn {refused?, field, message} ->
+      if refused?, do: error(field, message)
+    end)
+  end
+
+  defp file(_attrs), do: :ok
+
+  defp file_rules(attrs) do
+    [
+      {attrs.options != [], :options, gettext("a file upload has no options")},
+      {present?(attrs.placeholder), :placeholder, gettext("a file upload has no placeholder")},
+      {present?(attrs.default_value), :default_value,
+       gettext("a file upload has no default value")},
+      {Enum.any?([attrs.min, attrs.max, attrs.step], &(not is_nil(&1))), :min_value,
+       gettext("a file upload has no range")}
+    ]
+  end
 
   # --- hidden -------------------------------------------------------------------
 

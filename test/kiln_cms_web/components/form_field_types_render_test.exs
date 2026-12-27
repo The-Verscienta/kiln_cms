@@ -66,7 +66,8 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
       url: ~s(input[type="url"][name="f"]),
       hidden: ~s(input[type="hidden"][name="f"]),
       number: ~s(input[type="number"][name="f"][step="any"]),
-      rating: ~s(fieldset input[type="radio"][name="f"][value="5"])
+      rating: ~s(fieldset input[type="radio"][name="f"][value="5"]),
+      file: ~s(input[type="file"][name="f"])
     }
 
     # A new type in the resource must get a row here (and a renderer). A
@@ -271,8 +272,10 @@ defmodule KilnCMSWeb.FormFieldTypesRenderTest do
     end
 
     test "every link targets a form control that exists in the markup" do
-      # A page break (#2266) has no control and never carries an error.
-      types = FormField.field_types() -- [:hidden, :page_break]
+      # A page break (#2266) has no control and never carries an error. A
+      # file field (#2263) is not drawn here, where the site can't take files:
+      # `KilnCMSWeb.FormUploadTest` covers its link.
+      types = FormField.field_types() -- [:hidden, :page_break, :file]
       fields = for type <- types, do: field(type, name: "#{type}")
       doc = render_summary(fields, Map.new(fields, &{&1.name, "is not valid"}))
 

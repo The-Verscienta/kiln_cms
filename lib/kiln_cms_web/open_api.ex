@@ -16,7 +16,9 @@ defmodule KilnCMSWeb.OpenApi do
       running host;
     * relaxing the global security requirement so the spec reflects reality —
       published content is world-readable, a bearer token only *widens* access
-      to drafts.
+      to drafts;
+    * how to spell `custom_where` in a query string, which OpenAPI has no
+      parameter style for (#4012).
 
   The result is published at `/api/json/open_api` wherever `:api_docs` is on (#567) and is
   the spec backing the Swagger UI at `/api/json/swaggerui`.
@@ -122,6 +124,7 @@ defmodule KilnCMSWeb.OpenApi do
       spec
       | paths:
           spec.paths
+          |> describe_custom_where()
           |> Map.merge(auth_paths())
           |> Map.merge(delivery_paths())
           |> Map.merge(media_paths())
@@ -148,6 +151,45 @@ defmodule KilnCMSWeb.OpenApi do
         security: [%{}, %{"apiKeyAuth" => []}, %{"bearerAuth" => []}]
     }
   end
+
+  # The generated parameter is an array of objects with `style: form`, and
+  # OpenAPI defines no query-string spelling for that, so a client generated
+  # from the document can't build one. The description says it in words (#4012).
+  @custom_where_description """
+  Typed conditions on custom fields; a record has to meet all of them. OpenAPI \
+  can't express how this array of objects is spelled in a query string, so a \
+  generated client has to build it itself: number the conditions from 0, with \
+  one bracket per key.
+
+  `custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][in][]=red&custom_where[1][string][in][]=blue`
+
+  Each condition has a `name` and exactly one of `string`, `int`, `float`, \
+  `boolean`, `date` or `date_time`, holding the operators; or it is one group, \
+  `_or` / `_and` (numbered conditions) or `_not` (one condition). At most 10 \
+  conditions at the top. Full reference: `docs/json-api.md`, "Typed conditions".
+  """
+
+  defp describe_custom_where(paths) do
+    Map.new(paths, fn {path, item} ->
+      {path, Map.update!(item, :get, &describe_custom_where_parameter/1)}
+    end)
+  end
+
+  defp describe_custom_where_parameter(%OpenApiSpex.Operation{parameters: [_ | _]} = operation) do
+    parameters =
+      Enum.map(operation.parameters, fn
+        %OpenApiSpex.Parameter{name: name} = parameter
+        when name in [:custom_where, "custom_where"] ->
+          %{parameter | description: String.trim(@custom_where_description)}
+
+        other ->
+          other
+      end)
+
+    %{operation | parameters: parameters}
+  end
+
+  defp describe_custom_where_parameter(operation), do: operation
 
   # AshJsonApi declares one scheme, the user JWT. API keys ride the same
   # `Authorization: Bearer` header (`KilnCMSWeb.Plugs.ApiKeyAuth` tells them
@@ -884,7 +926,8 @@ defmodule KilnCMSWeb.OpenApi do
               503 =>
                 media_unavailable_response(
                   "`storage_unavailable` (the object store couldn't be asked whether " <>
-                    "the upload is there; the token is not spent, so retry this " <>
+                    "the upload is there, or it failed while the upload was being " <>
+                    "copied; the token is not spent, so retry this " <>
                     "completion — see `Retry-After`)"
                 )
             })
@@ -1062,9 +1105,11 @@ defmodule KilnCMSWeb.OpenApi do
               "cache, so behind a load balancer repeat the call until every node has " <>
               "answered. Floored at one forced check a minute per node, shared with " <>
               "System's **Check plugins now**. Needs a bearer JWT or a `read_write` API " <>
-              "key of a platform administrator (not a `read` or `draft_write` key), and " <>
-              "is refused while the console shares an origin with several organizations' " <>
-              "sites (set `KILN_CONSOLE_HOST`). Behind the host site's admin allowlist. " <>
+              "key of a platform administrator (not a `read` or `draft_write` key). " <>
+              "Behind the host site's admin allowlist. To see whether the check has ended " <>
+              "on a node that already had an answer, compare `checked_at` with the one " <>
+              "before: a later one is a new answer, but an unchanged one proves nothing, " <>
+              "since it is the older of the hex.pm and notices-feed fetch times. " <>
               "`state` is an open set: treat a value you do not know like `started`. " <>
               "Every answer is `Cache-Control: private, no-store`.",
           security: [%{"apiKeyAuth" => []}, %{"bearerAuth" => []}],
@@ -1081,15 +1126,16 @@ defmodule KilnCMSWeb.OpenApi do
               ),
             403 =>
               error_response(
-                "Not a platform administrator, a `read` or `draft_write` key, or the console " <>
-                  "shares an origin (`forbidden`); or an address outside the site's admin " <>
-                  "allowlist (`network_not_allowed`)"
+                "Not a platform administrator, or a `read` or `draft_write` key " <>
+                  "(`forbidden`); or an address outside the site's admin allowlist " <>
+                  "(`network_not_allowed`)"
               ),
             429 => error_response("`api` bucket spent — see `Retry-After`"),
             503 =>
               error_response(
                 "`temporarily_unavailable`: the site's admin allowlist could not be read " <>
-                  "(`Retry-After: 30`)"
+                  "(`Retry-After: 30`), or the node had no free task to run a check in and " <>
+                  "none is running (`Retry-After: 5`); nothing was started"
               )
           }
         }

@@ -37,10 +37,18 @@ defmodule KilnCMSWeb.FormEntriesExportController do
   has no comparable retention window to bound a request against, but a
   form's submissions are also nowhere near that scale — this is a materialize-
   and-write, same as the export button on `FormBuilderLive`'s own Entries tab.
+
+  Every download leaves a `form_entries_exported` entry in the site's security
+  log (#3816): who, from where, which form, the status filter, how many entries
+  were written and whether the browser stayed to the end; never an entry's
+  data. Written when the download ends, best-effort: a failed audit write is
+  logged and counted (`[:kiln_cms, :security, :event_failed]`), never turned
+  into a failed download. A refusal (403, 404) and a HEAD record nothing.
   """
   use KilnCMSWeb, :controller
 
   alias KilnCMS.CMS
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.CSV
 
   # Not HTML: the body is a text/csv attachment (content type + disposition
@@ -108,8 +116,47 @@ defmodule KilnCMSWeb.FormEntriesExportController do
         )
       end)
 
-    [header | rows]
-    |> Enum.reduce_while(conn, &write_chunk/2)
+    {conn, written, outcome} = write(conn, header, rows)
+    record(conn, form, actor, org, status, written, outcome)
+    conn
+  end
+
+  # The header, then the rows, counting the rows that went out: a browser that
+  # goes away stops the download there.
+  defp write(conn, header, rows) do
+    case chunk(conn, header) do
+      {:ok, conn} -> Enum.reduce_while(rows, {conn, 0, :complete}, &write_row/2)
+      {:error, _reason} -> {conn, 0, :disconnected}
+    end
+  end
+
+  defp write_row(row, {conn, written, _outcome}) do
+    case chunk(conn, row) do
+      {:ok, conn} -> {:cont, {conn, written + 1, :complete}}
+      {:error, _reason} -> {:halt, {conn, written, :disconnected}}
+    end
+  end
+
+  # `Plug.Head` has turned a HEAD into a GET by now; the endpoint kept the
+  # fact. Its answer has no body, so no entry left the server.
+  defp record(%{private: %{kiln_head?: true}}, _form, _actor, _org, _status, _written, _outcome),
+    do: :ok
+
+  defp record(conn, form, actor, org, status, written, outcome) do
+    Recorder.record_after_commit(:form_entries_exported,
+      tenant: KilnCMS.Accounts.org_id(org),
+      user: actor,
+      request: Recorder.request_context(conn),
+      target_type: "form",
+      target_id: form.id,
+      metadata: %{
+        "form_id" => form.id,
+        "form_slug" => form.slug,
+        "rows" => written,
+        "outcome" => outcome,
+        "state" => status
+      }
+    )
   end
 
   # Keys the exported submissions carry that no current field is named,
@@ -123,13 +170,6 @@ defmodule KilnCMSWeb.FormEntriesExportController do
     |> Enum.uniq()
     |> Enum.reject(&MapSet.member?(current, &1))
     |> Enum.sort()
-  end
-
-  defp write_chunk(body, conn) do
-    case chunk(conn, body) do
-      {:ok, conn} -> {:cont, conn}
-      {:error, :closed} -> {:halt, conn}
-    end
   end
 
   defp parse_status(status) when status in ~w(new reviewed spam),

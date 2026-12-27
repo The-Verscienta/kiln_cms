@@ -291,6 +291,14 @@ defmodule KilnCMS.Analytics do
   > lows already account for the residual, which tells the reader no more than
   > a published `0` would: nobody arrived that way.
 
+  ## A source this release does not know
+
+  A row a newer release wrote may name a category this one has no name for
+  (`KilnCMS.Types.UnknownAtom`, #3508). It gets no line of its own, and
+  without one the categories no longer sum to the view total: publishing the
+  rest would hand its count to anyone who subtracts them. So hits under such a
+  source hide the whole breakdown.
+
   ## The three display values
 
     * an integer — the exact count, at or above the threshold (or a true zero,
@@ -299,7 +307,9 @@ defmodule KilnCMS.Analytics do
     * `"hidden"` — suppressed as a complement. Deliberately *not* `"< n"`: its
       real value can be at or above the threshold, so that label would be false.
   """
-  @spec suppress_referrer_group(%{optional(atom()) => non_neg_integer()}) ::
+  @spec suppress_referrer_group(%{
+          optional(atom() | KilnCMS.Types.UnknownAtom.t()) => non_neg_integer()
+        }) ::
           [{atom(), non_neg_integer(), non_neg_integer() | String.t()}]
   def suppress_referrer_group(totals), do: suppress_referrer_group(totals, referrer_sources())
 
@@ -313,9 +323,23 @@ defmodule KilnCMS.Analytics do
   exists so the exhaustive search described there can vary the number of
   categories without changing the schema (#3123).
   """
-  @spec suppress_referrer_group(%{optional(atom()) => non_neg_integer()}, [atom()]) ::
+  @spec suppress_referrer_group(
+          %{optional(atom() | KilnCMS.Types.UnknownAtom.t()) => non_neg_integer()},
+          [atom()]
+        ) ::
           [{atom(), non_neg_integer(), non_neg_integer() | String.t()}]
   def suppress_referrer_group(totals, sources) do
+    if unlisted_hits?(totals, sources),
+      do: Enum.map(sources, &{&1, Map.get(totals, &1, 0), "hidden"}),
+      else: suppress_listed(totals, sources)
+  end
+
+  # Hits under a source outside `sources`: one a newer release recorded
+  # (#3508, an `UnknownAtom`). See "A source this release does not know" above.
+  defp unlisted_hits?(totals, sources),
+    do: Enum.any?(totals, fn {source, hits} -> hits > 0 and source not in sources end)
+
+  defp suppress_listed(totals, sources) do
     threshold = low_count_threshold()
     raw = Enum.map(sources, fn source -> {source, Map.get(totals, source, 0)} end)
     natural = for {source, hits} <- raw, hits > 0 and hits < threshold, do: source

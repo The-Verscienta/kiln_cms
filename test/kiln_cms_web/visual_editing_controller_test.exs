@@ -410,6 +410,141 @@ defmodule KilnCMSWeb.VisualEditingControllerTest do
     end
   end
 
+  # #3886. The rule itself is `KilnCMSWeb.VariantLookupTest`'s; these are the
+  # API's answers to it.
+  describe "which language (#3886)" do
+    setup do
+      admin = user(:admin)
+      %{admin: admin, bearer: key(admin, :read), slug: slug()}
+    end
+
+    defp variant(ctx, locale, attrs \\ %{}) do
+      CMS.create_post!(
+        Map.merge(%{title: "In #{locale}", slug: ctx.slug, locale: locale}, attrs),
+        actor: ctx.admin
+      )
+    end
+
+    defp published(ctx, locale, attrs \\ %{}),
+      do: ctx |> variant(locale, attrs) |> CMS.publish_post!(%{}, actor: ctx.admin)
+
+    defp read(ctx, opts \\ []), do: get_ve(build_conn(), "post", ctx.slug, opts)
+
+    defp served(conn) do
+      body = json_response(conn, 200)
+      assert %{"locale" => locale} = Stega.decode(body["title"])
+      assert body["locale"] == locale
+      {body["id"], locale}
+    end
+
+    test "a slug with one variant answers it, whatever its language", ctx do
+      fr = variant(ctx, "fr")
+      assert ctx |> read(bearer: ctx.bearer) |> served() == {fr.id, "fr"}
+
+      ctx = %{ctx | slug: slug()}
+      en = variant(ctx, "en")
+      assert ctx |> read(bearer: ctx.bearer) |> served() == {en.id, "en"}
+    end
+
+    test "several variants still answer the default one, made last or not", ctx do
+      variant(ctx, "fr")
+      variant(ctx, "es")
+      en = variant(ctx, "en")
+
+      assert ctx |> read(bearer: ctx.bearer) |> served() == {en.id, "en"}
+    end
+
+    test "several and no default is 404 ambiguous_locale, and naming one settles it", ctx do
+      fr = variant(ctx, "fr")
+      variant(ctx, "es")
+
+      assert %{
+               "errors" => [
+                 %{
+                   "status" => "404",
+                   "code" => "ambiguous_locale",
+                   "detail" => detail,
+                   "source" => %{"parameter" => "locale"}
+                 }
+               ]
+             } = ctx |> read(bearer: ctx.bearer) |> json_response(404)
+
+      assert detail =~ "?locale="
+
+      assert ctx
+             |> read(bearer: ctx.bearer, params: %{"locale" => "fr"})
+             |> served() == {fr.id, "fr"}
+    end
+
+    test "a named locale the slug has no variant in is a plain 404", ctx do
+      variant(ctx, "en")
+
+      for locale <- ["fr", "zz"] do
+        assert %{"errors" => [%{"code" => "not_found"}]} =
+                 ctx
+                 |> read(bearer: ctx.bearer, params: %{"locale" => locale})
+                 |> json_response(404)
+      end
+    end
+
+    test "a bracketed locale reads as none", ctx do
+      variant(ctx, "fr")
+      en = variant(ctx, "en")
+
+      assert ctx
+             |> read(bearer: ctx.bearer, params: %{"locale" => ["fr"]})
+             |> served() == {en.id, "en"}
+    end
+
+    test "an anonymous caller's answer never depends on a draft", ctx do
+      fr = published(ctx, "fr")
+      variant(ctx, "en")
+      variant(ctx, "es")
+
+      assert ctx |> read() |> served() == {fr.id, "fr"}
+    end
+
+    test "drafts in several languages answer an anonymous caller as an unknown slug does", ctx do
+      unknown = json_response(read(ctx), 404)
+
+      variant(ctx, "en")
+      variant(ctx, "fr")
+      assert json_response(read(ctx), 404) == unknown
+
+      # With no default among them, where a reader of both gets `ambiguous_locale`.
+      ctx = %{ctx | slug: slug()}
+      variant(ctx, "es")
+      variant(ctx, "fr")
+      assert json_response(read(ctx), 404) == unknown
+    end
+
+    test "gated and passphrase-locked variants are not counted for an anonymous caller", ctx do
+      fr = published(ctx, "fr")
+      published(ctx, "en", %{audience: :member})
+      published(ctx, "es", %{access_password: "let me in please"})
+
+      assert ctx |> read() |> served() == {fr.id, "fr"}
+    end
+
+    test "another site's variants are not counted", ctx do
+      fr = variant(ctx, "fr")
+
+      CMS.create_post!(%{title: "Theirs", slug: ctx.slug, locale: "en"},
+        actor: ctx.admin,
+        tenant: KilnCMS.OrgFixtures.org("vevariant")
+      )
+
+      assert ctx |> read(bearer: ctx.bearer) |> served() == {fr.id, "fr"}
+    end
+
+    test "a preview token without a locale reads its own record", ctx do
+      variant(ctx, "en")
+      fr = variant(ctx, "fr")
+
+      assert ctx |> read(preview_token: PreviewToken.sign(fr)) |> served() == {fr.id, "fr"}
+    end
+  end
+
   describe "tenant scoping (#336)" do
     @tag :console_host_declared
     test "the read is scoped to the request host's org", %{conn: conn} do

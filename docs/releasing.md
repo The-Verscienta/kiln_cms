@@ -203,6 +203,34 @@ agents and stops before committing. The steps:
    version and the deploy templates, the change was never canaried: cut
    another candidate, or say in the release commit why it needs none.
 
+   **The dependency audit must be green on the locks you are about to
+   release.** It isn't part of the required check, so a green pull request
+   doesn't prove it. Run it on `main` (or on the release branch) and wait for
+   it:
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref main -f scope=shipped
+   gh run list --workflow dependency-audit-nightly.yml --event workflow_dispatch \
+     --json headSha,headBranch,status,conclusion,createdAt --limit 3
+   ```
+
+   Check that the run you read is the one you started: its time and `headSha`.
+   A new run takes a few seconds to appear in the list.
+
+   `shipped` is what the image runs: the root `mix.lock` and the production
+   dependencies in `assets/`. For a red one, upgrade the dependency. If no
+   fixed release exists, acknowledge the advisory with the reason it doesn't
+   matter here: in [`mix.exs`](../mix.exs) (`hex: [ignore_advisories: …]`) for
+   `mix hex.audit`, and with `--ignore-advisory-ids` in the script for
+   `mix deps.audit` if it reports it too. npm has no such list, so an npm
+   advisory without a fix needs the override in step 6.
+   `scripts/ci/audit_dependencies.sh --shipped` runs the same checks locally.
+
+   The nightly run audits every lockfile in the repository, and keeps an open
+   issue, "Nightly dependency audit is failing", while one is red. A finding
+   there that isn't in what we ship (the SDKs, the examples, a development
+   tool) doesn't hold up a release. Fix it on its own.
+
    The [documentation pass](#documenting-a-release) must be finished too: the
    guides checked, the What's new guide written, and the known issues
    recorded.
@@ -301,7 +329,23 @@ agents and stops before committing. The steps:
    git grep -nE '(^|[^0-9.])v?0\.9\.0([^0-9.]|$)'   # the version you just left
    ```
 
-5. **Commit, tag, push.**
+   Then write the release's entry in
+   [`rel/release_manifest.exs`](https://github.com/The-Verscienta/kiln_cms/blob/main/rel/release_manifest.exs)
+   and build the manifest, which is what the release workflow will do with
+   the tag ([The release manifest](#the-release-manifest)):
+
+   ```bash
+   mix kiln.release.manifest
+   mix kiln.migrations.check --patch-release   # checks nothing unless this is a patch
+   ```
+
+   A minor or major release with no entry fails here, and would fail in the
+   release workflow after the tag is public.
+
+5. **Commit, tag, push.** Don't tag while the `shipped` audit from step 1 is
+   red, and run it again if `mix.lock` or `assets/package-lock.json` changed
+   since. This is the check that counts: `mix kiln.update` offers a tag as soon
+   as it is pushed, whatever the release workflow says about it afterwards.
 
    ```bash
    git commit -am "chore: release vX.Y.Z"
@@ -317,7 +361,40 @@ agents and stops before committing. The steps:
    build date. A release candidate gets only its exact tag (see
    [below](#cutting-a-release-candidate)), and so does a patch on an older
    line (see [Patch releases and backports](#patch-releases-and-backports)).
-   Nothing to run by hand; it authenticates as `GITHUB_TOKEN`.
+   It authenticates as `GITHUB_TOKEN`.
+
+   Only a repository admin can push a `v*` tag: a tag ruleset ("Version
+   tags: admins only") refuses anyone else's, and refuses moving or deleting
+   one.
+
+   **Approve the run.** The job runs in the `release` environment and waits
+   for a required reviewer before it builds anything (the Actions run page →
+   **Review deployments**). A `gh run watch` started before the approval
+   waits with it. After the push the job signs a statement of where the
+   image was built, and its summary prints the image's digest.
+
+   Before the approval is asked for, a `manifest` job builds the
+   [release manifest](#the-release-manifest) and, for a patch, checks that
+   it carries no contract-phase migration. If that job fails nothing is
+   published: fix the tree and cut the next patch, as for a failed audit.
+   After the push the image job signs the manifest for the same digest.
+
+   **Then verify the statement**, with the command in
+   [Verifying the published image](deploy.md#verifying-the-published-image).
+   A release whose image does not verify is not finished: re-run all jobs,
+   which audits, builds, pushes and signs again.
+
+   It audits the tagged commit's `mix.lock` and the production dependencies in
+   `assets/` first, and publishes nothing when that fails. If a download
+   failed, re-run all jobs: the image job refuses an audit from an earlier
+   attempt. If an advisory landed between step 1 and the
+   tag, take the fix and cut the next patch. To publish anyway, say why:
+
+   ```bash
+   gh workflow run release.yml --ref vX.Y.Z -f audit_override="why this ships"
+   ```
+
+   The reason is shown in the run's summary. This only works on a release tag.
 
    The version bump in `mix.exs` invalidates the dep layer, but the build
    reads `main`'s cache for the rest: v0.9.0's took about nine minutes. Check
@@ -406,8 +483,8 @@ skips pre-releases, and each one has an explicit way in.
    `### Breaking` into the pre-release's notes (step 4) and say so where the
    candidate is announced. From 0.12 on, the notes print as described.
 
-3. **Tag and push** as in [step 5](#cutting-a-release), with the candidate's
-   name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
+3. **Audit, tag and push** as in [steps 1 and 5](#cutting-a-release), with the
+   candidate's name. `release.yml` publishes the image as `X.Y.Z-rc.N` only: `latest`
    stays on the previous final release, so `docker pull …:latest` and the
    `:latest` references in the README are unaffected.
 
@@ -504,6 +581,115 @@ The client SDKs follow the same rule: a `client-js-vX.Y.Z-rc.N` tag publishes
 to npm under the `next` dist-tag rather than `latest`, and Hex never resolves
 a `kiln_client` pre-release unless a requirement names one.
 
+## The release manifest
+
+Every release image carries a second signed statement beside its build
+provenance: the release manifest. It tells an updater what it may do with
+the release without asking anyone ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater
+exists yet, so today the manifest is read by nobody. It is written from the
+first release on so that every release an updater will ever meet has one.
+
+`mix kiln.release.manifest` prints it for the version in `mix.exs`:
+
+```json
+{
+  "schema": 1,
+  "version": "1.19.1",
+  "released_at": "2027-01-06T14:00:00Z",
+  "security": {"fix": true, "advisories": ["GHSA-xxxx-xxxx-xxxx"]},
+  "auto_apply": {"from": ">= 1.19.0 and < 1.19.1", "not_before": "2027-01-06T20:00:00Z"},
+  "rollback_to": ">= 1.19.0 and < 1.19.1",
+  "operator_action": [],
+  "notes_url": "https://github.com/The-Verscienta/kiln_cms/releases/tag/v1.19.1"
+}
+```
+
+It is built from two files in the tagged tree:
+
+- **`CHANGELOG.md`.** `security.fix` is true when the release's section has
+  a `### Security` heading, and `security.advisories` are the `GHSA-…`
+  identifiers that section names. Nothing to write.
+- **`rel/release_manifest.exs`**, a map of version to what a person declares
+  about that release. The file's header has an example of every key.
+
+What to declare:
+
+| Key | Write it when | If you leave it out |
+| --- | --- | --- |
+| `operator_action` | Always, for a minor or major release and its candidates. A list with one line per thing an operator must do beyond swapping the image, taken from the release's Upgrade notes. `[]` says there is nothing. | The build fails for a minor or major. A patch means `[]`. |
+| `rollback_to` | You have read the release's "Rolling back past …" notes and the previous release runs on this release's database. A version requirement, like `">= 1.19.0 and < 1.19.1"`. | An updater has no automatic way back and says so before it upgrades. |
+| `auto_apply` | A final patch that is a security fix and asks nothing of the operator. `true` means every earlier patch of its minor, six hours after publishing. `%{from: "…", delay_hours: 1}` changes either. | The release is never applied unattended. |
+| `security`, `advisories` | The changelog is wrong for this purpose: a `### Security` section that holds hardening and no fix (`security: false`), or an advisory the section does not name. | The changelog decides. |
+
+Every default is the careful one: a forgotten key makes an updater do less.
+The build refuses a declaration that contradicts itself, such as
+`auto_apply` on a minor release, on a release that is not a security fix,
+or on one with an `operator_action` of its own.
+
+`operator_action` is cumulative. The manifest lists every declared action
+from the first release of the previous minor on, each with the version that
+introduced it, because a site may be several releases behind the one it
+upgrades to. So keep the entries of the current and the previous minor in
+the file.
+
+In the release workflow the manifest is built before the approval and
+signed after it. `released_at` and `auto_apply.not_before` are moved to the
+moment of publishing, so the hours an approval waits are not taken out of
+the delay.
+
+To read a published release's manifest:
+
+```bash
+gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
+  --repo The-Verscienta/kiln_cms \
+  --signer-workflow The-Verscienta/kiln_cms/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners \
+  --predicate-type https://kilncms.dev/attestations/release-manifest/v1 \
+  --format json --jq '.[].verificationResult.statement.predicate'
+```
+
+Releases up to 1.18.1 have none.
+
+## Withdrawing a release
+
+For a release that turns out to be broken while sites are still taking it
+automatically. A withdrawal is a signed statement for the release image's
+digest that tells an updater not to apply it unattended. It does nothing
+else: the image stays published, a site already on the release stays on it,
+and an admin can still choose it. To replace the release, cut the next
+patch.
+
+Run it from the release's own tag, with one line an admin will read:
+
+```bash
+gh workflow run withdraw-release.yml --ref vX.Y.Z -f reason="Breaks sign-in on sites with SSO"
+```
+
+Then approve the run, as for a release. It needs the same `release`
+environment, which only deploys from `v*.*.*` tags, so a run from a branch
+is refused. The job finds the digest behind the registry's `X.Y.Z` tag,
+checks that digest has the provenance `release.yml` signed for `vX.Y.Z`,
+and signs
+`{"schema": 1, "version": "X.Y.Z", "withdrawn_at": "…", "scope": "auto_apply", "reason": "…"}`
+for it, under the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`.
+
+- **Only a final release** can be withdrawn. A candidate is never applied
+  automatically.
+- **Only a release whose tag has the workflow.** Releases up to 1.18.1
+  cannot be withdrawn this way, and have no manifest for an updater to act
+  on either.
+- **There is no undo.** A statement in a transparency log cannot be taken
+  back. Cut the next patch.
+- **It is not an advisory.** A release with a security flaw gets a GitHub
+  security advisory, which is what sites show their admins
+  ([Security notices for Kiln](security-posture.md#security-notices-for-kiln)).
+
+Why this is a signed statement and not a field on the kilncms.dev release
+feed: the feed is content written with an API key, and whoever held that
+key could stop security patches on every site at once.
+
 ## Patch releases and backports
 
 [`.github/SECURITY.md`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/SECURITY.md#supported-versions)
@@ -514,6 +700,16 @@ after 1.0.0's release date, so there is no `0.12.x` backport once 1.0.0 is
 out. There are no long-lived maintenance branches. Each patch is cut from a
 short-lived branch off the line's newest tag, and the branch is deleted
 afterwards. v0.9.1 was the first patch cut this way.
+
+**A patch carries no contract-phase migration.** No drop, rename, retype
+or `NOT NULL`, whether or not it is marked `kiln:contract-ok`
+([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). A patch is the release an
+updater may apply unattended and undo by putting the previous image back,
+and the previous patch must still run on the database afterwards. `mix
+kiln.migrations.check --patch-release` compares the tree with the previous
+patch's tag and fails on one; the release workflow runs it before anything
+is published. A fix that needs a contract step ships its expand half in the
+patch and the contract in the next minor.
 
 **When `main` will do.** A patch carries fixes only. If everything on `main`
 since the line's newest tag is a fix, cut the patch from `main` as in
@@ -537,6 +733,18 @@ for the previous minor, use a branch:
    `CHANGELOG.md` and `docs/changelog/unreleased.md` only: take the tag's
    version of each, then add just this patch's entries and long-form blocks.
 
+   A tag's workflows run from the tag's own files. If the line's tag has no
+   `.github/workflows/dependency-audit.yml`, its `release.yml` publishes
+   without an audit, and its actions aren't pinned to commits, which GitHub
+   refuses to run once the repository requires pinned actions. Cherry-pick
+   those changes from `main` as well, before the fix. They can conflict where
+   a workflow changed since the tag; what matters is that every `uses:` is
+   pinned and that `release.yml` has its audit:
+
+   ```bash
+   git log --oneline --reverse --no-merges -E --grep '\(#(3908|3910|3911)\)' origin/main
+   ```
+
 3. **Get CI on the exact tree.** `ci.yml` runs on pushes to `main` and on pull
    requests to any base, so push a base branch at the tag and open the release
    branch as a PR against it. Title it "don't merge": it exists only for the
@@ -550,11 +758,20 @@ for the previous minor, use a branch:
 
 4. **Cut it on the branch**: steps 2 to 4 of
    [Cutting a release](#cutting-a-release), with a `## [1.0.3]` section,
-   `--condense`, and the `mix.exs` and API spec bump. For a patch on the
+   `--condense`, the `mix.exs` and API spec bump, and the two manifest
+   commands that end step 4. A security patch that asks nothing of the
+   operator may declare `auto_apply`
+   ([The release manifest](#the-release-manifest)). For a patch on the
    previous minor, leave the deploy templates and the README's version line
    alone: they follow the latest line, and `main` owns them.
 
-5. **Tag the branch and push only the tag.**
+5. **Audit the branch, then tag it and push only the tag.** Push the branch
+   first, so the audit reads the commit you are about to tag, and wait for
+   green as in step 1 of [Cutting a release](#cutting-a-release):
+
+   ```bash
+   gh workflow run dependency-audit-nightly.yml --ref release/v1.0.3 -f scope=shipped
+   ```
 
    ```bash
    git tag v1.0.3
@@ -761,16 +978,23 @@ published document on every site at once, or on one site:
 
    It counts every pending `:firing` job, your editors' publishes included.
 6. **The CDN is purged for you**, with `notify: true` and
-   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished
-   (the fires the sweep queued itself: a fire that was already pending for
-   a document may land after the purge, and that copy refreshes within its
-   cache lifetime), that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
-   every 30 seconds). It waits at most 6 hours; past that it purges anyway,
-   logs `Re-fire sweep of org … still has fires queued`, and stops, so fires
-   that finish later are served fresh only once their cached copies expire
-   (300 seconds for a fired artifact) or the site's next publish purges.
-   Both times are config (`config :kiln_cms, KilnCMS.Firing.Sweep,
-   purge_poll_seconds: 30, purge_wait_seconds: 21_600`).
+   `KILN_CDN_PURGE_URL` set: once a site's sweep fires have all finished,
+   that site gets one purge (`KilnCMS.Firing.SweepPurgeWorker`, checking
+   every 30 seconds). The sweep queues a fire of its own for every published
+   document, including one that already has a fire waiting (it inserts its
+   jobs in bulk, which skips the check for duplicates), so the purge waits
+   for a new body of each. It does not wait for other fires: an edit
+   published during the sweep sends its own purge.
+
+   It waits at most 6 hours. Past that it purges anyway, logs `Re-fire sweep
+   of org … still has fires queued`, and keeps checking for up to 6 hours
+   more, to purge once again when the remaining fires finish. If they
+   outlast that too, it purges a last time, logs that it stops (`and no
+   more`), and fires that finish later are served fresh only once their
+   cached copies expire (300 seconds for a fired artifact) or the site's
+   next publish purges. Both times are config (`config :kiln_cms,
+   KilnCMS.Firing.Sweep, purge_poll_seconds: 30, purge_wait_seconds:
+   21_600`; the second wait is as long as the first).
 
    A silent sweep purges nothing. To purge after one, or without
    `KILN_CDN_PURGE_URL`, purge the `kiln` surrogate key (every Kiln API
@@ -891,17 +1115,24 @@ The cases that come up:
   by an upgrade. Expand and contract apply as for a column. **Expand:** the new release
   reads both shapes and writes the new one (release N). **Contract:** drop
   the old shape's reader no earlier than N+1 (#3445 removed the form mail
-  and automation readers, which v1.11 and v1.12 stopped writing).
+  and automation readers, whose shapes v1.11 and v1.12 stopped writing, and
+  #3888 the workflow and task mail ones, which v1.11 stopped writing).
   When you remove one:
   - Give the old shape an explicit clause that ends the job visibly:
     `{:cancel, reason}` naming the release that wrote it. Never let it fall
     through to a catch-all that returns `:ok`, which would complete it with
     nothing done. A cancelled `mail` job is listed as a delivery failure on
     `/editor/mail`.
+  - For a mail worker, pass `unsent: true` to `PrivateArgs.finishing/4` in
+    that clause, and add a clause that cancels a job whose args hold
+    `"unsent" => true` (#3888). The keys are dropped before Oban records the
+    cancel, so a node lost in between has the job run again without them;
+    the marker is what stops that run from completing it. It also lists the
+    job on the site's `/editor/site-mail`.
   - Keep the removed keys in `KilnCMS.Jobs.PrivateArgs`'s registry if they
     hold private data: rows that carry them outlive the reader, and the
     scrub and the Sentry filter must still cover them. Drop them from the
-    row in the cancelling clause (`PrivateArgs.finishing/3`).
+    row in the cancelling clause (`PrivateArgs.finishing/4`).
   - Test that each worker cancels the old shape and does not complete it.
   - Write an Upgrade note for upgrading from a release that wrote the old
     shape. During a rolling deploy the old nodes keep queuing that shape, so
@@ -977,6 +1208,14 @@ another reason, such as a table that is small everywhere, use
 `# kiln:lock-ok — <reason>`. A malformed marker is itself a failure. So is
 a marker that names an unshipped release, or one that excuses nothing.
 
+`--patch-release` is the release-time form. It compares the tree with the
+previous patch's tag (`v1.19.0` when `mix.exs` says `1.19.1`) and fails on
+any contract-phase step among the migrations added since, marked or not. A
+`kiln:lock-ok` marker still excuses a lock. It checks nothing when the
+version is a minor, a major or a pre-release, and it fails when the
+previous patch's tag is not in the checkout, so fetch tags first. See
+[Patch releases and backports](#patch-releases-and-backports).
+
 ### Columns the reporting views pin
 
 The SQL reporting views (`kiln_reporting_v1`, [reporting.md](reporting.md))
@@ -1041,7 +1280,58 @@ as `KnownAtom`; an unknown value reads as `:failures`),
 (#2220), `Backups.Run.origin` (#2225), `Backups.Lock.step` (#2225,
 below) and `Backups.OperationHold.operation`, `status` and `components`
 (#2228, new as `KnownAtom`; `components` is a `{:array, KnownAtom}`, and an
-unknown `status` still holds the backup, below) are already `KnownAtom`.
+unknown `status` still holds the backup, below) and
+`Security.UpgradeRequest.state` and `Security.UpgradeReport.outcome`,
+`reason` and `trigger` (ADR 0121, new as `KnownAtom`; a request in an unknown
+state is open in no sense, and an unknown outcome closes no request) are
+already `KnownAtom`.
+So is every atom column of an AshOban-triggered resource (#3508, below), and
+six settings of a custom field, `FieldDefinition.width`, `format`,
+`on_target_delete`, `schema_org_property`, `localization` and
+`default_source` (#3890, below).
+
+**Readable is not the same as honoured.** `KnownAtom` keeps the older release
+reading the row; it can't make it do what the new value means. Say in the
+upgrade note what the older node does with it. `FormField.field_type` is the
+example: `page_break` (#2266) and `file` (#2263) were each added without a
+migration, and a node on an older release skips a field of a type it doesn't
+know. For a `file` field that means a page it draws has no file input and a
+submission it takes stores no file, even when the field is required. So the
+note for such a value reads: add file fields only once every node runs the
+new release, and switch off the forms that need a file before rolling back
+([Before you upgrade or roll back file fields](forms.md#before-you-upgrade-or-roll-back-file-fields)).
+
+**A setting whose value readers branch on** needs one documented fallback, and
+one function that answers it. A reader that tests for the value it leaves out
+(`format != :plain`, `not is_nil(default_source)`) takes an `UnknownAtom` for
+whatever is left, which may be the unsafe side. The custom field settings are
+the example (#3890). Each is read through `KilnCMS.CMS.FieldDefinition`:
+
+| Setting | A value this release doesn't know | Read it through |
+| --- | --- | --- |
+| `width` | is the full row | `width_of/1` |
+| `format` | is sanitized when the field is written, and shown as text, never as HTML | `sanitized_text?/1`, `rich_text?/1` |
+| `on_target_delete` | refuses the purge, as `:restrict` does; the nightly purge leaves the record out | `target_delete_of/1` |
+| `schema_org_property` | names nobody in the structured data | `schema_org_property_of/1` |
+| `localization` | is `:localized`: each translation keeps its own value | `localization_of/1` |
+| `default_source` | fills nothing in | `default_source_of/1` |
+
+- **The stored value is kept.** Editing another setting, a field sync import
+  that doesn't name the key, and saving the field under **Fields** all leave
+  it, with the options that depend on it (a widget, constraints, the Portable
+  Text switch, a default). Choosing a value this release knows replaces it.
+  Changing the field's type clears the settings that spoke about the old type.
+- **The field stays visible**, unlike one of an unknown `field_type`. Fields
+  marks it "newer setting" and shows the stored text in the form.
+- **APIs answer the stored text.** `format`, `on_target_delete`,
+  `schema_org_property` and `default_source` are public, so JSON:API and MCP
+  may return a string outside the documented list. The schema export reports
+  the fallback instead.
+- **Input stays strict.** A write that names the unknown value is refused, by
+  API and by field sync alike. An export from the newer release imports into
+  this one only where the field already holds that value.
+- **A field can't be made private** while its `localization` is unknown, since
+  the mode may be one that lets other translations inherit the value.
 
 **A column an AshOban trigger reads** needs its trigger to name the values it
 handles, too. `KnownAtom` lets the worker load the row, but a trigger whose
@@ -1055,6 +1345,148 @@ load, re-queued for as long as the row is under a day old
 delivery trigger leaves out. Name the values a trigger handles rather than
 the ones it skips (`in`, not `not in`), so a value a later release adds is
 never picked up.
+
+A trigger's worker loads the whole row, so an unknown value in a plain `:atom`
+column fails the job even when the `where` never reads that column, and the
+scheduler queues it again for as long as the row matches.
+`test/kiln_cms/triggered_atom_columns_test.exs` therefore fails on any plain
+`:atom` column of a core resource a trigger runs on. Its exception list is
+empty, and the test fails if anything is put on it: a new column on one of
+those resources is a `KnownAtom` from its first release. It doesn't check an
+overlay's own domains.
+
+What this release does with a value it doesn't know, column by column. The
+columns that carry access (roles, audiences, a membership's status and a
+record's workflow state) follow under "A column that grants access",
+below:
+
+| Column | A row with a value this release doesn't know |
+| --- | --- |
+| `Analytics.ReferrerDay.source` | gets no line, and hides the whole breakdown of that page and day: the other sources would otherwise give its count away by subtraction. A total that includes that day is hidden too. |
+| `FormSubmission.status` | is held: not mailed (a queued mail job retries), not counted toward the form's entry limits, not pruned as spam, and not re-marked. **Entries** shows the stored text. Deleting it, the form's own retention and an erasure still work. |
+| `FormSubmission.challenge` | is shown as its stored text. |
+| `Propagation.kind` | is in none of the propagation numbers and beside no transition on the governance trail. It still settles. |
+| `Propagation.cdn_status` | is not settled, since the purge may still be running. It counts as open. |
+| `SiteBranding.theme` | is drawn in the standard theme. **Branding** offers the stored value, and saving another setting keeps it. |
+| `WebhookDelivery.status` | is not sent (its job retries), pruned, scrubbed or offered for redelivery. **Webhooks** and the governance trail show the stored text. |
+| `Federation.Delivery.activity_type` | is delivered as stored. |
+| `Federation.Delivery.state` | is not sent (its job retries). |
+| `Billing.WebhookEvent.status` and `provider` | is not applied (its job retries), and the sweeper neither re-enqueues it nor gives up on it. A redelivery that finds an unknown status is answered `500`, not acknowledged. An unknown status is never purged; an unknown provider doesn't stop the purge of a settled event. |
+| `IdempotentRequest.status` | is neither run again nor replayed: a retry with the key gets a `409` until the hourly prune deletes the row. |
+| `ContentRelease.state` | is not scheduled, shipped, rolled back, archived or deleted, and its items can't be edited. They keep holding their records. **Releases** lists it under **Planned** with the stored text. An `/mcp` edit of a record it holds is refused, since it may be about to go live. |
+| `expiry_action` of every content type | acts as `:flag`: nothing takes the record down when `unpublish_at` passes, and its health is `:expired`. The content list and the editor show the stored text; the calendar plots it as an expiry. |
+| `User.nav_preset` | gets the full sidebar, as `:everything` does. |
+| `User.status_marks` | gets status marks in words, as `:words` does. |
+
+- **A held job doesn't wait forever.** It retries on its usual schedule: five
+  attempts for form mail (about 81 minutes) and for most webhook deliveries
+  (about two minutes), about a day for a retraction, twelve attempts for a
+  federation delivery, eight for a payment event (about 15 hours). A content
+  release's job is put back for ten minutes, then fails. During a rolling
+  deploy, a node that knows the value can take it until then. Once the attempts
+  run out, nothing is sent. The row stays as it was, and rolling forward doesn't
+  queue the job again, with one exception: the newer release's sweeper picks up
+  a payment event that is still `received` or `failed`
+  ([The webhook sweeper](memberships.md#the-webhook-sweeper)).
+- **A trigger that goes by age alone still runs.** The deletes of referrer
+  buckets, propagation records and idempotency keys read none of these
+  columns, and the retention they enforce holds for any value. A scheduled
+  publish goes by its own date, whatever the `expiry_action`. The end of an
+  expired temporary role goes by its date too: an unknown sidebar preference
+  must not leave a role in place.
+- **A delivery with an unknown status outlives the webhook log's 30 days**,
+  payload included, because it may be a failed retraction, or something else
+  its release keeps. A release that knows the status decides when it goes.
+- **An entry limit can be exceeded** by the entries this release doesn't
+  count. A form that was full may take entries again.
+- **Content past its date stays public** when its `expiry_action` is unknown.
+  After a rollback, look for published records past their `unpublish_at` and
+  take down by hand any that must not be read.
+- **One of these tables also has a database check.** `billing_webhook_events`
+  refuses a status or provider that isn't in its `CHECK` constraints, so a
+  release that adds one needs a migration that widens the constraint, too. A
+  rollback leaves the wider constraint in place.
+- **The API schemas don't change.** `expiry_action` (JSON:API, GraphQL and MCP)
+  and a release's `state` (JSON:API) answer the stored text, which is outside
+  the documented list. A write that names it is refused; a filter that
+  names it matches the stored text. None of the other columns is in the
+  JSON:API or GraphQL schema. The CSV export of a form's entries and the
+  governance trail's exports give the stored text.
+
+#### A column that grants access
+
+A role, an audience, a membership's status and a content record's workflow
+state decide who reads and who writes. For these the rule is one line: **a
+value this release doesn't know grants nothing.** Readers name the values
+that give access (`role in [:editor, :admin]`, `state == :published`), never
+the ones that don't (`role != :viewer`, `state != :draft`), because an
+`UnknownAtom` is unequal to every atom and would pass the second kind. The
+SQL twin of each check follows the same rule, since Postgres compares the
+stored text.
+
+| Column | A row with a value this release doesn't know |
+| --- | --- |
+| `User.role`, `OrgMembership.role` | is no tier: `KilnCMS.Accounts.RoleGrant.effective_role/1` answers `nil`, and the account has no access to the console or to anything a tier gives, on no roster and under no policy. A live temporary role this release knows still applies. An account with an unknown `User.role` and a membership keeps the membership's tier. |
+| `User.granted_role`, `OrgMembership.granted_role` | raises nothing: the standing role holds. The grant still ends on its date, and the expiry trigger clears it. |
+| `User.audiences`, `OrgMembership.audiences` | the unknown entry opens nothing; the entries this release knows still do. It stays while nothing rewrites the list. A change to the person's audiences under **Accounts**, or a paid membership starting or ending, writes the list again without it, and the `audiences_changed` event on the security log names what was dropped. |
+| `OrgMembership.status` | is not `:active`: the membership gives no tier, no audiences and no seat on a roster. Nobody can approve it here; **Accounts** shows it as awaiting approval. While the console shares an origin, a platform admin can't remove it, as with a pending one. |
+| `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** lists it as "No access". Revoking it works, and so does its expiry. |
+| `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out. |
+| `audience` of every content type | is gated, and no reader holds it: not a visitor, not a member, and not an account whose own audiences hold the same stored text. It has no paywall teaser: its address answers 404 to a visitor. Staff read it. The editor offers the stored value, and saving anything else keeps it. Blocks that expand a record into another page treat it as public-only content would be on a gated host: nothing gated is expanded. |
+
+- **An account can be locked out by a rollback.** If the newer release gave
+  someone a role this one doesn't know, they have no access until a platform
+  admin chooses a role for them under **Accounts** or **Team**, or you roll
+  forward. The select offers the stored value, so the form never shows a role
+  the account doesn't have. **Team** saves the rest of the form and keeps
+  it; **Accounts** refuses a save until a role is chosen. Choosing a role this release knows is recorded
+  as a grant on the security log, with the stored text as the previous role.
+- **A site can be left without an admin.** The last-admin checks count only
+  tiers this release knows. If every admin of a site holds an unknown role,
+  nobody administers it until a platform admin grants one. A platform admin
+  whose own `User.role` is unknown can't. If that is every platform admin,
+  the first-run setup page stays closed (an unknown role counts as an admin
+  there), and the way back is to roll forward or to set a role from
+  `bin/kiln_cms remote`.
+- **A password for an account with an unknown role** meets the admin rules,
+  the strictest, since the role may be a privileged one where it was written.
+- **A pre-1.0 account with an unknown `User.role` is not given its
+  default-site membership.** An invitation to another site, a paid
+  membership and a site's single sign-on each create that row first, and
+  each is refused until someone chooses a role for the account. A payment
+  event that needs it retries on its usual schedule. An unknown entry in
+  `User.audiences` is left on the account and not copied to the membership.
+- **An invitation to a site where the person's membership has an unknown
+  status** is refused, and stays open.
+- **Removing a person's last membership** lowers an unknown `User.role` to
+  `:viewer` and ends an unknown temporary role, as it does for an editor
+  (`KilnCMS.Accounts.Changes.RevokeLegacyTier`). The newer release finds the
+  account a viewer.
+- **Erasure is not blocked by an unknown tier on a membership**, and takes it
+  away with the rest. The automatic erasure of an unconfirmed registration
+  leaves an account with an unknown `User.role` alone: it erases only plain
+  viewers.
+- **An audience taken out of `config :kiln_cms, :audiences` reads the same
+  way.** Records and people that still hold it load, the audience opens
+  nothing, and the record is read by staff only. Before this, such a row
+  failed to load at all. Choose another audience for the record, or put the
+  audience back.
+- **Copies fail closed.** Duplicating a record whose audience is unknown,
+  making a translation of it, importing it and restoring one of its versions
+  are all refused, because each writes the audience as input, and input stays
+  strict. Choose an audience this release knows first.
+- **The API schemas don't change.** `state` and `audience` (JSON:API, GraphQL
+  and MCP) answer the stored text to a caller that may read the record, which
+  is outside the documented list; a client that validates responses against
+  the OpenAPI enum will reject it. Accounts and memberships are in neither
+  API. A write that names an unknown value is refused, and a filter that
+  names it matches the stored text.
+- **Three neighbours are still plain `:atom`**: `ReleaseItem.prior_state`,
+  `MediaItem.audience` and `Newsletter.Segment.audience`. None is on a
+  triggered resource, so the test above doesn't cover them. A release item
+  records the state its record had, so a new workflow state needs
+  `prior_state` converted a release ahead as well; a new audience can't be
+  added at all without a config change on every node.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
@@ -1467,17 +1899,19 @@ involved; the job args are the contract.
   longer read the old shape. A job that a release before v1.11.0 queued is
   **cancelled unsent** when a node of that release picks it up: the mail is
   never sent, and the job is listed as a delivery failure on `/editor/mail`
-  (platform admins; not on a site's `/editor/site-mail`) with the reason
-  "queued by a release before 1.11". Its `data` and `to` are dropped from
-  the row, so rolling back afterwards cannot resend it either. To avoid it,
+  (platform admins) with the reason "queued by a release before 1.11". From
+  the release that includes #3888 (after v1.18.1) it is also listed on the
+  site's `/editor/site-mail`; one cancelled by v1.16.0 to v1.18.1 is not.
+  Its `data` and `to` are dropped from the row, so rolling back
+  afterwards cannot resend it either. To avoid it,
   upgrading from a release before v1.11.0:
   - **Step through** any release from v1.11.0 to v1.15.1 first, and let the
     `mail` queue drain on it. This is the way that works with a rolling
     deploy.
-  - Or **stop every old node**, let nothing take new submissions, and drain
-    the `mail` queue before starting the new release. Draining while old
-    nodes still serve does not help: they keep queuing the old shape, and
-    the new nodes cancel it.
+  - Or **stop all traffic**, so nothing takes new submissions, leave an old
+    node running until the `mail` queue is drained, stop it, and only then
+    start the new release. Draining while old nodes still serve does not
+    help: they keep queuing the old shape, and the new nodes cancel it.
 
   The queue is drained when this returns 0:
 
@@ -1494,8 +1928,8 @@ involved; the job args are the contract.
   ```sql
   SELECT id, worker, args->>'form_id' AS form_id, cancelled_at FROM oban_jobs
   WHERE worker IN ('KilnCMS.Forms.NotificationWorker', 'KilnCMS.Forms.AutoresponderWorker')
-    AND state = 'cancelled'
-    AND errors::text LIKE '%queued by a release before 1.11%';
+    AND ((state = 'cancelled' AND errors::text LIKE '%queued by a release before 1.11%')
+      OR args @> '{"unsent": true}');
   ```
 - **After rolling back**, every new-shape job still queued fails all five
   attempts and is discarded. The staff notifications and confirmations for
@@ -1546,11 +1980,61 @@ the job args are the contract.
   fails it (the new args have no `to`, `title` or task `kind`, on purpose,
   so the old code cannot send it anywhere), and Oban retries it on the mail
   backoff: eight attempts, the last about 15 hours 21 minutes after the
-  first. Once a new node takes it, the mail goes out: delayed, not lost. A
-  job queued by an old node is delivered by a new one, but only to an
-  account that existed when the job was queued and still holds its address,
-  and only if it passes its event's rule and the suppression lists
-  ([Who workflow and task mail goes to](data-flows.md#who-workflow-and-task-mail-goes-to)).
+  first. Once a new node takes it, the mail goes out: delayed, not lost.
+  From v1.11.0 through v1.18.1, a job queued by an old node is still
+  delivered by a new one, but only to an account that existed when the job
+  was queued and still holds its address, and only if it passes the rules
+  its args can be checked against and the suppression lists.
+- **From the release that includes #3888** (after v1.18.1), the workers no
+  longer read the old shape. A job that a release before v1.11.0 queued is
+  **cancelled** when a node of that release picks it up: this release does
+  not send the mail, and the job is listed as a delivery failure, badged
+  "not sent", on `/editor/mail` and the site's `/editor/site-mail`, with the
+  reason "queued by a release before 1.11". Its address, title, actor name
+  and excerpt or note are dropped from the row, so rolling back afterwards
+  cannot resend it either. The in-app notifications were written when the
+  events happened, and tasks are on `/editor/tasks`. To avoid it, upgrading
+  from a release before v1.11.0:
+  - **Step through** a release from v1.12.0 to v1.15.1 first, and let the
+    `mail` and `default` queues drain on it. This is the way that works with
+    a rolling deploy. Any release from v1.11.0 to v1.18.1 delivers these
+    workflow and task mails, but v1.16.0 and later already cancel old form
+    mail and automation jobs (see
+    [form mail jobs](#rolling-back-past-form-mail-jobs-that-carry-ids)), so
+    only v1.12.0 to v1.15.1 is safe for all of them. From a release before
+    v1.10.0, also drain the `mail` queue before the step (the last item in
+    this list says why).
+  - Or **stop all traffic** (visitors and editors), leave an old node running
+    until the `mail` queue is drained, stop it, and only then start the new
+    release. Draining while old nodes still serve does not help: they keep
+    queuing the old shape, and the new nodes cancel it.
+
+  The queue is drained of them when this returns 0:
+
+  ```sql
+  SELECT count(*) FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Notifications.WorkflowMailWorker', 'KilnCMS.Notifications.TaskMailWorker')
+    AND args ? 'to'
+    AND state IN ('available', 'scheduled', 'retryable', 'executing');
+  ```
+
+  To find what was not sent after the upgrade:
+
+  ```sql
+  SELECT id, worker, coalesce(args->>'event', args->>'kind') AS mail,
+         args->>'org_id' AS org_id, coalesce(cancelled_at, discarded_at) AS ended_at
+  FROM oban_jobs
+  WHERE worker IN ('KilnCMS.Notifications.WorkflowMailWorker', 'KilnCMS.Notifications.TaskMailWorker')
+    AND args @> '{"unsent": true}';
+  ```
+
+  Two rare cases, both when a node is lost mid-job. If an old node was lost
+  after it sent an old-shape mail but before the job was recorded as done,
+  the new release lists that mail as not sent, although it went out. And if
+  a new node is lost while cancelling one and a node from v1.11.0 to v1.18.1
+  takes the job next (a rolling deploy, or after rolling back), that node
+  completes it without sending and without listing it. A node before v1.11.0
+  fails it instead, and Oban retries it.
 - **A task digest can go out twice** across the deploy. The digest job is
   unique for 20 hours by its args, and an old-shape and a new-shape digest
   for the same person have different args. It takes a digest run that failed
@@ -1563,7 +2047,8 @@ the job args are the contract.
   domain "unknown". To avoid it, let the `mail` queue drain before you roll
   back (no `WorkflowMailWorker` or `TaskMailWorker` job in `available`,
   `scheduled` or `retryable`).
-- **Upgrading from a release before v1.10.0**, skipping one: v1.10.0's
+- **Upgrading from a release before v1.10.0** to one from v1.11.0 to
+  v1.18.1: v1.10.0's
   migration `20261113071933_require_second_factor` gave every existing
   account the migration's time as its creation time (`users.inserted_at`).
   An old-shape job still waiting when you upgrade straight from 1.9.x was
@@ -1572,7 +2057,7 @@ the job args are the contract.
   `mail` queue before such an upgrade if those mails matter.
 
 Old-shape jobs drop their address, title, actor name and excerpt or note
-from their row when they finish, and `KilnCMS.Jobs.PrivateArgsScrub` drops
+from their row when they finish (or are cancelled), and `KilnCMS.Jobs.PrivateArgsScrub` drops
 them from rows that finished under the previous release.
 
 ### Rolling back past backup reports
@@ -1761,10 +2246,11 @@ involved.
 
 ### Rolling back past a new backup step
 
-This release adds no backup step; it reads one a later release adds
-(#2225). Rolling back from that release to this one is safe for backups,
-with one pause to expect: a backup that was on a new step when the last new
-node stopped holds the backup lock for about an hour, while its step job
+Releases since #2225 recognise a backup step they don't have, and refuse it.
+v1.18.0 is the first to queue such steps: every step of an
+[encrypted backup](#rolling-back-past-encrypted-backups) after its start.
+Rolling back is safe for backups, with one pause to expect: a backup that
+was on such a step when the last new node stopped holds the backup lock for about an hour, while its step job
 waits on each attempt for a node that knows the step and then cancels
 itself ([above](#new-values-in-an-atom-column)). Backups requested or
 scheduled meanwhile queue behind it, and the next one starts once the reap
@@ -1776,6 +2262,80 @@ releases the lock.
   the stale-run check fails it, 2 h 15 min after its last update, and its
   work directory is left as the newer release wrote it. The strip shows
   "Working" while the lock is held.
+
+### Rolling back past encrypted backups
+
+From v1.18.0 (#3824), a backup is encrypted when it is written, if
+`BACKUP_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_RECIPIENT` or a `_FILE` twin is
+set. v1.17 reads and checks those variables but never applies them. No
+migration is involved.
+
+- **During a rolling deploy**, a node on v1.17 writes the backups it starts or
+  resumes itself in plaintext. It refuses the later steps of a backup that a
+  v1.18 node started encrypted, and never finishes one in plaintext. Set the
+  variables only once every node runs v1.18.
+- **Before rolling back**, let a running backup finish, or cancel it.
+- **After rolling back**, new in-app backups are plaintext even with the
+  variables set; only **Backups → Settings** says so ("Not applied to backups
+  yet"). Don't resume an encrypted backup there.
+  v1.17's `restore.sh`, `backup.sh verify`, `bin/backup verify` and
+  `bin/backup preflight` decrypt the encrypted ones.
+
+The steps are in
+[Roll back to a release that writes plaintext backups](backups.md#roll-back-to-a-release-that-writes-plaintext-backups).
+
+### Rolling back past API keys bound to networks
+
+From v1.18.0 (#2494), an API key can be bound to its own addresses and
+ranges, in `api_keys.allowed_cidrs`. v1.17 doesn't read the column, so
+**a bound key works from anywhere** on a v1.17 node, during a rolling deploy
+and after a rollback. If the binding matters, bind keys only once every node
+runs v1.18, and revoke the bound ones on **Operations → API keys** before you
+roll back.
+
+### Rolling back past page checks
+
+From v1.18.0 (#3951), Kiln can request a consumer's page after its webhook is
+acknowledged. The checks are rows in `readback_checks`, and their jobs run on
+a new `readback` queue. Nothing needs doing before a rollback: v1.17 ignores
+the tables and doesn't poll the queue, so checks stop where they are. After
+rolling forward, the sweep picks them up again, and a check whose webhook was
+acknowledged more than a day before is settled without another look.
+
+### Rolling back past form mail without the answers
+
+From the release after v1.18.1 (#3826), a form's notification can hold only a
+link to its entries, in `forms.notify_contents`. That is the default under
+`KILN_CRYPTO_PROFILE=pq_required`. An earlier release doesn't read the column,
+so **it mails the submitted answers for every form that has a Notify email**.
+The `add_form_notify_contents` migration adds one `NOT NULL` column with a
+default, which an earlier release can write beside.
+
+- **During a rolling deploy**, a notification that a node on the earlier
+  release picks up holds the answers, whatever the form says. Don't rely on
+  the link until every node runs the new release. A form duplicated on an
+  earlier node starts on the installation's default, not on the original's
+  choice.
+- **Before rolling back**, clear **Notify email** on each form whose answers
+  must not be mailed, and keep a note of the address. That covers mail that is
+  queued or retrying as well: each release reads the address when it sends,
+  and sends nothing when there is none. Letting the `mail` queue drain first
+  delivers the waiting mail as links, but doesn't cover submissions that
+  arrive after the rollback. To list the forms, on every site:
+
+  ```sql
+  SELECT o.slug AS site, f.id, f.name, f.notify_email, f.notify_contents
+  FROM forms f JOIN organizations o ON o.id = f.org_id
+  WHERE f.notify_email <> '' AND f.notify_contents <> 'include'
+  ORDER BY o.slug, f.name;
+  ```
+
+  Under `pq_required`, every form listed mails only a link today. Under
+  `pq_preferred`, those with `default` already mail the answers, so only the
+  others matter.
+- **After rolling back**, the column stays, so each form's choice applies again
+  once you upgrade. Put the addresses back then. Don't roll back the migration
+  if you want to keep the choices: its `down` deletes them.
 
 ### Account mail that names its account
 
@@ -1894,7 +2454,9 @@ It does **not** cover:
 - **LiveView and WebSocket sessions.** They are disconnected when their node
   stops, and the client reconnects to a new node, which remounts the view.
   LiveView's form recovery re-sends a form that has `phx-change`, and an open
-  GraphQL subscription must resubscribe.
+  GraphQL subscription must resubscribe. The content editor puts unsaved text
+  back, and says what it could not restore
+  ([working-copy.md](working-copy.md#when-your-connection-drops-while-you-are-editing)).
 - **A job that outlives the grace period, until it is rescued.** Oban kills
   it and leaves the row in `executing`. `Oban.Lifeline` moves it back to
   `available` (or `discarded` once its attempts are spent) after

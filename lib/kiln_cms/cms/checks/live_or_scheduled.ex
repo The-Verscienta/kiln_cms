@@ -2,7 +2,10 @@ defmodule KilnCMS.CMS.Checks.LiveOrScheduled do
   @moduledoc """
   Matches an **update** of a content record that is live (`:published`) or
   already scheduled to go live (`scheduled_at` set), as the row was read
-  (`changeset.data`), not the state the update moves it to.
+  (`changeset.data`), not the state the update moves it to. That is the row
+  being written, too: `:update` refuses as stale one whose `state`
+  (`KilnCMS.CMS.Changes.StateUnchangedSinceRead`) or `lock_version`, which
+  setting `scheduled_at` moves, has changed since the read.
 
   A policy condition beside `changing_attributes/1` on the content resource's
   `unpublish_at` and `expiry_action` policies (#2134). On such a record those
@@ -39,8 +42,8 @@ defmodule KilnCMS.CMS.Checks.LiveOrScheduled do
 
   @doc """
   `live_or_scheduled?/1`, or pending in a content release that is set to go
-  live (`KilnCMS.CMS.ContentRelease.going_live_states/0`): a record whose
-  next edit reaches readers with no person looking at it again.
+  live (any state but `KilnCMS.CMS.ContentRelease.not_going_live_states/0`):
+  a record whose next edit reaches readers with no person looking at it again.
 
   The condition `KilnCMS.CMS.Validations.McpDraftOnly` refuses `/mcp`
   edits on. Not the policy condition above, which stays

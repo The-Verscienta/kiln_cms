@@ -109,9 +109,14 @@ defmodule KilnCMSWeb.IndexNowLive do
   defp error_message(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's IndexNow setting."),
-      fallback: gettext("The IndexNow setting could not be saved.")
+      fallback: gettext("The IndexNow setting could not be saved."),
+      labels: %{enabled: gettext("Submit this site's changed pages to IndexNow")}
     )
   end
+
+  # The flush worker dropped the batch, by the same rule.
+  defp refused_for_good?(row),
+    do: row.last_outcome == :failed and not IndexNow.keeps_batch?(row.last_http_status)
 
   defp format_time(nil), do: "—"
   defp format_time(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
@@ -223,6 +228,13 @@ defmodule KilnCMSWeb.IndexNowLive do
 
           <dt :if={@row.last_error} class="text-base-content/70">{gettext("Error")}</dt>
           <dd :if={@row.last_error} id="index-now-error" class="text-error">{@row.last_error}</dd>
+          <dd :if={refused_for_good?(@row)} id="index-now-refused" class="col-start-2">
+            {ngettext(
+              "The search engine refused this batch, so its URL was dropped and won't be sent again. A page is queued again when it next changes.",
+              "The search engine refused this batch, so its %{count} URLs were dropped and won't be sent again. A page is queued again when it next changes.",
+              @row.last_url_count || 0
+            )}
+          </dd>
 
           <dt :if={@row.next_attempt_after} class="text-base-content/70">
             {gettext("Next attempt")}
@@ -237,9 +249,11 @@ defmodule KilnCMSWeb.IndexNowLive do
           <dt :if={(@row.last_dropped_count || 0) > 0} class="text-base-content/70">
             {gettext("Dropped")}
           </dt>
-          <dd :if={(@row.last_dropped_count || 0) > 0}>
-            {gettext("%{count} URLs waited more than a week and were dropped.",
-              count: @row.last_dropped_count
+          <dd :if={(@row.last_dropped_count || 0) > 0} id="index-now-dropped">
+            {ngettext(
+              "%{count} URL was dropped: it waited more than a week, or its host is no longer this site's.",
+              "%{count} URLs were dropped: they waited more than a week, or their host is no longer this site's.",
+              @row.last_dropped_count
             )}
           </dd>
         </dl>

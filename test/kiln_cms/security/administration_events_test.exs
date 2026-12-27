@@ -893,4 +893,961 @@ defmodule KilnCMS.Security.AdministrationEventsTest do
       assert elevation.metadata["role"] == "admin"
     end
   end
+
+  describe "role_field_grants_changed (#3800)" do
+    defp role!(admin, attrs, org_id \\ nil) do
+      Accounts.create_role!(
+        Map.merge(%{name: "Secret desk #{uniq()}", org_id: org_id || default_org()}, attrs),
+        actor: admin,
+        context: ctx()
+      )
+    end
+
+    defp grant_events(role, org_id \\ nil),
+      do: Enum.filter(events(org_id, :role_field_grants_changed), &(&1.target_id == role.id))
+
+    test "making, editing and deleting a role with field grants each record counts and no names" do
+      admin = user(:admin)
+
+      role =
+        role!(admin, %{
+          field_grants: %{"post" => ["title", "custom_fields.summary"], "page" => []}
+        })
+
+      assert [created] = grant_events(role)
+      assert created.actor_id == admin.id
+      assert {created.target_type, created.target_id} == {"role", role.id}
+      assert_request(created)
+
+      assert created.metadata == %{
+               "change" => "created",
+               "added" => 2,
+               "removed" => 0,
+               "write_types" => 2,
+               "read_types" => 0,
+               "widened" => false
+             }
+
+      role =
+        Accounts.update_role!(role, %{field_grants: %{"post" => ["slug"], "page" => []}},
+          actor: admin,
+          context: ctx()
+        )
+
+      assert [_created, updated] = grant_events(role)
+      assert_request(updated)
+
+      assert updated.metadata == %{
+               "change" => "updated",
+               "added" => 1,
+               "removed" => 2,
+               "write_types" => 1,
+               "read_types" => 0,
+               "widened" => true
+             }
+
+      assert :ok = Accounts.destroy_role(role, actor: admin, context: ctx())
+      assert [_created, _updated, deleted] = grant_events(role)
+      assert_request(deleted)
+
+      assert deleted.metadata == %{
+               "change" => "deleted",
+               "added" => 0,
+               "removed" => 1,
+               "write_types" => 2,
+               "read_types" => 0,
+               "widened" => true
+             }
+
+      for event <- grant_events(role) do
+        refute inspect(event.metadata) =~ ~r/post|page|title|summary|slug|Secret desk/
+      end
+    end
+
+    test "a write that leaves both grant maps as they were records nothing" do
+      admin = user(:admin)
+      plain = role!(admin, %{editable_types: ["post"]})
+      :ok = Accounts.destroy_role(plain, actor: admin)
+      assert grant_events(plain) == []
+
+      role = role!(admin, %{field_grants: %{"post" => ["title"]}})
+      assert [_created] = grant_events(role)
+
+      Accounts.update_role!(
+        role,
+        %{name: "New #{uniq()}", editable_types: ["post"], field_grants: %{"post" => ["title"]}},
+        actor: admin
+      )
+
+      assert [_created] = grant_events(role)
+    end
+
+    test "the same entries in another order record nothing" do
+      admin = user(:admin)
+      role = role!(admin, %{field_grants: %{"post" => ["title", "slug"]}})
+
+      Accounts.update_role!(role, %{field_grants: %{"post" => ["slug", "title"]}}, actor: admin)
+      assert [_created] = grant_events(role)
+    end
+
+    test "a role holding a malformed grant from before the shape check can be deleted" do
+      admin = user(:admin)
+
+      role =
+        Ash.Seed.seed!(Accounts.Role, %{
+          name: "Old #{uniq()}",
+          org_id: default_org(),
+          field_grants: %{"post" => "title", "page" => ["title", 1]}
+        })
+
+      assert :ok = Accounts.destroy_role(role, actor: admin)
+      assert [%{metadata: %{"write_types" => 1, "removed" => 1}}] = grant_events(role)
+    end
+
+    test "a delete from a stale copy counts the grants the role really held" do
+      admin = user(:admin)
+      stale = role!(admin, %{})
+      Accounts.update_role!(stale, %{field_grants: %{"post" => ["title"]}}, actor: admin)
+
+      assert :ok = Accounts.destroy_role(stale, actor: admin)
+
+      assert [_updated, %{metadata: %{"change" => "deleted", "removed" => 1}}] =
+               grant_events(stale)
+    end
+
+    @tag :console_host_declared
+    test "a role of another site is logged there, not where the admin is" do
+      admin = user(:admin)
+      other = org("grants-#{uniq()}")
+
+      role = role!(admin, %{field_grants: %{"post" => ["title"]}}, other.id)
+
+      assert [_event] = grant_events(role, other.id)
+      assert grant_events(role) == []
+    end
+
+    test "a refused editor changes nothing and records nothing" do
+      role = role!(user(:admin), %{field_grants: %{"post" => ["title"]}})
+      editor = user(:editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.update_role(role, %{field_grants: %{}}, actor: editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} = Accounts.destroy_role(role, actor: editor)
+      assert Accounts.get_role!(role.id, authorize?: false).field_grants == role.field_grants
+      assert [_created] = grant_events(role)
+    end
+
+    test "widened? follows what an entry covers" do
+      import KilnCMS.Security.Changes.RecordRoleFieldGrants, only: [widened?: 2]
+
+      for {old, new, widened} <- [
+            # No entry for a type is no restriction.
+            {%{"post" => []}, %{}, true},
+            {%{}, %{"post" => ["title"]}, false},
+            {%{"post" => ["title"]}, %{"page" => ["title"]}, true},
+            {%{"post" => ["title"]}, %{"post" => ["title", "slug"]}, true},
+            {%{"post" => ["title", "slug"]}, %{"post" => ["slug"]}, false},
+            {%{"post" => ["custom_fields"]}, %{"post" => ["custom_fields.a"]}, false},
+            {%{"post" => ["custom_fields.a"]}, %{"post" => ["custom_fields"]}, true},
+            {%{"post" => ["custom_fields.g"]}, %{"post" => ["custom_fields.g.s"]}, false},
+            {%{"post" => ["custom_fields.g"]}, %{"post" => ["custom_fields.gs"]}, true}
+          ] do
+        assert widened?(old, new) == widened, "#{inspect(old)} -> #{inspect(new)}"
+      end
+    end
+  end
+
+  describe "member_field_grants_changed (#4031)" do
+    defp member_events(user, org_id \\ nil),
+      do: Enum.filter(events(org_id, :member_field_grants_changed), &(&1.target_id == user.id))
+
+    defp membership!(attrs, opts) do
+      Accounts.create_org_membership!(
+        Map.merge(%{organization_id: default_org(), role: :editor}, attrs),
+        opts
+      )
+    end
+
+    test "adding, editing and removing a membership with grants each record counts and no names" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      opts = [actor: admin, context: ctx()]
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"post" => ["title", "slug"]}}, opts)
+
+      membership =
+        Accounts.update_org_membership!(
+          membership,
+          %{
+            field_grants: %{"post" => ["title", "custom_fields.summary"]},
+            field_read_grants: %{"page" => []}
+          },
+          opts
+        )
+
+      assert :ok = Accounts.remove_org_membership(membership, opts)
+
+      assert [created, updated, deleted] = events = member_events(subject)
+
+      assert created.metadata == %{
+               "change" => "created",
+               "added" => 2,
+               "removed" => 0,
+               "write_types" => 1,
+               "read_types" => 0,
+               "widened" => false,
+               "level" => "site"
+             }
+
+      assert updated.metadata == %{
+               "change" => "updated",
+               "added" => 1,
+               "removed" => 1,
+               "write_types" => 1,
+               "read_types" => 1,
+               "widened" => true,
+               "level" => "site"
+             }
+
+      assert deleted.metadata == %{
+               "change" => "deleted",
+               "added" => 0,
+               "removed" => 2,
+               "write_types" => 1,
+               "read_types" => 1,
+               "level" => "site"
+             }
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert event.target_type == "user"
+        assert_request(event)
+        refute inspect(event.metadata) =~ ~r/post|page|title|summary|slug/
+      end
+    end
+
+    test "a write that leaves both maps as they were records nothing" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      opts = [actor: admin]
+      plain = membership!(%{user_id: subject.id}, opts)
+      plain = Accounts.update_org_membership!(plain, %{role: :viewer}, opts)
+      :ok = Accounts.remove_org_membership(plain, opts)
+      assert member_events(subject) == []
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"post" => ["title", "slug"]}}, opts)
+
+      membership =
+        Accounts.update_org_membership!(
+          membership,
+          %{role: :viewer, field_grants: %{"post" => ["slug", "title"]}},
+          opts
+        )
+
+      Accounts.update_org_membership!(membership, %{editable_types: ["post"]}, opts)
+      assert [%{metadata: %{"change" => "created"}}] = member_events(subject)
+    end
+
+    test "a create that met the membership already there records nothing" do
+      subject = user(:viewer)
+      member!(subject, default_org(), :editor)
+
+      Accounts.create_org_membership!(
+        %{
+          user_id: subject.id,
+          organization_id: default_org(),
+          field_grants: %{"post" => ["title"]}
+        },
+        actor: user(:admin),
+        upsert?: true,
+        upsert_identity: :unique_membership,
+        upsert_fields: []
+      )
+
+      assert member_events(subject) == []
+    end
+
+    test "widened is judged against what the custom role and the account leave" do
+      admin = user(:admin)
+      opts = [actor: admin]
+
+      role =
+        Accounts.create_role!(
+          %{
+            name: "Narrow #{uniq()}",
+            org_id: default_org(),
+            field_grants: %{"post" => ["title"]}
+          },
+          opts
+        )
+
+      subject =
+        Accounts.manage_user_access!(
+          user(:viewer),
+          %{field_grants: %{"page" => ["title"], "post" => ["title", "slug", "excerpt"]}},
+          opts
+        )
+
+      membership = membership!(%{user_id: subject.id, role_id: role.id}, opts)
+
+      # {the membership's own grants, whether they widen on the step before}
+      for {grants, widened} <- [
+            # Takes the place of the role's narrower entry.
+            {%{"post" => ["title", "slug"]}, true},
+            # Back to the role's entry: narrower, though the membership lost one.
+            {%{}, false},
+            # The account's entry for a type the role says nothing about.
+            {%{"page" => ["title", "slug"]}, true},
+            {%{"page" => []}, false},
+            {%{}, true},
+            # A type nobody restricted: an entry can only narrow it.
+            {%{"other" => ["title"]}, false},
+            {%{}, true}
+          ],
+          reduce: membership do
+        membership ->
+          seen = length(member_events(subject))
+          updated = Accounts.update_org_membership!(membership, %{field_grants: grants}, opts)
+          assert [event] = subject |> member_events() |> Enum.drop(seen)
+          assert event.metadata["widened"] == widened, inspect(grants)
+          updated
+      end
+    end
+
+    test "assigning a custom role in the same save does not count as the grants widening" do
+      opts = [actor: user(:admin)]
+      subject = user(:viewer)
+
+      wide =
+        Accounts.create_role!(
+          %{
+            name: "Wide #{uniq()}",
+            org_id: default_org(),
+            field_grants: %{"post" => ["title", "slug"]}
+          },
+          opts
+        )
+
+      membership =
+        membership!(%{user_id: subject.id, field_grants: %{"page" => ["title"]}}, opts)
+
+      Accounts.update_org_membership!(
+        membership,
+        %{role_id: wide.id, field_grants: %{"page" => ["title"], "post" => ["title"]}},
+        opts
+      )
+
+      assert [_created, %{metadata: %{"widened" => false}}] = member_events(subject)
+    end
+
+    @tag :console_host_declared
+    test "an account's own grants are recorded in the site the request ran in" do
+      admin = user(:admin)
+      subject = user(:editor)
+      other = org("member-grants")
+
+      subject =
+        Accounts.manage_user_access!(subject, %{field_grants: %{"post" => ["title"]}},
+          actor: admin,
+          context: ctx(other.id)
+        )
+
+      # A page's tenant may be the organization itself, not its id.
+      Accounts.manage_user_access!(subject, %{field_grants: %{}}, actor: admin, tenant: other)
+
+      assert member_events(subject) == []
+      assert [event, _removed] = member_events(subject, other.id)
+      assert event.actor_id == admin.id
+      assert_request(event)
+
+      assert event.metadata == %{
+               "change" => "updated",
+               "added" => 1,
+               "removed" => 0,
+               "write_types" => 1,
+               "read_types" => 0,
+               "widened" => false,
+               "level" => "platform"
+             }
+    end
+
+    test "an account's grants written from code, naming no site, land in the default site's log" do
+      subject = user(:editor)
+
+      Accounts.manage_user_access!(subject, %{field_grants: %{"post" => ["title"]}},
+        authorize?: false
+      )
+
+      assert [%{actor_id: nil, metadata: %{"level" => "platform"}}] = member_events(subject)
+
+      Accounts.manage_user_access!(subject, %{role: :viewer}, authorize?: false)
+      assert [_one] = member_events(subject)
+    end
+
+    @tag :console_host_declared
+    test "a membership of another site is logged there, not where the admin is" do
+      other = org("member-grants-#{uniq()}")
+      subject = user(:viewer)
+
+      membership!(
+        %{user_id: subject.id, organization_id: other.id, field_grants: %{"post" => []}},
+        actor: user(:admin),
+        context: ctx()
+      )
+
+      assert [_event] = member_events(subject, other.id)
+      assert member_events(subject) == []
+    end
+
+    test "a refused editor changes nothing and records nothing" do
+      subject = user(:viewer)
+      membership = member!(subject, default_org(), :editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.update_org_membership(
+                 membership,
+                 %{field_grants: %{"post" => ["title"]}},
+                 actor: user(:editor)
+               )
+
+      assert member_events(subject) == []
+    end
+
+    test "rolls back with the grants" do
+      subject = user(:viewer)
+      membership = member!(subject, default_org(), :editor)
+
+      KilnCMS.Repo.transaction(fn ->
+        Accounts.update_org_membership!(membership, %{field_grants: %{"post" => ["title"]}},
+          actor: user(:admin)
+        )
+
+        assert [_event] = member_events(subject)
+        KilnCMS.Repo.rollback(:undo)
+      end)
+
+      assert member_events(subject) == []
+    end
+  end
+
+  describe "member_custom_role_changed (#4042)" do
+    defp custom_role_events(user, org_id \\ nil),
+      do: Enum.filter(events(org_id, :member_custom_role_changed), &(&1.target_id == user.id))
+
+    defp custom_role!(org_id \\ nil) do
+      Accounts.create_role!(
+        %{name: "Secret desk #{uniq()}", org_id: org_id || default_org()},
+        authorize?: false
+      )
+    end
+
+    defp holder!(role, org_id \\ nil) do
+      subject = user(:viewer)
+
+      membership =
+        subject
+        |> member!(org_id || default_org(), :editor)
+        |> Ash.Seed.update!(%{role_id: role.id})
+
+      {subject, membership}
+    end
+
+    test "assigned, replaced and taken away each record who, whom and the ids, never a name" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      membership = member!(subject, default_org(), :editor)
+      {first, second} = {custom_role!(), custom_role!()}
+      opts = [actor: admin, context: ctx()]
+
+      membership = Accounts.update_org_membership!(membership, %{role_id: first.id}, opts)
+      membership = Accounts.update_org_membership!(membership, %{role_id: second.id}, opts)
+      Accounts.update_org_membership!(membership, %{role_id: nil}, opts)
+
+      events = custom_role_events(subject)
+
+      assert Enum.map(events, & &1.metadata) == [
+               %{"change" => "assigned", "role_id" => first.id},
+               %{
+                 "change" => "changed",
+                 "role_id" => second.id,
+                 "previous_role_id" => first.id
+               },
+               %{"change" => "removed", "previous_role_id" => second.id}
+             ]
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert event.target_type == "user"
+        assert_request(event)
+        refute inspect(event, limit: :infinity, printable_limit: :infinity) =~ "Secret desk"
+      end
+    end
+
+    test "a membership added with a custom role, and one removed, are recorded" do
+      admin = user(:admin)
+      subject = user(:viewer)
+      role = custom_role!()
+      opts = [actor: admin, context: ctx()]
+
+      membership =
+        Accounts.create_org_membership!(
+          %{
+            user_id: subject.id,
+            organization_id: default_org(),
+            role: :editor,
+            role_id: role.id
+          },
+          opts
+        )
+
+      assert :ok = Accounts.remove_org_membership(membership, opts)
+
+      assert [assigned, removed] = custom_role_events(subject)
+      assert assigned.metadata == %{"change" => "assigned", "role_id" => role.id}
+
+      assert removed.metadata == %{
+               "change" => "removed",
+               "previous_role_id" => role.id,
+               "via" => "membership_removed"
+             }
+
+      assert removed.actor_id == admin.id
+      assert_request(removed)
+    end
+
+    test "a write that leaves the custom role as it was records nothing" do
+      opts = [actor: user(:admin)]
+      {subject, membership} = holder!(custom_role!())
+
+      membership =
+        Accounts.update_org_membership!(
+          membership,
+          %{role: :viewer, role_id: membership.role_id},
+          opts
+        )
+
+      Accounts.update_org_membership!(membership, %{editable_types: ["post"]}, opts)
+      assert custom_role_events(subject) == []
+
+      plain = user(:viewer)
+      plain_membership = member!(plain, default_org(), :editor)
+      assert :ok = Accounts.remove_org_membership(plain_membership, opts)
+      assert custom_role_events(plain) == []
+    end
+
+    test "a create that met the membership already there records nothing" do
+      subject = user(:viewer)
+      member!(subject, default_org(), :editor)
+
+      Accounts.create_org_membership!(
+        %{user_id: subject.id, organization_id: default_org(), role_id: custom_role!().id},
+        actor: user(:admin),
+        upsert?: true,
+        upsert_identity: :unique_membership,
+        upsert_fields: []
+      )
+
+      assert custom_role_events(subject) == []
+    end
+
+    test "a stale copy neither misnames the previous role nor records a change that was none" do
+      opts = [actor: user(:admin)]
+      subject = user(:viewer)
+      stale = member!(subject, default_org(), :editor)
+      {first, second} = {custom_role!(), custom_role!()}
+
+      Accounts.update_org_membership!(stale, %{role_id: first.id}, opts)
+      # Already so, whatever the copy says.
+      Accounts.update_org_membership!(stale, %{role_id: first.id}, opts)
+      assert [_assigned] = custom_role_events(subject)
+
+      Accounts.update_org_membership!(stale, %{role_id: second.id}, opts)
+      assert :ok = Accounts.remove_org_membership(stale, opts)
+
+      assert [_assigned, changed, removed] = custom_role_events(subject)
+      assert changed.metadata["previous_role_id"] == first.id
+      assert removed.metadata["previous_role_id"] == second.id
+    end
+
+    test "deleting the role records one event for each member who held it" do
+      admin = user(:admin)
+      {role, other} = {custom_role!(), custom_role!()}
+      {one, membership} = holder!(role)
+      {two, _membership} = holder!(role)
+      {bystander, _membership} = holder!(other)
+
+      assert :ok = Accounts.destroy_role(role, actor: admin, context: ctx())
+
+      assert Accounts.get_org_membership!(one.id, membership.organization_id, authorize?: false).role_id ==
+               nil
+
+      for subject <- [one, two] do
+        assert [event] = custom_role_events(subject)
+
+        assert event.metadata == %{
+                 "change" => "removed",
+                 "previous_role_id" => role.id,
+                 "via" => "role_deleted"
+               }
+
+        assert event.actor_id == admin.id
+        assert event.target_type == "user"
+        assert_request(event)
+      end
+
+      assert custom_role_events(bystander) == []
+    end
+
+    test "deleting the role does not put an erased holder's id back in the log" do
+      admin = user(:admin)
+      role = custom_role!()
+      {erased, membership} = holder!(role)
+      Accounts.anonymize_user!(erased, actor: admin)
+
+      assert Ash.reload!(membership, authorize?: false).role_id == role.id
+      assert :ok = Accounts.destroy_role(role, actor: admin, context: ctx())
+
+      assert custom_role_events(erased) == []
+
+      assert [event] =
+               Enum.filter(
+                 events(nil, :member_custom_role_changed),
+                 &(&1.metadata["previous_role_id"] == role.id)
+               )
+
+      assert event.target_id == nil
+      assert event.target_type == nil
+      assert event.actor_id == admin.id
+    end
+
+    test "an event that can't be written keeps the role and its members as they were" do
+      admin = user(:admin)
+      role = custom_role!()
+      {subject, membership} = holder!(role)
+
+      Security.with_actor(nil, fn ->
+        assert {:error, _} = Accounts.destroy_role(role, actor: admin)
+
+        assert {:error, _} =
+                 Accounts.update_org_membership(membership, %{role_id: nil}, actor: admin)
+      end)
+
+      assert Accounts.get_role!(role.id, authorize?: false).id == role.id
+
+      assert Accounts.get_org_membership!(subject.id, default_org(), authorize?: false).role_id ==
+               role.id
+
+      assert custom_role_events(subject) == []
+    end
+
+    test "a refused editor changes nothing and records nothing" do
+      editor = user(:editor)
+      role = custom_role!()
+      {subject, membership} = holder!(role)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.update_org_membership(membership, %{role_id: nil}, actor: editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.remove_org_membership(membership, actor: editor)
+
+      assert {:error, %Ash.Error.Forbidden{}} = Accounts.destroy_role(role, actor: editor)
+      assert custom_role_events(subject) == []
+    end
+
+    @tag :console_host_declared
+    test "a membership of another site is logged there, not where the admin is" do
+      other = org("custom-role-#{uniq()}")
+      opts = [actor: user(:admin), context: ctx()]
+      {edited, membership} = holder!(custom_role!(other.id), other.id)
+      Accounts.update_org_membership!(membership, %{role_id: nil}, opts)
+
+      role = custom_role!(other.id)
+      {held, _membership} = holder!(role, other.id)
+      assert :ok = Accounts.destroy_role(role, opts)
+
+      for subject <- [edited, held] do
+        assert [_event] = custom_role_events(subject, other.id)
+        assert custom_role_events(subject) == []
+      end
+    end
+  end
+
+  describe "webhook_endpoint_changed (#3800, #4031, #4042)" do
+    @secret_url "https://hooks.example.test/services/T0SECRET/B0SECRET/first-token"
+    @other_url "https://elsewhere.example.test/services/T0SECRET/B0SECRET/second-token"
+
+    defp endpoint_events(endpoint) do
+      Enum.filter(events(nil, :webhook_endpoint_changed), &(&1.target_id == endpoint.id))
+    end
+
+    test "adding, re-pointing and deleting an endpoint are recorded, never its URL or secret" do
+      admin = user(:admin)
+      opts = [actor: admin, tenant: default_org(), context: ctx()]
+
+      endpoint = CMS.create_webhook_endpoint!(%{url: @secret_url}, opts)
+      endpoint = CMS.update_webhook_endpoint!(endpoint, %{url: @other_url}, opts)
+      assert :ok = CMS.destroy_webhook_endpoint(endpoint, opts)
+
+      events = endpoint_events(endpoint)
+
+      # The default events include `form.submitted`, which each new URL gets.
+      assert Enum.map(events, & &1.metadata) == [
+               %{"change" => "created", "format" => "kiln", "form_events" => "form.submitted"},
+               %{"change" => "repointed", "format" => "kiln", "form_events" => "form.submitted"},
+               %{"change" => "removed", "format" => "kiln"}
+             ]
+
+      secret = CMS.WebhookEndpoint.secret(endpoint)
+
+      for event <- events do
+        assert event.actor_id == admin.id
+        assert event.target_type == "webhook_endpoint"
+        assert_request(event)
+        stored = inspect(event, limit: :infinity, printable_limit: :infinity)
+        refute stored =~ "example.test"
+        refute stored =~ "token"
+        refute stored =~ secret
+      end
+    end
+
+    test "a Slack endpoint is recorded with its format" do
+      endpoint =
+        CMS.create_webhook_endpoint!(%{url: @secret_url, format: :slack},
+          actor: user(:admin),
+          tenant: default_org()
+        )
+
+      assert [%{metadata: %{"change" => "created", "format" => "slack"}}] =
+               endpoint_events(endpoint)
+    end
+
+    defp webhook!(attrs, opts),
+      do: CMS.create_webhook_endpoint!(Map.merge(%{url: @secret_url}, attrs), opts)
+
+    # What an update of `endpoint` recorded: its metadata, or nil for nothing.
+    defp update_metadata(endpoint, attrs, opts) do
+      seen = length(endpoint_events(endpoint))
+      updated = CMS.update_webhook_endpoint!(endpoint, attrs, opts)
+
+      case endpoint |> endpoint_events() |> Enum.drop(seen) do
+        [] -> {updated, nil}
+        [event] -> {updated, event.metadata}
+      end
+    end
+
+    test "switching it off and on, and changing its events, are recorded" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published", "page.published"]}, opts)
+
+      {endpoint, metadata} = update_metadata(endpoint, %{active: false}, opts)
+      assert metadata == %{"change" => "updated", "format" => "kiln", "enabled" => false}
+
+      {endpoint, metadata} = update_metadata(endpoint, %{active: true}, opts)
+      assert metadata == %{"change" => "updated", "format" => "kiln", "enabled" => true}
+
+      {_endpoint, metadata} =
+        update_metadata(endpoint, %{events: ["post.published", "post.updated"]}, opts)
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 1
+             }
+    end
+
+    test "the events that carry unpublished content are named when it starts receiving them" do
+      opts = [actor: user(:admin), tenant: default_org()]
+
+      endpoint = webhook!(%{events: ["post.published", "post.in_review"]}, opts)
+
+      assert [%{metadata: created}] = endpoint_events(endpoint)
+
+      assert created == %{
+               "change" => "created",
+               "format" => "kiln",
+               "unpublished_events" => "post.in_review"
+             }
+
+      {endpoint, metadata} =
+        update_metadata(
+          endpoint,
+          %{events: ["post.published", "post.in_review", "post.created", "page.created"]},
+          opts
+        )
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 2,
+               "removed" => 0,
+               "unpublished_events" => "page.created,post.created"
+             }
+
+      # Off, it receives none; a subscription made meanwhile counts when it is
+      # switched on.
+      {endpoint, metadata} = update_metadata(endpoint, %{active: false}, opts)
+      refute Map.has_key?(metadata, "unpublished_events")
+
+      {endpoint, metadata} =
+        update_metadata(endpoint, %{events: ["post.published", "post.in_review"]}, opts)
+
+      refute Map.has_key?(metadata, "unpublished_events")
+
+      {endpoint, metadata} = update_metadata(endpoint, %{active: true}, opts)
+      assert metadata["unpublished_events"] == "post.in_review"
+
+      {_endpoint, metadata} = update_metadata(endpoint, %{events: ["post.published"]}, opts)
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 0,
+               "removed" => 1
+             }
+    end
+
+    test "form.submitted is named when the URL starts receiving it (#4042)" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published"]}, opts)
+      assert [%{metadata: created}] = endpoint_events(endpoint)
+      refute Map.has_key?(created, "form_events")
+
+      # {the save, what it names}
+      for {attrs, form, unpublished} <- [
+            {%{events: ["post.published", "form.submitted", "post.created"]}, "form.submitted",
+             "post.created"},
+            {%{events: ["post.updated", "form.submitted", "post.created"]}, nil, nil},
+            {%{active: false}, nil, nil},
+            {%{active: true}, "form.submitted", "post.created"},
+            {%{url: @other_url}, "form.submitted", "post.created"},
+            {%{events: ["post.updated"]}, nil, nil}
+          ],
+          reduce: endpoint do
+        endpoint ->
+          {endpoint, metadata} = update_metadata(endpoint, attrs, opts)
+          assert metadata["form_events"] == form, inspect(attrs)
+          assert metadata["unpublished_events"] == unpublished, inspect(attrs)
+          endpoint
+      end
+    end
+
+    test "an endpoint created switched off names no unpublished events" do
+      endpoint =
+        webhook!(%{active: false, events: ["post.created", "form.submitted"]},
+          actor: user(:admin),
+          tenant: default_org()
+        )
+
+      assert [%{metadata: metadata}] = endpoint_events(endpoint)
+      assert metadata == %{"change" => "created", "format" => "kiln"}
+    end
+
+    test "another URL and other events in one save are one event" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published"]}, opts)
+
+      {_endpoint, metadata} =
+        update_metadata(
+          endpoint,
+          %{url: @other_url, active: false, events: ["post.published", "post.created"]},
+          opts
+        )
+
+      assert metadata == %{
+               "change" => "repointed",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 0,
+               "enabled" => false
+             }
+    end
+
+    test "another URL names the unpublished events its new receiver gets" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published", "post.created"]}, opts)
+
+      {_endpoint, metadata} = update_metadata(endpoint, %{url: @other_url}, opts)
+
+      assert metadata == %{
+               "change" => "repointed",
+               "format" => "kiln",
+               "unpublished_events" => "post.created"
+             }
+    end
+
+    test "a save from a page read before the pipeline switched it off is not blamed for that" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      stale = webhook!(%{events: ["post.published"]}, opts)
+
+      Ash.Seed.update!(stale, %{active: false, auto_disabled_at: DateTime.utc_now()})
+
+      {_updated, metadata} =
+        update_metadata(stale, %{active: true, events: ["post.published", "post.updated"]}, opts)
+
+      refute CMS.get_webhook_endpoint!(stale.id, opts).active
+
+      assert metadata == %{
+               "change" => "updated",
+               "format" => "kiln",
+               "added" => 1,
+               "removed" => 0
+             }
+    end
+
+    test "saving what it already has records nothing more" do
+      opts = [actor: user(:admin), tenant: default_org()]
+      endpoint = webhook!(%{events: ["post.published", "page.published"]}, opts)
+
+      for attrs <- [
+            %{url: @secret_url},
+            %{active: true},
+            %{events: ["page.published", "post.published"]},
+            %{events: ["page.published", "post.published", "post.published"]}
+          ] do
+        assert {_endpoint, nil} = update_metadata(endpoint, attrs, opts)
+      end
+    end
+
+    test "the pipeline switching a failing endpoint off is not a person's change" do
+      endpoint =
+        webhook!(%{events: ["post.published"]}, actor: user(:admin), tenant: default_org())
+
+      endpoint =
+        Enum.reduce(1..KilnCMS.Webhooks.auto_disable_after(), endpoint, fn _n, endpoint ->
+          CMS.record_webhook_failure!(endpoint,
+            actor: KilnCMS.Webhooks.system(),
+            tenant: default_org()
+          )
+        end)
+
+      refute endpoint.active
+      assert [%{metadata: %{"change" => "created"}}] = endpoint_events(endpoint)
+
+      {_endpoint, metadata} =
+        update_metadata(endpoint, %{active: true}, actor: user(:admin), tenant: default_org())
+
+      assert metadata["enabled"] == true
+    end
+
+    test "a refused write records nothing" do
+      endpoint =
+        CMS.create_webhook_endpoint!(%{url: @secret_url},
+          actor: user(:admin),
+          tenant: default_org()
+        )
+
+      opts = [actor: user(:editor), tenant: default_org()]
+
+      assert {:error, _} = CMS.create_webhook_endpoint(%{url: @other_url}, opts)
+      assert {:error, _} = CMS.update_webhook_endpoint(endpoint, %{url: @other_url}, opts)
+      assert {:error, _} = CMS.destroy_webhook_endpoint(endpoint, opts)
+
+      assert [%{metadata: %{"change" => "created"}}] = events(nil, :webhook_endpoint_changed)
+    end
+  end
 end

@@ -67,6 +67,7 @@ const { items, included, total } = await kiln.list("posts", {
 // The rendered body of a published document: the fired artifact.
 const doc = await kiln.artifact("post", "hello-world");
 doc.blocks; // typed `_type`-discriminated blocks, ready to render
+doc.updated_at; // when it was last written (ISO 8601); absent before Kiln 1.18 and with asOf
 
 // What did this document say on March 1st, provably? (?as_of=)
 const then = await kiln.artifact("post", "hello-world", { asOf: "2026-03-01" });
@@ -79,6 +80,18 @@ const hits = await kiln.textSearch("posts", "firing schedules");
 const { token } = await kiln.mintPreview("post", draftId);
 const draft = await kiln.preview(token);
 ```
+
+To let Kiln check that your page shows the latest change, write the artifact's
+own `id` and `updated_at` into the page's `<head>`, and leave the tag out when
+`updated_at` is missing:
+
+```ts
+const revision =
+  doc.updated_at && `<meta name="kiln-revision" content="${doc.id}@${doc.updated_at}">`;
+```
+
+A Kiln admin then approves the page's address
+([Check that the page really changed](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/webhooks.md#check-that-the-page-really-changed)).
 
 Every list-shaped result is the flattened JSON:API document: each resource
 becomes its `attributes` plus `id`/`type`, with relationships reduced to
@@ -172,7 +185,7 @@ OpenAPI 3.1 document instead. `schemaComponents()` takes the same `types` and
 import { writeFile } from "node:fs/promises";
 
 const doc = await kiln.schemaComponents({ types: ["post"] });
-doc.info.version; // "4": the fired-artifact format version, not the Kiln version
+doc.info.version; // "5": the fired-artifact format version, not the Kiln version
 doc.components.schemas["block"]?.discriminator; // { propertyName: "_type", mapping: { heading: "#/components/schemas/block_heading", … } }
 await writeFile("openapi/kiln.openapi.json", JSON.stringify(doc, null, 2));
 ```
@@ -327,6 +340,16 @@ closed form has none, and older servers send no `steps` at all. Show one step
 at a time if you like, but call `submitForm` once, at the end, with every
 step's answers. See
 [Split a form into steps](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#split-a-form-into-steps).
+
+A field with `type: "file"` is a file upload (kiln_cms#2263), which the API
+does not take: its `supported` is `false`, and `accept` and `max_bytes` say
+what Kiln's own HTML form would take. Leave it out of `submitForm`: a value
+sent under its name is refused on that field. A form with a `required` file
+field can't be submitted through the API at all: `submitForm` throws
+`KilnValidationError` (422), whose parsed `body` holds
+`code: "file_upload_unsupported"` and whose `fieldErrors()` has `form`. Send the visitor to the form's own page
+instead. Older servers send no `supported`. See
+[Take a file on a form](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#take-a-file-on-a-form).
 
 A form whose schema has a `challenge` asks for a human-verification check
 (the operator's provider: Cloudflare Turnstile, reCAPTCHA v2 or a plugin's).
@@ -530,6 +553,10 @@ do {
 } while (cursor);
 ```
 
+A restore can land without some values, for example one whose field changed
+since. `left_out` on its result lists them (`field`, `reason`, `message`); an
+older KilnCMS doesn't send it.
+
 ## Writing content
 
 The write methods drive Kiln's JSON:API write surface (see
@@ -642,7 +669,7 @@ still narrows) refined by status:
 | `KilnAuthError`           | 401 (no/invalid/expired key) · 403 (the key's owner lacks the right — a `:read` key writing, an editor publishing)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `KilnNotFoundError`       | 404                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `KilnValidationError`     | 400 / 422 — `pointers` (`/data/attributes/slug`) and `fieldErrors()`. AshJsonApi answers most attribute errors with 400, not 422                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `KilnConflictError`       | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `currentState`) or a lost race                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `KilnConflictError`       | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `currentState`) or a lost race (`code: "conflict"`; a revision restore that loses one keeps `invalid_state_transition`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `KilnRateLimitError`      | 429 — wait `retryAfter` seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `KilnServerError`         | 5xx (a 503 may carry `retryAfter`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `KilnNetworkError`        | no response at all (DNS, refused, TLS), or the body broke off mid-read; the original error is `cause`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -689,13 +716,16 @@ One-time setup a maintainer must do before the first run can succeed:
   Environments), add required reviewers, and store the token there as the
   environment secret **`NPM_TOKEN`**.
 
-`prepublishOnly` runs lint, build and test, so even an accidental
-`npm publish` from a checkout has to pass the gate first.
+`prepublishOnly` runs lint, typecheck, build and test, so even an accidental
+`npm publish` from a checkout has to pass the gate first. That is why this
+package has no `.npmrc` with `ignore-scripts=true`, as the repository's other
+npm projects do: the setting would skip `prepublishOnly` too. CI and the
+release workflow install with `npm ci --ignore-scripts` instead.
 
 ## Development
 
 ```bash
-npm install
+npm install --ignore-scripts
 npm run build      # tsc → dist/
 npm test           # vitest
 npm run lint       # eslint + prettier --check

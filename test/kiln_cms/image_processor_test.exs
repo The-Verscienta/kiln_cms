@@ -394,4 +394,38 @@ defmodule KilnCMS.ImageProcessorTest do
       assert {:error, _} = ImageProcessor.strip_metadata(bad, ".jpg")
     end
   end
+
+  # libvips has no error codes, so its words are matched. The first is what
+  # it said for a full volume.
+  test "may_pass?/1 knows a full disk from an encoder's refusal" do
+    full =
+      "operation build: /tmp/a.webp: unable to open for write\n" <>
+        "system error: No space left on device\n/tmp/a.webp: write error"
+
+    assert ImageProcessor.may_pass?(%Image.Error{message: full})
+    assert ImageProcessor.may_pass?(full)
+
+    # Its own refusal to allocate, and a message a parallel job took: libvips
+    # has one error buffer per process.
+    for passing <- [
+          "operation build: vips_tracked: out of memory -- size == 256MB",
+          "operation build:",
+          "operation build: ",
+          ""
+        ] do
+      assert ImageProcessor.may_pass?(passing), inspect(passing)
+      error = Image.Error.wrap(passing, operation: :write, path: "/tmp/a.webp")
+      assert ImageProcessor.may_pass?(error), inspect(error)
+    end
+
+    for refusal <- [
+          "operation build: webpsave: image too large",
+          "Failed to find load",
+          "system error: No such file or directory",
+          "a comment that says No space left on device",
+          :too_many_pixels
+        ] do
+      refute ImageProcessor.may_pass?(refusal), inspect(refusal)
+    end
+  end
 end

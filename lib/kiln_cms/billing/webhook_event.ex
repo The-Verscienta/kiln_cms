@@ -81,6 +81,18 @@ defmodule KilnCMS.Billing.WebhookEvent do
   `MembershipEvent` for an unchanged status. Entitlements are recomputed from
   state, so access is not double-granted; ordering and replay guards are #2749's.
 
+  ## A value this release does not know (#3508)
+
+  `status` and `provider` are `KilnCMS.Types.KnownAtom`s, so a row a newer
+  release wrote loads after a rollback or during a rolling deploy. Such an event
+  is held (`held?/1`): never claimed, applied, redriven or given up on. Its job
+  returns an error and retries, so a release that knows the value can still take
+  it. An unknown `status` also answers a redelivery with a 500, and is never
+  purged. An unknown `provider` cannot be redelivered here: an event id is unique
+  per provider, so Stripe's event with the same id is another event.
+  An unknown `provider` on a settled row does not stop the purge, which goes by
+  status and age.
+
   ## Deliberately tenant-less
 
   There is **one provider account per instance** (see
@@ -120,7 +132,10 @@ defmodule KilnCMS.Billing.WebhookEvent do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshOban]
 
+  alias KilnCMS.Types.UnknownAtom
+
   @statuses [:received, :processing, :processed, :failed, :ignored]
+  @providers [:stripe]
 
   # How long a `:processing` claim may sit before another worker may take it over.
   # Must stay strictly above `WebhookWorker.timeout/1` (a test pins it).
@@ -239,9 +254,10 @@ defmodule KilnCMS.Billing.WebhookEvent do
 
       change filter(
                expr(
-                 status in [:received, :failed] or
-                   (status == :processing and
-                      updated_at < ago(^@reclaim_after, :millisecond))
+                 provider in ^@providers and
+                   (status in [:received, :failed] or
+                      (status == :processing and
+                         updated_at < ago(^@reclaim_after, :millisecond)))
                )
              )
 
@@ -315,7 +331,8 @@ defmodule KilnCMS.Billing.WebhookEvent do
     read :by_event_id do
       get? true
       argument :provider_event_id, :string, allow_nil?: false
-      filter expr(provider_event_id == ^arg(:provider_event_id))
+      # An event id is unique per provider, and only Stripe's receiver asks.
+      filter expr(provider == :stripe and provider_event_id == ^arg(:provider_event_id))
     end
 
     # Retention (#3303): processed/ignored rows older than the cutoff. Failed
@@ -372,10 +389,12 @@ defmodule KilnCMS.Billing.WebhookEvent do
   attributes do
     uuid_primary_key :id
 
-    attribute :provider, :atom do
+    # `KnownAtom`, like `status` below (#3508): see "A value this release does
+    # not know" in the moduledoc.
+    attribute :provider, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :stripe
-      constraints one_of: [:stripe]
+      constraints one_of: @providers
       public? true
     end
 
@@ -393,7 +412,7 @@ defmodule KilnCMS.Billing.WebhookEvent do
     # row is deleted after `retention_days/0` (#3303, see the moduledoc).
     attribute :payload, :map, allow_nil?: false, default: %{}, public?: false
 
-    attribute :status, :atom do
+    attribute :status, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :received
       constraints one_of: @statuses
@@ -468,7 +487,7 @@ defmodule KilnCMS.Billing.WebhookEvent do
     calculate :stranded?,
               :boolean,
               expr(
-                is_nil(gave_up_at) and
+                is_nil(gave_up_at) and provider in ^@providers and
                   ((status == :received and
                       inserted_at < ago(^@received_grace_minutes, :minute) and
                       not has_live_job?) or
@@ -540,11 +559,23 @@ defmodule KilnCMS.Billing.WebhookEvent do
   def received_grace_minutes, do: @received_grace_minutes
 
   @doc """
+  Whether this release must leave the event alone, because it does not know its
+  `status` or its `provider` (#3508).
+  """
+  @spec held?(%__MODULE__{}) :: boolean()
+  def held?(%__MODULE__{status: %UnknownAtom{}}), do: true
+  def held?(%__MODULE__{provider: %UnknownAtom{}}), do: true
+  def held?(%__MODULE__{}), do: false
+
+  @doc """
   Whether a redelivery of this event should enqueue a job: it is not settled, and
   if a worker holds it, that claim is stale. Mirrors the `:claim` filter; the
-  claim itself remains the guard against double processing.
+  claim itself remains the guard against double processing. Never for a `held?/1`
+  event.
   """
   @spec redeliverable?(%__MODULE__{}) :: boolean()
+  def redeliverable?(%__MODULE__{provider: %UnknownAtom{}}), do: false
+
   def redeliverable?(%__MODULE__{status: status}) when status in [:received, :failed], do: true
 
   def redeliverable?(%__MODULE__{status: :processing, updated_at: updated_at}),

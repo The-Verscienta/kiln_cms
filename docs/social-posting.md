@@ -51,14 +51,23 @@ the template is rendered as you wrote it and trimmed from the end.
 
 ## What is never posted
 
-Three refusals, each recorded in the ledger as `skipped` with a reason rather
+Four refusals, each recorded in the ledger as `skipped` with a reason rather
 than silently dropped:
 
 | Not announced | Why |
 |---|---|
+| Content that is not published when the job runs | The post would carry a draft's text and a link that answers 404. |
 | Audience-gated content | An announcement pushes the title and a link to strangers' timelines. A members-only document is not for strangers. |
 | [Passphrase-locked content](api.md#password-protected-content) | The point of the lock is that the URL alone is not enough. Broadcasting the URL is the loudest way to ignore that. |
 | Non-default locale variants | Every locale variant's publish emits its own event, so without this one article published in three languages posts three times. |
+
+The first one holds whatever event the rule reacts to. A rule on *is
+unpublished* or *is submitted for review* never posts, so use *is published* to
+announce. (**Try it** on `/editor/automation` still shows the post text for such
+a rule; it doesn't check whether the document is published.) A page taken down
+before its announcement has gone out is not announced either. The ledger's
+reason is *not announced: the document is not published*. A document that was
+never published gets no ledger row, because a row stands for one publish.
 
 ## At most once — and what that costs
 

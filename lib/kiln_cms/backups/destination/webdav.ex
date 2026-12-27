@@ -151,11 +151,15 @@ defmodule KilnCMS.Backups.Destination.Webdav do
     what = "#{subdir}/#{name}"
     url = Target.file_url(target, subdir, name)
 
-    case Files.stat(client, url, target.segments ++ [subdir, name], what) do
-      {:ok, _size} -> Files.delete(client, url, what)
-      :absent -> :ok
-      {:error, _reason} = error -> error
-    end
+    gone =
+      case Files.stat(client, url, target.segments ++ [subdir, name], what) do
+        {:ok, _size} -> Files.delete_or_gone(client, url, what)
+        :absent -> :gone
+        {:error, _reason} = error -> error
+      end
+
+    # A file already gone counts only while its folder is still there.
+    with :gone <- gone, do: Files.subdir_present(client, target, subdir, what)
   end
 
   ## Calls

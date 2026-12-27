@@ -23,7 +23,8 @@ defmodule KilnCMS.CMS.Changes.SyncReferenceLinks do
   an edge passes through.
 
   Destroy: the soft delete (trash) keeps the edges — a restore brings the
-  record back with its references. `:purge` removes them.
+  record back with its references. `:purge` and
+  `:purge_expired` remove them.
   """
   use Ash.Resource.Change
 
@@ -58,7 +59,7 @@ defmodule KilnCMS.CMS.Changes.SyncReferenceLinks do
   defp changed?(changeset, record),
     do: Map.get(changeset.data, :custom_fields) != Map.get(record, :custom_fields)
 
-  # AshArchival turns the primary destroy into an update that stamps
-  # `archived_at`; `:purge` opts out of it and is the only real delete.
+  # AshArchival turns `:destroy` and `:sweep_untitled` into updates that stamp
+  # `archived_at`; `:purge` and `:purge_expired` opt out and are the real deletes.
   defp soft_destroy?(changeset), do: Map.get(changeset.action, :soft?, false)
 end

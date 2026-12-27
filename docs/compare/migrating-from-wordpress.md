@@ -124,6 +124,9 @@ and edit them under **Redirects** at `/editor/redirects`.
 When you are happy, point your domain at Kiln. For the first few weeks, watch
 the **404s** tab under **Redirects**. It records the paths visitors asked for
 that matched nothing, so you can redirect any your old theme or plugins created.
+If you have a list of them already, for example from a redirect plugin,
+[import it as a CSV file](../seo.md#export-and-import-redirects-as-csv) on the
+same page.
 
 ## What does not come over
 

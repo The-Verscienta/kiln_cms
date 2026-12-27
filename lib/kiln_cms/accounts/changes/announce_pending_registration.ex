@@ -6,10 +6,27 @@ defmodule KilnCMS.Accounts.Changes.AnnouncePendingRegistration do
   A registration waits from the moment it is created, but it cannot be
   approved until the address is confirmed (`DecideRegistration`), so that is
   when an admin has something to do. Declared on every `User` update rather
-  than on `:confirm_new_user` alone, because three update actions confirm an
+  than on `:confirm_new_user` alone, because five update actions confirm an
   unconfirmed account — `:confirm_new_user`, `:reset_password_with_token` (the
-  reset link proves the address too) and `:accept_invitation_with_password` —
-  and a list of actions is a list to forget one from.
+  reset link proves the address too), `:accept_invitation_with_password`,
+  `:take_over_by_magic_link` and `:take_over_by_sso` (the list
+  `Changes.LockAccount` is declared for on `User`) — and a list of actions is
+  a list to forget one from.
+
+  ## Re-queueing a registration the expiry turned away (#2515)
+
+  On `:confirm_new_user` only, the hook first puts back in the queue every
+  registration of the applicant's that the site's expiry rejected
+  (`KilnCMS.Accounts.Registrations.requeue_expired/1`, as the
+  `:registration_expiry` system actor), so those rows are `:pending` when the
+  event and the announcement below read them, and their admins hear about
+  them as about any applicant who just confirmed. Only that action: the
+  confirmation link asks for the sign-up password, so it proves both the
+  mailbox and the person who registered. A reset, a magic link, a single
+  sign-on takeover or an invitation proves the mailbox only, and whoever
+  holds it may not be the applicant; such an applicant asks to be
+  considered again on `/account` instead. Best effort: a row that cannot be
+  re-queued stays rejected, which fails closed, and the confirmation stands.
 
   Updates only. Every create that confirms (`:register_with_sso`,
   `:register_with_site_sso`, `:register_with_invitation`, `:bootstrap_admin`)
@@ -51,14 +68,13 @@ defmodule KilnCMS.Accounts.Changes.AnnouncePendingRegistration do
 
   @impl true
   def change(%{data: %{confirmed_at: nil}} = changeset, _opts, _context) do
+    requeue? = changeset.action.name == :confirm_new_user
+
     Ash.Changeset.after_transaction(changeset, fn
       changeset, {:ok, %{confirmed_at: %DateTime{}} = user} = result ->
         request = changeset.context[Recorder.context_key()]
 
-        AfterCommit.run(fn ->
-          record_confirmed(user, request)
-          Registrations.announce(user)
-        end)
+        AfterCommit.run(fn -> after_confirmed(user, request, requeue?) end)
 
         result
 
@@ -68,6 +84,14 @@ defmodule KilnCMS.Accounts.Changes.AnnouncePendingRegistration do
   end
 
   def change(changeset, _opts, _context), do: changeset
+
+  # The re-queue first, so the rows it puts back are `:pending` when the
+  # event and the announcement read them.
+  defp after_confirmed(user, request, requeue?) do
+    if requeue?, do: Accounts.Registrations.requeue_expired(user)
+    record_confirmed(user, request)
+    Registrations.announce(user)
+  end
 
   # One `:registration_confirmed` per site the applicant waits on, read as the
   # applicant (the self-only read admits their own rows). Never raises.

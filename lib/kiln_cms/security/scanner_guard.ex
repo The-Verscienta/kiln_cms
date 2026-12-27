@@ -66,7 +66,9 @@ defmodule KilnCMS.Security.ScannerGuard do
       (`CrawlerVerification.crawl_host_silence/3`).
       A forward query left unanswered for any other name under the engine's
       domain is read like an unanswered PTR query (#3451): anyone can be
-      delegated such a name and leave it lame. A claim not proven
+      delegated such a name and leave it lame. Its answered PTR query counts
+      as the resolver answering, so it is counted for at least the health
+      window after its lookup (#2840). A claim not proven
       either way (a lookup pending or skipped, a resolver error while the
       resolver is failing) keeps it unless the address's IPv6 `/64` is marked
       (`CrawlerVerification.network_flagged?/2`, #2838): another address in
@@ -360,7 +362,9 @@ defmodule KilnCMS.Security.ScannerGuard do
   # slow PTR answer starved is `:error`). Any other name under the engine's
   # suffix can be delegated to anyone and left lame (#3451), so its silence
   # is read like an unanswered PTR query: exempt only while the resolver
-  # itself is failing (#2588) and the /64 is not marked. A claim nothing has
+  # itself is failing (#2588) and the /64 is not marked. The lookup's own PTR
+  # answer reads as a working resolver for the health window after it (#2840).
+  # A claim nothing has
   # proven either way loses it in a marked /64 (#2838).
   defp policy(:verified, _ip, _engine), do: :exempt
   defp policy(:disabled, _ip, _engine), do: :exempt

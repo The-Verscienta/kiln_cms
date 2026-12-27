@@ -34,6 +34,7 @@ defmodule KilnCMS.CMS.FieldTypes.Recurrence do
     * a bare RRULE string, which is what a definition's `default` must be.
   """
   use Kiln.FieldType
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   alias KilnCMS.Events.Recurrence
 
@@ -136,16 +137,19 @@ defmodule KilnCMS.CMS.FieldTypes.Recurrence do
     do: {:ok, Map.new(value, fn {k, v} -> {to_string(k), v} end)}
 
   defp parts(value) when is_binary(value), do: {:ok, %{"rrule" => value}}
-  defp parts(_value), do: {:error, "must be a recurrence rule like FREQ=WEEKLY;BYDAY=TU"}
+
+  defp parts(_value),
+    do: {:error, dgettext("errors", "must be a recurrence rule like FREQ=WEEKLY;BYDAY=TU")}
 
   defp rrule(parts) do
     case Map.get(parts, "rrule") do
       value when is_binary(value) -> value |> String.trim() |> normalize()
-      _other -> {:error, "needs a repeat rule like FREQ=WEEKLY;BYDAY=TU"}
+      _other -> {:error, dgettext("errors", "needs a repeat rule like FREQ=WEEKLY;BYDAY=TU")}
     end
   end
 
-  defp normalize(""), do: {:error, "needs a repeat rule like FREQ=WEEKLY;BYDAY=TU"}
+  defp normalize(""),
+    do: {:error, dgettext("errors", "needs a repeat rule like FREQ=WEEKLY;BYDAY=TU")}
 
   defp normalize(value) do
     case Recurrence.parse(value) do
@@ -177,10 +181,10 @@ defmodule KilnCMS.CMS.FieldTypes.Recurrence do
 
     cond do
       length(raw) > @max_exdates ->
-        {:error, "no more than #{@max_exdates} skipped dates"}
+        {:error, dgettext("errors", "no more than %{max} skipped dates", max: @max_exdates)}
 
       length(dates) != length(Enum.reject(raw, &(to_string(&1) |> String.trim() == ""))) ->
-        {:error, "skipped dates must look like 2026-04-07"}
+        {:error, dgettext("errors", "skipped dates must look like 2026-04-07")}
 
       true ->
         {:ok, dates}

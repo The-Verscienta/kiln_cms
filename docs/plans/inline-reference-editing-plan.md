@@ -1,8 +1,10 @@
 # Inline editing of related records: plan
 
-**Status: shipped.** The record card, dirty guard and parent save cascade
+**Status: core editing shipped.** The record card, dirty guard and parent save cascade
 landed in #3218, #3219, #3221 and [#3244](https://github.com/The-Verscienta/kiln_cms/pull/3244).
-Tracking issue #2283 closed. Follow-ups include #3770 and #3771.
+Tracking issue #2283 closed. Follow-ups #3251, #3252 and #3254 shipped.
+#3770 and #3771 narrowed the rule from #3254. The remaining PR 3 work
+has not shipped.
 
 Written 2026-11-16 against
 `main` after #2285 (reference selection and create-on-type, all four PRs) and
@@ -504,14 +506,19 @@ PR 2b (dirty tracking and expand-on-create) differs from the plan in these place
 3. **"Every exit path" is the existing `UnsavedGuard`.** `beforeunload`, live
    links and `data-guard-nav` controls all read `data-dirty`, so one attribute
    covers them. Version restore and the conflict reload are in-page actions, not
-   exits, so they have their own guard (#3254): while any card is dirty, the
+   exits, so they have their own guard (#3254, narrowed by #3770): the
    restore preview, the restore confirm and *Reload latest* on the
    edit-conflict banner (the same button on the restored-from-trash banner)
-   are refused with *Save or discard the changes to the related records
-   first.* The Restore buttons stay offered; the click says what to do. A clean
-   open card whose reference the restored or reloaded form still holds stays
-   open, showing the record as stored (pinned by tests). A reload after a lock
-   takeover (`Session`) is not guarded.
+   are refused only when the incoming record lacks a dirty card's row in that
+   field. A card whose row survives keeps its edits. A refusal says *Save or
+   discard the changes to the related records first.* and raises a strip
+   (`KilnCMSWeb.ContentEditor.CardNotice`) that names the fields and offers
+   *Discard those changes*. The Restore buttons stay offered, since the answer
+   depends on the version. A clean open card whose reference the restored or
+   reloaded form still holds stays open, showing the record as stored (pinned
+   by tests). A reload after a lock takeover (`Session`) follows the same
+   rule, and keeps a live document's unsaved Settings or holds the form for
+   them (#3771).
 4. **A dirty row cannot be removed or replaced.** Not in the plan: *Remove*,
    a single-reference pick over it and a dropdown change are refused with
    *Save or discard the changes to this record before removing it.*, because

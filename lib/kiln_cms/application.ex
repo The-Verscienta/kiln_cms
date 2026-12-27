@@ -116,8 +116,13 @@ defmodule KilnCMS.Application do
       # host, so the table grows with the number of distinct hosts a sweep
       # touches — cleaned on the same schedule as the rest.
       {KilnCMS.Links.Throttle, clean_period: :timer.minutes(5)},
+      # The same for read-back checks of consumers' pages (#3951).
+      {KilnCMS.Readback.Throttle, clean_period: :timer.minutes(5)},
       # Caps concurrent on-the-fly image renders (`/media/:id/t/…`).
       KilnCMS.Media.TransformGate,
+      # Caps concurrent malware scans (#2263). Opens no connection of its own, so
+      # a scanner that is down or not set up does not matter to boot.
+      KilnCMS.AntiVirus.Gate,
       # Bounded LRW content cache (see `KilnCMS.Cache.child_spec/1`).
       KilnCMS.Cache,
       # Generation tokens and last-known admin allowlists (#2502): unbounded
@@ -202,6 +207,10 @@ defmodule KilnCMS.Application do
       # apart from it so a restarted heartbeat still resumes them. Before
       # the heartbeat.
       KilnCMS.Backups.DirQueues.Paused,
+      # SFTP host key refusals this node met but couldn't stamp yet (#3767),
+      # for retention to stamp before it prunes. Before Oban, whose backup
+      # steps write it.
+      KilnCMS.Backups.Destination.Sftp.PendingRefusals,
       # The self-fence's watchdog (#2848): kills this node's steps when the
       # heartbeat has not beaten for 90 s, even while a tick is stuck.
       backup_fence(),
@@ -368,6 +377,7 @@ defmodule KilnCMS.Application do
       enqueue_private_args_scrub()
       enqueue_section_layout_sweep()
       enqueue_stranded_release_item_sweep()
+      enqueue_ml_dsa_key_generation()
       {:ok, pid}
     end
   end
@@ -463,6 +473,15 @@ defmodule KilnCMS.Application do
   defp enqueue_stranded_release_item_sweep do
     if Application.get_env(:kiln_cms, :stranded_release_item_sweep_on_boot, true) do
       KilnCMS.CMS.StrandedReleaseItemSweep.enqueue()
+    end
+  end
+
+  # An install set up before #3829 has no ML-DSA-65 content-signing key and
+  # gets one here: see `KilnCMS.Provenance.GenerateMlDsaKeyWorker`. Off in
+  # `:test` and `:e2e` for the committed-`oban_jobs` reason above.
+  defp enqueue_ml_dsa_key_generation do
+    if Application.get_env(:kiln_cms, :ml_dsa_key_generation_on_boot, true) do
+      KilnCMS.Provenance.GenerateMlDsaKeyWorker.enqueue()
     end
   end
 
@@ -637,6 +656,10 @@ defmodule KilnCMS.Application do
     {:form_retention_cron, KilnCMS.Forms.RetentionWorker, "KILN_FORM_RETENTION_CRON",
      "form entries will NOT be deleted at the end of their retention, so they are kept " <>
        "forever. See #2265."},
+    {:registration_expiry_cron, KilnCMS.Accounts.Registrations.ExpiryWorker,
+     "KILN_REGISTRATION_EXPIRY_CRON",
+     "registrations still unconfirmed after a site's expiry will NOT be turned away, " <>
+       "so they wait until an admin rejects them. See #2515."},
     {:crawler_ranges_cron, KilnCMS.CrawlerVerification.RangesWorker, "KILN_CRAWLER_RANGES_CRON",
      "search engines' published crawler IP ranges will NOT be fetched at all (no " <>
        "boot or stale-list fetch either): once a list is stale, DuckDuckBot stays " <>
@@ -644,6 +667,12 @@ defmodule KilnCMS.Application do
     {:index_now_sweep_cron, KilnCMS.IndexNow.SweepWorker, "KILN_INDEXNOW_SWEEP_CRON",
      "IndexNow URLs left by a failed or capped submission will wait for the next " <>
        "publish instead of being retried. See docs/seo.md."},
+    {:readback_sweep_cron, KilnCMS.Readback.SweepWorker, "KILN_READBACK_SWEEP_CRON",
+     "read-back checks whose webhook or job was lost will stay open instead of being " <>
+       "picked up again. See #3951."},
+    {:document_event_prune_cron, KilnCMS.History.PruneWorker, "KILN_DOCUMENT_EVENT_PRUNE_CRON",
+     "block events (document_events) will NOT be deleted at the end of their " <>
+       "retention, so the table grows with every save. See docs/data-flows.md."},
     {:billing_webhook_purge_cron, KilnCMS.Billing.WebhookEventPurgeWorker,
      "KILN_BILLING_WEBHOOK_PURGE_CRON",
      "recorded payment-provider webhook events (customer emails and names) will NOT be " <>
@@ -651,6 +680,18 @@ defmodule KilnCMS.Application do
     {:billing_reconcile_cron, KilnCMS.Billing.ReconcileWorker, "KILN_BILLING_RECONCILE_CRON",
      "paid memberships whose provider events were lost will NOT be repaired from the " <>
        "provider, so a lapsed subscription can keep granting access. See #3304."},
+    {:media_derive_sweep_cron, KilnCMS.Media.DeriveSweepWorker, "KILN_MEDIA_DERIVE_SWEEP_CRON",
+     "media whose poster, duration or variants could not be derived during a storage " <>
+       "outage will NOT be asked for again once the store is back. See #3295."},
+    {:form_file_sweep_cron, KilnCMS.Forms.FileSweepWorker, "KILN_FORM_FILE_SWEEP_CRON",
+     "files of form entries are deleted only by the job each deletion queues: one whose " <>
+       "job failed, and an upload that never became an entry, are kept forever. See #2263."},
+    # No environment variable yet: the key is set in config only, so the
+    # third element names it for the warning.
+    {:upgrade_request_sweep_cron, KilnCMS.Security.UpgradeRequestSweepWorker,
+     "config :kiln_cms, :upgrade_request_sweep_cron",
+     "upgrade requests whose time ran out will NOT be marked expired, nor the event " <>
+       "recorded, until the next request is made. See ADR 0121."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}
@@ -837,6 +878,9 @@ defmodule KilnCMS.Application do
   # refuses to boot instead: a strict profile that silently ran classical would
   # be worse than none. Links it leaves unencrypted or unrestricted are named
   # at boot (`KilnCMS.Crypto.Strict.gaps/0`).
+  #
+  # So does a runtime that can't verify the ID tokens OIDC_ID_TOKEN_ALG says the
+  # operator's provider signs (#4002).
   defp log_crypto_capabilities do
     caps = KilnCMS.Crypto.Capabilities.report()
     summary = KilnCMS.Crypto.Capabilities.summary(caps)
@@ -845,6 +889,8 @@ defmodule KilnCMS.Application do
       KilnCMS.Crypto.Strict.check_boot!(caps)
       Enum.each(KilnCMS.Crypto.Strict.gaps(), &KilnCMS.Config.Report.warn("crypto", &1))
     end
+
+    KilnCMS.Accounts.OperatorSso.check_boot!(caps)
 
     if Application.get_env(:kiln_cms, :compile_env) == :prod and
          not KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(caps) do
@@ -1032,12 +1078,17 @@ defmodule KilnCMS.Application do
   # KeyRegistry and Signer add no line of their own per call; the callers that
   # sign on a write (version rows, anchors, checkpoints) keep the per-write
   # "stored UNSIGNED" line they already log for a missing key.
-  # `probe/2`: the generated key is a database read that must not stop a node
+  # Then the ML-DSA-65 key (#3829): the one that would sign is revoked, or the
+  # mounted one can't be used, so manifests carry an RSA signature alone. Last,
+  # that both are required and there is no ML-DSA-65 key.
+  # `probe/2`: a generated key is a database read that must not stop a node
   # starting.
   defp warn_if_provenance_revocation do
     if KilnCMS.Provenance.enabled?() do
       []
       |> KilnCMS.Config.Report.probe(&KilnCMS.Provenance.KeyRegistry.revocation_report/0)
+      |> Kernel.++(KilnCMS.Config.Report.probe([], &KilnCMS.Provenance.MlDsaKey.boot_report/0))
+      |> Kernel.++(KilnCMS.Config.Report.probe([], &KilnCMS.Provenance.both_signatures_report/0))
       |> Enum.each(fn {source, message} -> KilnCMS.Config.Report.warn(source, message) end)
     end
   end

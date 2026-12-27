@@ -193,6 +193,8 @@ defmodule KilnCMS.Deprecations do
           failed: [{Accounts.User.t(), term()}]
         }
   def migrate_legacy_audiences do
+    clear_removed_audiences()
+
     # authorize?: false — the same operator tooling as `report/0`, with no
     # actor; the list only feeds the membership write below.
     Accounts.list_legacy_audience_accounts!(authorize?: false)
@@ -206,6 +208,26 @@ defmodule KilnCMS.Deprecations do
       end
     end)
     |> Map.new(fn {key, list} -> {key, Enum.reverse(list)} end)
+  end
+
+  # An account removed from every site is not a pre-1.0 one: its leftover
+  # `User.audiences` are emptied, never carried. One that fails is logged and
+  # tried again on the next pass; it is not on the list moved below either way.
+  defp clear_removed_audiences do
+    # authorize?: false — the same operator tooling as `report/0`, with no
+    # actor; the write only empties a column that grants nothing by itself.
+    for user <- Accounts.list_removed_audience_accounts!(authorize?: false) do
+      # authorize?: false — operator tooling with no actor; only empties the column
+      case Accounts.manage_user_access(user, %{audiences: []}, authorize?: false) do
+        {:ok, _user} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("Could not clear account #{user.id}'s audiences: #{describe(error)}")
+      end
+    end
+
+    :ok
   end
 
   @doc """

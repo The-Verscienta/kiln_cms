@@ -96,13 +96,23 @@ defmodule KilnCMS.SchemaExport.TypeScript do
     // A string, integer, float, boolean, date or datetime field is read as an
     // alias of its accessor (`price: customFloat(name: "price")`) and is typed
     // here. Every other kind (list, group, reference, media, geolocation, json) has no scalar
-    // accessor, so those names are read together through
-    // `fields(names: [...])`, which returns `CustomFieldValue`s; narrow them on
+    // accessor, so the field is read as an alias of `fields(names: ["..."])`: a
+    // list of one `CustomFieldValue`, or an empty one. Narrow it on
     // `__typename`. Values arrive under per-kind aliases (`asString`, `asInt`,
     // ...) because GraphQL forbids one response key with several types. The
     // fragment goes one level into lists and groups, and into a flexible
     // field's items (`FlexibleItemValue`: `id`, `type`, its `settings` and its
     // `fields`) without following a nested flexible field or group.
+    //
+    // It selects only the kinds a field could hold when this file was generated.
+    // Any other value (a media value inside a flexible item, a sub-field of a
+    // kind added since) has its `__typename` and `name` and nothing else, so
+    // check for that where a site's fields can change under a running client.
+    //
+    // The server refuses a document over a complexity of 200. If a type's
+    // fragment is over it, put some of its lines in a second query: each line
+    // stands alone. A flexible field that is over it alone can read `settings`
+    // in one query and `fields` in the other.
     //
     // A field that is unknown, deleted, private to the reader or of another
     // kind than the accessor is `null` (or absent from `fields`), so the
@@ -156,8 +166,10 @@ defmodule KilnCMS.SchemaExport.TypeScript do
           name: string;
           id: string | null;
           type: string;
-          settings: KilnCustomFieldValue[];
-          fields: KilnCustomFieldValue[];
+          /** Selected only when an item type has a setting. */
+          settings?: KilnCustomFieldValue[];
+          /** Selected only when an item type has a sub-field that is not a setting. */
+          fields?: KilnCustomFieldValue[];
         };
     """
   end
@@ -170,7 +182,7 @@ defmodule KilnCMS.SchemaExport.TypeScript do
       Enum.map(scalars, fn field ->
         "  #{property_key(field.alias)}: #{Map.fetch!(@scalar_ts, field.graphql_kind)} | null;"
       end) ++
-        if others == [], do: [], else: ["  fields: KilnCustomFieldValue[];"]
+        Enum.map(others, &"  #{property_key(&1.alias)}: KilnCustomFieldValue[];")
 
     """
     #{graphql_comment(decl, on)}export interface #{name} {

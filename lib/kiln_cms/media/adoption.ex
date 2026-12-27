@@ -29,7 +29,7 @@ defmodule KilnCMS.Media.Adoption do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.MediaItem
   alias KilnCMS.Media
-  alias KilnCMS.Media.VariantWorker
+  alias KilnCMS.Media.{Derivation, VariantWorker}
 
   @batch 500
 
@@ -157,6 +157,8 @@ defmodule KilnCMS.Media.Adoption do
       {:ok, adopted} ->
         # Straight to the worker rather than `Ingest.enqueue_processing/1`:
         # that routes on `content_type`, which an imported row may not have.
+        Derivation.request(adopted)
+
         %{media_item_id: adopted.id, org_id: org_id}
         |> VariantWorker.new()
         |> Oban.insert()

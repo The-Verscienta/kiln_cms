@@ -34,6 +34,8 @@ defmodule KilnCMS.CMS.Changes.RederiveOnFocalChange do
 
   defp rederive(item) do
     if MediaKind.of(item.content_type) == :image do
+      KilnCMS.Media.Derivation.request(item)
+
       %{media_item_id: item.id, org_id: item.org_id}
       |> KilnCMS.Media.VariantWorker.new()
       |> Oban.insert!()

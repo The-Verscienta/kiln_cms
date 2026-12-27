@@ -126,6 +126,15 @@ defmodule KilnCMSWeb.ConsoleNavTest do
       refute :second_factor_policy in found("2fa", authed_user(:editor))
     end
 
+    test "Content signing is in Outbound, for a platform admin only (#3829)" do
+      assert :content_signing in Enum.map(group(authed_user(:admin), :outbound).items, & &1.key)
+
+      for term <- ["provenance", "ml-dsa", "signing key", "rotate"] do
+        assert :content_signing in found(term, authed_user(:admin)), term
+        refute :content_signing in found(term, authed_user(:editor)), term
+      end
+    end
+
     test "every path is a route the router actually serves" do
       routes = MapSet.new(KilnCMSWeb.Router.__routes__(), & &1.path)
 

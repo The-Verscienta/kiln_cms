@@ -380,6 +380,68 @@ defmodule KilnCMS.Cache.FillGuardTest do
     refute_received {:unmarked, _, _}
   end
 
+  # What a concurrent fill finds in the cache just before a bust removes an
+  # entry: `{began, value}`, taken while the bust runs.
+  defmodule ReadsBeforeDelete do
+    @moduledoc false
+    use Cachex.Hook
+
+    @impl true
+    def actions, do: [:del, :clear]
+    @impl true
+    def async?, do: false
+    @impl true
+    def type, do: :pre
+
+    @impl true
+    def init({test, cache}), do: {:ok, {test, cache}}
+
+    @impl true
+    def handle_notify(_action, _result, {test, cache} = state) do
+      began = FillGuard.begin()
+      {:ok, source} = Cachex.get(cache, "source")
+      send(test, {:read, began, source})
+      {:ok, state}
+    end
+  end
+
+  # One bust names a value and another built from it (a site's type registry
+  # and its exported schema). Reads don't wait for the bust, so a fill of the
+  # second that begins while it runs can still be handed the first.
+  describe "a fill that read a cached entry the same bust was about to delete" do
+    setup do
+      cache = :"fill_guard_test_reads_#{System.unique_integer([:positive])}"
+
+      start_supervised!(
+        Supervisor.child_spec(
+          {Cachex,
+           name: cache,
+           transactions: true,
+           hooks: [hook(module: ReadsBeforeDelete, args: {self(), cache})]},
+          id: cache
+        )
+      )
+
+      {:ok, true} = Cachex.put(cache, "source", :old)
+      %{cache: cache}
+    end
+
+    test "is not stored, for a bust of both keys", %{cache: cache} do
+      :ok = FillGuard.bust(cache, ["other", "source", "derived"])
+
+      assert_received {:read, _began, :old}
+      assert_received {:read, began, :old}
+      assert :discarded = FillGuard.put(cache, "derived", {:from, :old}, [], began)
+    end
+
+    test "is not stored, for a clear", %{cache: cache} do
+      1 = FillGuard.clear(cache)
+
+      assert_received {:read, began, :old}
+      assert :discarded = FillGuard.put(cache, "derived", {:from, :old}, [], began)
+    end
+  end
+
   describe "bust/2" do
     test "deletes every key it names, and only those", %{cache: cache} do
       for k <- ~w(a b c), do: {:ok, true} = Cachex.put(cache, k, k)

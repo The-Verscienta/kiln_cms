@@ -21,6 +21,10 @@ defmodule KilnCMS.Billing.Changes.SettleErasedAccount do
   Declared first on `:apply_provider_state` and `:uncomp`. In a
   `before_action`, so the decision is made under the lock, inside the
   action's transaction: an erasure committing while this waited is seen.
+
+  The returned row says so as metadata (`settled?/1`), which only the reconcile
+  sweep reads: it asked about this row itself and must not count the no-op as a
+  repair (#3878).
   """
   use Ash.Resource.Change
 
@@ -28,17 +32,28 @@ defmodule KilnCMS.Billing.Changes.SettleErasedAccount do
 
   @impl true
   def change(changeset, _opts, _context) do
-    Ash.Changeset.before_action(changeset, fn changeset ->
+    changeset
+    |> Ash.Changeset.before_action(fn changeset ->
       case Ash.Changeset.get_attribute(changeset, :user_id) do
         nil -> changeset
         user_id -> lock(changeset, user_id)
       end
+    end)
+    |> Ash.Changeset.after_action(fn changeset, membership ->
+      if erased?(changeset),
+        do: {:ok, Ash.Resource.put_metadata(membership, :erased_account?, true)},
+        else: {:ok, membership}
     end)
   end
 
   @doc "Whether `changeset` was settled as a no-op for an erased account."
   @spec erased?(Ash.Changeset.t()) :: boolean()
   def erased?(changeset), do: changeset.context[:erased_account?] == true
+
+  @doc "Whether the row a transition returned was left alone for an erased account."
+  @spec settled?(struct()) :: boolean()
+  def settled?(membership),
+    do: Ash.Resource.get_metadata(membership, :erased_account?) == true
 
   defp lock(changeset, user_id) do
     case AccountLock.share(user_id) do

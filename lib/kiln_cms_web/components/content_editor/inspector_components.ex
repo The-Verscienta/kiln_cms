@@ -858,7 +858,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {gettext("Press Enter to add.")}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -987,7 +991,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} items.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} item.",
+            "At the limit of %{count} items.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1049,22 +1057,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   #
   # A value that is JSON data (a list stored as text, awaiting
   # `mix kiln.fields.convert`) keeps the plain textarea — TipTap would wrap it
-  # in a paragraph — as does a `:plain` field.
-  def custom_field_input(%{definition: %{field_type: :text} = definition} = assigns)
-      when not is_map_key(definition, :format) or definition.format == :rich do
-    if KilnCMS.CMS.TextFormat.json_data?(assigns.value),
-      do: plain_text_input(assigns),
-      else: rich_text_input(assigns)
-  end
-
-  # A plain `:text` field: the textarea, or one line when its widget says so
-  # (#2284). A value already holding a line break keeps the textarea — a
-  # one-line input would drop the breaks on the next save.
-  def custom_field_input(%{definition: %{field_type: :text}} = assigns) do
-    if FieldWidgets.effective(assigns.definition) == "single_line" and
-         not multi_line?(assigns.value),
-       do: single_line_input(assigns),
-       else: plain_text_input(assigns)
+  # in a paragraph — as does a `:plain` field, and one of a format this
+  # release does not know (#3890), whose markup is shown as text.
+  def custom_field_input(%{definition: %{field_type: :text} = definition} = assigns) do
+    cond do
+      not FieldDefinition.rich_text?(definition) -> bare_text_input(assigns)
+      KilnCMS.CMS.TextFormat.json_data?(assigns.value) -> plain_text_input(assigns)
+      true -> rich_text_input(assigns)
+    end
   end
 
   # A `:group` field (structured rows): its sub-fields' own inputs, one set
@@ -1388,7 +1388,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           )}
         </span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1570,7 +1574,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={@full?}>
-          {gettext("At the limit of %{max} terms.", max: @definition.max_items)}
+          {ngettext(
+            "At the limit of %{count} term.",
+            "At the limit of %{count} terms.",
+            @definition.max_items
+          )}
         </span>
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1640,6 +1648,16 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       <.custom_field_errors_list definition={@definition} errors={@errors} />
     </div>
     """
+  end
+
+  # A `:text` field that is not rich: the textarea, or one line when its
+  # widget says so (#2284). A value already holding a line break keeps the
+  # textarea — a one-line input would drop the breaks on the next save.
+  defp bare_text_input(assigns) do
+    if FieldWidgets.effective(assigns.definition) == "single_line" and
+         not multi_line?(assigns.value),
+       do: single_line_input(assigns),
+       else: plain_text_input(assigns)
   end
 
   defp plain_text_input(assigns) do
@@ -2873,7 +2891,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     |> Enum.filter(&is_nil(&1.block_id))
     |> Enum.group_by(&(&1.thread_id || &1.id))
     |> Map.values()
-    |> Enum.sort_by(&(&1 |> List.first() |> Map.get(:inserted_at)))
+    |> Enum.sort_by(&hd(&1).inserted_at, DateTime)
   end
 
   attr :form, :any, required: true
@@ -3063,7 +3081,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       role="tablist"
       aria-label={gettext("Inspector")}
       phx-hook="TabKeys"
-      class="tabs flex w-full"
+      class="tabs flex w-full flex-wrap"
     >
       <button
         :for={
@@ -3155,13 +3173,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :slug, :string, required: true
 
   # Part of the record's identity with the slug (#1104): without it the
-  # in-context editor opens the default-locale variant (#2758).
+  # in-context editor has to guess, and refuses to when there are several (#2758).
   attr :locale, :string, required: true
 
   def preview_article(assigns) do
     ~H"""
     <article class="prose max-w-none space-y-3 rounded border border-base-content/15 p-5">
-      <h2 class="text-2xl font-bold">{@form[:title].value}</h2>
+      <h2 class="text-2xl font-bold break-words">{@form[:title].value}</h2>
       <div
         :for={{{id, html}, i} <- Enum.with_index(@html, 1)}
         class="group relative -mx-2 rounded px-2 transition hover:bg-base-200/40"

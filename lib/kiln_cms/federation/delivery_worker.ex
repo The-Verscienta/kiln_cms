@@ -39,6 +39,7 @@ defmodule KilnCMS.Federation.DeliveryWorker do
   alias KilnCMS.Federation.Follower
   alias KilnCMS.Federation.HttpSignature
   alias KilnCMS.Federation.SiteFederation
+  alias KilnCMS.Types.UnknownAtom
 
   require Ash.Query
   require Logger
@@ -57,6 +58,14 @@ defmodule KilnCMS.Federation.DeliveryWorker do
            tenant: org_id,
            authorize_with: :error
          ) do
+      # A state a newer release added (#3508) may mean the row is held or called
+      # off, and an attempt here would send it and overwrite the state. Retried
+      # instead, the row untouched, so a node that knows the state can take it.
+      {:ok, %{state: %UnknownAtom{value: state}}} ->
+        message = "its state #{inspect(state)} is not one this release knows"
+        Logger.warning("Federation delivery #{delivery_id} not sent: " <> message)
+        {:error, message}
+
       {:ok, delivery} ->
         attempt(delivery, org_id, attempt, attempt >= max_attempts)
 

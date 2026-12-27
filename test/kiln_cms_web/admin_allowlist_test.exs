@@ -411,6 +411,10 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       refute gated?(post(conn, "/gql", %{"query" => "{ __typename }"}))
       refute gated?(post(conn, "/mcp", %{}))
       refute gated?(post(conn, "/api/keys/rotate", %{}))
+      # The updater's routes (ADR 0121): its credential has its own networks.
+      refute gated?(get(conn, "/api/updater/request"))
+      refute gated?(post(conn, "/api/updater/request/claim", %{}))
+      refute gated?(post(conn, "/api/updater/reports", %{}))
       refute_received {:refused, _, _}
     end
 

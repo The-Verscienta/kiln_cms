@@ -604,7 +604,9 @@ requires a factor of it, but the factor it adds counts on both.
 
 The grace period is counted per account, from the latest of: when the account
 was created, when it joined the site, and when its role became covered by the
-setting. A promotion does not restart it, so a reader of long standing
+setting. An account that already had its tier on the default site without a
+membership, and gets a membership there that keeps that tier, counts as having
+joined when it was created, so its grace doesn't restart. A promotion does not restart it, so a reader of long standing
 promoted to admin on a site that requires admins is held at once. Lengthening
 the grace moves every deadline later; shortening it, or setting it to none,
 can hold people the moment you save. The administrator giving the role is

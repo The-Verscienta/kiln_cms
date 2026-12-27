@@ -279,6 +279,110 @@ defmodule KilnCMS.CMS.MediaLibraryTest do
       assert {0, 2} = Bulk.add_tag(items, Ash.UUID.generate(), actor: editor)
     end
 
+    # #3900: these wrote the join directly and tagged a trashed item. The
+    # struct is the one loaded before the trash, as the library's grid holds.
+    test "add_tag leaves trashed and purged items alone and counts them as failed" do
+      editor = user(:editor)
+      admin = user(:admin)
+      tag = tag!(editor, "bulk-trashed")
+      [live, trashed, purged] = [media(), media(), media()]
+      :ok = CMS.destroy_media_item!(trashed, actor: admin)
+      :ok = CMS.destroy_media_item!(purged, actor: admin)
+
+      :ok =
+        CMS.list_trashed_media_items!(actor: admin)
+        |> Enum.find(&(&1.id == purged.id))
+        |> CMS.purge_media_item!(actor: admin)
+
+      assert {1, 2} = Bulk.add_tag([trashed, live, purged], tag.id, actor: editor)
+      assert {0, 1} = Bulk.add_tag([trashed], tag.id, actor: editor)
+      assert tagged_with(tag) == [live.id]
+    end
+
+    # What keeps a trash from landing between the live read and the join write.
+    test "both writes lock the items they read, in id order" do
+      editor = user(:editor)
+      tag = tag!(editor, "bulk-lock")
+      item = media()
+      test_pid = self()
+      handler = "bulk-lock-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:kiln_cms, :repo, :query],
+        fn _event, _measurements, %{query: query}, _config ->
+          if self() == test_pid and query =~ "FOR NO KEY UPDATE",
+            do: send(test_pid, {:lock, query})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      for write <- [&Bulk.add_tag/3, &Bulk.remove_tag/3] do
+        assert {1, 0} = write.([item], tag.id, actor: editor)
+        assert_received {:lock, query}
+        assert query =~ ~s(FROM "media_items")
+        assert query =~ ~r/archived_at" IS NULL|archived_at"::\S+ IS NULL/
+        assert query =~ ~r/ORDER BY \S+"id"/
+      end
+    end
+
+    test "add_tag counts a trashed item that already carries the tag as failed" do
+      editor = user(:editor)
+      tag = tag!(editor, "bulk-trashed-tagged")
+      item = CMS.update_media_item!(media(), %{tag_ids: [tag.id]}, actor: editor)
+      :ok = CMS.destroy_media_item!(item, actor: user(:admin))
+
+      assert {0, 1} = Bulk.add_tag([item], tag.id, actor: editor)
+    end
+
+    test "remove_tag leaves a trashed item's tag on and counts it as failed" do
+      editor = user(:editor)
+      tag = tag!(editor, "bulk-untrash")
+
+      [tagged, trashed] =
+        for _ <- 1..2, do: CMS.update_media_item!(media(), %{tag_ids: [tag.id]}, actor: editor)
+
+      untagged = media()
+      :ok = CMS.destroy_media_item!(trashed, actor: user(:admin))
+
+      assert {2, 1} = Bulk.remove_tag([tagged, trashed, untagged], tag.id, actor: editor)
+      assert tagged_with(tag) == [trashed.id]
+    end
+
+    test "an item of another site is not tagged" do
+      editor = user(:editor)
+      tag = tag!(editor, "bulk-foreign-item")
+
+      other_org =
+        Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+          name: "Other org",
+          slug: "other-org-#{System.unique_integer([:positive])}",
+          status: :active
+        })
+
+      foreign = media(%{org_id: other_org.id})
+
+      assert {0, 1} =
+               Bulk.add_tag([foreign], tag.id,
+                 actor: editor,
+                 tenant: KilnCMS.Accounts.default_org_id()
+               )
+
+      assert tagged_with(tag) == []
+    end
+
+    # Raw: the join rows themselves, whatever a read would hide.
+    defp tagged_with(tag) do
+      %{rows: rows} =
+        KilnCMS.Repo.query!("SELECT subject_id FROM taggings WHERE tag_id = $1", [
+          Ecto.UUID.dump!(tag.id)
+        ])
+
+      Enum.map(rows, fn [id] -> Ecto.UUID.load!(id) end)
+    end
+
     test "delete soft-deletes the batch with per-item accounting" do
       admin = user(:admin)
       a = media()

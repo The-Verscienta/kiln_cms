@@ -73,6 +73,7 @@ defmodule KilnCMS.Accounts.AccountRemoval do
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.ErrorSummary
 
   @dispositions [:keep, :archive, :trash]
 
@@ -196,7 +197,10 @@ defmodule KilnCMS.Accounts.AccountRemoval do
     # table yet) must not 500 the confirmation screen — but it must not read as
     # "nothing here" either.
     error ->
-      Logger.warning("authored_counts failed for #{inspect(ct.type)}: #{inspect(error)}")
+      Logger.warning(
+        "authored_counts failed for #{inspect(ct.type)}: #{ErrorSummary.describe(error)}"
+      )
+
       :error
   end
 
@@ -273,7 +277,8 @@ defmodule KilnCMS.Accounts.AccountRemoval do
     case apply_disposition(disposition, type, record, actor, org_id) do
       {:error, error} ->
         Logger.warning(
-          "Account removal could not #{disposition} #{type} #{record.id}: #{inspect(error)}"
+          "Account removal could not #{disposition} #{type} #{record.id}: " <>
+            ErrorSummary.describe(error)
         )
 
         {ok, failed + 1}
@@ -300,7 +305,10 @@ defmodule KilnCMS.Accounts.AccountRemoval do
      )}
   rescue
     error ->
-      Logger.warning("Account removal could not read #{inspect(ct.type)}: #{inspect(error)}")
+      Logger.warning(
+        "Account removal could not read #{inspect(ct.type)}: " <> ErrorSummary.describe(error)
+      )
+
       :error
   end
 

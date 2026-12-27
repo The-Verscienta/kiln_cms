@@ -130,9 +130,10 @@ defmodule KilnCMSWeb.PluginHealthJSON do
 
   @doc """
   The response body for `POST /api/security/plugin-health/check` (#3136):
-  the same `version` and the state `Kiln.Plugins.Health.warm/1` answered —
+  the same `version` and the state `Kiln.Plugins.Health.warm/1` answered:
   `started`, `in_flight`, `floored`, `disabled` or `nothing_to_check` today,
-  an open set like every value here. Nothing about the report: the monitor
+  an open set like every value here. Its `:busy` has no body of its own: the
+  controller answers `503`. Nothing about the report: the monitor
   reads that from `GET /api/security/plugin-health` once the check is done.
   """
   @spec check(%{state: atom()}) :: map()

@@ -31,13 +31,18 @@ defmodule KilnCMS.CMS.Workers.ReleaseWorker do
   """
   use Oban.Worker, queue: :scheduling, max_attempts: 1
 
+  # How long a job for a release in an unknown state is put back, and how often.
+  @hold_seconds 600
+  @snooze_seconds 30
+
   require Logger
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Releases
+  alias KilnCMS.Types.UnknownAtom
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"release_id" => id, "org_id" => org_id} = args}) do
+  def perform(%Oban.Job{args: %{"release_id" => id, "org_id" => org_id} = args} = job) do
     mode = args["mode"] || "publish"
 
     # As the system actor, which `ContentRelease` admits for `read`. A refusal
@@ -45,6 +50,9 @@ defmodule KilnCMS.CMS.Workers.ReleaseWorker do
     # records, rather than a quiet `:ok` that leaves the release in its claim
     # state with nobody told.
     case CMS.get_release(id, system_opts(org_id) ++ [authorize_with: :error]) do
+      {:ok, %{state: %UnknownAtom{value: state}}} ->
+        hold(job, "Release #{id}: #{mode} not run, state #{state} is not known to this release")
+
       {:ok, release} ->
         run(release, mode)
 
@@ -60,6 +68,20 @@ defmodule KilnCMS.CMS.Workers.ReleaseWorker do
       _ ->
         Logger.warning("Release #{id} vanished before its #{mode} job ran")
         :ok
+    end
+  end
+
+  # A state a newer release wrote (#3508). `max_attempts: 1` means an error here
+  # discards the job, so it is put back for a while first: during a rolling
+  # deploy a node that knows the state can take it.
+  defp hold(job, message) do
+    waited = DateTime.diff(DateTime.utc_now(), job.inserted_at || DateTime.utc_now())
+
+    if waited < @hold_seconds do
+      {:snooze, @snooze_seconds}
+    else
+      Logger.error(message)
+      {:error, message}
     end
   end
 

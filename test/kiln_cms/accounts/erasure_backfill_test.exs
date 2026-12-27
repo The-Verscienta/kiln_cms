@@ -6,8 +6,9 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
   deleting its linked newsletter subscriptions (#2991), which erasure used to
   leave mailing the real address; and #2514's steps, deleting its push
   subscriptions, private saved views and own notifications and clearing the
-  audiences on its row; and revoking its API keys, which erasure used to
-  leave live.
+  audiences on its row; revoking its API keys, which erasure used to leave
+  live; and anonymizing its paid memberships (#3991), which erasure could
+  leave as they were without saying so.
   """
   use KilnCMS.DataCase, async: true
   use Oban.Testing, repo: KilnCMS.Repo
@@ -24,6 +25,7 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
   # A run that changed nothing; each test merges in what it expects.
   @nothing %{
     memberships: 0,
+    billing_memberships: 0,
     newsletter_accounts: 0,
     newsletter_subscribers: 0,
     audiences: 0,
@@ -159,6 +161,48 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
     assert [_one] = all_enqueued(worker: ErasureBackfill)
   end
 
+  # The previous release's boot ran its own pass hours before the upgrade
+  # (#3991). Its job had empty args and knew nothing of the steps added since.
+  test "a job from a release with other steps does not block this one's" do
+    for args <- [%{}, %{steps_version: 1}] do
+      Oban.insert!(
+        ErasureBackfill.new(args, state: "completed", completed_at: DateTime.utc_now())
+      )
+    end
+
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{args: %{"steps_version" => _}}] = all_enqueued(worker: ErasureBackfill)
+    assert length(jobs()) == 3
+  end
+
+  test "a completed job with the same steps keeps a boot within the day from queuing another" do
+    assert :ok = ErasureBackfill.enqueue()
+    assert %{success: 1} = Oban.drain_queue(queue: :default, with_scheduled: true)
+
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{state: "completed"}] = jobs()
+  end
+
+  # A step shows as a count. If this fails because one was added, bump
+  # `@steps_version`, then both lines here.
+  test "the step list and its version change together" do
+    assert :ok = ErasureBackfill.enqueue()
+    assert [%{args: %{"steps_version" => 2}}] = all_enqueued(worker: ErasureBackfill)
+
+    assert ErasureBackfill.run() |> Map.keys() |> Enum.sort() == [
+             :api_keys,
+             :audiences,
+             :billing_memberships,
+             :failed,
+             :memberships,
+             :newsletter_accounts,
+             :newsletter_subscribers,
+             :notifications,
+             :push_subscriptions,
+             :saved_views
+           ]
+  end
+
   test "deletes only in the orgs where the account has rows" do
     {_tombstone, rows} = pre_fix_tombstone()
     # Sites where it has nothing must not each cost a DELETE.
@@ -292,36 +336,36 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
 
     @gated hd(KilnCMS.CMS.Audiences.gated())
 
-    defp push_subscription(user) do
+    defp push_subscription(user, label \\ "iOS · Safari") do
       Ash.Seed.seed!(PushSubscription, %{
         user_id: user.id,
         org_id: Accounts.default_org_id(),
         endpoint: "https://push.example.com/x/#{System.unique_integer([:positive])}",
         p256dh: "key",
         auth: "auth",
-        label: "iOS · Safari",
+        label: label,
         vapid_public_key: "vapid"
       })
     end
 
-    defp saved_view(user, org_id, shared?) do
+    defp saved_view(user, org_id, shared?, name \\ "Mine") do
       Ash.Seed.seed!(CMS.SavedView, %{
         owner_id: user.id,
         org_id: org_id,
-        name: if(shared?, do: "Team", else: "Mine"),
+        name: if(shared?, do: "Team", else: name),
         params: %{},
         shared: shared?
       })
     end
 
-    defp notification(user, org_id) do
+    defp notification(user, org_id, title \\ "A draft") do
       Notifications.record_notification!(
         %{
           user_id: user.id,
           event: :comment_mention,
           content_type: "page",
           content_id: Ecto.UUID.generate(),
-          title: "A draft"
+          title: title
         },
         tenant: org_id
       )
@@ -447,6 +491,195 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
     end
   end
 
+  describe "paid memberships (#3991)" do
+    alias KilnCMS.Billing
+    alias KilnCMS.SystemActor
+    alias KilnCMS.Test.ShadowTable
+
+    defp paid(user, org_id, attrs \\ %{}) do
+      n = System.unique_integer([:positive])
+
+      tier =
+        Billing.create_tier!(
+          %{
+            name: "Backfill tier",
+            slug: "backfill-tier-#{n}",
+            audience: hd(KilnCMS.CMS.Audiences.gated()),
+            provider_price_id: "price_#{n}"
+          },
+          authorize?: false,
+          tenant: org_id
+        )
+
+      Ash.Seed.seed!(
+        Billing.Membership,
+        Map.merge(
+          %{
+            org_id: org_id,
+            user_id: user.id,
+            tier_id: tier.id,
+            status: :active,
+            provider_customer_id: "cus_#{n}",
+            provider_subscription_id: "sub_#{n}"
+          },
+          attrs
+        )
+      )
+    end
+
+    defp tombstone!(user) do
+      Ash.Seed.update!(user, %{
+        email: "anonymized-#{user.id}@deleted.invalid",
+        name: nil,
+        anonymized_at: DateTime.utc_now()
+      })
+    end
+
+    # Erased while its paid memberships could not be canceled: tombstoned, one
+    # left as it was on each of two sites.
+    defp tombstone_with_paid do
+      user = user()
+      rows = [paid(user, Accounts.default_org_id()), paid(user, org("erasure-backfill-paid").id)]
+      tombstone!(user)
+      rows
+    end
+
+    defp reload_paid(m), do: Billing.get_membership!(m.id, authorize?: false, tenant: m.org_id)
+
+    defp anonymized?(m) do
+      match?(
+        %{
+          status: :canceled,
+          provider_customer_id: nil,
+          provider_subscription_id: nil,
+          note: nil
+        },
+        reload_paid(m)
+      )
+    end
+
+    test "anonymizes an erased account's memberships on every site, and no live account's" do
+      rows = tombstone_with_paid()
+      live = paid(user(), Accounts.default_org_id())
+
+      log =
+        capture_log(fn ->
+          assert ErasureBackfill.run() == %{@nothing | billing_memberships: 2}
+        end)
+
+      assert Enum.all?(rows, &anonymized?/1)
+
+      # The provider may still charge for each: named by site and id, which
+      # checkout stamped on the subscription, and by nothing of the provider's.
+      for row <- rows do
+        assert log =~ "canceled paid membership #{row.id} of org #{row.org_id} locally"
+        refute log =~ row.provider_subscription_id
+        refute log =~ row.provider_customer_id
+      end
+
+      assert reload_paid(live).status == :active
+      assert reload_paid(live).provider_customer_id == live.provider_customer_id
+    end
+
+    test "each leftover alone is enough, and a clean row is not rewritten" do
+      canceled_at = ~U[2026-01-02 03:04:05.000000Z]
+
+      bare = %{
+        status: :canceled,
+        canceled_at: canceled_at,
+        provider_customer_id: nil,
+        provider_subscription_id: nil
+      }
+
+      user = user()
+
+      leftovers =
+        for attrs <- [
+              %{status: :incomplete},
+              %{provider_customer_id: "cus_left"},
+              %{provider_subscription_id: "sub_left"},
+              %{note: "comped for the gala"}
+            ],
+            do: paid(user, Accounts.default_org_id(), Map.merge(bare, attrs))
+
+      clean = paid(user, Accounts.default_org_id(), bare)
+      tombstone!(user)
+
+      assert ErasureBackfill.run() == %{@nothing | billing_memberships: 4}
+
+      assert Enum.all?(leftovers, &anonymized?/1)
+      assert reload_paid(clean).updated_at == clean.updated_at
+
+      # A membership that had already ended keeps the date it ended.
+      assert [restamped | kept] = Enum.map(leftovers, &reload_paid(&1).canceled_at)
+      assert DateTime.after?(restamped, canceled_at)
+      assert Enum.uniq(kept) == [canceled_at]
+    end
+
+    test "a second run finds nothing to do" do
+      tombstone_with_paid()
+
+      assert %{billing_memberships: 2} = ErasureBackfill.run()
+      assert ErasureBackfill.run() == @nothing
+    end
+
+    test "a refused read or update is counted once for each account, and fails the job" do
+      rows = tombstone_with_paid() ++ tombstone_with_paid()
+
+      for actor <- [nil, SystemActor.new(:accounts)] do
+        log =
+          capture_log(fn ->
+            Billing.with_actor(actor, fn ->
+              assert ErasureBackfill.run() == %{@nothing | failed: 2}
+              assert {:error, message} = perform_job(ErasureBackfill, %{})
+              assert message =~ "failed for 2 account"
+            end)
+          end)
+
+        assert log =~ "erasure backfill could not anonymize the paid memberships of"
+        refute Enum.any?(rows, &anonymized?/1)
+      end
+
+      assert :ok = perform_job(ErasureBackfill, %{})
+      assert Enum.all?(rows, &anonymized?/1)
+    end
+
+    test "one row that cannot be read does not keep the other sites from being repaired" do
+      [unreadable, good] = tombstone_with_paid()
+
+      make_readable = ShadowTable.unreadable_membership!(unreadable.id)
+
+      capture_log(fn ->
+        assert ErasureBackfill.run() == %{@nothing | billing_memberships: 1, failed: 1}
+      end)
+
+      assert anonymized?(good)
+
+      make_readable.()
+      assert ErasureBackfill.run() == %{@nothing | billing_memberships: 1}
+      assert anonymized?(unreadable)
+    end
+
+    test "one row that cannot be written does not keep the other sites from being repaired" do
+      [bad, good] = tombstone_with_paid()
+      ShadowTable.shadow!("billing_memberships", "id <> '#{bad.id}' OR status <> 'canceled'")
+
+      log =
+        capture_log(fn ->
+          assert ErasureBackfill.run() == %{@nothing | billing_memberships: 1, failed: 1}
+        end)
+
+      assert log =~ "billing anonymize_membership failed for org #{bad.org_id}"
+      # Postgres quotes the failing row in its error.
+      refute log =~ bad.provider_customer_id
+      refute log =~ bad.provider_subscription_id
+
+      assert anonymized?(good)
+      refute anonymized?(bad)
+      ShadowTable.unshadow!()
+    end
+  end
+
   describe "API keys" do
     defp mint(owner) do
       admin = user(%{role: :admin})
@@ -521,5 +754,109 @@ defmodule KilnCMS.Accounts.ErasureBackfillTest do
   test "the test build does not enqueue it on boot" do
     # A boot-time enqueue commits outside every sandbox (see config/test.exs).
     assert Application.get_env(:kiln_cms, :erasure_backfill_on_boot) == false
+  end
+
+  # #4018: each step's failure is counted and logged by its kind. The marker is
+  # a value of the row the write failed on, which the error's message quotes.
+  describe "a failed step's log quotes no row" do
+    alias KilnCMS.Test.ShadowTable
+
+    defp quoted_tombstone(attrs \\ %{}) do
+      attrs |> user() |> Ash.Seed.update!(%{anonymized_at: DateTime.utc_now()})
+    end
+
+    defp assert_quiet_failure(prefix, kind, marker) do
+      log = capture_log(fn -> assert %{failed: 1} = ErasureBackfill.run() end)
+
+      refute log =~ marker
+      assert log =~ ~r/#{Regex.escape(prefix)}[^\n]*: #{Regex.escape(kind)}\n/
+    end
+
+    @unknown "Ash.Error.Unknown.UnknownError"
+
+    setup do
+      %{marker: "marker-#{System.unique_integer([:positive])}"}
+    end
+
+    test "site memberships", %{marker: marker} do
+      membership(quoted_tombstone(), Accounts.default_org_id(),
+        role: :editor,
+        editable_types: [marker]
+      )
+
+      ShadowTable.shadow_refusing!("org_memberships", "UPDATE", "editable_types")
+
+      assert_quiet_failure(
+        "erasure backfill could not demote the memberships of",
+        @unknown,
+        marker
+      )
+    end
+
+    # Newsletter, saved views and notifications raise a `RuntimeError` of their
+    # own once every org was tried, and log each org's failure themselves.
+    test "newsletter subscriptions", %{marker: marker} do
+      user = user(%{email: "#{marker}@example.com"})
+      link(user, Accounts.default_org_id())
+      Ash.Seed.update!(user, %{anonymized_at: DateTime.utc_now()})
+      ShadowTable.shadow_refusing!("newsletter_subscribers", "DELETE", "email")
+
+      assert_quiet_failure(
+        "erasure backfill could not forget newsletter rows for",
+        "RuntimeError",
+        marker
+      )
+    end
+
+    test "the account's audiences", %{marker: marker} do
+      quoted_tombstone(%{name: marker, audiences: [@gated]})
+      ShadowTable.shadow_refusing!("users", "UPDATE", "name")
+      assert_quiet_failure("erasure backfill could not clear the audiences of", @unknown, marker)
+    end
+
+    test "push subscriptions", %{marker: marker} do
+      push_subscription(quoted_tombstone(), marker)
+      ShadowTable.shadow_refusing!("push_subscriptions", "DELETE", "label")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the push subscriptions of",
+        @unknown,
+        marker
+      )
+    end
+
+    test "API keys", %{marker: marker} do
+      user = user()
+
+      Accounts.mint_api_key!(user.id, marker, DateTime.add(DateTime.utc_now(), 1, :day),
+        authorize?: false
+      )
+
+      Ash.Seed.update!(user, %{anonymized_at: DateTime.utc_now()})
+      ShadowTable.shadow_refusing!("api_keys", "UPDATE", "name")
+      assert_quiet_failure("erasure backfill could not revoke the API keys of", @unknown, marker)
+    end
+
+    test "private saved views", %{marker: marker} do
+      saved_view(quoted_tombstone(), Accounts.default_org_id(), false, marker)
+      ShadowTable.shadow_refusing!("saved_views", "DELETE", "name")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the saved_views of",
+        "RuntimeError",
+        marker
+      )
+    end
+
+    test "its own notifications", %{marker: marker} do
+      notification(quoted_tombstone(), Accounts.default_org_id(), marker)
+      ShadowTable.shadow_refusing!("notifications", "DELETE", "title")
+
+      assert_quiet_failure(
+        "erasure backfill could not delete the notifications of",
+        "RuntimeError",
+        marker
+      )
+    end
   end
 end

@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The diff below needs the push's `before` commit.
           fetch-depth: 0
@@ -68,7 +68,7 @@ jobs:
       # Mix.install's build of earmark_parser/req/jason, keyed on the script
       # that pins them.
       - name: Cache Mix.install
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/mix/installs
           key: ${{ runner.os }}-publish-docs-${{ hashFiles('.tool-versions') }}-${{ hashFiles('scripts/publish_docs.exs') }}

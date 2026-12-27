@@ -129,9 +129,19 @@ defmodule KilnCMS.Keys.Reencrypt do
           {:error,
            "#{count} value(s) open under no secret this run was given and were left " <>
              "untouched. Re-run with the right old secret, or re-create them in the app " <>
-             "(see docs/secrets-rotation.md)."}
+             "(see docs/secrets-rotation.md)." <> signing_key_hint(reports)}
       end
     end
+  end
+
+  # These can't be re-created in place, and a retired one stays in the table.
+  defp signing_key_hint(reports) do
+    if Enum.any?(reports, &(&1.table == "provenance_signing_keys" and &1.unreadable != [])),
+      do:
+        " In provenance_signing_keys, once the old secret is lost for good: rotate the key " <>
+          "if it is the active one (KilnCMS.Release.rotate_provenance_signing_key/1), and " <>
+          "delete a retired one with KilnCMS.Release.forget_provenance_signing_key/1.",
+      else: ""
   end
 
   defp format(reports, dry_run?) do

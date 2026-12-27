@@ -13,6 +13,18 @@ read for a plugin contract:
 Releases are tagged `kiln_plugin-vX.Y.Z` in the
 [KilnCMS repository](https://github.com/The-Verscienta/kiln_cms).
 
+## 1.8.1
+
+### Changed
+
+- **`c:Kiln.ImageBackend.fetch/1`'s doc says what each error means to
+  KilnCMS (part of kiln_cms#3295).** Documentation only: no callback or
+  return shape changed. From KilnCMS 1.18.1, `{:error, :not_found}` ends the
+  work for that image, `{:error, {:rate_limited, retry_after_ms}}` waits that
+  long without using up an attempt, and any other error is retried, then
+  asked for again later. Answer `:not_found` only when the image is
+  definitely gone.
+
 ## 1.8.0
 
 ### Added

@@ -193,6 +193,34 @@ defmodule KilnCMS.Firing.FormatVersionMigrationTest do
       assert second["social"] == %{"title" => "Fired"}
     end
 
+    # #3951 bumped 4 → 5 for the same reason, with `updated_at`.
+    test "a v4 artifact without `updated_at` is stale and gains it on re-fire" do
+      page = published_page()
+
+      {:ok, artifact} =
+        Firing.get_artifact(:page, page.id, :json, authorize?: false, tenant: org())
+
+      v4 =
+        Ash.Seed.update!(artifact, %{
+          format_version: 4,
+          body: Map.delete(artifact.body, "updated_at")
+        })
+
+      Cache.evict(org(), :page, page.id)
+      assert Engine.stale?(v4)
+
+      assert {:ok, first} = Engine.read(org(), :page, page.id, :json)
+      refute Map.has_key?(first, "updated_at")
+      assert_enqueued(worker: KilnCMS.Firing.FireWorker, args: %{"id" => page.id})
+
+      drain_oban()
+      Cache.evict(org(), :page, page.id)
+
+      assert {:ok, second} = Engine.read(org(), :page, page.id, :json)
+      # The document's own last write: converging is not an edit.
+      assert second["updated_at"] == artifact.body["updated_at"]
+    end
+
     test "a document published on this build is not re-fired" do
       page = published_page()
 

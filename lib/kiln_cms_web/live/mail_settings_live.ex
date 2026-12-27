@@ -9,6 +9,9 @@ defmodule KilnCMSWeb.MailSettingsLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   require Logger
 
   alias KilnCMS.Keys
@@ -316,6 +319,10 @@ defmodule KilnCMSWeb.MailSettingsLive do
          )
      })}
   end
+
+  defp failure_label(%{unsent: true}), do: gettext("not sent")
+  defp failure_label(%{state: "cancelled"}), do: gettext("hard bounce")
+  defp failure_label(_discarded), do: gettext("gave up")
 
   defp test_failure_message(:recipient, to),
     do: gettext("The receiving mail server refused %{to}. Check the address.", to: to)
@@ -783,9 +790,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                           else: "bg-warning/20 text-warning"
                         )
                       ]}>
-                        {if failure.state == "cancelled",
-                          do: gettext("hard bounce"),
-                          else: gettext("gave up")}
+                        {failure_label(failure)}
                       </span>
                       <code class="font-medium">{failure.domain}</code>
                       <span :if={failure.at} class="ml-auto text-xs text-base-content/50">

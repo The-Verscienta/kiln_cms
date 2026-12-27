@@ -1,7 +1,8 @@
 defmodule KilnCMSWeb.CustomFieldAliasesTest do
   @moduledoc """
   The pure half of `KilnCMSWeb.CustomFieldAliases` (#2292): which
-  `filter[...]` / `sort` names move to `custom_filter` / `custom_sort`.
+  `filter[...]` / `sort` names move to `custom_filter` / `custom_sort`, and how
+  an indexed `custom_where` becomes a list.
   Request-level behaviour is in `KilnCMSWeb.JsonApiTest`.
   """
   use ExUnit.Case, async: true
@@ -116,7 +117,7 @@ defmodule KilnCMSWeb.CustomFieldAliasesTest do
       end
     end
 
-    test "only :index routes are rewritten" do
+    test "only :index routes have filter rewritten" do
       params = %{"filter" => %{"price" => "10"}}
       route = route(KilnCMS.CMS.Post, :read, :get)
       assert Aliases.rewrite(params, KilnCMS.CMS.Post, route) == params
@@ -181,6 +182,95 @@ defmodule KilnCMSWeb.CustomFieldAliasesTest do
 
       junk = %{"filter" => %{"or" => "price"}}
       assert rewrite(junk) == junk
+    end
+  end
+
+  describe "an indexed custom_where (#2912)" do
+    test "becomes a list in numeric order, gaps ignored" do
+      params = %{"custom_where" => %{"10" => %{"name" => "c"}, "2" => %{"name" => "b"}}}
+
+      assert rewrite(params) == %{"custom_where" => [%{"name" => "b"}, %{"name" => "c"}]}
+    end
+
+    test "nested groups and members ride along unread" do
+      group = %{"_or" => %{"0" => %{"name" => "a"}, "1" => %{"name" => "b"}}}
+
+      assert rewrite(%{"custom_where" => %{"0" => group, "1" => "junk"}}) ==
+               %{"custom_where" => [group, "junk"]}
+    end
+
+    test "a list, a bare value or a key that is no position stays as written" do
+      for where <- [
+            [%{"name" => "a"}],
+            "junk",
+            %{},
+            %{"name" => "a"},
+            %{"0" => %{"name" => "a"}, "1x" => %{"name" => "b"}},
+            %{nil => %{"name" => "a"}, "0" => %{"name" => "b"}}
+          ] do
+        params = %{"custom_where" => where}
+        assert rewrite(params) == params
+      end
+    end
+
+    test "a numbered in list becomes a list, at any depth and in either form (#4012)" do
+      leaf = fn values -> %{"name" => "a", "int" => %{"in" => values, "gt" => "1"}} end
+      sent = leaf.(%{"10" => "3", "2" => "2", "0" => "1"})
+      read = leaf.(["1", "2", "3"])
+
+      for {where, expected} <- [
+            {[sent], [read]},
+            {%{"0" => sent}, [read]},
+            {[%{"_or" => [sent]}], [%{"_or" => [read]}]},
+            {%{"0" => %{"_and" => %{"0" => %{"_not" => sent}, "1" => "junk"}}},
+             [%{"_and" => %{"0" => %{"_not" => read}, "1" => "junk"}}]}
+          ] do
+        assert rewrite(%{"custom_where" => where}) == %{"custom_where" => expected}
+      end
+    end
+
+    test "nothing else in a condition is rewritten" do
+      for condition <- [
+            %{"name" => "a", "int" => %{"in" => %{"x" => "1"}}},
+            %{"name" => "a", "int" => %{"in" => "1"}},
+            %{"name" => "a", "int" => %{"gt" => %{"0" => "1"}}},
+            %{"name" => %{"0" => "a"}, "int" => "1"},
+            %{"_or" => "junk", "_and" => nil, "_not" => ["junk"]},
+            "junk"
+          ] do
+        params = %{"custom_where" => [condition]}
+        assert rewrite(params) == params
+      end
+    end
+
+    test "every route whose action takes the argument, and no other" do
+      params = %{"custom_where" => %{"0" => %{"name" => "a"}}}
+      list = %{"custom_where" => [%{"name" => "a"}]}
+
+      assert Aliases.rewrite(params, KilnCMS.CMS.Post, route(KilnCMS.CMS.Post, :read, :get)) ==
+               list
+
+      for action <- [:read, :published, :search, :search_semantic_published],
+          do: assert(rewrite(params, action) == list)
+
+      for {resource, action, type} <- [
+            {KilnCMS.CMS.MediaItem, :read, :index},
+            {KilnCMS.CMS.Post, :create, :post}
+          ] do
+        assert Aliases.rewrite(params, resource, route(resource, action, type)) == params
+      end
+    end
+
+    test "is rewritten beside filter and sort" do
+      assert rewrite(%{
+               "filter" => %{"price" => "1"},
+               "sort" => "price",
+               "custom_where" => %{"0" => %{"name" => "a"}}
+             }) == %{
+               "custom_filter" => %{"price" => "1"},
+               "custom_sort" => "price",
+               "custom_where" => [%{"name" => "a"}]
+             }
     end
   end
 

@@ -12,7 +12,14 @@ defmodule KilnCMS.Accounts.User do
     # `SecondFactorHoldExtension` carries no DSL of its own: it is the
     # compile-time pin on the `tokens` settings below that the two-factor hold
     # (#742) depends on. See `KilnCMS.Accounts.Verifiers.SecondFactorHoldContract`.
-    extensions: [AshAuthentication, AshOban, KilnCMS.Accounts.SecondFactorHoldExtension]
+    # `OperatorSso.Extension` has none either: it points the `:sso` strategy
+    # below at `KilnCMS.Accounts.OperatorSso.Strategy` (#4002).
+    extensions: [
+      AshAuthentication,
+      AshOban,
+      KilnCMS.Accounts.SecondFactorHoldExtension,
+      KilnCMS.Accounts.OperatorSso.Extension
+    ]
 
   # The remember-me cookie's name, which is `__Host-`-prefixed exactly when the
   # session cookie is (#699). Resolved here rather than written as a literal
@@ -145,13 +152,19 @@ defmodule KilnCMS.Accounts.User do
       # button and exposes no OAuth routes; flip `config :kiln_cms, :sso_oidc,
       # enabled: true` (+ the OIDC_* env in runtime.exs) and recompile to
       # enable. Settings resolve at request time via SsoSecrets, so
-      # credentials stay out of the build. See docs/sso.md.
+      # credentials stay out of the build. See docs/sso.md. The algorithm its
+      # ID tokens must be signed with is `KilnCMS.Accounts.OperatorSso`'s.
       if Application.compile_env(:kiln_cms, [:sso_oidc, :enabled], false) do
         oidc :sso do
           client_id KilnCMS.Accounts.SsoSecrets
           client_secret KilnCMS.Accounts.SsoSecrets
           base_url KilnCMS.Accounts.SsoSecrets
           redirect_uri KilnCMS.Accounts.SsoSecrets
+          # PKCE (S256), beside the `state` and `nonce` the strategy always
+          # sends: an authorization code is worth nothing without the verifier
+          # in this browser's session. A provider that doesn't support PKCE
+          # ignores the two parameters (RFC 6749, section 3.1).
+          code_verifier true
           # Stable linking by the provider's iss/sub — after the first
           # (verified-email) link, sign-in matches the stored identity, not
           # the email claim.
@@ -286,7 +299,22 @@ defmodule KilnCMS.Accounts.User do
 
       filter expr(
                is_nil(anonymized_at) and fragment("cardinality(?) > 0", audiences) and
-                 not exists(org_memberships, true)
+                 not exists(org_memberships, true) and not removed_from_site?
+             )
+
+      prepare build(sort: [email: :asc])
+    end
+
+    # Accounts in the same shape that are not pre-1.0 accounts: a membership of
+    # theirs was removed (its `role_revoked` event is on record) by a release
+    # that left `User.audiences` behind. `migrate_legacy_audiences/0` empties
+    # the column rather than carrying it onto the default site.
+    read :removed_audience_accounts do
+      description "Accounts removed from every site that still hold User.audiences (operator repair)."
+
+      filter expr(
+               is_nil(anonymized_at) and fragment("cardinality(?) > 0", audiences) and
+                 not exists(org_memberships, true) and removed_from_site?
              )
 
       prepare build(sort: [email: :asc])
@@ -434,10 +462,15 @@ defmodule KilnCMS.Accounts.User do
       # Every socket authorizes once, at connect and join, and never again — so
       # a demotion or a narrowed scope left the live ones holding the grant they
       # had (#675). Dropping them makes the next message prove it again.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :access_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :access_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: a raised or lowered role.
       change KilnCMS.Security.Changes.RecordRoleChange
+
+      # And changed field grants (#4031); a write that leaves them alone
+      # records nothing.
+      change KilnCMS.Security.Changes.RecordMemberFieldGrants
     end
 
     # Time-boxed elevation (`KilnCMS.Accounts.RoleGrant`) — "admin until Friday".
@@ -459,7 +492,8 @@ defmodule KilnCMS.Accounts.User do
       # Both directions matter (#675). Revoking early narrows a live socket's
       # grant; granting widens it, and a socket authorized a moment ago would
       # otherwise keep the old tier until it happened to reconnect.
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
 
       # Audit log (#2241), in the transaction: an elevation granted or revoked.
       change KilnCMS.Security.Changes.RecordElevation
@@ -478,7 +512,10 @@ defmodule KilnCMS.Accounts.User do
       validate KilnCMS.Accounts.Validations.StandingAdminOnly
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_changed}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_changed, after_commit?: true}
+
       change KilnCMS.Security.Changes.RecordElevation
     end
 
@@ -492,7 +529,9 @@ defmodule KilnCMS.Accounts.User do
       require_atomic? false
       change set_attribute(:granted_role, nil)
       change set_attribute(:granted_role_expires_at, nil)
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :role_grant_expired}
+
+      change {KilnCMS.Accounts.Changes.EvictSessions,
+              reason: :role_grant_expired, after_commit?: true}
     end
 
     # Send an account a password-reset link on an operator's behalf. Separate
@@ -556,7 +595,7 @@ defmodule KilnCMS.Accounts.User do
 
       # The erasure revokes tokens, which stops new connections; the live ones
       # had to be dropped too (#675).
-      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized}
+      change {KilnCMS.Accounts.Changes.EvictSessions, reason: :anonymized, after_commit?: true}
 
       # The scrubbed name was the byline of everything this user authored (#2765).
       change KilnCMS.Accounts.Changes.BustAuthorPayloads
@@ -824,6 +863,12 @@ defmodule KilnCMS.Accounts.User do
       # replaying `submit` was unlimited account creation.
       change KilnCMS.Accounts.Changes.ThrottleRegistration
 
+      # A site that closed registration (`SiteRegistration`
+      # `registration_closed`) refuses here, before a verification token, the
+      # breach lookup, the hash or the address lookup below is spent, so a
+      # known address and an unknown one are answered alike.
+      change KilnCMS.Accounts.Changes.RefuseClosedRegistration
+
       # Human verification (#2249), per the operator's registration mode. After
       # the throttle for the same reason as the breached-password lookup below.
       change KilnCMS.Accounts.Changes.RequireRegistrationChallenge
@@ -873,9 +918,10 @@ defmodule KilnCMS.Accounts.User do
       # mailed (#2255). AFTER the hash, so a known address pays for bcrypt too.
       change KilnCMS.Accounts.Changes.RefuseExistingAddress
 
-      # On a site that requires approval (#2251), a `:pending` membership on the
-      # site registered on, in this transaction. Its setting is read before the
-      # transaction and an unreadable one refuses the registration.
+      # The membership on the site registered on, in this transaction (ADR
+      # 0118): `:pending` when the site requires approval (#2251), a viewer
+      # otherwise. The setting is read before the transaction and an unreadable
+      # one refuses the registration.
       change KilnCMS.Accounts.Changes.QueueRegistration
 
       # Generates an authentication token for the user
@@ -1271,6 +1317,11 @@ defmodule KilnCMS.Accounts.User do
         message "cannot be changed by a confirmation"
       end
 
+      # An account that signed up on a site which has since closed
+      # registration does not finish registering there. Read before the
+      # transaction, after the validations above.
+      change {KilnCMS.Accounts.Changes.RefuseClosedConfirmation, field: :confirm}
+
       change AshAuthentication.AddOn.Confirmation.ConfirmChange
 
       # `PasswordValidation` reads the struct the link loaded; a reset that took
@@ -1325,6 +1376,10 @@ defmodule KilnCMS.Accounts.User do
       require_atomic? false
 
       argument :token, :string, allow_nil?: false, sensitive?: true
+
+      # Not on a site that has closed registration since the account signed
+      # up there: the takeover would confirm it. The sign-in fails with it.
+      change KilnCMS.Accounts.Changes.RefuseClosedConfirmation
 
       change KilnCMS.Accounts.Changes.ClaimUnconfirmedAccount
 
@@ -1386,6 +1441,12 @@ defmodule KilnCMS.Accounts.User do
 
       # validates that the password matches the confirmation
       validate AshAuthentication.Strategy.Password.PasswordConfirmationValidation
+
+      # A reset finished on an UNCONFIRMED account confirms it, so it is
+      # refused while a site the account signed up on has closed
+      # registration. Above the breach lookup: a refused reset never calls
+      # out. A confirmed account's reset is untouched.
+      change {KilnCMS.Accounts.Changes.RefuseClosedConfirmation, field: :password}
 
       # Breached-password lookup (#2240), after the token and confirmation
       # validations above so an invalid reset never calls out.
@@ -1988,6 +2049,11 @@ defmodule KilnCMS.Accounts.User do
     end
 
     # The same operator report shape as `:legacy_audience_accounts`.
+    policy action(:removed_audience_accounts) do
+      forbid_if always()
+    end
+
+    # And again.
     policy action(:account_wide_audience_accounts) do
       forbid_if always()
     end
@@ -2097,7 +2163,11 @@ defmodule KilnCMS.Accounts.User do
     # `public?` for the API schema, but never leaked on the author byline: the
     # field policy below restricts role reads to admins / the user themselves
     # (#183), so anonymous and bearer-other API callers can't read it.
-    attribute :role, :atom do
+    #
+    # A `KnownAtom` (#3508), as `granted_role` and `audiences` below are: a
+    # value a newer release wrote loads, and grants nothing
+    # (`KilnCMS.Accounts.RoleGrant.tier/1`, `Scoping.audiences/2`).
+    attribute :role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       default :viewer
       allow_nil? false
@@ -2113,7 +2183,7 @@ defmodule KilnCMS.Accounts.User do
     # Access-control config, so `public? false` like `audiences`: it reaches no
     # API surface, and the field policy above therefore cannot cover it (field
     # policies only apply to public fields). See the comment there.
-    attribute :granted_role, :atom do
+    attribute :granted_role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       public? false
     end
@@ -2130,7 +2200,7 @@ defmodule KilnCMS.Accounts.User do
     # copies it onto a membership after each deploy — and 2.0 may drop it.
     # Billing still writes the cross-org union here (`Entitlements`), and the
     # GDPR export reports it. Not `public?` — access-control data.
-    attribute :audiences, {:array, :atom} do
+    attribute :audiences, {:array, KilnCMS.Types.KnownAtom} do
       constraints items: [one_of: KilnCMS.CMS.Audiences.all()]
       default []
       allow_nil? false
@@ -2276,8 +2346,9 @@ defmodule KilnCMS.Accounts.User do
     # before this column were backfilled to `:everything` by its migration, which
     # adds the column with that default and only then switches the default —
     # nobody who already knows where Menus is finds it gone after an upgrade.
-    # Personal, so it is in the self-or-admin field policy above.
-    attribute :nav_preset, :atom do
+    # Personal, so it is in the self-or-admin field policy above. A `KnownAtom`
+    # (#3508): `ConsoleNav.preset/1` draws everything for one it doesn't know.
+    attribute :nav_preset, KilnCMS.Types.KnownAtom do
       constraints one_of: [:essentials, :everything]
       default :essentials
       allow_nil? false
@@ -2288,8 +2359,9 @@ defmodule KilnCMS.Accounts.User do
     # translations" beside the state badge; `:trigrams` is the opt-in I-Ching
     # glyph that packs published / translated / scheduled into three lines.
     # Words for everyone by default — the glyph is a theme for people who
-    # already read it, not something a new editor should have to decode.
-    attribute :status_marks, :atom do
+    # already read it, not something a new editor should have to decode. A
+    # `KnownAtom` (#3508): one this release doesn't know reads as `:words`.
+    attribute :status_marks, KilnCMS.Types.KnownAtom do
       constraints one_of: [:words, :trigrams]
       default :words
       allow_nil? false
@@ -2421,6 +2493,19 @@ defmodule KilnCMS.Accounts.User do
   end
 
   calculations do
+    # Whether a site membership of this account was ever removed, going by the
+    # security log (`role_revoked`, `change: removed`, from the membership's
+    # `:destroy`). Every site's log is asked, through each one's
+    # `(org_id, target_id)` index. Only the two operator reads above use it.
+    calculate :removed_from_site?,
+              :boolean,
+              expr(
+                fragment(
+                  "EXISTS (SELECT 1 FROM organizations o JOIN security_events e ON e.org_id = o.id AND e.target_id = ? WHERE e.type = 'role_revoked' AND e.metadata->>'change' = 'removed')",
+                  id
+                )
+              )
+
     # Held after a database restore, until a platform admin approves the
     # account (`KilnCMS.Accounts.RestoreHold`): restore.sh writes a sentinel
     # into `hashed_password`. Not public, like the hash itself.

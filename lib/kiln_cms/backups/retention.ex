@@ -219,7 +219,9 @@ defmodule KilnCMS.Backups.Retention do
     0. **Location.** Before anything is listed, where the destination writes
        is checked again (`prune_blocker/3`, the rule the Destinations tab's
        badge shows too), since a row was saved before the environment or
-       the other rows were what they are now. Nothing is pruned on a stored
+       the other rows were what they are now. On an SFTP destination, host
+       key refusals this node couldn't stamp are stamped first, and nothing
+       is pruned while one can't be (#3767). Nothing is pruned on a stored
        destination that is, contains or is inside `BACKUP_RCLONE_REMOTE`, or
        another stored destination; nor on one whose location can't be told
        (a plugin's kind) or can't be compared with an rclone remote (an S3
@@ -228,7 +230,8 @@ defmodule KilnCMS.Backups.Retention do
        nothing can show the two apart. A plugin's destination whose adapter
        tells where it writes is compared with the others of its own kind,
        and is not pruned while a destination of another plugin's kind, or
-       one of its own that can't tell, may share its place. The env remote
+       one of its own that can't tell, may share its place, nor while the
+       adapter doesn't answer within a second (#3864). The env remote
        is pruned only while every stored destination, enabled or not, has a
        location that can be told, is neither an S3 bucket, an SFTP server
        nor a plugin's, and does not overlap it.
@@ -291,8 +294,8 @@ defmodule KilnCMS.Backups.Retention do
     WorkState
   }
 
-  alias KilnCMS.Backups.Destination.Sftp
-  alias KilnCMS.Backups.Destination.Sftp.HostKey
+  alias KilnCMS.Backups.Destination.{Answers, Pass, Sftp}
+  alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Types.UnknownAtom
 
@@ -595,6 +598,11 @@ defmodule KilnCMS.Backups.Retention do
   def describe({:read_destination, reason}),
     do: "couldn't read the destination's settings (#{inspect(reason)})"
 
+  def describe({:record_refusals, reason}),
+    do:
+      "couldn't record that an SFTP server was refused for another host key " <>
+        "(#{inspect(reason)}); no SFTP destination is pruned until it is"
+
   def describe({:delete, name, reason}),
     do: "couldn't delete #{name} (#{Destination.format_reason(reason)})"
 
@@ -635,6 +643,14 @@ defmodule KilnCMS.Backups.Retention do
     do:
       "another plugin's backup destination, or one of this kind whose location can't be " <>
         "told, may write to the same place; the app can't compare them"
+
+  def describe(:location_timed_out),
+    do: "its plugin didn't say in time where it writes; the next backup asks again"
+
+  def describe(:plugin_unanswered),
+    do:
+      "a plugin didn't say in time, or failed, when asked whether this destination can be " <>
+        "pruned (the server log names it); the next backup asks again"
 
   def describe(:destination_overlap_possible_webdav),
     do:
@@ -1717,12 +1733,26 @@ defmodule KilnCMS.Backups.Retention do
   ones a pass deletes.
 
   Returns `{:ok, %{deleted: names, units: count, unowned: entries,
-  other_directory: entries, stopped: nil | reason}}`: the file names
-  deleted (already marked `pruned` on their runs), how many units they came
-  from, the units the keep rules would have deleted but that are not this
-  backup directory's to delete (left alone), those of them an in-app backup
-  of another backup directory sent there, and why the deleting broke off,
-  if it did. `{:error, reason}`
+  other_directory: entries, store_kept: kept, versions_remain: left,
+  stopped: nil | reason}}`: the file names deleted (already marked `pruned`
+  on their runs), how many units went whole, the units the keep rules would
+  have deleted but that are not this backup directory's to delete (left
+  alone), those of them an in-app backup of another backup directory sent
+  there, and why the deleting broke off, if it did.
+
+  `store_kept` and `versions_remain` are what the store itself held on to
+  (#3918, an S3 destination only; `[]` elsewhere). `store_kept` names each
+  unit the store would not delete, as `%{stamp, kind, name, reason,
+  removed}`: the file it kept, why, and how many of the unit's files went
+  before it (`KilnCMS.Backups.Destination.S3.Versions`:
+  `:locked_or_refused`, `:delete_refused`, `:unlisted_version`). That file
+  is still listed there; it and the unit's files after it are not touched
+  or marked `pruned` (files of the unit deleted before it are, and are in
+  `deleted`), the unit is not in `units`, and the pass goes on: the next
+  pass tries it again. `versions_remain` lists, as `%{stamp, kind, files}`,
+  the files that left the listing (they are in `deleted`) while the bucket
+  still holds versions of them; their units are not in `units` either.
+  Neither stops the pass or makes it a failure. `{:error, reason}`
   when it could not start, with nothing deleted: `{:error, :not_prunable}`
   for the env destination with the switch off (or any key that is neither),
   and `prune_blocker/3`'s reason when that names one (`:unsupported` for an
@@ -1760,18 +1790,43 @@ defmodule KilnCMS.Backups.Retention do
              units: non_neg_integer(),
              unowned: [entry()],
              other_directory: [entry()],
+             store_kept: [
+               %{
+                 stamp: String.t(),
+                 kind: atom(),
+                 name: String.t(),
+                 reason: atom(),
+                 removed: non_neg_integer()
+               }
+             ],
+             versions_remain: [%{stamp: String.t(), kind: atom(), files: [String.t()]}],
              stopped: term() | nil
            }}
           | {:error, term()}
   def run_on_destination(dir, %Config{} = config, opts \\ []) do
-    with {:ok, subject} <- prune_subject(config),
-         :ok <- supported(config),
-         :ok <- clear_to_prune(subject, config),
-         {:ok, {current, owners}} <- owners(dir, subject, opts),
-         {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
-      if Keyword.get(opts, :dry_run, false),
-        do: {:ok, dry_run_result(plan)},
-        else: execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+    Answers.once(fn -> pass_on_destination(dir, config, opts) end)
+  end
+
+  # What the pass's calls remember for each other (`Destination.Pass`) lives
+  # as long as this function: made here, whatever a caller passed, and gone
+  # when it returns or its process dies.
+  defp pass_on_destination(dir, config, opts) do
+    pass = Pass.new()
+    opts = Keyword.put(opts, :pass, pass)
+
+    try do
+      with {:ok, subject} <- prune_subject(config),
+           :ok <- supported(config),
+           :ok <- clear_to_prune(subject, config, opts),
+           {:ok, {current, owners}} <- owners(dir, subject, opts),
+           {:ok, plan} <- prepare_destination(dir, config, owners, opts) do
+        if Keyword.get(opts, :dry_run, false),
+          do: {:ok, dry_run_result(plan)},
+          else:
+            execute_destination(dir, config, plan, Keyword.put(opts, :current_dir_id, current))
+      end
+    after
+      Pass.close(pass)
     end
   end
 
@@ -1782,6 +1837,8 @@ defmodule KilnCMS.Backups.Retention do
       units: 0,
       unowned: plan.unowned,
       other_directory: plan.other_directory,
+      store_kept: [],
+      versions_remain: [],
       stopped: nil,
       plan: plan
     }
@@ -1805,7 +1862,11 @@ defmodule KilnCMS.Backups.Retention do
   defp prune_subject(%Config{}), do: {:error, :not_prunable}
 
   defp supported(config) do
-    if Destination.supports?(config, [:list, :delete]), do: :ok, else: {:error, :unsupported}
+    case Destination.support(config, [:list, :delete]) do
+      :yes -> :ok
+      :no -> {:error, :unsupported}
+      :unanswered -> {:error, :plugin_unanswered}
+    end
   end
 
   # Step 0 above. The overlap was refused when the row was created, but
@@ -1814,9 +1875,33 @@ defmodule KilnCMS.Backups.Retention do
   # must not reach files another destination was
   # sent. Every row, disabled ones too: a disabled destination's files are
   # still there. Settings are enough for `Destination.location/1`.
-  defp clear_to_prune(subject, config) do
+  #
+  # Refusals this node met and couldn't stamp are stamped first (#3767),
+  # since the rows alone would still prove two nested SFTP servers distinct,
+  # and an SFTP destination is not pruned while one can't be. One met after
+  # that, or left by a dry run, which writes nothing, is laid over the rows:
+  # what was kept before they were read (stamped since, the rows may miss it)
+  # and what is kept after.
+  defp clear_to_prune(subject, config, opts) do
+    with :ok <- refusals_recorded(config, Keyword.get(opts, :dry_run, false)),
+         do: unblocked(subject, config)
+  end
+
+  # Only an SFTP destination's pruning rests on host keys.
+  defp refusals_recorded(%Config{kind: "sftp"}, false) do
+    with {:error, reason} <- HostKeyAlert.flush_refusals(),
+         do: {:error, {:record_refusals, reason}}
+  end
+
+  defp refusals_recorded(_config, _dry_run?), do: :ok
+
+  defp unblocked(subject, config) do
+    pending = PendingRefusals.all()
+
     case Backups.list_backup_destinations(actor: Backups.system(), authorize_with: :error) do
       {:ok, rows} ->
+        rows = rows |> HostKeyAlert.with_pending(pending) |> HostKeyAlert.with_pending()
+
         case prune_blocker(subject_for(subject, config), rows, Destination.env_location()) do
           nil -> :ok
           reason -> {:error, reason}
@@ -1835,6 +1920,7 @@ defmodule KilnCMS.Backups.Retention do
   """
   @type prune_blocker ::
           :unsupported
+          | :plugin_unanswered
           | :env_overlap
           | :env_overlap_unknown
           | :destination_overlap
@@ -1842,6 +1928,7 @@ defmodule KilnCMS.Backups.Retention do
           | :destination_overlap_possible_sftp
           | :destination_overlap_possible_webdav
           | :destination_overlap_possible_plugin
+          | :location_timed_out
           | :destination_unknown
           | :destination_s3
           | :destination_sftp
@@ -1852,15 +1939,23 @@ defmodule KilnCMS.Backups.Retention do
   Why pruning, where it is turned on, can't run on `subject`, or `nil` when
   it can (#2950). The one rule both retention and the Destinations tab
   apply, so the tab's "Prunes" badge shows only where a pass would prune.
-  Pure: the caller reads `rows`, every stored destination (enabled or not;
+  The caller reads `rows`, every stored destination (enabled or not;
   anything with `:id`, `:kind` and `:settings`; an SFTP row's `:host_key`,
   `:last_test_ok`, `:last_tested_at`, `:last_test_fingerprint` and
   `:host_key_refused_at` too), and passes
-  `Destination.env_location/0` as `env`.
+  `Destination.env_location/0` as `env`. It reads and writes nothing itself,
+  but asks a plugin where its own kind's rows write
+  (`Destination.plugin_locations/1`, every row at once under one deadline,
+  #3864). A caller with several subjects reads them once and passes them as
+  `read`.
 
   For a stored destination's `%Config{}`:
 
     * `:unsupported` - its adapter's `supports/0` lacks `:list` or `:delete`;
+    * `:plugin_unanswered` - a plugin didn't say in time, or failed, whether
+      the adapter can list and delete, or whose the kind is
+      (`Destination.support/2`, #4043). Never read as `:unsupported`: the
+      destination may well be pruned on the next pass;
     * `:env_overlap` - it is, contains or is inside `BACKUP_RCLONE_REMOTE`;
     * `:env_overlap_unknown` - `BACKUP_RCLONE_REMOTE` is set and where it
       writes can't be told (a plugin's kind) or can't be compared with an
@@ -1900,16 +1995,20 @@ defmodule KilnCMS.Backups.Retention do
       destination's folder is inside or around this one's, on any host, port
       or account: it may be the same folder (`Destination.possible_overlap?/2`,
       #2222). Nothing narrows it: no WebDAV server can show it is another.
+    * `:location_timed_out` - a plugin's adapter didn't answer
+      `c:Kiln.BackupDestination.location/1` in time (#3864). Where it writes
+      may be known to overlap another, so it isn't pruned; this is never
+      read as "can't be told";
     * `:destination_overlap_possible_plugin` - for a plugin's destination
       whose adapter tells where it writes
       (`c:Kiln.BackupDestination.location/1`, #3118): another stored
       destination of another plugin's kind (installed or not), or of its
-      own kind whose location can't be told now. Nothing can show the two
+      own kind whose location can't be told now, or wasn't in time (#3864). Nothing can show the two
       write to different places. Destinations of Kiln's own kinds never
       block it, nor it them, as before #3118.
 
   A plugin's destination whose location can't be told (no `location/1`,
-  or `:unknown`) is blocked only by `:unsupported` and
+  or an answer of `:unknown`) is blocked only by `:unsupported` and
   `:env_overlap_unknown`, as before #3118.
 
   For `:env`, the env destination, which may share a place with any of them
@@ -1931,25 +2030,41 @@ defmodule KilnCMS.Backups.Retention do
   Whether pruning is turned on at all (a row's `prune`,
   `BACKUP_RCLONE_REMOTE_PRUNE`) is the caller's to check first.
   """
-  @spec prune_blocker(Config.t() | :env, [map()], Destination.location() | nil) ::
-          prune_blocker() | nil
-  def prune_blocker(:env, _rows, nil), do: :not_prunable
+  @spec prune_blocker(
+          Config.t() | :env,
+          [map()],
+          Destination.location() | nil,
+          Destination.plugin_locations() | nil
+        ) :: prune_blocker() | nil
+  def prune_blocker(subject, rows, env, read \\ nil)
 
-  def prune_blocker(:env, rows, env) when is_list(rows) do
-    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row, :env), env) end)
+  def prune_blocker(:env, _rows, nil, _read), do: :not_prunable
+
+  def prune_blocker(:env, rows, env, _read) when is_list(rows) do
+    Enum.find_value(rows, fn row -> env_row_blocker(row_location(row, :env, %{}), env) end)
   end
 
-  def prune_blocker(%Config{} = config, rows, env) when is_list(rows) do
-    location = Destination.location(config)
-    row_location = &row_location(&1, config.kind)
+  def prune_blocker(%Config{} = config, rows, env, read) when is_list(rows) do
+    Answers.once(fn ->
+      # Before where it writes: a plugin that blocks isn't asked twice.
+      case supported(config) do
+        :ok ->
+          read = read || read_locations([config | rows], [config.kind])
+          location = Destination.location(config, read)
+          env_blocker(location, env) || rows_blocker(config, location, rows, read)
+
+        {:error, reason} ->
+          reason
+      end
+    end)
+  end
+
+  defp rows_blocker(_config, :timed_out, _rows, _read), do: :location_timed_out
+
+  defp rows_blocker(config, location, rows, read) do
+    row_location = &row_location(&1, config.kind, read)
 
     cond do
-      not Destination.supports?(config, [:list, :delete]) ->
-        :unsupported
-
-      blocker = env_blocker(location, env) ->
-        blocker
-
       overlaps_another?(
         location,
         config.id,
@@ -1964,7 +2079,7 @@ defmodule KilnCMS.Backups.Retention do
       end) ->
         possible_overlap(location)
 
-      plugin_neighbour?(location, config.id, rows) ->
+      plugin_neighbour?(location, config.id, rows, read) ->
         :destination_overlap_possible_plugin
 
       true ->
@@ -1974,17 +2089,31 @@ defmodule KilnCMS.Backups.Retention do
 
   # A plugin's location means something only to its own adapter (#3118):
   # another plugin's kind, installed or not, or a destination of its own
-  # kind that can't say where it writes now, may be the same place.
-  defp plugin_neighbour?({:plugin, kind, _namespace, _segments}, id, rows) do
+  # kind that can't say where it writes now, or didn't in time (#3864), may be
+  # the same place.
+  defp plugin_neighbour?({:plugin, kind, _namespace, _segments}, id, rows, read) do
     core = Destination.core_kinds()
 
     Enum.any?(rows, fn row ->
       row.id != id and row.kind not in core and
-        (row.kind != kind or row_location(row, kind) == :unknown)
+        (row.kind != kind or row_location(row, kind, read) in [:unknown, :timed_out])
     end)
   end
 
-  defp plugin_neighbour?(_location, _id, _rows), do: false
+  defp plugin_neighbour?(_location, _id, _rows, _read), do: false
+
+  # Where the plugins' rows of `kinds` write, asked once and all at once
+  # (#3864). Only of the kinds being pruned: a plugin's location is compared
+  # with its own kind's, so another plugin's `location/1` is never called.
+  defp read_locations(rows, kinds) do
+    core = Destination.core_kinds()
+
+    Destination.plugin_locations(
+      for row <- rows,
+          row.kind in kinds and row.kind not in core,
+          do: %Config{kind: row.kind, settings: row.settings}
+    )
+  end
 
   @typedoc """
   A destination's pruning state (`prune_states/2`): `key` is its result key
@@ -2002,7 +2131,9 @@ defmodule KilnCMS.Backups.Retention do
   @doc """
   Each destination's pruning state, as a retention pass would find it
   (#3459): the one place the Destinations tab and `bin/backup prune` work it
-  out, so the two can't drift. Settings only, no secrets.
+  out, so the two can't drift. Settings only, no secrets. A host key refusal
+  this node met but couldn't stamp yet counts here too (#3767); on another
+  node it doesn't until it is stamped.
 
   `rows` is every stored destination, enabled or not (as `prune_blocker/3`
   takes them), or `:unreadable` when they couldn't be read. The result has
@@ -2030,7 +2161,9 @@ defmodule KilnCMS.Backups.Retention do
     env_location = Keyword.get_lazy(opts, :env_location, &Destination.env_location/0)
     env_prune? = Keyword.get_lazy(opts, :env_prune?, &Backups.rclone_remote_prune?/0)
 
-    env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+    Answers.once(fn ->
+      env_state(env, rows, env_location, env_prune?) ++ row_states(rows, env_location)
+    end)
   end
 
   defp env_state(nil, _rows, _env_location, _env_prune?), do: []
@@ -2049,14 +2182,25 @@ defmodule KilnCMS.Backups.Retention do
 
   defp row_states(:unreadable, _env_location), do: []
 
+  # One read for the whole pass, of the plugin kinds something is pruned in.
+  # A kind that can't be pruned is blocked before its location matters.
   defp row_states(rows, env_location) when is_list(rows) do
+    rows = HostKeyAlert.with_pending(rows)
+
+    pruned =
+      for kind <- for(row <- rows, row.enabled and row.prune, uniq: true, do: row.kind),
+          Destination.supports?(kind, [:list, :delete]),
+          do: kind
+
+    read = read_locations(rows, pruned)
+
     for row <- rows do
       config = %Config{id: row.id, key: "dest:" <> row.id, kind: row.kind, settings: row.settings}
 
       {state, reason} =
         cond do
           not (row.enabled and row.prune) -> {:off, nil}
-          reason = prune_blocker(config, rows, env_location) -> {:blocked, reason}
+          reason = prune_blocker(config, rows, env_location, read) -> {:blocked, reason}
           true -> {:on, nil}
         end
 
@@ -2077,10 +2221,10 @@ defmodule KilnCMS.Backups.Retention do
   # only to its own kind (#3118), so a plugin's `location/1` is called only
   # for rows of the subject's own kind: retention on a core destination or
   # on the env remote never runs plugin code, as before #3118, and a
-  # plugin's row is `:unknown` to them.
-  defp row_location(%{kind: kind} = row, subject_kind) do
+  # plugin's row is `:unknown` to them. Its answer comes from `read`.
+  defp row_location(%{kind: kind} = row, subject_kind, read) do
     if kind == subject_kind or kind in Destination.core_kinds(),
-      do: Destination.location(%Config{kind: kind, settings: row.settings}),
+      do: Destination.location(%Config{kind: kind, settings: row.settings}, read),
       else: :unknown
   end
 
@@ -2094,6 +2238,10 @@ defmodule KilnCMS.Backups.Retention do
 
   defp env_blocker(_location, nil), do: nil
   defp env_blocker(:unknown, _env), do: :env_overlap_unknown
+
+  # A plugin's destination is never told apart from the remote, whatever its
+  # `location/1` would have answered (#3864).
+  defp env_blocker(:timed_out, _env), do: :env_overlap_unknown
 
   # An S3 bucket and an rclone remote can't be compared: the remote may name
   # the same bucket under any name (#2221, decided conservative per ADR 0064).
@@ -2122,8 +2270,11 @@ defmodule KilnCMS.Backups.Retention do
   @doc """
   Whether pressing **Test** on the SFTP rows involved would clear
   `config`'s `:destination_overlap_possible_sftp` (#3428), so the
-  Destinations tab can say so. Pure, on the same `rows` and `env` as
-  `prune_blocker/3`, whose rule it reuses rather than restates.
+  Destinations tab can say so. On the same `rows` and `env` as
+  `prune_blocker/3`, whose rule it reuses rather than restates, and with the
+  refusals this node couldn't stamp yet, as `prune_states/2`. Only an SFTP
+  destination has that blocker, so no other kind is worked out, and no
+  plugin is asked where it writes (#3864).
 
   True only when `prune_blocker/3` gives `:destination_overlap_possible_sftp`
   and every SFTP row whose path may overlap this one's lacks nothing but
@@ -2136,19 +2287,20 @@ defmodule KilnCMS.Backups.Retention do
   """
   @spec cleared_by_test?(Config.t() | :env, [map()], Destination.location() | nil) ::
           boolean()
-  def cleared_by_test?(%Config{} = config, rows, env) when is_list(rows) do
+  def cleared_by_test?(%Config{kind: "sftp"} = config, rows, env) when is_list(rows) do
     location = Destination.location(config)
+    rows = HostKeyAlert.with_pending(rows)
 
     prune_blocker(config, rows, env) == :destination_overlap_possible_sftp and
       rows
       |> Enum.filter(
         &(&1.id != config.id and
-            Destination.possible_overlap?(location, row_location(&1, config.kind)))
+            Destination.possible_overlap?(location, row_location(&1, config.kind, %{})))
       )
       |> Enum.all?(&(server_proof(config.id, &1, rows) in [:proven, :untested]))
   end
 
-  def cleared_by_test?(:env, _rows, _env), do: false
+  def cleared_by_test?(_env_or_other_kind, _rows, _env), do: false
 
   # Two SFTP rows whose paths nest are distinct servers when both trust a
   # key of the same type with different fingerprints, and each passed a
@@ -2263,7 +2415,7 @@ defmodule KilnCMS.Backups.Retention do
   defp list_destination(config, opts) do
     started = System.monotonic_time(:millisecond)
     deadline = Destination.call_deadline(opts[:deadline], list_call_ms(opts))
-    result = Destination.call(config, :list, [], deadline: deadline)
+    result = Destination.call(config, :list, list_args(config, opts), deadline: deadline)
 
     Logger.info(
       "Retention on #{config.key}: the listing took " <>
@@ -2276,6 +2428,20 @@ defmodule KilnCMS.Backups.Retention do
       {:error, reason} -> {:error, {:list, reason}}
     end
   end
+
+  # Kiln's own adapters that remember something across a pass's calls are
+  # handed the pass, through functions of their own beside the behaviour's
+  # (`Sftp.list/2`, `Sftp.delete/3`, `S3.delete/3`): how the server spells a
+  # base path (#3765), whether the store lists versions (#3918). A core kind
+  # is always Kiln's module (`Destination.adapter/1`); every other adapter
+  # is called as the behaviour says, and is never given one.
+  defp list_args(%Config{kind: "sftp"}, opts), do: [[pass: opts[:pass]]]
+  defp list_args(_config, _opts), do: []
+
+  defp delete_args(%Config{kind: kind}, ref, deadline, pass) when kind in ["sftp", "s3"],
+    do: [ref, [pass: pass, deadline: deadline]]
+
+  defp delete_args(_config, ref, _deadline, _pass), do: [ref]
 
   defp list_call_ms(opts), do: Keyword.get(opts, :list_call_ms, @list_call_ms)
   defp delete_call_ms(opts), do: Keyword.get(opts, :delete_call_ms, @delete_call_ms)
@@ -2465,34 +2631,63 @@ defmodule KilnCMS.Backups.Retention do
   defp recorded_here?(_none, _key), do: false
 
   # The deletes, each unit re-checked first (`recheck/2`, and on a stored
-  # destination `still_owned/3`), data before the sidecar. The first delete that fails stops the pass: a store refusing
-  # one delete (or hanging on it) would only do so again.
+  # destination `still_owned/3`), data before the sidecar. The first delete
+  # that fails stops the pass: a store refusing one delete (or hanging on it)
+  # would only do so again. A unit the store keeps (#3918: a locked version,
+  # a key that may not delete) is not a failure: it is left, named in
+  # `store_kept`,
+  # and the pass goes on to the next.
   defp execute_destination(dir, config, plan, opts) do
-    bounds = {opts[:deadline], delete_call_ms(opts)}
+    bounds = {opts[:deadline], delete_call_ms(opts), opts[:pass]}
     current = opts[:current_dir_id]
+    start = %{deleted: [], units: 0, store_kept: [], versions_remain: [], stopped: nil}
 
-    {deleted, units, stopped} =
-      Enum.reduce_while(plan.delete, {[], 0, nil}, fn entry, {deleted, units, nil} ->
-        case remove_remote_safely(dir, config, entry, {bounds, current}) do
-          {:ok, []} -> {:cont, {deleted, units, nil}}
-          {:ok, names} -> {:cont, {[names | deleted], units + 1, nil}}
-          {:stop, [], reason} -> {:halt, {deleted, units, reason}}
-          {:stop, names, reason} -> {:halt, {[names | deleted], units + 1, reason}}
-        end
+    done =
+      Enum.reduce_while(plan.delete, start, fn entry, acc ->
+        unit = remove_remote_safely(dir, config, entry, {bounds, current})
+        acc = tally(acc, entry, unit)
+        if acc.stopped == nil, do: {:cont, acc}, else: {:halt, acc}
       end)
 
-    deleted = deleted |> Enum.reverse() |> List.flatten()
+    deleted = done.deleted |> Enum.reverse() |> List.flatten()
     Recorder.mark_pruned(deleted, config.key)
 
     {:ok,
      %{
        deleted: deleted,
-       units: units,
+       units: done.units,
        unowned: plan.unowned,
        other_directory: plan.other_directory,
-       stopped: stopped
+       store_kept: Enum.reverse(done.store_kept),
+       versions_remain: Enum.reverse(done.versions_remain),
+       stopped: done.stopped
      }}
   end
+
+  # A unit counts in `units` when files of it went and nothing of it is known
+  # to stay: none kept, and no older version left behind a delete marker.
+  defp tally(acc, entry, %{removed: removed, remain: remain, kept: kept, stopped: stopped}) do
+    whole? = removed != [] and remain == [] and kept == nil
+
+    %{
+      acc
+      | deleted: if(removed == [], do: acc.deleted, else: [removed | acc.deleted]),
+        units: if(whole?, do: acc.units + 1, else: acc.units),
+        store_kept:
+          if(kept, do: [kept_entry(entry, kept) | acc.store_kept], else: acc.store_kept),
+        versions_remain:
+          if(remain == [],
+            do: acc.versions_remain,
+            else: [%{stamp: entry.stamp, kind: entry.kind, files: remain} | acc.versions_remain]
+          ),
+        stopped: stopped
+    }
+  end
+
+  defp kept_entry(entry, {name, reason, removed}),
+    do: %{stamp: entry.stamp, kind: entry.kind, name: name, reason: reason, removed: removed}
+
+  @nothing_removed %{removed: [], remain: [], kept: nil, stopped: nil}
 
   defp remove_remote_safely(dir, config, entry, {bounds, current}) do
     with :ok <- recheck(dir, entry.stamp),
@@ -2504,10 +2699,10 @@ defmodule KilnCMS.Backups.Retention do
           "Retention on #{config.key} left #{label(entry)} in place: #{why} since it was planned"
         )
 
-        {:ok, []}
+        @nothing_removed
     end
   rescue
-    error -> {:stop, [], {:crashed, error.__struct__}}
+    error -> %{@nothing_removed | stopped: {:crashed, error.__struct__}}
   end
 
   # A unit another backup directory sent is deleted only while the stored
@@ -2546,24 +2741,44 @@ defmodule KilnCMS.Backups.Retention do
   # Each delete gets its own bound (#2950), worked out right before it. One
   # killed at the bound may still have removed the file: it is not marked
   # pruned, and the next pass no longer lists it.
-  defp remove_remote(config, entry, {step_deadline, per_call_ms}) do
-    result =
-      Enum.reduce_while(entry.files, {:ok, []}, fn name, {:ok, removed} ->
-        ref = %{subdir: entry.sub, name: name}
-        deadline = Destination.call_deadline(step_deadline, per_call_ms)
+  #
+  # `removed` are the files no longer listed there; `remain` those of them
+  # whose older versions the store still holds; `kept` the file the store
+  # would not delete, with why, after which the unit's other files (its
+  # sidecar) are left too, so the unit stays whole and is tried again.
+  defp remove_remote(config, entry, {step_deadline, per_call_ms, pass}) do
+    Enum.reduce_while(entry.files, @nothing_removed, fn name, acc ->
+      ref = %{subdir: entry.sub, name: name}
+      deadline = Destination.call_deadline(step_deadline, per_call_ms)
+      args = delete_args(config, ref, deadline, pass)
 
-        case Destination.call(config, :delete, [ref], deadline: deadline) do
-          :ok -> {:cont, {:ok, [name | removed]}}
-          {:error, reason} -> {:halt, {:stop, removed, {:delete, name, reason}}}
-          other -> {:halt, {:stop, removed, {:delete, name, inspect(other)}}}
-        end
-      end)
+      case deleted(config, Destination.call(config, :delete, args, deadline: deadline)) do
+        :ok ->
+          {:cont, %{acc | removed: acc.removed ++ [name]}}
 
-    case result do
-      {:ok, removed} -> {:ok, Enum.reverse(removed)}
-      {:stop, removed, reason} -> {:stop, Enum.reverse(removed), reason}
-    end
+        :versions_remain ->
+          {:cont, %{acc | removed: acc.removed ++ [name], remain: acc.remain ++ [name]}}
+
+        {:kept, reason} ->
+          {:halt, %{acc | kept: {name, reason, length(acc.removed)}}}
+
+        {:error, reason} ->
+          {:halt, %{acc | stopped: {:delete, name, reason}}}
+      end
+    end)
   end
+
+  # What a delete's answer means. Only Kiln's own S3 adapter says more than
+  # "deleted" or "failed" (`S3.delete/3`, #3918); from any other adapter an
+  # answer that is not `:ok` is a failure, as before.
+  defp deleted(_config, :ok), do: :ok
+  defp deleted(_config, {:error, reason}), do: {:error, reason}
+  defp deleted(%Config{kind: "s3"}, {:ok, :versions_remain}), do: :versions_remain
+
+  defp deleted(%Config{kind: "s3"}, {:ok, {:kept, reason}}) when is_atom(reason),
+    do: {:kept, reason}
+
+  defp deleted(_config, other), do: {:error, inspect(other)}
 
   ## Delete
 

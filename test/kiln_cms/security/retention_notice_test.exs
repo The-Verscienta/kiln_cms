@@ -132,7 +132,7 @@ defmodule KilnCMS.Security.RetentionNoticeTest do
       assert [_forever_to_400, %{"notice" => %{"days" => 365, "previous_days" => 400}}] =
                notices("notice")
 
-      assert [_save_0, _save_400, reset] = Enum.sort_by(events(o), & &1.inserted_at)
+      assert [_save_0, _save_400, reset] = Enum.sort_by(events(o), & &1.inserted_at, DateTime)
 
       assert reset.metadata == %{
                "days" => 365,

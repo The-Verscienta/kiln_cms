@@ -242,7 +242,9 @@ decisions:
 - **Internal `#tags` are skipped.** Public tags become tags; no category is set.
 - **Redirects come from `/{slug}/`**, Ghost's default permalink. A custom
   `routes.yaml` structure needs its redirects added by hand, on the
-  **Redirects** page or [over the API](json-api.md#managing-redirects).
+  **Redirects** page (one by one, or
+  [from a CSV file](seo.md#export-and-import-redirects-as-csv)) or
+  [over the API](json-api.md#managing-redirects).
 - **The file is read whole,** and files over 128 MB are refused up front.
 
 Members, comments, tiers, offers and code injection are not imported; see

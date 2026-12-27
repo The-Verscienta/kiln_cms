@@ -251,7 +251,10 @@ defmodule KilnCMS.CMS.Calendar do
 
   defp expiry_kind(:archive), do: :archive
   defp expiry_kind(:flag), do: :expire
-  defp expiry_kind(_unpublish), do: :unpublish
+  defp expiry_kind(:unpublish), do: :unpublish
+  # One a newer release wrote (#3508): nothing takes the record down here, so it
+  # only reads as expired, as `:flag` does.
+  defp expiry_kind(%KilnCMS.Types.UnknownAtom{}), do: :expire
 
   # --- tasks -----------------------------------------------------------------
 

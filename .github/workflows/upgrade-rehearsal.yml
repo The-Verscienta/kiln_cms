@@ -46,7 +46,7 @@ jobs:
     outputs:
       tags: ${{ steps.pick.outputs.tags }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -98,7 +98,7 @@ jobs:
       - name: Pick the scratch root
         run: echo "REHEARSAL_WORK=$RUNNER_TEMP/rehearsal" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Every tag, and history back to the oldest: kiln.update counts and
           # diffs commits between the pin and the target.
@@ -122,7 +122,7 @@ jobs:
           if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
 
       - name: Cache Hex packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hex/packages
           key: rehearsal-hex-${{ runner.os }}-${{ matrix.tag }}-${{ hashFiles('mix.lock') }}
@@ -134,7 +134,9 @@ jobs:
           mix local.rebar --force
 
       - name: Rehearse the upgrade
-        run: scripts/upgrade_rehearsal/rehearse.sh "${{ matrix.tag }}"
+        env:
+          FROM_TAG: ${{ matrix.tag }}
+        run: scripts/upgrade_rehearsal/rehearse.sh "$FROM_TAG"
 
       - name: Report
         if: always()
@@ -142,7 +144,7 @@ jobs:
 
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: upgrade-rehearsal-${{ matrix.tag }}
           path: |

@@ -13,6 +13,7 @@
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile storage up -d  # + MinIO
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile search  up -d  # + Meilisearch
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile cache   up -d  # + Dragonfly
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod --profile antivirus up -d  # + ClamAV
 #
 # Configuration lives in ONE file, `.env.prod` at the repository root, used two
 # ways: `--env-file` interpolates the `${...}` below (image tag, ports, the
@@ -260,6 +261,23 @@ services:
       timeout: 5s
       retries: 10
 
+  # Malware scanner (docs/environment-variables.md, "malware scanner"). Nothing
+  # in Kiln uses it until forms can take file uploads. Point the app at it with
+  # CLAMAV_HOST=clamav in .env.prod.
+  # It needs 3 to 4 GB of memory, so it is not part of the "all" profile. clamd
+  # has no password and no encryption: no port is published.
+  # The first start downloads the signatures and takes a few minutes.
+  clamav:
+    image: clamav/clamav:1.4
+    profiles: ["antivirus"]
+    restart: unless-stopped
+    environment:
+      # Without these, clamd answers OK for a file it gave up on or can't open.
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
+    volumes:
+      - clamav_data:/var/lib/clamav
+
   # Redis-compatible shared cache. Kiln's caches are in-process today (D2) and
   # nothing in the app reads this — see docs/deploy.md "Optional
   # infrastructure". Kept so a multi-node deployment that adds a tier-2 cache
@@ -281,5 +299,6 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  clamav_data:
   meili_data:
   dragonfly_data:

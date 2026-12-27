@@ -16,8 +16,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       block_type_string: 1,
       item_row_maps: 1,
       nested_field_value: 2,
-      nested_fields_for: 1,
-      to_int: 1
+      nested_fields_for: 1
     ]
 
   import KilnCMSWeb.ContentEditor.Shared
@@ -214,8 +213,9 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
 
   # Per-block editor body for non-rich-text/non-image blocks: labeled inputs bound
   # directly to the union member's typed attributes (Kiln v2 native-union editor).
-  # The primary text field is a textarea carrying the collab field-lock; the rest
-  # render by their declared type. Role-filtered by field-level policy.
+  # The primary text field is a textarea; the rest render by their declared type.
+  # Every text and number input carries its own collab field-lock (#4025), keyed
+  # by its form name; a checkbox has none. Role-filtered by field-level policy.
   attr :bf, :any, required: true
   attr :role, :atom, required: true
   attr :locked_fields, :any, required: true
@@ -245,14 +245,15 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       </p>
 
       <div :for={field <- @fields}>
-        <div
-          :if={field.name == @primary}
-          class={["relative", lock_ring(@locked_fields, @bf[field.name].name)]}
-          {takeover_attrs(@locked_fields, @bf[field.name].name)}
+        <.lockable_field
+          :if={dsl_input_type(field.type) != "checkbox"}
+          name={@bf[field.name].name}
+          locked_fields={@locked_fields}
+          cursors={@cursors}
         >
           <.input
             field={@bf[field.name]}
-            type="textarea"
+            type={if field.name == @primary, do: "textarea", else: dsl_input_type(field.type)}
             label={dsl_label(field.name)}
             hint={field.description}
             readonly={
@@ -264,24 +265,22 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
             }
             {field_attrs(@bf[field.name].name)}
           />
-          <.field_cursors field={@bf[field.name].name} cursors={@cursors} />
-        </div>
+        </.lockable_field>
 
         <.input
-          :if={field.name != @primary and not locked_checkbox?(@localization, @module, field)}
+          :if={
+            dsl_input_type(field.type) == "checkbox" and
+              not locked_checkbox?(@localization, @module, field)
+          }
           field={@bf[field.name]}
-          type={dsl_input_type(field.type)}
+          type="checkbox"
           label={dsl_label(field.name)}
           hint={field.description}
-          readonly={Localization.locked?(@localization, {:block, @module, field.name})}
-          placeholder={
-            Localization.placeholder(@localization, {:block, @module, field.name, @block_id})
-          }
         />
         <%!-- A checkbox ignores `readonly`, so a shared boolean on a
               translation (#1860) is disabled instead. A disabled control is
               not submitted, so the stored value rides in a hidden input. --%>
-        <div :if={field.name != @primary and locked_checkbox?(@localization, @module, field)}>
+        <div :if={locked_checkbox?(@localization, @module, field)}>
           <input
             type="hidden"
             name={@bf[field.name].name}
@@ -352,9 +351,11 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
     """
   end
 
-  # A text input of a media block, with its localization read-only state,
-  # inherited placeholder and note.
+  # A text input of a media block, with its field lock, its localization
+  # read-only state, inherited placeholder and note.
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
   attr :name, :atom, required: true
   attr :label, :string, required: true
   attr :placeholder, :string, default: nil
@@ -365,15 +366,21 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
 
   defp block_input(assigns) do
     ~H"""
-    <.input
-      field={@bf[@name]}
-      label={@label}
-      readonly={block_locked?(@localization, @module, @name)}
-      placeholder={
-        Localization.placeholder(@localization, {:block, @module, @name, @block_id}) ||
-          @placeholder
-      }
-    />
+    <.lockable_field name={@bf[@name].name} locked_fields={@locked_fields} cursors={@cursors}>
+      <.input
+        field={@bf[@name]}
+        label={@label}
+        readonly={
+          field_locked?(@locked_fields, @bf[@name].name) or
+            block_locked?(@localization, @module, @name)
+        }
+        placeholder={
+          Localization.placeholder(@localization, {:block, @module, @name, @block_id}) ||
+            @placeholder
+        }
+        {field_attrs(@bf[@name].name)}
+      />
+    </.lockable_field>
     <.block_field_note
       localization={@localization}
       module={@module}
@@ -428,6 +435,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   # The image block's editor: a preview, the library picker, the URL, alt text
   # and caption.
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
   attr :localization, :map, default: nil
   attr :kind, :any, default: nil
 
@@ -463,6 +472,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:url}
         label={gettext("Image URL")}
         placeholder={gettext("…or paste a URL")}
@@ -473,6 +484,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:alt}
         label={gettext("Alt text")}
         localization={@localization}
@@ -482,6 +495,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:caption}
         label={gettext("Caption")}
         localization={@localization}
@@ -507,6 +522,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   # without a spec here should fail loudly at render rather than draw an empty
   # box the editor cannot use.
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
 
   def item_rows_editor(assigns) do
     {field, key_a, key_b, label_a, label_b, add_label} =
@@ -547,29 +564,43 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           <%!-- Each control is wrapped in its visible label, so the label names
                 it (and a click on it focuses it) without an id to keep unique
                 across rows. --%>
-          <label class="block space-y-1">
-            <span class="text-xs font-medium text-base-content/70">{@label_a}</span>
-            <input
-              type="text"
-              name={"#{@name}[#{i}][#{@key_a}]"}
-              value={item[@key_a]}
-              placeholder={@label_a}
-              aria-label={@label_a}
-              phx-debounce="300"
-              class="field-input w-full text-sm"
-            />
-          </label>
-          <label class="block space-y-1">
-            <span class="text-xs font-medium text-base-content/70">{@label_b}</span>
-            <textarea
-              name={"#{@name}[#{i}][#{@key_b}]"}
-              placeholder={@label_b}
-              aria-label={@label_b}
-              rows="2"
-              phx-debounce="300"
-              class="field-input w-full text-sm"
-            >{item[@key_b]}</textarea>
-          </label>
+          <.lockable_field
+            name={"#{@name}[#{i}][#{@key_a}]"}
+            locked_fields={@locked_fields}
+            cursors={@cursors}
+          >
+            <label class="block space-y-1">
+              <span class="text-xs font-medium text-base-content/70">{@label_a}</span>
+              <input
+                type="text"
+                name={"#{@name}[#{i}][#{@key_a}]"}
+                value={item[@key_a]}
+                placeholder={@label_a}
+                aria-label={@label_a}
+                readonly={field_locked?(@locked_fields, "#{@name}[#{i}][#{@key_a}]")}
+                {field_attrs("#{@name}[#{i}][#{@key_a}]")}
+                class="field-input w-full text-sm"
+              />
+            </label>
+          </.lockable_field>
+          <.lockable_field
+            name={"#{@name}[#{i}][#{@key_b}]"}
+            locked_fields={@locked_fields}
+            cursors={@cursors}
+          >
+            <label class="block space-y-1">
+              <span class="text-xs font-medium text-base-content/70">{@label_b}</span>
+              <textarea
+                name={"#{@name}[#{i}][#{@key_b}]"}
+                placeholder={@label_b}
+                aria-label={@label_b}
+                rows="2"
+                readonly={field_locked?(@locked_fields, "#{@name}[#{i}][#{@key_b}]")}
+                {field_attrs("#{@name}[#{i}][#{@key_b}]")}
+                class="field-input w-full text-sm"
+              >{item[@key_b]}</textarea>
+            </label>
+          </.lockable_field>
         </div>
         <button
           type="button"
@@ -608,6 +639,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   # serve both (`BlockParams.row_field?/2` gates the events per block type).
   # Renders nothing for a block with no declared row fields.
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
 
   def declared_rows_editor(assigns) do
     assigns =
@@ -636,17 +669,25 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
         class="flex items-start gap-2 rounded border border-base-content/10 p-2"
       >
         <div class="grid grow gap-2 sm:grid-cols-2">
-          <label :for={key <- spec.keys} class="block space-y-1">
-            <span class="text-xs font-medium text-base-content/70">{dsl_label(key)}</span>
-            <input
-              type="text"
-              name={"#{spec.name}[#{i}][#{key}]"}
-              value={item[key]}
-              aria-label={dsl_label(key)}
-              phx-debounce="300"
-              class="field-input w-full text-sm"
-            />
-          </label>
+          <.lockable_field
+            :for={{key, name} <- Enum.map(spec.keys, &{&1, "#{spec.name}[#{i}][#{&1}]"})}
+            name={name}
+            locked_fields={@locked_fields}
+            cursors={@cursors}
+          >
+            <label class="block space-y-1">
+              <span class="text-xs font-medium text-base-content/70">{dsl_label(key)}</span>
+              <input
+                type="text"
+                name={name}
+                value={item[key]}
+                aria-label={dsl_label(key)}
+                readonly={field_locked?(@locked_fields, name)}
+                {field_attrs(name)}
+                class="field-input w-full text-sm"
+              />
+            </label>
+          </.lockable_field>
         </div>
         <button
           type="button"
@@ -698,6 +739,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   # read-only on a translation (and the pickers that write it are disabled),
   # an empty `:fallback` one shows what it inherits. Inactive by default.
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
   attr :localization, :map, default: nil
   attr :kind, :any, default: nil
 
@@ -831,6 +874,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
 
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:url}
         label={gettext("Video URL")}
         placeholder={gettext("…or paste a URL to a video hosted elsewhere")}
@@ -841,6 +886,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:title}
         label={gettext("Title")}
         localization={@localization}
@@ -850,6 +897,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:caption}
         label={gettext("Caption")}
         localization={@localization}
@@ -860,6 +909,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       <div :if={@bf[:captions_media_id].value not in [nil, ""]} class="grid grid-cols-2 gap-2">
         <.block_input
           bf={@bf}
+          locked_fields={@locked_fields}
+          cursors={@cursors}
           name={:captions_label}
           label={gettext("Captions label")}
           localization={@localization}
@@ -869,6 +920,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
         />
         <.block_input
           bf={@bf}
+          locked_fields={@locked_fields}
+          cursors={@cursors}
           name={:captions_lang}
           label={gettext("Captions language")}
           placeholder="en"
@@ -906,6 +959,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   end
 
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
   attr :localization, :map, default: nil
   attr :kind, :any, default: nil
 
@@ -953,6 +1008,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
 
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:url}
         label={gettext("Audio URL")}
         placeholder={gettext("…or paste a URL to audio hosted elsewhere")}
@@ -963,6 +1020,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:title}
         label={gettext("Title")}
         localization={@localization}
@@ -972,6 +1031,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       />
       <.block_input
         bf={@bf}
+        locked_fields={@locked_fields}
+        cursors={@cursors}
         name={:caption}
         label={gettext("Caption")}
         localization={@localization}
@@ -993,6 +1054,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
   end
 
   attr :bf, :any, required: true
+  attr :locked_fields, :any, required: true
+  attr :cursors, :any, required: true
 
   def gallery_editor(assigns) do
     assigns =
@@ -1011,7 +1074,14 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       <%!-- The gallery draws its own fields, so it is excluded from
             `dsl_block_fields/1` — which means anything not rendered here is
             unreachable from the editor entirely. `title` is one of them. --%>
-      <.input field={@bf[:title]} label={gettext("Heading (optional)")} />
+      <.lockable_field name={@bf[:title].name} locked_fields={@locked_fields} cursors={@cursors}>
+        <.input
+          field={@bf[:title]}
+          label={gettext("Heading (optional)")}
+          readonly={field_locked?(@locked_fields, @bf[:title].name)}
+          {field_attrs(@bf[:title].name)}
+        />
+      </.lockable_field>
 
       <.input
         field={@bf[:layout]}
@@ -1052,24 +1122,38 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           <div class="grow space-y-1">
             <input type="hidden" name={"#{@name}[#{i}][url]"} value={image["url"]} />
             <input type="hidden" name={"#{@name}[#{i}][media_id]"} value={image["media_id"]} />
-            <input
-              type="text"
+            <.lockable_field
               name={"#{@name}[#{i}][alt]"}
-              value={image["alt"]}
-              placeholder={gettext("Alt text — leave blank only if decorative")}
-              aria-label={gettext("Alt text")}
-              phx-debounce="300"
-              class="field-input px-2 py-1 text-sm"
-            />
-            <input
-              type="text"
+              locked_fields={@locked_fields}
+              cursors={@cursors}
+            >
+              <input
+                type="text"
+                name={"#{@name}[#{i}][alt]"}
+                value={image["alt"]}
+                placeholder={gettext("Alt text — leave blank only if decorative")}
+                aria-label={gettext("Alt text")}
+                readonly={field_locked?(@locked_fields, "#{@name}[#{i}][alt]")}
+                {field_attrs("#{@name}[#{i}][alt]")}
+                class="field-input px-2 py-1 text-sm"
+              />
+            </.lockable_field>
+            <.lockable_field
               name={"#{@name}[#{i}][caption]"}
-              value={image["caption"]}
-              placeholder={gettext("Caption (optional)")}
-              aria-label={gettext("Caption")}
-              phx-debounce="300"
-              class="field-input px-2 py-1 text-sm"
-            />
+              locked_fields={@locked_fields}
+              cursors={@cursors}
+            >
+              <input
+                type="text"
+                name={"#{@name}[#{i}][caption]"}
+                value={image["caption"]}
+                placeholder={gettext("Caption (optional)")}
+                aria-label={gettext("Caption")}
+                readonly={field_locked?(@locked_fields, "#{@name}[#{i}][caption]")}
+                {field_attrs("#{@name}[#{i}][caption]")}
+                class="field-input px-2 py-1 text-sm"
+              />
+            </.lockable_field>
           </div>
 
           <div class="flex flex-col">
@@ -1306,8 +1390,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
     """
   end
 
-  # Simple per-type field editors for a nested child block. Inputs are nameless
-  # (they never enter the form's params) and commit to socket state via
+  # Simple per-type field editors for a nested child block. Inputs are named
+  # outside the form's params (`nested_name/3`) and commit to socket state via
   # `col_update_child` on blur/change — see the columns handlers.
   #
   # A field the child's block declares `localized: :shared` is read-only on a
@@ -1339,6 +1423,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           <span class="text-xs font-medium text-base-content/70">{label}</span>
           <input
             type="text"
+            name={nested_name(@block_id, @child, field)}
             value={nested_field_value(@child, field)}
             placeholder={nested_placeholder(@localization, @module, field, @child, label)}
             readonly={nested_locked?(@localization, @module, field)}
@@ -1362,23 +1447,25 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           }
         />
       </div>
-      <%!-- Named, unlike its nameless siblings above, and the name carries the
-      identifiers (#893). A `<select>` inside a form routes its own `phx-change`
-      through LiveView's `pushInput`, which serializes the form filtered to the
-      changed input's `name` and scrapes `phx-value-*` off the FORM, not the
-      element — so a nameless select sends neither its value nor its ids, and
-      the handler head could not match. The text inputs beside it work because
+      <%!-- Here the name carries the identifiers to the server (#893).
+      A `<select>` inside a form routes its own `phx-change` through LiveView's
+      `pushInput`, which serializes the form filtered to the changed input's
+      `name` and scrapes `phx-value-*` off the FORM, not the element — so a
+      select without a name sends neither its value nor its ids, and the
+      handler head could not match. The text inputs beside it work because
       `phx-blur` is not a form binding and goes through `pushEvent`, which does
       carry `phx-value-*`; that asymmetry is what hid this.
 
       Named outside the `form[...]` namespace on purpose, so it stays out of the
-      content changeset exactly as the nameless inputs do: `validate` matches
-      `%{"form" => params}` and never sees this key, and the nested tree is
-      re-injected from socket state by `inject_children/2` regardless. --%>
+      content changeset: `validate` matches `%{"form" => params}` and never
+      reads this key, and the nested tree is re-injected from socket state by
+      `inject_children/2` regardless. The text inputs are named the same way so
+      that typing not sent yet can be told apart from a peer's change to another
+      child (`FormFocus`, #3877). --%>
       <label :if={@child["_type"] == "heading"} class="block space-y-1">
         <span class="text-xs font-medium text-base-content/70">{gettext("Heading level")}</span>
         <select
-          name={"col_child[#{@block_id}][#{@child["id"]}][level]"}
+          name={nested_name(@block_id, @child, "level")}
           phx-change="col_update_child"
           class="field-select text-sm"
         >
@@ -1387,12 +1474,16 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           was `selected` and the browser showed the first — H1 — while delivery
           renders `h2`, because `Blocks.Heading.clamp/1` falls back to its default.
           Harmless while the control was inert; a lie now that it works. --%>
-          <option :for={n <- 1..6} value={n} selected={child_heading_level(@child) == n}>H{n}</option>
+          <option :for={n <- 1..6} value={n} selected={nested_field_value(@child, "level") == n}>
+            H{n}
+          </option>
         </select>
       </label>
     </div>
     """
   end
+
+  defp nested_name(block_id, child, field), do: "col_child[#{block_id}][#{child["id"]}][#{field}]"
 
   # The declared block field behind a nested input, or `nil` for one that is
   # not a field of its own (rich text's `"html"` edits `body`).
@@ -1416,19 +1507,6 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
       text
     else
       _none -> label
-    end
-  end
-
-  # The level the select must show: what `KilnCMS.Blocks.Heading` will render,
-  # not what happens to be stored. Anything outside 1..6 — including a missing
-  # or unparseable value — resolves to the same default that block clamps to, so
-  # the control and the published page cannot disagree.
-  @heading_default_level 2
-
-  defp child_heading_level(child) do
-    case to_int(child["level"]) do
-      n when n in 1..6 -> n
-      _out_of_range -> @heading_default_level
     end
   end
 end

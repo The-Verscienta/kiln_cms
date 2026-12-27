@@ -15,6 +15,7 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
 
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.GenerateKeyWorker
+  alias KilnCMS.Provenance.GenerateMlDsaKeyWorker
   alias KilnCMS.Provenance.KeyRegistry
   alias KilnCMS.Provenance.Signer
   alias KilnCMS.Repo
@@ -77,12 +78,8 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     )
   end
 
-  defp key_jobs do
-    Repo.all(
-      from j in Oban.Job,
-        where: j.worker == "KilnCMS.Provenance.GenerateKeyWorker",
-        select: j.args
-    )
+  defp key_jobs(worker \\ GenerateKeyWorker) do
+    Repo.all(from j in Oban.Job, where: j.worker == ^inspect(worker), select: j.args)
   end
 
   defp run_key_job, do: GenerateKeyWorker.perform(%Oban.Job{args: %{}})
@@ -178,12 +175,92 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     refute KilnCMS.Keys.provenance_key_mounted?()
   end
 
-  test "a clone with no generated key loses nothing and queues nothing" do
+  # A run cannot tell "never had a key" from "an earlier run removed it", so it
+  # queues the job for both; the worker decides.
+  test "a clone with no generated key loses nothing and still gets one" do
     summary = Scrub.run([])
 
     assert summary.provenance_key_removed == 0
-    assert key_jobs() == []
+    assert key_jobs() == [%{}]
     refute Provenance.key_available?()
+  end
+
+  test "with provenance off and no key to remove, nothing is queued" do
+    config = Application.get_env(:kiln_cms, Provenance)
+    Application.put_env(:kiln_cms, Provenance, Keyword.put(config, :enabled, false))
+
+    assert Scrub.run([]).provenance_key_removed == 0
+    assert key_jobs() == []
+  end
+
+  # The key goes before the accounts are anonymized. A run that stops there
+  # queues nothing, and the next one finds no key left to remove.
+  test "a run that stops while anonymizing, then a second run, queues one key job" do
+    admin = platform_admin()
+    {:ok, :generated} = Provenance.ensure_key(admin)
+
+    # Another row holds the address this account's erasure needs.
+    in_the_way =
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: "anonymized-#{admin.id}@deleted.invalid",
+        hashed_password: "erased",
+        anonymized_at: DateTime.utc_now(),
+        role: :viewer
+      })
+
+    assert_raise Ash.Error.Invalid, fn -> Scrub.run([]) end
+    assert {:error, _not_found} = KilnCMS.Firing.get_provenance_settings(authorize?: false)
+    assert key_jobs() == []
+
+    Repo.delete!(in_the_way)
+    summary = Scrub.run([])
+
+    assert summary.users_anonymized == 1
+    assert summary.provenance_key_removed == 0
+    assert key_jobs() == [%{}]
+    assert :ok = run_key_job()
+    assert Provenance.key_available?()
+  end
+
+  test "every ML-DSA-65 key goes too, retired ones included (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys
+
+    store!(public_only())
+    store!(public_only(), %{status: :retired})
+    assert length(KeyRegistry.additional()) == 2
+
+    assert Scrub.run([]).provenance_signing_keys_removed == 2
+    assert KeyRegistry.additional() == []
+    assert Repo.aggregate(Provenance.SigningKey, :count) == 0
+  end
+
+  # Queued with the RSA key's job, and made after it whichever runs first.
+  test "the ML-DSA-65 key's job is queued on the same condition (#3829)" do
+    import KilnCMS.Test.ProvenanceKeys
+    ml_dsa_supported!(true)
+
+    configure_keys!(enabled: false)
+    Scrub.run([])
+    assert key_jobs(GenerateMlDsaKeyWorker) == []
+
+    configure_keys!(enabled: true)
+    Scrub.run([])
+    assert key_jobs(GenerateMlDsaKeyWorker) == [%{}]
+    assert {:snooze, _seconds} = GenerateMlDsaKeyWorker.perform(%Oban.Job{args: %{}})
+  end
+
+  @tag :ml_dsa
+  test "a scrubbed clone gets an ML-DSA-65 key of its own (#3829)" do
+    {:ok, :generated} = Provenance.ensure_key(platform_admin())
+    [%{key_id: production}] = KeyRegistry.additional()
+
+    assert Scrub.run([]).provenance_signing_keys_removed == 1
+    assert KeyRegistry.additional() == []
+    assert :ok = run_key_job()
+    assert :ok = GenerateMlDsaKeyWorker.perform(%Oban.Job{args: %{}})
+
+    assert [%{key_id: staging, status: :active}] = KeyRegistry.additional()
+    refute staging == production
   end
 
   test "a re-scrub of a clone that has its own key removes it again" do

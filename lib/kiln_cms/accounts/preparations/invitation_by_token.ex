@@ -5,7 +5,8 @@ defmodule KilnCMS.Accounts.Preparations.InvitationByToken do
 
   Hashes the argument and compares hashes, so the plaintext is never in a query
   and a database read cannot be turned back into a link. A row past its
-  `expires_at` matches nothing, exactly like a made-up token.
+  `expires_at` matches nothing, exactly like a made-up token. So does a row
+  whose tier this release does not know (#3508): it can't be accepted here.
 
   System-only. The action's policy forbids every authorized caller, and this
   refuses an actor-carrying call itself, because the platform-admin bypass on
@@ -17,6 +18,7 @@ defmodule KilnCMS.Accounts.Preparations.InvitationByToken do
   require Ash.Query
 
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.RoleGrant
 
   @impl true
   def prepare(query, _opts, %{actor: actor}) when not is_nil(actor),
@@ -26,7 +28,11 @@ defmodule KilnCMS.Accounts.Preparations.InvitationByToken do
     case Ash.Query.get_argument(query, :token) do
       token when is_binary(token) and token != "" ->
         hash = Invitations.hash(token)
-        Ash.Query.filter(query, token_hash == ^hash and expires_at > now())
+
+        Ash.Query.filter(
+          query,
+          token_hash == ^hash and expires_at > now() and role in ^RoleGrant.tiers()
+        )
 
       _blank ->
         Ash.Query.filter(query, false)

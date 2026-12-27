@@ -93,6 +93,7 @@ export type {
   ResolveNotFound,
   ResolveResult,
   ResourceRef,
+  RestoreLeftOut,
   RestoreResult,
   Revision,
   RevisionDetail,

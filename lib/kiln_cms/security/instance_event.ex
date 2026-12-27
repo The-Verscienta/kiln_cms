@@ -101,7 +101,38 @@ defmodule KilnCMS.Security.InstanceEvent do
     # one window (`KilnCMS.Accounts.SignInVelocity`). No actor and no
     # address. At most once per window across the cluster; raises the
     # platform alert `sign_in_velocity`.
-    :sign_in_velocity_exceeded
+    :sign_in_velocity_exceeded,
+    # A platform admin downloaded this log as CSV (#4042). A site log's
+    # download is an event of the same name in that site's log.
+    :security_log_exported,
+    # One-button upgrades (ADR 0121). A platform admin asked for an upgrade
+    # to a version, or withdrew the request; the target is the request
+    # (`KilnCMS.Security.UpgradeRequest`).
+    :upgrade_requested,
+    :upgrade_request_cancelled,
+    # The updater claimed the request, or a terminal report of its closed
+    # it. No actor: the updater is not a person. Its credential is named.
+    :upgrade_request_claimed,
+    :upgrade_request_closed,
+    # A request's time ran out. No actor.
+    :upgrade_request_expired,
+    # The updater reported what it did or refused. No actor; the target is
+    # the report (`KilnCMS.Security.UpgradeReport`).
+    :upgrade_report_received,
+    # The updater's credential (`KilnCMS.Security.UpdaterCredential`): a
+    # platform admin minted one or revoked one; the target is the credential.
+    :updater_credential_minted,
+    :updater_credential_revoked,
+    # A live credential was presented from outside its own networks
+    # (`KilnCMS.Security.UpdaterAuth`). No actor. At most once per credential
+    # per alert window on each node.
+    :updater_credential_network_refused,
+    # A platform admin, or the operator on the server (no actor, `via:
+    # "release"`), replaced the stored ML-DSA-65 provenance key, or deleted a
+    # retired one that no secret opens (#3829). The target is the new key's
+    # row, or the deleted one (`KilnCMS.Provenance.SigningKey`).
+    :provenance_key_rotated,
+    :provenance_key_forgotten
   ]
 
   @metadata_keys %{
@@ -118,7 +149,8 @@ defmodule KilnCMS.Security.InstanceEvent do
     backup_destination_changed: ~w(changed name kind enabled prune secrets_changed),
     backup_destination_deleted: ~w(name kind enabled),
     # `node`: the node the Test ran on (a Local destination is that node's disk).
-    backup_destination_tested: ~w(name kind ok node),
+    # `fingerprint`: the host key a passing SFTP Test verified (#3768).
+    backup_destination_tested: ~w(name kind ok node fingerprint),
     # `adopted` / `removed`: backup-directory ids, comma-joined, or "none".
     backup_destination_adoptions_changed: ~w(name kind adopted removed),
     backup_destination_host_key_trusted:
@@ -147,7 +179,27 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `installation_challenge`: whether browser sign-ins are now challenged
     # installation-wide.
     sign_in_velocity_exceeded:
-      ~w(failures distinct window_minutes challenge installation_challenge)
+      ~w(failures distinct window_minutes challenge installation_challenge),
+    # As in a site's log (`KilnCMS.Security.Event`).
+    security_log_exported: ~w(format type rows outcome),
+    upgrade_requested: ~w(target_version),
+    upgrade_request_cancelled: ~w(target_version),
+    # `claim_id`: the id the updater sent; `credential_id`: its credential.
+    upgrade_request_claimed: ~w(target_version claim_id credential_id),
+    # `outcome`: the closing report's; `credential_id`: the reporting
+    # credential; `was`: `pending` or `claimed`.
+    upgrade_request_closed: ~w(target_version outcome credential_id was),
+    upgrade_request_expired: ~w(target_version was reason),
+    # `closed_request`: whether the report closed the request it names.
+    upgrade_report_received:
+      ~w(outcome reason from_version to_version trigger request_id credential_id closed_request),
+    # `cidrs`: how many networks the credential is bound to, never which.
+    updater_credential_minted: ~w(name cidrs),
+    updater_credential_revoked: ~w(name),
+    updater_credential_network_refused: ~w(name),
+    # Key ids, which are public.
+    provenance_key_rotated: ~w(old_key_id new_key_id via),
+    provenance_key_forgotten: ~w(key_id via)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

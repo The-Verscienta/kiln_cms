@@ -203,6 +203,35 @@ defmodule KilnCMSWeb.BrandingLiveTest do
       assert row.app_icon_size == nil
     end
 
+    # #4058: the nightly re-check writes the row while a settings page is open.
+    test "a page left open doesn't put back a size the nightly re-check changed", ctx do
+      stub_icon(512, 512)
+      save_icon(ctx, "/uploads/icon.png")
+
+      for {size, failures, now, expected} <- [
+            # Gone bad: cleared overnight, and still bad.
+            {nil, 2, 300, nil},
+            # One failed night: the save measures again rather than vouch for it.
+            {512, 1, 300, nil},
+            # Re-measured overnight: the save keeps that, without fetching.
+            {1024, 0, 300, 1024}
+          ] do
+        {:ok, lv, _html} = live(ctx.conn, ~p"/editor/branding")
+
+        Ash.Seed.update!(row!(ctx.org), %{
+          app_icon_size: size,
+          app_icon_verify_failures: failures
+        })
+
+        stub_icon(now, now)
+
+        assert {:error, {:redirect, _}} =
+                 lv |> form("#branding-form", branding: %{site_name: "Later"}) |> render_submit()
+
+        assert %{app_icon_size: ^expected, app_icon_verify_failures: 0} = row!(ctx.org)
+      end
+    end
+
     test "a URL the image policy forbids is never fetched", ctx do
       # No stub is installed, so a fetch here would go to the real adapter. The
       # save must fail on the validation, not on a network round trip: the

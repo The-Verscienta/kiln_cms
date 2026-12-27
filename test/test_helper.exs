@@ -20,6 +20,61 @@ if System.get_env("KILN_REQUIRE_ML_KEM") in ~w(1 true yes on) and
           "(#{inspect(:crypto.info_lib())}): the ML-KEM tests would skip"
 end
 
+# The same for ML-DSA-65, which operator SSO verifies ID tokens with (#4002):
+# tests that sign or check a real signature are tagged `:ml_dsa` and excluded
+# where `:crypto` can't, and the `ml_kem` job sets KILN_REQUIRE_ML_DSA=1. What
+# needs no signature (the boot check, a refused key or header) is untagged.
+ml_dsa_exclusion =
+  cond do
+    KilnCMS.Crypto.Capabilities.ml_dsa_65?(KilnCMS.Crypto.Capabilities.report()) ->
+      []
+
+    System.get_env("KILN_REQUIRE_ML_DSA") in ~w(1 true yes on) ->
+      raise "KILN_REQUIRE_ML_DSA is set, but this OTP's :crypto has no ML-DSA-65 " <>
+              "(#{inspect(:crypto.info_lib())}): the :ml_dsa tests would be excluded"
+
+    true ->
+      IO.puts(:stderr, "note: excluding :ml_dsa tests — this OTP's :crypto has no ML-DSA-65")
+      [:ml_dsa]
+  end
+
+# The relay that leaves out TLS 1.3's middlebox message (#4053) is `openssl
+# s_server -no_middlebox` on loopback (`KilnCMS.Test.NoMiddleboxTLSServer`).
+# `:no_middlebox_server` tests need that binary; `:no_middlebox_hybrid` ones
+# also need it, and this OTP, to offer x25519mlkem768. The `ml_kem` job has
+# both, so there KILN_REQUIRE_ML_KEM fails the run instead of excluding them.
+no_middlebox_exclusion =
+  cond do
+    KilnCMS.Test.NoMiddleboxTLSServer.hybrid?() and
+        KilnCMS.Crypto.Capabilities.post_quantum_key_exchange?(
+          KilnCMS.Crypto.Capabilities.report()
+        ) ->
+      []
+
+    System.get_env("KILN_REQUIRE_ML_KEM") in ~w(1 true yes on) ->
+      raise "KILN_REQUIRE_ML_KEM is set, but there is no `openssl` binary whose s_server " <>
+              "offers -no_middlebox and X25519MLKEM768: the :no_middlebox_hybrid tests " <>
+              "would be excluded"
+
+    KilnCMS.Test.NoMiddleboxTLSServer.available?() ->
+      IO.puts(
+        :stderr,
+        "note: excluding :no_middlebox_hybrid tests — this OTP or the openssl binary " <>
+          "can't offer x25519mlkem768"
+      )
+
+      [:no_middlebox_hybrid]
+
+    true ->
+      IO.puts(
+        :stderr,
+        "note: excluding :no_middlebox_server and :no_middlebox_hybrid tests — needs an " <>
+          "openssl binary whose s_server has -no_middlebox"
+      )
+
+      [:no_middlebox_server, :no_middlebox_hybrid]
+  end
+
 # In-app backups (#484) really shell out to pg_dump/pg_restore — a mocked
 # backup proves nothing, since the whole premise is that the file it writes is
 # one `scripts/restore.sh` can restore. Where the client tools are missing (or
@@ -224,6 +279,8 @@ else
   ExUnit.start(
     exclude:
       [strict_tenancy: true] ++
+        ml_dsa_exclusion ++
+        no_middlebox_exclusion ++
         pg_tools_exclusion ++
         libpq_exclusion ++
         qpdf_exclusion ++

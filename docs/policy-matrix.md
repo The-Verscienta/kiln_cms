@@ -15,7 +15,7 @@ has three values:
 |-----------|-------------------------------------------------------------------|
 | `:admin`  | Full access. A `bypass` clause on every resource short-circuits all checks. |
 | `:editor` | Authors content, manages taxonomy/media, runs draft→review transitions. |
-| `:viewer` | Default on registration (on a site that holds sign-ups for approval, only once approved: until then the account holds no tier anywhere). Reads published content only; no authoring. |
+| `:viewer` | Default on registration, on the site registered on only (on a site that holds sign-ups for approval, only once approved: until then the account holds no tier anywhere). Reads published content only; no authoring. |
 
 ### Audiences (the read axis)
 
@@ -99,9 +99,11 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
   `revoke`; `User` and `OrgMembership` `revoke_temporary_role` and
   `expire_role_grant`; `InstanceSessions` `sign_out_everyone`;
   `OrgMembership` `destroy`; `Invitation` `revoke`; `DestinationConfig`
-  `destroy` and `reorder`. A generic action that only reads operational
+  `destroy` and `reorder`; `Security.UpgradeRequest` `cancel`;
+  `Security.UpdaterCredential` `revoke`. A generic action that only reads operational
   state (`PluginHealthReport` `cached`, `Backups.Run` `check_download`) counts
-  as a read;
+  as a read, and `PluginHealthReport` `check`, the one entry of
+  `ConsoleOrigin.power_neutral/0`, stays allowed (#3863);
 - **any read** of `User`, `OrgMembership`, `Invitation`, `ApiKey`,
   `PushSubscription`, `Passkey`, `Mail.SuppressedRecipient`,
   `Billing.WebhookEvent` or `Security.InstanceEvent`. Except: the
@@ -113,7 +115,9 @@ count that can't be told), `Accounts.Checks.PlatformAdmin` does not match:
 
 Under the refusal, removing a membership that isn't `:active`, or an
 account's last one, is refused (`Validations.RemovalReducesPower`): either
-would give the account its `User.role` on the default org.
+would give the account its `User.role` on the default org. A last `:active`
+one may go when the account has no more than a plain `:viewer` role to fall
+back to, as everyone who only signed up has (ADR 0118).
 
 A `bypass PlatformAdmin` that doesn't match falls through to the resource's
 own policies, so a platform admin then gets what any signed-in user gets
@@ -222,6 +226,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Firing.ReferenceEdge` | `read`, `from_source`, `to_target`, `upsert`, `destroy` | `destroy`, `read`, `from_source`, `to_target`, `upsert`: `:firing` | The re-fire wave rebuilds a document's outgoing edges on every fire and walks them backwards to find referrers. The graph is derived from the document itself and has no caller-facing write path (`forbid_if always()` for everyone, admin included), so the fire path was the only thing the old bypass existed for. |
 | `Firing.PublishedArtifact` | `read`, `for_document`, `get_surface`, `upsert`, `destroy`, `refire` | `read`, `for_document`, `get_surface`: `:delivery`, `:firing` · `destroy`, `upsert`: `:firing` · `refire`: `:overlay` | The firing engine is the only writer an artifact has ever had, and unpublish is the only destroyer. `refire` (#2048, `KilnCMS.Firing.refire/3`) is the covered way for an overlay's own code — a handler for another install's webhook, with no person behind it — to re-fire named documents, so it admits the `:overlay` label (and editors); it only queues the normal fire job, which then writes as `:firing`. On read the actor is admitted **alongside** `Checks.DocumentReadable`, not instead of it: delivery settles the audience question on the *document* first (`Firing.Delivery.resolve/5`) and then fetches the body by id, so re-running the document check there with the anonymous actor would refuse every gated page delivery had just unlocked. |
 | `Firing.SyncExposure` | all (`read`, `for_documents`, `record`) | `read`, `record`, `for_documents`: `:feed`, `:sync` | The record of which document ids Kiln has disclosed to anonymous callers. Written by the sync API as `:sync` for each upsert it serves (`GET /api/sync`, `KilnCMS.Firing.Sync`, and `KilnCMS.Firing.SyncExposureBackfill`, which walks the sync snapshot to record what is already public), and by the change feed's publisher as `:feed` before it shows a public `published` / `updated` event to anonymous `GET /api/feed` streams (`KilnCMS.Delivery.Feed`, #2275). A sync tombstone may name only an id recorded here, and so may a feed `withdrawn`, except the ordinary unpublish of a still-public document; the table is what keeps a never-public draft, gated or locked document out of a delta and off the stream. No person has a read or write path — `forbid_if always()` for everyone, admin included. |
+| `Provenance.SigningKey` | `rotate`, `forget` **only** | `rotate`, `forget`: `:release_provenance_keys` | The stored ML-DSA-65 content-signing keys (#3829), from a shell on the server: `KilnCMS.Release.rotate_provenance_signing_key/1` replaces the active key and `forget_provenance_signing_key/1` deletes a retired one that no secret opens, as `Provenance.MlDsaKey.shell/0`, because an operator there has no account to act as. Each records its event in the instance security log with no person and `via` `release`. The label may not read or `generate`: the release functions look the row up themselves (`authorize?: false`), and the action reads it again before it writes. |
 | `CMS.TypeDefinition` | every read (`read`, `by_name`, `archived`, `get_by_id_including_archived`) | `read`, `archived`, `get_by_id_including_archived`, `by_name`: `:cms_registry`, `:firing`, `:operator`, `:promotion` | Read-only. The fire path resolves a dynamic document's public type name and its schema.org `@type` from its definition. Writing one is still admin-only. |
 | `CMS.FieldDefinition` | `read`, `for_type`, `for_definition`, `inverse_of`, `refresh_time_dependent` | `read`, `for_type`, `for_definition`, `inverse_of`: `:cms_bookkeeping`, `:cms_registry`, `:computed_fields`, `:events`, `:firing`, `:localization`, `:schema_export` · `refresh_time_dependent`: `:computed_fields` | Read-only, plus the daily computed-field refresh. `refresh_time_dependent` (`Computed.DailyRefresh`) is the scheduled action that moves `today()` formulas to the site's new day; it walks every org, so it sits ABOVE the admin bypass and admits only the scheduler (`AshObanInteraction`) and `:computed_fields` (an operator running it by hand) — no admin. It reads the computed definitions as `:computed_fields` with `authorize_with: :error`, since a refused read would freeze every countdown silently. Firing needs the field schema to turn a document's `custom_fields` values into JSON-LD, and every content write validates against it (`Changes.ApplyCustomFields`, as `CMS.Bookkeeping.system/0`, #1659, with `authorize_with: :error` — a filtered "no definitions" would drop every stored value). Field-level localization (#1327, `:localization`) reads each field's `localization` mode to know which values to share between locale variants or fill along the fallback chain. Which reverse fields a type shows (R4, `inverse_of`) is read as `:cms_registry` by `CMS.ReverseFields` — the editor, GraphQL's `referencedBy(inverse:)` and the schema export — and by `Validations.InverseName` to keep the names unique. Defining a field is still admin-only. |
 | `CMS.FieldSection` | every read (`read`, `for_type`, `for_definition`) | `read`, `for_type`, `for_definition`: `:schema_export` | Read-only. How each section of a type's custom fields is laid out in the editor (#2280); the schema export reports a fieldset or tab layout as `x-kiln-section-display`, reading it as it reads the field definitions — `authorize_with: :error`, so a refused read fails the export instead of dropping the annotation. Laying out a section is admin-only. |
@@ -230,13 +235,15 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Search.BlockEmbedding` | `read`, `for_document`, `for_documents`, `nearest`, `document_centroids`, `upsert`, `destroy` | `destroy`, `read`, `for_document`, `for_documents`, `upsert`, `nearest_to_vector`, `nearest`, `document_centroids`: `:search` | The per-block semantic index. `Search.BlockIndexer` is the only writer it has ever had — rows are derived from the document's own block tree — and `BlockSearch` / `Search.Related` / `Organize` are its only readers. `document_centroids` (#1596) is a read in all but name — the same rows, averaged per document in SQL — and admits the same two readers as `read`, the search system actor and editors. `for_documents` (#2814) is the relevance floor in `Search.hybrid/3` reading the blocks of hits it already holds, by id. Whether a *caller* may see a hit is decided one tier up, when the matching document is hydrated under their own authorization. |
 | `Search.DocumentChunkEmbedding` | `read`, `for_document`, `for_documents`, `nearest_to_vector`, `create`, `destroy` | `create`, `destroy`, `read`, `for_document`, `for_documents`, `nearest_to_vector`: `:search` | Vectors over the part of a long document's `search_text` past the embedder's window (#1940). `Search.DocumentChunkIndexer` (inside `EmbeddingWorker`) and the content `:purge` are its only writers; the block leg of `Search.hybrid/3` and its relevance floor (`for_documents`, #2814, the chunks of hits it already holds, by id) its only readers. Rows hold no text, but read the way `BlockEmbedding` is — the search system actor and editors — and whether a *caller* may see the document a chunk points at is decided by reading the document under their own authorization. |
 | `Search.TagEmbedding` | `read`, `for_tags`, `nearest`, `upsert`, `destroy` | `destroy`, `read`, `for_tags`, `upsert`, `nearest_to_vector`, `nearest_any`: `:search` | Same shape, for tag-name vectors: written by `TagEmbeddingWorker` and `Search.Related`, read by `Search.Related` only. |
+| `CMS.StorageMarker` | all (`for_store`, `establish`, `record`, `forget`) | `for_store`, `establish`, `record`, `forget`: `:media` | The random id Kiln expects in a media volume's `.kiln-volume` file or a private bucket's marker object (#4021, #4024). `Storage.LocalVolume` reads it (`for_store`, with `authorize_with: :error`) before a file is stored on the Local adapter and before one is taken for gone, and records the volume it has proven (`record`, an upsert). `Storage.Marker` does the same for a bucket, recorded once (`establish`), for `AVStripWorker` and `QuarantineReaper`. `Release.trust_media_storage/1` drops or replaces one (`forget`, `record`). Installation-wide, with no tenant: all sites share the operator's store. No person reads or writes a row, platform admin included, and there is no API surface. |
 | `CMS.MediaDerivative` | all (`read`, `for_item`, `record`, `destroy`) | `destroy`, `read`, `for_item`, `record`: `:media_transforms` | The bookkeeping row behind each cached on-the-fly image transform (`/media/:id/t/…`). `Media.Derivatives` is its only reader and writer: it counts an item's rows against the per-item budget, prunes the ones cut from a replaced original or around a moved focal point, and lists them for a purge. No person — admin included — reads or writes a row, and there is no API surface. Who may *see* a transform is decided on the `MediaItem`, by the transform controller's ordinary policy-checked read. |
 | `CMS.MediaItem` | `read` **only**, named inside the `action_type(:read)` policy | `read`: `:publish_gate` | The alt-text publish gate (`Validations.MediaAltText`) asks which of a document's media ids are marked `decorative`. It also runs for `publish_scheduled`, whose caller is the AshOban scheduler with no actor, so it cannot read as the caller. Narrowed by `forbid_unless action(:read)`: through `library` or `search` it reads only what a stranger may (public, not quarantined), `trashed` stays admin-only, and it has no write. A refusal fails the publish closed ("alt text could not be checked"), never "not decorative". |
 | `CMS.Consent` | `for_content` **only** | `for_content`: `:publish_gate` | The required-consent publish gate (`Validations.RequiredConsent`) lists one document's consents, for the same reason (the scheduler has no actor). It may not record a consent or list them all. A refusal fails the publish closed ("consents could not be checked"), never "nothing required". |
-| `CMS.MediaItem` | `read`, `quarantine_expired`, `record_processing`, `release_quarantine`, `adopt_into_image_backend`, and `purge_quarantined` of a **quarantined** item only | `read`, `release_quarantine`, `record_processing`, `adopt_into_image_backend`, `quarantine_expired`, `purge_quarantined`: `:media` | The media pipeline, as `Media.system/0` (#1659). `VariantWorker`, `AVWorker` and `AVStripWorker` re-read the item they were enqueued for (quarantined or gated included) with `authorize_with: :error`, so a refused read fails the job rather than reading as "gone" — which for the strip would leave the upload quarantined until the reaper deleted it. The derived fields (dimensions, duration, variants, `variant_failures`) are written through `record_processing`, never `update`, so the grant cannot gate an item or touch its tags or editor fields; the strip releases through `release_quarantine`. `QuarantineReaper` scans every site through `quarantine_expired` (a `multitenancy :bypass` read, admitted to the system actor **alone** by a policy above the admin bypass) and purges; the strip purges an upload it refuses. Both purge through `purge_quarantined` (#2610), which is the system actor's **alone** (a policy above the admin bypass) and admitted only while `quarantined == true`: a released item may be in use, and deleting it stays an admin act, through the trash's `purge`, which takes only a trashed item. The regeneration scan reads with `authorize_with: :error` too. `mix kiln.media.adopt_image_backend` (`Media.Adoption`, #1955) scans the same way and writes through `adopt_into_image_backend`, which only sets the image backend, key and URL of a row Kiln holds no file for (a row imported by URL) — never one it already stores or one a backend already holds. Not admitted: `update`, `update_metadata`, the soft `destroy`, `trashed`, `restore`, `purge`, `increment_downloads`. |
+| `CMS.MediaItem` | `read`, `quarantine_expired`, `record_processing`, `release_quarantine`, `adopt_into_image_backend`, `request_derivation`, `complete_derivation`, `record_poster`, `record_derivation_attempt`, `abandon_derivation`, `derivation_due`, `derivation_given_up`, `record_strip_attempt`, `count_strip_attempt`, `excuse_strip_attempt`, `strip_due`, and `purge_quarantined` of a **quarantined** item only | `read`, `release_quarantine`, `record_processing`, `adopt_into_image_backend`, `quarantine_expired`, `purge_quarantined`, `request_derivation`, `complete_derivation`, `record_poster`, `record_derivation_attempt`, `abandon_derivation`, `derivation_due`, `derivation_given_up`, `record_strip_attempt`, `count_strip_attempt`, `excuse_strip_attempt`, `strip_due`: `:media` | The media pipeline, as `Media.system/0` (#1659). `VariantWorker`, `AVWorker` and `AVStripWorker` re-read the item they were enqueued for (quarantined or gated included) with `authorize_with: :error`, so a refused read fails the job rather than reading as "gone" — which for the strip would end the job and leave the upload quarantined. The derived fields (dimensions, duration, variants, `variant_failures`) are written through `record_processing`, never `update`, so the grant cannot gate an item or touch its tags or editor fields; the strip releases through `release_quarantine`. `QuarantineReaper` scans every site through `quarantine_expired` (a `multitenancy :bypass` read, admitted to the system actor **alone** by a policy above the admin bypass) and purges; the strip purges an upload it refuses. Both purge through `purge_quarantined` (#2610), which is the system actor's **alone** (a policy above the admin bypass) and admitted only while `quarantined == true`: a released item may be in use, and deleting it stays an admin act, through the trash's `purge`, which takes only a trashed item. The regeneration scan reads with `authorize_with: :error` too. `mix kiln.media.adopt_image_backend` (`Media.Adoption`, #1955) scans the same way and writes through `adopt_into_image_backend`, which only sets the image backend, key and URL of a row Kiln holds no file for (a row imported by URL) — never one it already stores or one a backend already holds. Outstanding derivation (#3295) is the system actor's **alone**, by a policy above the admin bypass: `Media.Derivation` records and clears an item's request through `request_derivation` and `complete_derivation` (which writes derived fields too), `AVWorker` adds a generated poster through `record_poster`, and `DeriveSweepWorker` reads one site's items through `derivation_due` and `derivation_given_up` and records what it did through `record_derivation_attempt` and `abandon_derivation`. A write that puts files in `variants` through either completing action matches only a public, unquarantined row. A held upload's strip attempts (#3990) are the system actor's **alone** by the same policy: `DeriveSweepWorker` reads one site's overdue uploads through `strip_due` and stamps each through `record_strip_attempt`, and `AVStripWorker` keeps the count of failed strips, which is what lets the reaper delete an upload, through `count_strip_attempt` and `excuse_strip_attempt`. All three write only a row that is still quarantined. Not admitted: `update`, `update_metadata`, the soft `destroy`, `trashed`, `restore`, `purge`, `increment_downloads`. |
 | `CMS.Form` | `read` **only** | `read`: `:forms`, `:form_retention` | The form pipeline, as `Forms.system/0` (#1659). `NotificationWorker` and `AutoresponderWorker` re-read the form a submission was queued for, active or not, with `authorize_with: :error`: a refused read would filter to "form deleted" and the mail would silently never go out, so it fails the job instead. The retention prune (#2265), as `:form_retention`, lists each site's forms (`Forms.RetentionWorker`) and reads the one it prunes (`FormSubmission` `prune_expired`), both with `authorize_with: :error`. Building, editing or deleting a form stays admin-only. |
 | `CMS.FormField` | `for_form` **only** | `for_form`: `:forms` | The submission is validated against the form's fields; `AutoresponderWorker` and the autoresponder-template validation (`Forms.Autoresponder.definitions_for_form/4`, which a seed or template instantiation reaches with no editor session) read them too. Every one runs with `authorize_with: :error`: a refused read filtering to `[]` would accept a submission with every required field skipped and every value dropped. |
 | `CMS.FormSubmission` | `create`, `for_delivery`, `prune_expired` **only** | `create`, `for_delivery`: `:forms` · `prune_expired`: `:form_retention` | `Forms.submit/3` records a visitor's validated submission. `NotificationWorker` and `AutoresponderWorker` read back the one submission their job names through `for_delivery` (#2992), a `get?` read whose own filter is the job's id, so their jobs carry ids instead of the visitor's data; with `authorize_with: :error`, so a lost grant fails the job instead of reading as "deleted" and dropping the mail. Visitor data stays admin eyes only otherwise: the system cannot list submissions (`read`, `recent_for_form`, `for_export`), re-mark one, delete one or count them (`count_with_key`, admin-only). The spam prune is the AshOban trigger's own bypass, unchanged. Retention (#2265) is a separate subsystem, `:form_retention`, admitted to `prune_expired` alone: a generic action that reads the form and the site default itself and deletes only that form's entries past its retention, so the prune can never name a cutoff, list an entry or delete one by id. `erase_by_email` stays admin-only. |
+| `CMS.FormFile` | `due`, `register`, `mark_stored`, `attach`, `release`, `claim`, `start_delete`, `remove` **only** | `register`, `mark_stored`, `attach`, `release`: `:forms` · `due`, `claim`, `start_delete`, `remove`: `:form_file_sweep` | Files attached to form entries (#2263). `Forms.Files` writes the row before it stores the file and links it to its entry. `release` gives up a stored file whose entry was then refused: it marks an unlinked, unclaimed row as due now instead of in an hour, and deletes nothing itself. `Forms.FileSweepWorker` lists the rows with no entry, claims one, deletes its file and then the row; it can't list or claim a row whose entry is there. The two are separate subsystems, so the code that takes a visitor's upload can't name a file to delete. Neither can read a row that has an entry (`read`, `for_download`): that is for site admins. No person, platform admin included, can write one. |
 | `CMS.SiteEmbedSettings` | `read` **only** | `read`: `:forms` | The embed route resolves a site's framing default on a visitor's request (`Forms.EmbedPolicy.org_default/1`). The read runs with `authorize_with: :error`, and a failure resolves to `[]` (same-origin only) — never to "no row", which would inherit the deployment's `EMBED_ORIGINS`, wider than a site default of `[]` it may be hiding. Saving the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteFormRedirects` | `read` **only** | `read`: `:forms` | Form saves and submissions read this site's allowed redirect origins as `Forms.system/0`, with `authorize_with: :error`. If the list can't be read, a save that needs it is refused. After an entry is saved, Kiln shows the normal success message instead of redirecting. Changing the list stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.FormRetentionSettings` | `read` **only** | `read`: `:form_retention` | How long a site keeps form entries by default (#2265). The retention prune reads it as its own subsystem, `:form_retention`, never as `Forms.system/0`: the actor that records visitors' submissions is not the one that decides when they are deleted. Changing the default stays an admin act. Granted through `OrgSettings`' `system_actions:` option. |
@@ -251,6 +258,8 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Social.Post` | `claim`, `succeed`, `fail`, `unresolved`, `skip` **only** | `claim`, `succeed`, `fail`, `unresolved`, `skip`: `:social` | The announce ledger (`Social.system/0`, #1659). The claim is written before the provider is called and its unique index is the "announce once" guarantee; a refused claim is a Forbidden that posts nothing, never "already announced". No read and no `destroy`: a deleted claim would free the dedupe key for a second post. |
 | `CMS.WebhookEndpoint` | `read`, `record_delivery_success`, `record_delivery_failure` **only** | `read`, `record_delivery_success`, `record_delivery_failure`: `:webhooks` | The dispatch scan and the delivery worker read endpoints (`Webhooks.system/0`, #1659), and the worker keeps the health counters behind auto-disable. Creating, editing or deleting an endpoint stays an admin act. Both reads pass `authorize_with: :error`: a refused scan would read as "no endpoint subscribed" and a refused lookup as "endpoint deleted", so a lost grant is logged (and, in the worker, retried) instead. |
 | `CMS.Propagation` | `read`, `completed_since`, `open_since`, `open`, `settle_cdn`, `complete` **only** | `read`, `settle_cdn`: `:webhooks`, `:cdn` · `completed_since`, `open_since`, `open`, `complete`: `:webhooks` | Propagation records (#1927): the fan-out opens one per publish or withdrawal, the delivery worker settles it, and the CDN purge worker records the purge half. Settling stays with `:webhooks` because it counts the record's deliveries, and a count under an actor the ledger refuses reads zero. Reads pass `authorize_with: :error`. `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
+| `CMS.ReadbackTarget` | `read` **only** | `read`: `:webhooks` | The admin's approval of one page address per endpoint and content type (#3951). `KilnCMS.Readback` reads it to open a check and again right before each look at the page, as `Webhooks.system/0` with `authorize_with: :error`. Approving, re-pointing or switching one on stays an admin act. |
+| `CMS.ReadbackCheck` | `read`, `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered`, `requeue`, `expire` **only** | `read`, `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered`, `requeue`, `expire`: `:webhooks` | What a consumer's page showed (#3951): the fan-out opens a check, the delivery worker records the acknowledgement, the check worker records each look, and the sweep queues a lost one again or settles one too old to matter. The only writer: no person may write a result, a site admin included. `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
 | `CMS.WebhookDelivery` | `read`, `create`, `record_attempt`, `mark_recovered` **only** | `read`, `create`, `record_attempt`, `mark_recovered`: `:webhooks` | The delivery ledger: dispatch writes the row, the worker re-reads it (failing closed: a refused read is retried, not taken for "pruned"), records each attempt, and stamps a lost retraction recovered once a later one reaches the endpoint (#1926). `destroy` is not admitted; the prune trigger runs under its own `AshObanInteraction` bypass. |
 | `Mail.Settings` | `read`, `init` **only** | `read`, `init`: `:mail` | The DKIM signer and DNS checks read the singleton with no actor of their own, and `ensure_settings!/0` inserts the empty row (`Mail.system/0`, #1659). The read fails closed: `nil` would read as "no DKIM key" and send unsigned. Changing the key or the server IP stays platform-admin. |
 | `Mail.SuppressedRecipient`, `Mail.SiteSuppressedRecipient` | `read`, `suppress` **only** | `read`, `suppress`: `:mail` | The pipeline looks every recipient up before queuing and records a hard bounce on the list of the relay that reported it (`Mail.system/0`, #1659). The lookup passes `authorize_with: :error`: a refused read would otherwise be "not suppressed" and resume mail to dead addresses, so `enqueue!/2` drops the recipient and logs, and the workers that build their own mail and ask when they run let the raise retry the job: the newsletter worker through `Mail.suppressed?/2`, and through `Mail.check_suppression/2` `Notifications.WorkflowMailWorker` and `Notifications.TaskMailWorker` (#3036), `Forms.NotificationWorker`, `Forms.AutoresponderWorker` and `Automation.RuleWorker`'s email reactions (#3051). Clearing a suppression (`destroy`) stays an admin act. Erasure's `forget_erased` (#3036) is not admitted: it is actor-less only, and the system actor is refused it like everyone else (see the two suppression sections below). |
@@ -268,10 +277,10 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.SiteEditorialSettings` | `read` **only** | `read`: `:cms_settings` | `Checks.EditorMayPublish` asks whether editors may publish from inside the publish (whose caller may be the scheduler), and `TaskSettings.site_default/1` asks whether publishing completes tasks from a release's go-live. Both fail closed: a refusal answers "editors may not publish", and raises rather than applying the shipped task default. `save` is not admitted. Granted through `OrgSettings`' `system_actions:` option. |
 | `CMS.SiteSafetyFields` | `read` **only** | `read`: `:cms_settings` | `Changes.RecordChangeSeverity` reads which fields of a content type are safety-relevant on every live edit, publish and restore, whose caller may be the scheduler, an API key or an importer. With `authorize_with: :error`; a failed or refused read lists every field (a severity recorded that was not strictly needed), never none. `save` is not admitted: what counts as safety-relevant stays an admin act. Editors read it. Granted through `OrgSettings`' `system_actions:` option. |
 | `Billing.Settings` | `read`, `init` **only** | `read`, `init`: `:billing` | The checkout path and the webhook receiver resolve provider credentials with no actor of their own, and `ensure_settings!/0` inserts the empty singleton on first use. Narrowed inside the existing platform-admin policy; the write path to payment credentials stays platform-admin, and every secret column is vault-encrypted and `sensitive?`. |
-| `Billing.Membership` | every read, `apply_provider_state`, `anonymize` | `read`, `for_user`, `entitling_for_user`, `all_for_user`, `by_subscription`, `by_customer`, `stale`: `:accounts`, `:billing`, `:newsletter` · `apply_provider_state`, `anonymize`: `:billing` | A paid membership is what grants an audience and a newsletter tier segment, so the tier sync must see the ones it is syncing. The two writes are `forbid_if always()` for every person — this resource has no admin bypass — and are taken only by the verified webhook worker, the reconcile sweep and GDPR erasure. `apply_provider_state` and `uncomp` first lock the account's row (`Billing.Changes.SettleErasedAccount`, #2774), and for an erased account succeed without changing anything, so a provider event for an erased member settles instead of reviving the canceled membership. |
+| `Billing.Membership` | every read, `apply_provider_state`, `record_reconcile_check`, `anonymize` | `read`, `for_user`, `entitling_for_user`, `all_for_user`, `by_subscription`, `by_customer`, `stale`: `:accounts`, `:billing`, `:newsletter` · `apply_provider_state`, `record_reconcile_check`, `anonymize`: `:billing` | A paid membership is what grants an audience and a newsletter tier segment, so the tier sync must see the ones it is syncing. The three writes are `forbid_if always()` for every person — this resource has no admin bypass — and are taken only by the verified webhook worker, the reconcile sweep and GDPR erasure (with its backfill for accounts already erased). Erasure reads the memberships to end with `all_for_user` as `:billing`, with `authorize_with: :error` (#3991), and a refused read or `anonymize` raises, so a lost grant rolls the erasure back instead of reporting success with the memberships left as they were. `record_reconcile_check` (#3878) is the sweep's bookkeeping: when it last asked the provider about a row and what the answer was, never the membership's state. `apply_provider_state` and `uncomp` first lock the account's row (`Billing.Changes.SettleErasedAccount`, #2774), and for an erased account succeed without changing anything, so a provider event for an erased member settles instead of reviving the canceled membership. |
 | `Billing.WebhookEvent` | `read` (by id), `purgeable`, `claim`, `mark_processed`, `mark_ignored`, `mark_failed`, `purge` **only** | `read`, `purgeable`, `claim`, `mark_processed`, `mark_ignored`, `mark_failed`, `purge`: `:billing` | The webhook worker re-reads its recorded event, claims it and settles it (#1659). The retention purge (#3303, `Billing.purge_webhook_events/1`) selects settled events past the period (`purgeable`) and deletes them (`purge`, whose own filter matches only `processed` and `ignored` rows); both fail closed (`authorize_with: :error`, `authorize_query_with`/`authorize_changeset_with: :error`), so a lost grant raises instead of purging nothing. Every write is closed to every person. `receive` stays the receiver's `authorize?: false` (a webhook has no actor; the provider's HMAC is the grant), and `destroy`, `recent` and `by_event_id` are not admitted: a system actor cannot insert or list payment events, nor delete an unsettled one. The worker's read fails closed, since `nil` would mean "event gone" and cancel the job. The sweeper's `redrive` and `give_up` (#3159) are not admitted either: only its AshOban triggers reach them, under the `AshObanInteraction` bypass, so no person and no system actor, the billing one included, can re-enqueue an event or mark one given up. |
 | `Billing.MembershipEvent` | every read, `append`, `anonymize_actor` | `read`, `for_membership`, `recent`: `:billing`, `:governance` · `append`, `anonymize_actor`: `:billing` | The append-only entitlement trail. No person may write one and there is no `destroy` action at all; the billing pipeline appends and GDPR erasure redacts the acting admin. The governance dashboard reads it as `Governance.system/0` (#1659), with `authorize_with: :error` so a lost grant raises rather than showing an empty trail. |
-| `Backups.Run` | `read`, `running`, `by_stamp`, `interrupted_imports`, `start`, `skip`, `record_progress`, `finish`, `fail`, `record_interrupted`, `resume`, `note_resume_refused`, `begin_resend`, `record_resend`, `import`, `mark_pruned`, `reevaluate_interrupted` **only** | `read`, `running`, `by_stamp`, `interrupted_imports`, `start`, `skip`, `record_progress`, `finish`, `fail`, `record_interrupted`, `resume`, `note_resume_refused`, `begin_resend`, `record_resend`, `import`, `mark_pruned`, `reevaluate_interrupted`: `:backups` | The backup history (#2217). The backup's step chain (`Backups.Steps`, #2218) opens a run before any file lands, updates it as the dump, media archive and off-site copy complete and settles it (or records a refused attempt as `skip`), and re-opens a failed or interrupted run as `resume` (#2218: back to `running`, outcome cleared, guarded to a failed in-app run or a `running` one that has gone quiet; the stamp and `started_at` stay the original attempt's), and says on the row why a requested resume could not run as `note_resume_refused` (#2539: notes a refused resume on a failed or canceled in-app run, which keeps its status, or fails a stale running one; never touches a live or imported run); `Backups.Importer` turns cron-made backups into rows (`import`, an upsert on the stamp that never touches an existing run) after checking which stamps exist (`read`); `Backups.reconcile_stale_runs/0` fails `running` runs quiet for longer than a step's timeout, measured from the later of `started_at` and `updated_at`, skipping the run the backup lock holds (`running`). All as `Backups.system/0`. The platform admin's "Resume" button writes nothing itself: it requests a backup (`Backups.request(resume: stamp)` as the admin, `platform_admin?` re-checked in the handler) and the chain's start step, as the system actor, does the `resume`. The pipeline's writes are closed to every person, platform admin included: their policy names them and admits only the system actor, so there is no `authorize_if PlatformAdmin` ahead of it. `history` (the page) stays the platform admin's, and there is no `destroy` action (#2225). Downloading a run's local file (part of #2225) is two generic actions that write no run, `check_download` (the History page's click, writes nothing) and `download` (the download request, which records `backup_downloaded` in the instance security log before the file is sent), the platform admin's alone: the system actor, org admins, editors and viewers are refused, and both refuse while the console shares an origin with several organizations' sites. Reads that must not read as "nothing stale" or "no runs yet" use `authorize_with: :error`. Retention marks another, finished run's deleted files `pruned` through `mark_pruned` (#2218), which has no status filter and (#2846) locks the row and computes the marks from it as locked (`names`/`key`/`at` arguments), so a stale caller can't overwrite a newer write. The importer re-reads its own Interrupted rows (`interrupted_imports`, the system actor only, platform admin refused) and rewrites one once through `reevaluate_interrupted` (#2846: locked the same way, refused unless the row is still an imported Interrupted one with no `pruned` mark), when its stamp has no partials and an ok manifest or a complete set with sidecars for every component; `record_progress`, `finish` and `fail` land only on a `running` run of the writer's own chain. A backup interrupted from outside its step (#3078) is failed from its row at once; the record that runs later on the node with its `state.json` adds the accumulator's components, artifacts, log and destinations through `record_interrupted`, only on a `failed` run of the writer's own chain whose `updated_at` is still the one the fail left (`failed_at` argument), so a later note is never replaced; never the status or the error. A re-send of a partly off-site run (#2949) moves the run to its chain (`begin_resend`, guarded to a succeeded, partly off-site in-app run and pinned to the run as the re-send read it) and writes what it sent (`record_resend`: the destination entries, per-file outcomes, log and `offsite_status`, only on a `succeeded` run of its own chain), never the status; the platform admin's "Re-send" button writes neither, it requests one through `Backups.Lock`'s `request_resend`. The writes a person makes are `cancel` (#2218), `cancel_resume` (#2816: a resume of the run that holds the lock but hasn't re-opened the run yet) and `cancel_resend` (#2949: a running re-send of the run), the platform admin's alone (system actor refused): each has its own policy, and any other write matches no policy and is forbidden. |
+| `Backups.Run` | `read`, `running`, `by_stamp`, `interrupted_imports`, `start`, `skip`, `record_progress`, `finish`, `fail`, `record_interrupted`, `resume`, `note_resume_refused`, `begin_resend`, `record_resend`, `import`, `mark_pruned`, `reevaluate_interrupted` **only** | `read`, `running`, `by_stamp`, `interrupted_imports`, `start`, `skip`, `record_progress`, `finish`, `fail`, `record_interrupted`, `resume`, `note_resume_refused`, `begin_resend`, `record_resend`, `import`, `mark_pruned`, `reevaluate_interrupted`: `:backups` | The backup history (#2217). The backup's step chain (`Backups.Steps`, #2218) opens a run before any file lands, updates it as the dump, media archive and off-site copy complete and settles it (or records a refused attempt as `skip`), and re-opens a failed or interrupted run as `resume` (#2218: back to `running`, outcome cleared, guarded to a failed in-app run or a `running` one that has gone quiet; the stamp and `started_at` stay the original attempt's), and says on the row why a requested resume could not run as `note_resume_refused` (#2539: notes a refused resume on a failed or canceled in-app run, which keeps its status, or fails a stale running one; never touches a live or imported run); `Backups.Importer` turns cron-made backups into rows (`import`, an upsert on the stamp that never touches an existing run) after checking which stamps exist (`read`); `Backups.reconcile_stale_runs/0` fails `running` runs quiet for longer than a step's timeout, measured from the later of `started_at` and `updated_at`, skipping the run the backup lock holds (`running`). All as `Backups.system/0`. The platform admin's "Resume" button writes nothing itself: it requests a backup (`Backups.request(resume: stamp)` as the admin, `platform_admin?` re-checked in the handler) and the chain's start step, as the system actor, does the `resume`. The pipeline's writes are closed to every person, platform admin included: their policy names them and admits only the system actor, so there is no `authorize_if PlatformAdmin` ahead of it. `history` (the page) stays the platform admin's, and there is no `destroy` action (#2225). Downloading a run's local file (part of #2225) is two generic actions that write no run, `check_download` (the History page's click, writes nothing) and `download` (the download request, which records `backup_downloaded` in the instance security log before the file is sent), the platform admin's alone: the system actor, org admins, editors and viewers are refused, and both refuse while the console shares an origin with several organizations' sites. Reads that must not read as "nothing stale" or "no runs yet" use `authorize_with: :error`. Retention marks another, finished run's deleted files `pruned` through `mark_pruned` (#2218), which has no status filter and (#2846) locks the row and computes the marks from it as locked (`names`/`key`/`at` arguments), so a stale caller can't overwrite a newer write. The importer re-reads its own Interrupted rows (`interrupted_imports`, the system actor only, platform admin refused) and rewrites one once through `reevaluate_interrupted` (#2846: locked the same way, refused unless the row is still an imported Interrupted one with no `pruned` mark), when its stamp has no partials and an ok manifest or a complete set with sidecars for every component; `record_progress`, `finish` and `fail` land only on a `running` run of the writer's own chain. A backup interrupted from outside its step (#3078) is failed from its row at once; the record that runs later on the node with its `state.json` adds the accumulator's components, artifacts, log and destinations through `record_interrupted`, only on a `failed` run of the writer's own chain whose `updated_at` is still the one the fail left (`failed_at` argument), so a later note is never replaced; never the status or the error. A re-send of a partly off-site run (#2949) moves the run to its chain (`begin_resend`, guarded to a succeeded, partly off-site in-app run and pinned to the run as the re-send read it) and writes what it sent (`record_resend`: the destination entries, per-file outcomes, log and `offsite_status`, only on a `succeeded` run of its own chain; #3448: the row is locked and the per-file outcomes are merged into its artifacts as locked, the newer outcome per file and destination winning and a `pruned` mark giving way only to a copy whose upload began after it, so a mark retention made during the re-send is kept), never the status; the platform admin's "Re-send" button writes neither, it requests one through `Backups.Lock`'s `request_resend`. The writes a person makes are `cancel` (#2218), `cancel_resume` (#2816: a resume of the run that holds the lock but hasn't re-opened the run yet) and `cancel_resend` (#2949: a running re-send of the run), the platform admin's alone (system actor refused): each has its own policy, and any other write matches no policy and is forbidden. |
 | `Backups.Lock` | `read`, `ensure`, `hold`, `hold_resend`, `move`, `mark_executing`, `finishing`, `clear`, `queue_waiting`, `fold`, `request`, `request_resend`, `request_scheduled`, `reclaim_stale` | `read`, `ensure`, `hold`, `hold_resend`, `move`, `mark_executing`, `finishing`, `clear`, `queue_waiting`, `fold`, `request`, `request_resend`, `request_scheduled`, `reclaim_stale`: `:backups` | The cluster-wide backup lock (#2218), one row. The step chain takes, moves and releases it inside one transaction under an advisory lock, together with the Oban insert or cancel it decides on; every row write is `Backups.system/0`'s, so no person (platform admin included) holds, moves or clears it. `request` is every entry point that starts a backup (the Backups page as the platform admin, the legacy worker and console as the system actor); its implementation writes the row as the system actor. `request_scheduled` (part of #2219) is the scheduler's entry point: one backup for every due schedule window, the windows claimed in the lock transaction; it is the system actor's alone (no person, platform admin included), so nothing but the scheduler asks for a backup carrying `scheduled`/`schedule_ids`. `reclaim_stale` is the heartbeat's sweep. `request_resend` (#2949) re-sends a partly off-site run to the destinations it missed: the Backups page's "Re-send" as the platform admin, or the console as the system actor (O8); its implementation takes the free lock with `hold_resend` as the system actor, which no person may call. A platform admin also reads the row (the in-flight strip). |
 | `Backups.Schedule` | `read`, `claim_window`, `refuse_window`, `note_deferred`, `record_ping` **only** | `read`, `claim_window`, `refuse_window`, `note_deferred`, `record_ping`: `:backups` | In-app backup schedules (part of #2219). `Backups.Scheduler` reads the enabled schedules every minute and `Backups.request_scheduled/3` claims each due window inside the backup lock transaction (`claim_window`, a guarded update that matches zero rows when the window is already taken, so a window fires once however many nodes tick), refuses a window that can't run on this deployment (`refuse_window`: only `BACKUP_ENABLED=false`, or a media-only schedule on a node with no media directory; the window is claimed so nothing asks again) or notes one that stays due (`note_deferred`: it waits behind a queued Resume, #2540, or this node can't run backups, with no `pg_dump`, `pg_restore` or database URL, so another node may take it); `Backups.status/0` reads them for the staleness thresholds and the next run. `Backups.PingWorker` claims a schedule's dead-man's-switch check for its run just before the request and records what the ping did after it (`record_ping`, #2229), both guarded by the run's `finished_at` (`last_ping_run_finished_at`), so a late job neither sends nor records over a newer run's ping; no person, platform admin included, may call it. All as `Backups.system/0`, with `authorize_with: :error` on the reads. The system actor never creates, updates or destroys a schedule: those are the platform admin's alone, and the window writes are closed to every person, platform admin included. |
 | `Backups.DestinationConfig` | `read`, `enabled`, `record_test_result`, `record_host_key_refused` **only** | `read`, `enabled`, `record_test_result`, `record_host_key_refused`: `:backups` | In-app backup destinations (#2220). The step chain reads the enabled destinations at a backup's start (`Backups.Destination.active/0`, `enabled`) and re-reads each one just before its upload (`read`), both with `authorize_with: :error`, so a refused or failed read fails the attempt instead of reading as "no destinations" (a backup would otherwise report a complete off-site copy that reached fewer places than asked). Retention on a destination (ADR 0064) re-reads the row for its `prune` setting and reads every row to re-check overlaps, the same way, and deletes nothing when either read fails. A destination's save reads the other rows the same way to enforce the cap of eight enabled and refuse a place that overlaps another. `Backups.test_destination/2` reads the row as the platform admin first, then records the Test's outcome (`record_test_result`) as the system actor, with the admin as the audit event's actor; no person can mark a destination tested. An SFTP contact refused for offering another host key than the trusted one stamps `host_key_refused_at` (`record_host_key_refused`, #3427) as the system actor, only while the row still trusts the key that contact expected; retention reads it to stop treating two nested SFTP destinations as proven distinct, and no person can set or clear it. Beyond those two result stamps, the system actor never creates, updates or destroys a destination. The read grant is narrowed inside the platform-admin read policy with `forbid_unless action([:read, :enabled])`. |
@@ -284,7 +293,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Newsletter.NewsletterSend` | `create`, `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped` **only** | `create`: `:automation` · `read`, `mark_sending`, `mark_sent`, `mark_segment_gone`, `record_sent`, `record_failed`, `record_skipped`: `:newsletter` | The "on publish → send the newsletter" automation (`Automation.RuleWorker`) records the campaign it queues (#1655), and only that: it never reads or rewrites the ledger (dedupe is the unique index, not a read). The send pipeline (`SendWorker`, `MailWorker`, as `Newsletter.system/0`, #1659) re-reads the campaign it was enqueued for, failing closed (a refusal retries rather than cancelling as "not found"), and keeps the fan-out and per-recipient counters (`record_skipped`, #3366, counts a recipient who unsubscribed, was erased or was suppressed between fan-out and delivery), but cannot open a campaign. `mark_segment_gone` (#3586) fails a `:pending` or `:sending` campaign whose segment was deleted before fan-out, and only those: it is a compare-and-swap on the status, so it cannot rewrite a campaign that went out. A counter write that fails after delivery is logged, not retried, so nobody is mailed twice. `mark_failed` and `destroy` stay admin acts: the row is the record of what went out and the automation's dedupe key. Narrowed inside the blanket admin policy, with `action:` splitting the two callers. |
 | `Newsletter.SegmentMembership` | all | `destroy`, `read`, `create`: `:newsletter` | The join row between a subscriber and a tier segment. The sync genuinely reads, creates and destroys them as entitlements change, and the row carries nothing beyond the two ids. |
 | `Federation.Follower` | all (`read`, `deliverable`, `at_inbox`, `follow`, `record_failure`, `record_success`, `destroy`) | `destroy`, `follow`, `record_failure`, `record_success`: `:federation` · `read`, `deliverable`, `at_inbox`: `:federation`, `:operator` | The follower list is kept by the system, not by a person (#1659): the inbox records a signed remote `Follow` (no Kiln user is behind it) and removes it on `Undo`, the fan-out reads who to deliver to (`deliverable`), the delivery worker keeps the failure count and drops a dead follower (a delivery to a shared inbox resolves the followers behind it with `at_inbox`, the inverse of `Follower.delivery_inbox/1`, #2753), and a block removes the followers it covers. The tenant filter still applies. |
-| `Federation.Delivery` | `read`, `create`, `settle` **only** | `read`, `create`, `settle`: `:federation` | The fan-out writes one ledger row per distinct inbox (#2753) and the inbox's `Accept` one row for its follower; the delivery worker re-reads and settles it. `destroy` is **not** admitted — the ledger is pruned by its AshOban trigger, and a system actor cannot erase the record of whether a POST went out. |
+| `Federation.Delivery` | `read`, `create`, `settle` **only** | `read`, `create`, `settle`: `:federation` | The fan-out writes one ledger row per distinct inbox (#2753) and the inbox's `Accept` one row for its follower; the delivery worker re-reads and settles it. `destroy` is **not** admitted — the ledger is pruned by its AshOban trigger, under the `AshObanInteraction` bypass (#4057), and a system actor cannot erase the record of whether a POST went out. |
 | `Federation.Block` | `read` **only** | `read`: `:federation` | The inbox asks whether an actor or its instance is blocked before it records a `Follow`. Deciding what to block stays an admin act. |
 | `Federation.SiteFederation` | `read`, `record_delivery`, `enable`, `disable`, `rekey` **only** | `read`: `:federation`, `:operator` · `enable`, `rekey`, `disable`: `:operator` · `record_delivery`: `:federation` | Every federation path starts from the site's settings (`Federation.active_settings/2`); the delivery worker stamps "last federated"; and `mix kiln.federation` (`enable`, `disable`, `rekey`) is an operator at a shell on the host, the deployment's own authority. The settings form's `save` and `destroy` are not admitted — editing the site's public identity stays an admin act. Granted through `OrgSettings`' `system_actions:` option, which narrows inside the macro's read and write policies. |
 | `Federation.FederatedObject` | all (`read`, `for_documents`, `tombstone`, `mint`) | `read`, `for_documents`, `tombstone`, `mint`: `:federation` | Which object id a withdrawn document federates under next (#3712). `AnnounceWorker` records a tombstone when a `Delete` passes its gates and mints a new suffix on the next `Create`, so a re-published document reaches Mastodon, which refuses a `Create` of a URI it tombstoned; the outbox and the object route read the current suffix. Writes are the system actor's alone — no admin grant: a row records what remote servers were told. Nothing destroys a row (never pruned). |
@@ -297,19 +306,21 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `CMS.IpBlockRule` | `list`, `destroy`, `create` **only** | `list`: `:ip_block`, `:operator` · `destroy`: `:operator` · `create`: `:scanner_guard` | The per-org IP block list (#2242). The edge check (`Security.IpBlocklist`, on every request and socket connect) reads a site's rules as the `:ip_block` actor and caches them; `:operator` is `KilnCMS.Release.ip_blocks/1`, the way back in when an admin has blocked their own network (lists and removes, with a cache bust). `create` stays an admin act, except that the scanner guard (#2253, `Security.ScannerGuard`) adds a temporary rule for an address that racks up delivery 404s or probes bait paths: `:scanner_guard` may `create` and nothing else (it cannot list or remove), and `:operator` is admitted to `list` and `destroy` only. The guard counts its own automatic rules through the `:ip_block` read. A rule's `source` (`admin` or `scanner_guard`, #2810) is set on `create` from the actor by `Changes.SetIpBlockSource`, never from input, so a person cannot make a rule of their own silent; only the `:scanner_guard` actor's rules read `scanner_guard`, and their refusals raise no `blocked_ip` alert. The read passes `authorize_with: :error`: a refused read would otherwise come back as `[]`, be cached as "no rules", and read as healthy. A failed read fails open and is never cached. |
 | `CMS.ChainCheckpointEntry` | `create`, `for_content`, `for_checkpoint` **only** | `create`, `for_content`, `for_checkpoint`: `:governance` | The per-document entries each checkpoint commits to, and verification's read of a document's strongest witnessed head. A refused `for_content` would read as "never witnessed", which is exactly what a truncation wants to look like, so it raises instead and the verdict floors to `:unverifiable`. |
 | `CMS.Page`, `CMS.Post`, `CMS.Entry` (content) | `clear_reference_target`, `convert_custom_field`, `refresh_computed`, `reindex_search_text`, `resnapshot_media`, `set_embedding`, `set_published_version_id` and `sync_shared_fields` **only**, named inside the `action_type([:create, :update])` policy | `set_embedding`: `:search` · `set_published_version_id`: `:cms_bookkeeping` · `reindex_search_text`: `:firing` · `sync_shared_fields`: `:localization` · `refresh_computed`: `:computed_fields` · `resnapshot_media`: `:media` · `convert_custom_field`: `:field_conversion` · `clear_reference_target`: `:cms_bookkeeping` | `refresh_computed` (`Computed.DailyRefresh`) re-derives a published record's computed fields on the site's new day when a `today()` formula's value moved: no input (the date rides in the changeset context), versioned so the sync API sees it, no webhook, `updated_at` kept, and a compare-and-swap on the `lock_version` it read instead of the optimistic lock, so it never bumps an open editor's lock and loses to their save. Its read of the records is `authorize?: false`, like `Firing.Sweep`'s, for the reason given there. `resnapshot_media` (`mix kiln.media.resnapshot`) is built the same way: it re-takes each stored `:media` custom-field snapshot from the current library item (`Media.Snapshot`), resolving the items as the `:media` pipeline actor. `convert_custom_field` (`mix kiln.fields.convert`, `CMS.FieldConversion`) is the same shape again: it writes rows parsed from a JSON-in-text field into a `:group` field, the rows riding in the changeset context and coerced as an editor's save of the group would be; a pending working copy's held value is converted with it. Three system-only actions on denormalized columns: the fragment-expanded search text (`Firing.Engine.fire/2`), the document-level search vector (`Search.EmbeddingWorker`), and the pointer at the version a publish wrote (`Changes.RecordPublishedVersion` / `ClearPublishedVersion`, as `CMS.Bookkeeping.system/0`, #1659 — the publish may be the scheduler's). None accepts `:blocks` and all are ignored by PaperTrail. The fourth, `sync_shared_fields` (#1327, `I18n.SharedFields`), is a content write: it copies the `:shared` field values a person published on a document's default-locale variant into the other locale variants, so it is versioned and takes the optimistic lock. It accepts no input — the values ride in the changeset context — and nothing routes it. The grant sits inside the policy written for people, narrowed to those two actions by `forbid_unless action(...)` — see above for why that rather than a bypass. `clear_reference_target` (R5, `ContentLinks.TargetDelete`) is the other content write: purging a record takes it out of every referrer whose `:reference` field is set to clear on delete, one write per referrer from inside the purge's transaction, as `CMS.Bookkeeping.system/0` — the purge's consequence, not the purging admin's own edit, and the purge may be the nightly scheduler's. Versioned and locked like `sync_shared_fields`, with the target in the changeset context and nothing routing it. Keep the list short and every member system-only. Nothing else on the content resources admits the system actor: it holds no tier, so `EditableContentType` / `ReadableContentType` / `InAudience` all refuse it, and a system actor reads content only as an anonymous visitor would: published `:public` records through the public branch of the read policy, never a draft or a gated record. The row covers every content type built on `KilnCMS.CMS.Content`, including an overlay's own, since each carries the same grants; `KilnCMS.SystemActorScopeTest` holds them all to it. |
-| `History.DocumentEvent` | `for_document`, `by_actor`, `append`, `anonymize_actor` **only** | `append`, `for_document`, `by_actor`, `anonymize_actor`: `:history` | The block-level event log (#1659). The History API appends an event with the next per-document sequence number, folds one document's events for time-travel, and GDPR erasure redacts one user's events (a bulk update authorizes its query as a read, hence `by_actor`). The plain `read` is not admitted: nothing lists the whole log. No person, admin included, may append or rewrite an event. Every read fails closed (`authorize_with: :error`, `authorize_query_with: :error` on the erasure): a refused sequence read would hand out a number already taken, a refused fold would render an empty document, and a refused erasure would erase nothing and report success. |
+| `History.DocumentEvent` | `for_document`, `by_actor`, `old_snapshots`, `below_seq`, `append`, `anonymize_actor`, `purge`, `prune` **only** | `append`, `for_document`, `by_actor`, `old_snapshots`, `below_seq`, `anonymize_actor`, `purge`, `prune`: `:history` | The block-level event log (#1659). The History API appends an event with the next per-document sequence number, folds one document's events for time-travel, and GDPR erasure redacts one user's events (a bulk update authorizes its query as a read, hence `by_actor`). A save of a document of any content type (a page, a post, a generated type, an entry) appends what it changed in its own transaction (`Changes.RecordBlockEvents`), and a purge deletes the purged document's events in its own (`purge`, `Changes.DeleteBlockEvents`). The daily retention prune (`History.PruneWorker`, `History.prune/1`) reads each org's snapshots older than the window (`old_snapshots`), then one document's events below the newest of them (`below_seq`), and deletes those (`prune`). The plain `read` is not admitted: nothing lists the whole log. The content editor's Changes list (`History.changes/3`, and `replay/3` for its preview) reads one document's events through `for_document` too: for the record the page has already read as the signed-in user, under that user's org, and only for a reader of the type's editorial work (`EditorialReadScope.reader?/3`, the rule the document's version history follows); the document, its type and the org never come from an event. No person, admin included, may append, rewrite or delete an event. Every read fails closed (`authorize_with: :error`, `authorize_query_with: :error` on the erasure): a refused sequence read would hand out a number already taken, a refused fold would render an empty document, and a refused erasure would erase nothing and report success. |
 | `Security.Event` | `record`, `by_actor`, `older_than`, `sign_in_from_ip`, `for_alert`, `alert_window`, `form_wrong_host_hold`, `anonymize_actor`, `prune` **only** | `record`, `by_actor`, `older_than`, `form_wrong_host_hold`, `anonymize_actor`, `prune`: `:security` · `sign_in_from_ip`: `:scanner_guard` · `for_alert`, `alert_window`: `:security_alerts` | The security audit log (#2241). The recorder appends an event as `Security.system/0`; GDPR erasure (`Security.anonymize_actor/1`) scrubs the events a user acted in or is the target of (a bulk update authorizes its query as a read, hence `by_actor`); retention (`Security.prune/1`) deletes events past their window in keyset chunks (hence `older_than`). `form_wrong_host_hold` is `KilnCMS.Forms.WrongHostHold`'s once-per-form check (#2503): whether a form already has its `form_entry_held_wrong_host` event. `sign_in_from_ip` is the scanner guard's one read (#2253): it will not auto-block an address a person signed in from recently. `for_alert` and `alert_window` are the security alerts' (#2245, `Security.alerts_system/0`): the one event an alert names, and a closed window's events, re-classified to count its summary; the alert path can read the log but not write it. The plain `read` and `list` are not admitted: nothing system-side lists the log. No person, admin included, may record, rewrite or delete an event. Erasure and prune fail closed (`authorize_query_with: :error`, `authorize_with: :error`): a refused bulk query would match nothing and report success. |
 | `Security.InstanceEvent` | `record`, `by_actor`, `older_than`, `anonymize_actor`, `prune` **only** | `record`, `by_actor`, `older_than`, `anonymize_actor`, `prune`: `:security` | The instance security log (#2541): events about the installation rather than a site (a canceled backup). Same grants as `Security.Event` for the recorder, erasure and retention (`Security.prune_instance/1`), with no tenant. The plain `read` and `list` are a platform admin's only (`PlatformAdmin`, the effective role, so a temporary platform grant reads the whole log until it expires); a site admin, the default site's included, is refused. No person, platform admin included, may record, rewrite or delete an event. Erasure and prune fail closed as on `Security.Event`. |
 | `Security.PlatformAlertSettings` | `read` **only** | `read`: `:security_alerts` | Which platform alert kinds a platform admin turned off (#2245; today only `api_key_rate_limited` can be). The alert delivery (`Changes.DeliverAlert`, as `Security.alerts_system/0`) reads the one tenant-less row with `authorize_with: :error`; a refused or failed read is logged and treated as every kind on, the direction that still alerts. Narrowed inside the read policy with `forbid_unless action(:read)`. `save` stays a platform admin's (`PlatformAdmin`); a site admin, the default site's included, can neither read nor write it. |
 | `Security.AlertDispatch` | `prune`, `undelivered_platform_notices`, `deliver_alert` **only** | `prune`, `undelivered_platform_notices`, `deliver_alert`: `:operator` | One security alert to deliver (#2245). `Security.AlertGate` claims a row in raw SQL inside the audit event's transaction, and the resource's AshOban triggers deliver it (`deliver_alert`, `deliver_summary`, `mark_failed` on exhausted attempts) under the AshOban interaction bypass. The scheduled prune deletes rows a day past their window; the actor is admitted so an operator or a test can run it by hand. The pre-rollback drain (#3509, `Security.PlatformNoticeDrain`, `KilnCMS.Release.drain_platform_notices/1`) reads `undelivered_platform_notices` with `authorize_with: :error` and runs `deliver_alert` on a row only while it is a `platform_notice`, not marked failed and less than a day old (the alert trigger's window): v1.13.0 cannot load such a row, so one left pending at a rollback is never sent. The delivery is the trigger's own action, locked and stamp-checked, so it never sends twice. No create action exists; the plain `read`, `deliver_summary`, `mark_failed` and `deliver_alert` on any other row are forbidden to everyone, admin included. |
 | `Security.CrawlerSighting` | `prune` **only** | `prune`: `:operator` | When the 404 guard first saw a crawler claim from a client outside the engine's published list (#2852), one row per client and engine for the instance, the client stored only as an HMAC under a key derived from `SECRET_KEY_BASE` (#3501, `Keys.ClientDigest`). `Security.CrawlerSightingStore` records and reads a sighting in raw SQL on the request path of an anonymous client, so no action serves that path. The scheduled prune deletes lapsed sightings; the actor is admitted so an operator or a test can run it by hand. `read` is forbidden to everyone, admin included. |
+| `Security.UpgradeRequest` | `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close` **only** | `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close`: `:upgrades` | One-button upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)): a platform admin's wish that the installation be upgraded. As `Security.upgrades_system/0`: a new request locks the row holding the one slot (`slot_for_update`) and expires it when its time ran out (`expire`), inside the request's transaction; `Security.UpgradeRequestSweepWorker` reads the rows past their time (`timed_out`) and expires them; a terminal `Security.UpgradeReport` locks the request it names (`for_update`) and closes it (`close`), inside the report's transaction. The first `revoke` of a `Security.UpdaterCredential` locks the slot's holder (`slot_for_update`) and, when that credential claimed it, ends it (`release`), inside the revoke's transaction. Every one of those reads passes `authorize_with: :error`, so a refused read refuses the request, fails the report or sweeps nothing, never "no open request". The actor is refused `read`, `list`, `open`, `request`, `cancel` and `claim`: asking and cancelling stay a platform admin's, so a person is on those events, and claiming stays the updater's. A separate subsystem from `:security`, so the code that moves a request cannot write, rewrite or prune the log. |
+| `Security.UpdaterCredential` | `live_by_token_hash`, `live_by_id`, `touch_last_used` **only** | `live_by_token_hash`, `live_by_id`, `touch_last_used`: `:upgrades` | The updater's credential ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). `KilnCMS.Security.UpdaterAuth`, called by `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes, looks a presented token up by its hash (`live_by_token_hash`, which answers only a credential that is neither revoked nor expired on the database's clock, without its hash) and notes that it was used (`touch_last_used`, a filtered atomic update that writes at most once a minute per credential). Both run as `Security.upgrades_system/0`, because the caller has no actor yet: the lookup is what makes one. `Security.UpgradeRequest` `:claim` asks the same judgement by id (`live_by_id`) once it holds the request's lock, also as `Security.upgrades_system/0` and with `authorize_with: :error`: the updater actor may not read credentials, its own included. The lookup passes `authorize_with: :error`, so a refused read raises and the request fails instead of reading as an unknown token. `mint`, `revoke`, `read` and `list` are a signed-in platform admin's. |
 | `CMS.FeedSettings` | `read` **only** | `read`: `:feeds` | `KilnCMS.Feeds` resolves a site's syndication policy for anonymous feed readers (#1659). A refused read would be "no row", the operator config, cached for the TTL, which can turn full content on for a site that switched it off, so the read fails closed to `Feeds.unavailable/0`, uncached. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteCompliance` | `read` **only** | `read`: `:compliance` | `Compliance.Settings` resolves a site's claim-checking rules and publish gate for the editor panel and the publish path (#1659). Fails closed to `Settings.unavailable/0`, uncached, for the same reason as `FeedSettings`. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
-| `CMS.SiteAdminAllowlist` | `read`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction. `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
+| `CMS.SiteAdminAllowlist` | `read`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction, and so does the check whether the save narrows the list and must wait for confirmation (#2494), with the row locked. `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecondFactorPolicy` | `read`, `operator_override` **only** | `read`: `:accounts`, `:operator` · `operator_override`: `:operator` | The two-step sign-in requirement (#2247). `Accounts.TwoFactorRequirement` reads a site's policy as `:accounts` (cached; `authorize_with: :error`, so a refused read fails open, is logged and is not cached, rather than reading as "no row"), and a save's `Changes.StampSecondFactorRequirement` reads the row as it stood, in the transaction, to keep each tier's "required since" stamp. `:operator` is `KilnCMS.Release.second_factor_requirement_off/1`, the way back in when no administrator can pass the requirement: it reads the row and runs `operator_override`, which can only set the requirement to off, and records `second_factor_policy_changed` with `via: console`. An org admin is refused `operator_override`; saving the policy stays an admin act and needs the admin's own verified second factor. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SitePasswordPolicy` | `read`, `for_orgs`, `all_orgs` **only** | `read`, `for_orgs`, `all_orgs`: `:accounts` | The breached-password check (`Accounts.PasswordPolicy`, #2240) reads the site's off / warn / block stance while a registration, a reset or a first-run setup is under way, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open to `warn` and is logged, rather than reading as "no row" and handing the decision to the operator default. `for_orgs` and `all_orgs` (#2408) are `multitenancy :bypass` reads of the rows of the sites an account administers (all sites for a platform admin), so a password is held to the strictest policy across them; a second policy admits them to the `:accounts` system actor alone, so a site admin cannot read another site's row through them. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
-| `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
-| `Accounts.OrgMembership` | `queue_registration`, `approve_registration_by_invitation`, `raise_role_by_invitation` **only** | `queue_registration`: `:registrations` · `approve_registration_by_invitation`, `raise_role_by_invitation`: `:invitations` | The registration's own write (#2251): `Changes.QueueRegistration` records the `:pending` membership inside the new account's create, and `SiteSso.Admission` for a new account a site's own single sign-on provisions while the site's `approval_for_site_sso` is on (#2514); neither has an actor of its own. No person may queue one — the platform-admin bypass forbids this action, so the system-only policy decides it for an admin too. `approve_registration_by_invitation` (#2514) is `Invitations.grant_membership/4` honouring an accepted invitation over a waiting or rejected registration on its site; a rejected one only when the invitation was sent after the rejection. `raise_role_by_invitation` (#2452) is the same accept over an active membership below the invited tier: it raises the standing tier, judged on the locked row, and never lowers it (an equal or higher tier is refused before any write). Every other membership write stays a platform admin's, and approving or rejecting under Registrations is an admin of the row's own org. |
+| `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. `Changes.RefuseClosedRegistration` reads whether the site takes registrations at all (`registration_closed`) the same way, ahead of it in the same action, and `Changes.RefuseClosedConfirmation` reads it for each site an unconfirmed account signed up on while that account confirms, resets its password or follows a magic link; none of them has an actor. `Billing.Validations.RegistrationApproved` and `Billing.Entitlements` read it with the approval switch before a paid membership would give a first membership, and `Changes.RequeueExpiredRegistration` before a registration goes back on the waiting list. `SiteSso.Admission` reads the single sign-on switch and `registration_closed` the same way, and `Changes.RevokeLegacyTier` reads the default site's setting when a membership is removed (ADR 0118), counting a refused read as "requires approval". A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in, and "open" the one a closed site meant to prevent; a confirmation refused this way keeps its link. Saving the row stays an admin act, and changing `expire_unconfirmed_after_days` takes a **standing** one (#2515, `CMS.Validations.RegistrationExpiryStandingAdmin`): a temporary site or platform admin is refused a change to it on `save`, `update` and `destroy`, though they may save the other switches with it unchanged. Granted through `OrgSettings`' `system_actions:`. |
+| `Accounts.OrgMembership` | `queue_registration`, `register_member`, `keep_removed`, `approve_registration_by_invitation`, `raise_role_by_invitation`, `expire_registration`, `registration_queue`, `requeue_expired_registration` **only** | `queue_registration`, `register_member`, `keep_removed`: `:registrations` · `approve_registration_by_invitation`, `raise_role_by_invitation`: `:invitations` · `expire_registration`, `registration_queue`, `requeue_expired_registration`: `:registration_expiry` | The registration's own write (#2251): `Changes.QueueRegistration` records the `:pending` membership inside the new account's create, and `SiteSso.Admission` for an account with no membership on the site, new or existing, that its own single sign-on admits while the site's `approval_for_site_sso` is on (#2514, ADR 0118); neither has an actor of its own. No person may queue one — the platform-admin bypass forbids this action, so the system-only policy decides it for an admin too. `register_member` (ADR 0118) is the same write from the same two callers on a site where nobody waits: an `:active` `:viewer` row with no audiences, recorded as `member_registered`. It is its own action rather than `create` so that no person can reach it and the log doesn't call a sign-up a grant. `keep_removed` (ADR 0118) is `Changes.RevokeLegacyTier`, inside the removal of an account's last membership while the default site requires approval (or its setting can't be read): it leaves a `:rejected` `:viewer` row on the site the person was removed from, so that the removal doesn't make them an unreviewed viewer on the default site. It runs as the system because the admin's own act is the removal, which is authorized on its own; the platform-admin bypass forbids both actions. `approve_registration_by_invitation` (#2514) is `Invitations.grant_membership/4` honouring an accepted invitation over a waiting or rejected registration on its site; a rejected one only when the invitation was sent after the rejection, or whenever it was sent when the site's expiry made the rejection (#2515). `raise_role_by_invitation` (#2452) is the same accept over an active membership below the invited tier: it raises the standing tier, judged on the locked row, and never lowers it (an equal or higher tier is refused before any write). For an invitation no standing platform admin sent it passes `self_registered_only?`, and the action then refuses a row whose `self_registered` is no longer true: one an admin has decided about (ADR 0118). `expire_registration` (#2515) is `Registrations.ExpiryWorker` turning away a registration still unconfirmed after the site's `expire_unconfirmed_after_days`: it always keeps the account, mails nobody, re-checks under the account's lock that the applicant is still unconfirmed, and records `registration_rejected` with `expired: true`; the platform-admin bypass forbids it, so no person may call it. `registration_queue` is the same worker listing one site's waiting rows. `requeue_expired_registration` puts a row the expiry turned away back to `:pending` when the applicant confirms through the confirmation link (`Changes.AnnouncePendingRegistration`, `:confirm_new_user` only); the applicant may also run it on their own row from `/account`, and the platform-admin bypass forbids it, so no admin re-queues another person's row. It undoes only the expiry's rejection (`expired_at` set), never an admin's. Every other membership write stays a platform admin's, and approving or rejecting under Registrations is a standing admin of the row's own org. |
 | `Accounts.Invitation` | `retire` **only** | `retire`: `:invitations` | A membership change superseding a pending invitation (#2452): when a platform admin changes the tier or custom role of the person it names on its site, or removes them, `Changes.RetirePendingInvitation` retires it inside that write's transaction, locked before the membership row, so an older link cannot undo the decision. `Invitations.AddOrInvite` retires the same way the invitation a direct add of the address supersedes (#2575). Recorded as `invitation_revoked` in the site's log, with the admin who made the change as the actor. Declared above the platform-admin bypass as well as in the closing policy, so no person may call it; an admin withdraws an invitation with `revoke`. |
 | `Accounts.Passkey` | `for_user`, `forget_on_takeover`, `forget_on_second_factor_reset` **only** | `forget_on_takeover`: `:account_takeover` · `for_user`: `:account_takeover`, `:second_factor_reset` · `forget_on_second_factor_reset`: `:second_factor_reset` | Accepting an invitation over an unconfirmed account (#2453), or finishing a password reset on one (#2594): `Changes.ForgetPriorCredentials` lists the passkeys whoever registered the address first enrolled and removes each, inside that write's transaction, recording `passkey_removed` with no actor. `forget_on_takeover` is declared above the platform-admin bypass, so no person, an admin included, may call it; an owner or an admin removes a passkey with `destroy`. The read fails closed (`authorize_with: :error`): a refused read would leave every passkey in place. A standing platform admin resetting a person's two-step sign-in (#2536, `User` `:reset_second_factor`, `Changes.ResetSecondFactor`) lists that person's passkeys with `for_user` and removes each with `forget_on_second_factor_reset`, as `:second_factor_reset`, inside the reset's transaction; that action is declared above the platform-admin bypass too, records nothing itself and mails nobody (the reset records one `second_factor_reset` and sends one mail). |
 | `Accounts.UserIdentity` | `for_user`, `forget_on_takeover` **only** | `for_user`, `forget_on_takeover`: `:account_takeover` | The same takeover (#2453), for identity-provider links. No shipped path links one to an unconfirmed account; the takeover removes any it finds all the same. Every other action stays AshAuthentication's own. |
@@ -317,6 +328,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Accounts.User` | `anonymize`, `reset_second_factor_from_server`, `known_device_stamp` **only** | `anonymize`: `:registrations` · `reset_second_factor_from_server`: `:release_second_factor_reset` · `known_device_stamp`: `:known_device` | Erasing an unconfirmed, rejected registration (#2514). When a site's `SiteRegistration.rejected_accounts` is `:erase_unconfirmed` and a standing admin of that site rejects with `erase: true`, `Changes.EraseRejectedAccount` erases the applicant inside the rejection's transaction; the deciding admin may be a site admin, who may not erase accounts, so it runs as `SystemActor.new(:registrations)`. The policy admits the subsystem; `Changes.GuardRegistrationErasure` on the action holds it to the one erasure: the context must name a membership of that account that this transaction has just rejected (`:rejected`, its `decided_at`, `created_account`), the account's row is re-locked `FOR UPDATE`, and `Registrations.Erasure.check/1` must pass (never confirmed, nothing but that application). Anything else is refused and the account is untouched. Every other erasure stays a platform admin's. `reset_second_factor_from_server` (#3844) is `KilnCMS.Release.reset_second_factor/2`, the operator at a shell on the host resetting an account's two-step sign-in, the only way to reset a platform admin's: its policy is the first in the block, above every bypass, and admits that subsystem and no one else, so no person (a platform admin included) can run it, and the subsystem appears in no other policy. The passkeys it removes go through `Passkey`'s grants for `:second_factor_reset`, as the console's reset does. `known_device_stamp` is `KilnCMS.Accounts.KnownDevice` checking a known-device cookie on the sign-in page, before anyone has signed in: it reads one account's id, address, password hash, second-factor enrolment and erasure times. The policy admits that subsystem for any id, in the read policy, the action's own policy and the address's field policy; that it reads only an account whose address the cookie already names is enforced in `KnownDevice`, which makes the read only after an entry matches the address typed. |
 | `CMS.SiteSessionPolicy` | `read` **only** | `read`: `:accounts` | The idle timeout (`Accounts.IdleTimeout`, #2246) reads the site's timeouts and its "sign out everyone" watermark on signed-in requests and LiveView mounts, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open (no timeout, no watermark), is logged and is not cached, rather than reading as "no row". Saving the row and `sign_out_all` stay admin acts. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteBotBudgets` | `read` **only** | `read`: `:bot_budgets` | The delivery rate limiter (`BotBudgets`, #2243) reads a site's per-class ceilings while answering an anonymous public request, which has no admin actor. A refused read is `authorize_with: :error`, so it is logged and answered with the operator's values (never wider than the operator allowed), reused for 20 seconds, rather than cached for five minutes as "no row". Browser requests never read it. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
+| `CMS.SiteChallengeSettings` | `read` **only** | `read`: `:challenge` | A site's own human-verification provider and keys for its public forms (#2505). `Challenge.SiteSettings` reads the row while drawing a form's widget or checking a submission, usually an anonymous visitor's. A refused or failed read is `authorize_with: :error`: it is logged, not cached, and holds the site's form entries for review, rather than reading as "no row" and handing the forms to the operator's keys. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecurityLog` | `read` **only** | `read`: `:security` | `Security.PruneWorker` reads each site's security-log retention window (#2241) through `Security.retention_days/1`, with no admin actor. A refused or failed read answers `0` (keep everything) and is logged, so a lost grant never deletes on a window nobody confirmed. `CMS.Changes.RecordSecurityLogRetentionChange` reads the row as it stands, locked, as the same actor inside a save, to compare the old window with the new one; a refused or failed read fails the save. Saving the row stays an admin act, and no actor, an admin included, can save a window below the operator's minimum (`Validations.SecurityLogRetentionFloor`). Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecurityAlerts` | `read` **only** | `read`: `:security_alerts` | A site's security alert settings (#2245): which site kinds are off, the bell and email, full addresses. `Security.Alerts.settings_for/1` reads them when an alert is delivered, and the failed-sign-in tally reads them (cached) to decide whether to count. Both read with `authorize_with: :error`; a refused or failed read is logged and answered with every kind on (failed sign-ins included), bell and email on and addresses masked (`Alerts.unreadable_settings/0`), and the tally counts. `Validations.SecurityAlertKinds` reads the stored row as the same actor on `:save`, so only kinds a write adds are checked. Saving stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SearchSynonym` | `read` **only** | `read`: `:search` | `Search.Synonyms` reads a site's synonym rules for every search, usually an anonymous visitor's (A7). Fails closed (`authorize_with: :error`): a refused read raises rather than caching "no synonyms" for the TTL. Writing a rule stays an editor's; deleting one an admin's. |
@@ -344,8 +356,15 @@ three, and to any content type a downstream project defines.
 | an update changing `unpublish_at` on a record that is published or has `scheduled_at` set | ✅ | ⚙️ when the site lets editors publish | ❌ | ❌ |
 | an update changing `expiry_action` on a record that is published or has `scheduled_at` set | ✅ | ⚙️ when the site lets editors publish | ❌ | ❌ |
 | `return_to_draft` | ✅ | ❌ | ❌ | ❌ |
+| `reindex_search_text`, `set_embedding`, `set_next_occurrence` | ✅ | ❌ | ❌ | ❌ |
 | `destroy` (soft-delete), `purge` (hard) | ✅ | ❌ | ❌ | ❌ |
+| `sweep_untitled` (soft-delete), `purge_expired` (hard) | ✅ | ❌ | ❌ | ❌ |
 | `trashed` (read), `restore` (untrash) | ✅ | ❌ | ❌ | ❌ |
+
+The three derived-column writes are the system's own (search text, embedding,
+next occurrence); an admin passes only through the admin bypass. They take their
+one argument and no content field. The three `*_scheduled` actions take no
+content field either.
 
 `publish_scheduled`, `unpublish_scheduled` and `archive_scheduled` are run by
 the **system** AshOban scheduler, allowed via
@@ -356,6 +375,11 @@ overwritten. A direct call, which the policy rows above admit, gets the same
 check: on a record that isn't due yet it fails with a `StaleRecord` and
 changes nothing; see
 [Content lifecycles](content-lifecycles.md#expiry-one-timestamp-three-outcomes).
+
+`purge_expired` and `sweep_untitled` are the nightly trash purge's and the
+untitled-draft sweep's own actions (#3132), run by the same scheduler under the
+same bypass and with the same check. No API key may run them, an admin's
+`:read_write` key included.
 
 ⚙️ **Editors can publish, per site.** `SiteEditorialSettings.editors_can_publish`
 (`Checks.EditorMayPublish`) lets an org's editors publish directly. `/setup`
@@ -377,7 +401,11 @@ their own draft. `unarchive` lands on draft and stays editor-level, as does
 `expiry_action` are gated the same way, but only on an update of a record that
 is published or has `scheduled_at` set, as the row was read before the update
 (`Checks.LiveOrScheduled`): on such a record they are a takedown the scheduler
-runs through its bypass. On an unscheduled draft, or a create, they do nothing
+runs through its bypass. The update also writes only a row still in the
+`state` and at the `lock_version` it was read with
+(`Changes.StateUnchangedSinceRead` and the optimistic lock), so the rule can't
+be judged on a record that has since gone live or been scheduled: that update
+fails with a `StaleRecord` and changes nothing, whoever sends it. On an unscheduled draft, or a create, they do nothing
 until someone with publish rights publishes or schedules the record, so an
 editor may write them there. Sending the value a record already has is not a
 change and is allowed. The two fields have a policy each, because
@@ -402,6 +430,17 @@ same way and also reads its `slug`: `KilnCMS.CMS.Slugs` derives a document's
 `[ancestors]` path through it, so the path keeps the trashed segment, as
 `ContentTree.chain/3` already does for its descendants.
 
+A dynamic entry can only be placed under an entry of the **same type** (#3891). All
+types share the `entries` table, so the walk is filtered to the entry's own
+`type_definition_id` as well as its org: an entry of another type is refused as
+"is not a <type> in this site", whether or not the caller can read it. An
+unreadable parent of the same type is still `Forbidden`. The check runs on a
+placement. A change of type is refused while the entry has a parent or children
+(#4028, `KilnCMS.CMS.Changes.HoldEntryType`), live or in the trash. That check
+reads without authorization, in the entry's own org, whether such a row exists. It
+runs after the write is authorized, and its message says neither how many there
+are nor what they are called.
+
 **Over MCP, `update` refuses a published record** (#3347). This is a
 validation on `update`, not a policy row: `KilnCMS.CMS.Validations.McpDraftOnly`
 refuses the write when the request came through `/mcp` (the
@@ -410,7 +449,8 @@ read is `:published`, whoever the actor is, admins included. The same
 validation, on `create` and `update`, refuses an `/mcp` write that sets,
 moves or clears `scheduled_at`, and refuses an `/mcp` `update` of a row that
 has a `scheduled_at` or is pending in a content release that is `:scheduled`
-or `:publishing` (`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
+or `:publishing`, or in a state this release of Kiln does not know
+(`KilnCMS.CMS.Checks.LiveOrScheduled.live_scheduled_or_released?/2`;
 a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
 does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
@@ -435,9 +475,11 @@ written only by AshPaperTrail as a side effect of content actions
 `history` is one document's versions, newest first, and is what the `/mcp`
 `read_*_versions` tools read ([MCP](mcp.md#version-history)). Both read actions
 share the `action_type(:read)` policy and `MaskVersionFields`. Below editor
-(the `draft_write` key on its own drafts), that preparation also removes
-private custom fields and unreadable reference snapshots from `changes`, and
-blanks `user_id` unless it is the key owner's own.
+(the `draft_write` key on its own drafts), that preparation keeps only the
+public custom fields in `changes`, under the names they had when the version was
+written, removes unreadable reference snapshots, and blanks `user_id` unless it
+is the key owner's own. A version of an entry that has changed type is judged by
+the type it had then, for a field-restricted editor too.
 
 ## Editorial discussions and tasks
 
@@ -548,6 +590,8 @@ copy links a shared tag set through `Tagging`.
 | `destroy` (soft), `purge` (hard, trashed items only) | ✅ | ❌ | ❌ | ❌ |
 | `trashed` (read), `restore` (untrash, trashed items only) | ✅ | ❌ | ❌ | ❌ |
 | `purge_quarantined` (the pipeline's hard delete) | ❌ | ❌ | ❌ | ❌ |
+| `request_derivation`, `complete_derivation`, `record_poster`, `record_derivation_attempt`, `abandon_derivation`, `derivation_due`, `derivation_given_up` (the pipeline's outstanding derivation) | ❌ | ❌ | ❌ | ❌ |
+| `record_strip_attempt`, `count_strip_attempt`, `excuse_strip_attempt`, `strip_due` (a held upload's strip attempts) | ❌ | ❌ | ❌ | ❌ |
 
 Media is world-readable because published content embeds it (featured images,
 inline assets).
@@ -557,12 +601,14 @@ flag as the **system actor**, through the plain `read` only (#1659); see
 [The system actor](#the-system-actor).
 
 The pipeline's own actions — `record_processing`, `release_quarantine`,
-`adopt_into_image_backend`, the cross-site `quarantine_expired` scan and
-`purge_quarantined` — are not an editor's. The first three are admin (bypass)
-or system actor only. `quarantine_expired` and `purge_quarantined` are the
-system actor's alone, refused to admins too by policies above the admin
-bypass. `purge_quarantined` (#2610) is how the A/V strip and the quarantine
-reaper hard-delete an upload that was never trashed, and it takes only a row
+`adopt_into_image_backend`, the cross-site `quarantine_expired` scan,
+`purge_quarantined`, the outstanding-derivation actions (#3295) and a held
+upload's strip attempts (#3990) — are not
+an editor's. The first three are admin (bypass) or system actor only.
+`quarantine_expired`, `purge_quarantined`, the outstanding-derivation actions
+and the strip attempts are the system actor's alone, refused to admins too by policies above
+the admin bypass. `purge_quarantined` (#2610) is how the A/V strip and the
+quarantine reaper hard-delete an upload that was never trashed, and it takes only a row
 that is still quarantined. An admin deletes through the trash: `purge` takes
 only a trashed item, quarantined or not, and the system actor may not run it.
 See "The system actor" above.
@@ -623,6 +669,36 @@ or destroy: a key that signed manifests is never replaced in place. Signing
 reads the row as the system (`authorize?: false` via
 `KilnCMS.Provenance.stored_key/0`), as the billing checkout reads its
 credentials.
+
+## Provenance signing keys — `Provenance.SigningKey`
+
+| Action | platform admin | site admin (not platform admin) | editor | viewer | anonymous |
+|--------|:-----:|:-----:|:------:|:------:|:---------:|
+| read, `generate` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `rotate`, `forget` | ✅ (never with an API key) | ❌ | ❌ | ❌ | ❌ |
+
+The stored ML-DSA-65 content-signing keys (#3829) are platform-admin-only, for
+the same reason as `Provenance.Settings`: the rows are tenant-less. `/setup` and
+the console overview's button run `generate` as the admin at the screen. The
+background job `KilnCMS.Provenance.GenerateMlDsaKeyWorker` runs it as the system
+(`authorize?: false`), because a job has no actor. It takes no input, and it fails
+while another key of the same algorithm is active, so it never replaces an active
+key. Signing and verification read the rows as the system (`authorize?: false` via
+`KilnCMS.Provenance.MlDsaKey` and `KilnCMS.Provenance.StoredKeys`).
+
+`rotate` is a create: it makes a new key, retires the active one whose row
+`replaced_id` names and erases that one's private half, in one transaction. `forget`
+is the only destroy: it deletes a retired row whose public half opens with none of the
+configured secrets, and refuses any other. A platform admin runs both from **Content
+signing** (`/editor/content-signing`), and an operator from a shell on the server, as
+the `:release_provenance_keys` system actor
+([The system actor](#the-system-actor)). Both write their event to the instance
+security log in the same transaction
+([security-events.md](security-events.md#provenance-signing-keys)). There is no
+`update`, and no action that only retires a key, because that would leave nothing
+signing. No API reaches any of these actions. While the console shares an origin with
+several organizations' sites, a platform admin may only read, and the shell still works
+([code-injection.md](code-injection.md)).
 
 ## Billing settings — `Billing.Settings`
 
@@ -801,7 +877,8 @@ admin's check. **Check host key** (`Backups.scan_destination_host_key/2`)
 reads the row as the admin and asks `can_trust_backup_destination_host_key?`
 before any network I/O, and sends the server no credential. A contact
 refused for another key stamps `host_key_refused_at` through
-`record_host_key_refused`, the `:backups` system actor's alone, which
+`record_host_key_refused`, the `:backups` system actor's alone (with the
+time of the refusal, never earlier than one already stored), which
 changes no trust and sends nothing anywhere
 ([ADR 0079](decisions/0079-an-sftp-destinations-host-key-is-trusted-once-by-a-platform-admin-and-a-changed-key-fails-the-destination.md)).
 Not exposed through GraphQL, JSON:API or MCP.
@@ -1030,9 +1107,35 @@ everyone, admins included:
 |---|---|
 | `:sign_in_with_passkey` | Mints a session token; only the verified WebAuthn ceremony reaches it (`authorize?: false`), and the preparation refuses any actor-carrying call — so not even an admin can mint a token for another account |
 | `:sync_billing_audiences` | Entitlements are recomputed by `KilnCMS.Billing.Entitlements` alone; the change module refuses an actor-carrying call, so no authorized path grants an audience by hand |
-| `:register_with_invitation`, `:accept_invitation_with_password` | Accepting a site invitation (#2135): the first creates a confirmed account, the second sets a new password over an unconfirmed one, revokes its tokens, and forgets every other credential it held (#2453): its two-step verification and recovery codes, passkeys, identity-provider links, push devices and API keys, as the account-takeover system actor. The emailed token is the credential, so only `KilnCMSWeb.InviteLive` calls them (`authorize?: false`), and `Changes.AcceptInvitation` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. Neither checks `:registration_enabled`: an invite-only site is where invitations are how accounts arrive |
-| `:take_over_by_magic_link` | A magic-link sign-in to an unconfirmed account (#2594): confirms it, replaces its password with a random one, clears its display name, revokes every token but the link, and forgets every other credential it held, as an invitation's takeover does. Only `Preparations.ClaimUnconfirmedAccount` on `:sign_in_with_magic_link` calls it (`authorize?: false`), and `Changes.ClaimUnconfirmedAccount` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()` |
+| `:register_with_invitation`, `:accept_invitation_with_password` | Accepting a site invitation (#2135): the first creates a confirmed account, the second sets a new password over an unconfirmed one, revokes its tokens, and forgets every other credential it held (#2453): its two-step verification and recovery codes, passkeys, identity-provider links, push devices and API keys, as the account-takeover system actor. The emailed token is the credential, so only `KilnCMSWeb.InviteLive` calls them (`authorize?: false`), and `Changes.AcceptInvitation` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. Neither checks `:registration_enabled`, nor a site's `registration_closed`: an invite-only or closed site is where invitations are how accounts arrive |
+| `:take_over_by_magic_link` | A magic-link sign-in to an unconfirmed account (#2594): confirms it, replaces its password with a random one, clears its display name, revokes every token but the link, and forgets every other credential it held, as an invitation's takeover does. Only `Preparations.ClaimUnconfirmedAccount` on `:sign_in_with_magic_link` calls it (`authorize?: false`), and `Changes.ClaimUnconfirmedAccount` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. `Changes.RefuseClosedConfirmation` refuses it while a site the account signed up on has closed registration, and the sign-in fails with it |
 | `:request_sign_in_unlock`, `:redeem_sign_in_unlock` | The emailed link that lifts a sign-in pause (#2250): the first mails a link to a paused account, if there is one, and the second clears the account's sign-in counter. An anonymous request and the emailed token are the only ways in, so only `KilnCMSWeb.SignInUnlockController` calls them, and `KilnCMS.Accounts.RecoveryRequest` (`POST /api/auth/recovery`, #2511) calls the request (`authorize?: false`, the request host's site in `context:`), and `SignInUnlockAction` refuses any actor-carrying call, since the admin bypass would pass `forbid_if always()`. No signed-in person, an operator included, can mint or spend a link. See [Lift a sign-in pause by email](account-administration.md#lift-a-sign-in-pause-by-email) |
+
+A site that closed registration (`SiteRegistration.registration_closed`)
+narrows four anonymous `User` actions by a change rather than a policy: none
+of them has an actor for a policy to judge, and the refusal has to carry a
+reason (`Errors.RegistrationRefused`, `:closed`, or `:settings_unavailable`
+when the setting could not be read).
+
+| Action | Refused when | By |
+|---|---|---|
+| `:register_with_password` | the site the sign-up is made on (its tenant; the default site when there is none) is closed | `Changes.RefuseClosedRegistration` |
+| `:confirm_new_user` | the account is unconfirmed and a site it signed up on is closed | `Changes.RefuseClosedConfirmation` |
+| `:reset_password_with_token` | the same; a confirmed account's reset is never refused | `Changes.RefuseClosedConfirmation` |
+| `:take_over_by_magic_link` (so `:sign_in_with_magic_link` to an unconfirmed account) | the same | `Changes.RefuseClosedConfirmation` |
+
+"A site it signed up on" is one where the account holds a membership its own
+sign-up wrote and no admin has let in since: a `self_registered` row, or a
+`created_account` row whose status is not `:active`. A row an admin wrote,
+approved or changed does not count, and an account with memberships but no
+such row is not refused. An account with no memberships at all is the
+default site's to decide. The request's host decides nothing.
+`OrgMembership` `:requeue_expired_registration` is refused the same way while
+the row's site is closed, and a paid membership `:start` for an account with
+no tier there (`Billing.Validations.RegistrationApproved`).
+`:register_with_invitation`, `:accept_invitation_with_password`,
+`:register_with_sso` and `:take_over_by_sso` do not check the switch. See
+[Close registration on a site](account-administration.md#close-registration-on-a-site).
 
 `NotLastAdmin` sits on `:manage_access` and `:anonymize` as a **validation**, not
 a policy: admins bypass `User`'s policies wholesale, so a `forbid_if` would never
@@ -1147,9 +1250,11 @@ The system actor may use the plain `read` only (#1659, see
 | `create`, `update`, `destroy`, `grant_temporary_role` | ✅ | ❌ | ❌ | ❌ |
 | `expire_role_grant` | ✅ | ❌ | ❌ | ❌ (⚙️ AshOban sweep) |
 | `change_audiences` | ✅ (standing platform admin) | ❌ | ❌ | ❌ |
-| `registration_queue` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ |
+| `registration_queue` | ✅ (platform, or an admin of the row's org) | ❌ | ❌ | ❌ (⚙️ system actor, `:registration_expiry`) |
 | `approve_registration`, `reject_registration` | ✅ (a standing platform admin, or a standing admin of the row's org; not by a temporary grant, #2515) | ❌ | ❌ | ❌ |
-| `queue_registration` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`) |
+| `queue_registration`, `register_member`, `keep_removed` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registrations`) |
+| `expire_registration` | ❌ | ❌ | ❌ | ❌ (⚙️ system actor, `:registration_expiry`) |
+| `requeue_expired_registration` (#2515) | 🔎 own row only (the bypass forbids it) | 🔎 own row | 🔎 own row | ❌ (⚙️ system actor, `:registration_expiry`) |
 | `approve_registration_by_invitation` | ✅ (platform, a direct add) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
 | `raise_role_by_invitation` | ✅ (platform) | ❌ | ❌ | ❌ (⚙️ system actor, `:invitations`) |
 | `erase` | ❌ | ❌ | ❌ | ❌ (⚙️ erasure, `authorize?: false`) |
@@ -1172,6 +1277,13 @@ after the commit. Billing's recompute (`KilnCMS.Billing.Entitlements`) still
 writes with `update`, `authorize?: false`, but reads the account's memberships
 `FOR UPDATE` first, so it and this action take turns on a row rather than
 writing over each other.
+
+`self_registered` (ADR 0118) is a private column no action accepts.
+`register_member` sets it, and `update` clears it when it changes the tier,
+custom role, type scopes or field grants (not the audiences alone, which
+billing writes too); so do `grant_temporary_role` and
+`raise_role_by_invitation`. While it is set, an invitation from anyone may
+raise the row; afterwards only one from a standing platform admin.
 
 **An erased account's membership is closed to every grant** (#2774).
 `Changes.LockAccount` runs first on `update`, `change_audiences` and `grant_temporary_role`, as it
@@ -1228,6 +1340,9 @@ would hard-forbid the self-read rather than filter it.
 | read (`read`, `for_org`), `create`, `update`, `destroy` | ✅ | ❌ | ❌ | ❌ |
 
 Scoping resolution itself reads roles as the **system** (`authorize?: false`).
+So does a person's own data export (`Accounts.export_user_data/1`, #3033), for
+one thing: the names of the roles their own memberships hold. The person still
+can't read `Role`.
 
 `ApiKey`:
 
@@ -1247,6 +1362,11 @@ hour per key and never on a revoked key.
 any `access` but `:read_write` (`Validations.LiveWritesKey`: "only a read +
 write key can make live writes"). No update action accepts it, so it is fixed
 at mint like `access`.
+
+`create` also accepts `allowed_cidrs` (#2494, default `[]`), on any `access`:
+the networks the key may be used from, fixed at mint and copied by `rotate`.
+It is not a policy: `KilnCMS.Security.ApiKeyNetwork` refuses the request where
+the key authenticates, before there is an actor for a policy to judge.
 
 Minting returns the plaintext key exactly once; only the SHA-256 hash is stored.
 Sign-in looks the key up through the AshAuthentication interaction bypass.
@@ -1322,12 +1442,13 @@ to either. The row is checked again as stored, locked inside the transaction
 admin past the cap. A refusal is `Forbidden`. A resend re-stamps
 `invited_by` with the actor: a site admin's resend of a platform admin's
 invitation makes it the site admin's, so from then on it no longer raises an
-existing member and the operator's provider no longer admits on it. A site admin's `:add_or_invite`
+existing member an admin has decided about, and the operator's provider no longer admits on it. A site admin's `:add_or_invite`
 (`Invitations.AddOrInvite`) never looks up an account or membership: it never
 adds or approves anyone, and answers alike whether or not the address has an
-account here. Their invitation never raises an existing member at accept: only
-one whose sender is still a standing platform admin does
-(`Invitations.grant_membership/4`). The check is not gated by the shared
+account here. At accept, their invitation raises an existing member only while
+the row is an untouched self-registration (`self_registered`, ADR 0118); any
+other row is raised only by an invitation whose sender is still a standing
+platform admin (`Invitations.grant_membership/4`). The check is not gated by the shared
 console origin (ADR 0093), which withholds platform power only: a platform
 admin who is also a standing admin of the request's site passes it there. A
 suppressed address is refused to anyone who is not acting as a platform admin as
@@ -1359,7 +1480,7 @@ AshAuthentication's own OAuth machinery passes, via its interaction bypass,
 and the invitations system actor, to `for_user` and `forget_on_takeover`
 only, for an invitation taking over an unconfirmed account (#2453).
 
-## Forms — `Form`, `FormField`, `FormSubmission`
+## Forms — `Form`, `FormField`, `FormSubmission`, `FormFile`
 
 `Form`:
 
@@ -1430,6 +1551,18 @@ in the delete's transaction; `prune_expired` deletes in batches of 1,000, each
 its own transaction, and records one event per form per run, after the last
 batch (#3813).
 
+`FormFile` (#2263), a file attached to a submission:
+
+| Action | admin | editor | viewer | anonymous |
+|--------|:-----:|:------:|:------:|:---------:|
+| read (`read`, `for_download`, `due`) | ✅ | ❌ | ❌ | ❌ |
+| `register`, `mark_stored`, `attach`, `release`, `claim`, `start_delete`, `remove` | ❌ | ❌ | ❌ | ❌ |
+
+No person may write a row, an admin included: it names a file in private storage,
+to serve and to delete. The form pipeline and the sweep do (see "The system
+actor"). The download (`GET /editor/forms/:id/entries/:entry_id/files/:file_id`)
+answers 404 to everyone but an admin of the site.
+
 ## Redirects & branding — `Redirect`, `SiteBranding`, `SiteSecurityTxt`, `SiteRobots`
 
 | Resource | read | writes |
@@ -1444,7 +1577,11 @@ anyone who hits an old URL, branding tokens render on every public page, and a
 site's `security.txt` row is the file `/.well-known/security.txt` serves (#1873),
 and a site's `SiteRobots` row is the rules `/robots.txt` serves (#2469).
 The reads are tenant-scoped, so a request sees only its own site's rows. The
-slug-change hook that writes redirects runs as the **system**.
+slug-change hook that writes redirects runs as the **system**. The nightly
+`reverify_app_icon` AshOban trigger on `SiteBranding`, which re-measures each
+site's app icon, runs under the `AshObanInteraction` bypass. `OrgSettings` puts
+that bypass above the shared policies of any settings resource with a trigger
+(#4058); no other settings resource has one.
 
 The `destroy` widening is for the content editor, which lists the redirects
 standing under the record being edited with a Delete on each:
@@ -1638,6 +1775,27 @@ to a private, loopback, link-local or metadata address, at save and on every
 request. Changing the provider or endpoint drops the stored key, so a co-admin
 cannot send a key they were never shown to a host of their choosing.
 
+## Human verification on forms — `SiteChallengeSettings` (#2505)
+
+| Resource | read | writes |
+|---|---|---|
+| `SiteChallengeSettings` (`read`) | admin only; the `:challenge` system actor | admin only (`save`, `update`, `destroy`) |
+
+Whether a site's public forms may ask for a human-verification check, and the
+site's own provider and keys for it, at `/editor/human-verification`. Org-admin
+on both sides, like `SiteAiProvider`. Public pages and form submissions have no
+admin actor, so `KilnCMS.Challenge.SiteSettings` reads it as the `:challenge`
+system actor (see "The system actor"), tenant-scoped to the form's site.
+Sign-in and registration never read it.
+
+As with the other per-site accounts, the stricter parts are not policies: the
+secret key is encrypted, never read back into the form, and has no env-var or
+file source; the provider is a closed list, so there is no URL to vet; changing
+the provider drops the stored secret; and while the operator has forms off
+(`CHALLENGE_FORMS=false`, or the kill switch) keys can't be set or changed, only
+switched off or removed. "Test the saved keys" re-asks the update policy before
+sending anything (#1166).
+
 ## Single sign-on — `SiteSsoProvider`, `SiteSsoDomain` (#1561)
 
 | Resource | read | writes |
@@ -1732,15 +1890,30 @@ admitted to a tenant-less read would see every site's row.
 | `read` | ✅ | ❌ | ❌ | ❌ | ✅ |
 | `save`, `update`, `destroy` | ✅ | ❌ | ❌ | ❌ | ❌ |
 
-Whether password sign-ups and new accounts from the site's own single sign-on
-wait for approval, and what rejecting does to an unconfirmed account, at
+Whether the site takes registrations at all (`registration_closed`,
+[guide](account-administration.md#close-registration-on-a-site)), whether
+password sign-ups, and accounts the site's own single sign-on brings
+in, wait for approval, and what rejecting does to an unconfirmed account, at
 `/editor/registrations` ([guide](account-administration.md#approving-registrations)).
 The same `OrgSettings` shape as Password policy. The `:registrations` system
-actor reads it during a sign-up, which has no admin actor. The decisions
+actor reads it during a sign-up, and during a confirmation, a reset or a
+magic-link sign-in by an unconfirmed account, none of which has an admin
+actor. `registration_closed` is saved like the approval switches: by any
+admin of the site, a temporary one included. The decisions
 themselves are `OrgMembership` actions (`approve_registration`,
 `reject_registration`), admitted for an admin of the membership's site and
 for a platform admin; see the `OrgMembership` table under Platform accounts
 above.
+
+`expire_unconfirmed_after_days` (#2515), after how many days
+`Registrations.ExpiryWorker` turns away an unconfirmed registration, is
+narrower than the table: on `save`, `update` and `destroy`,
+`CMS.Validations.RegistrationExpiryStandingAdmin` refuses an admin who holds
+the tier only by a temporary grant (on the platform or on the site's
+membership) whenever the value would change, so only a **standing** admin
+sets it. The worker reads the value through the `:registrations` system
+actor's `read`, and rejects as the `:registration_expiry` system actor
+(`OrgMembership` `expire_registration`).
 
 ## Admin allowlist — `SiteAdminAllowlist` (#2248)
 
@@ -1748,6 +1921,7 @@ above.
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | `read` | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `save`, `update` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `confirm_pending`, `discard_pending` (#2494) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `operator_override` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | `destroy` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -1755,7 +1929,12 @@ The networks a site's console and sign-in may be reached from, at
 `/editor/admin-allowlist` ([guide](admin-allowlist.md)). Saving is an org-admin
 act through the `OrgSettings` write policy, and the save's own
 `RefuseAdminLockout` change then refuses a list that does not admit the
-address of the admin saving it. `operator_override` carries a second policy
+address of the admin saving it. A save that narrows the list is stored as
+pending (`DeferNarrowingAdminAllowlist`) and the gates keep reading the old
+one until `confirm_pending`, which any org admin may run and which refuses an
+address the pending list does not admit, a list that has lapsed (10 minutes)
+and one that is not the list the confirmer was shown. `discard_pending` drops
+it. `operator_override` carries a second policy
 that admits only the `:operator` system actor; policies are ANDed, so an org
 admin (who passes the write policy) is still refused. It can add one entry to a
 list that is on, or empty the list, and nothing else. `destroy` is
@@ -1833,12 +2012,24 @@ three admits the plain `read`.
 
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
-| read (`read`, `for_document`, `by_actor`) | ✅ | ✅ | ❌ | ❌ |
-| `append`, `anonymize_actor` | ❌ | ❌ | ❌ | ❌ |
+| read (`read`, `for_document`, `by_actor`, `old_snapshots`, `below_seq`) | ✅ | ❌ | ❌ | ❌ |
+| `append`, `anonymize_actor`, `purge`, `prune` | ❌ | ❌ | ❌ | ❌ |
+
+Reads are the organization's admins' alone. An event's payload is block
+content, drafts included, and the log is not divided by content type, so an
+editor, whose reach can stop at some types (`ReadableContentType`), reads none
+of it.
+The content editor's Changes list is not a read of the resource by the
+editor: the page asks the History API for the saves of the one document it has
+open, and only for someone whose editorial read scope covers that document's
+type.
 
 Writes are refused to every role, admin included — the event log is
 append-only through the History API, which writes as `History.system/0` (see
-[The system actor](#the-system-actor)), and has no destroy action at all.
+[The system actor](#the-system-actor)). Its two destroy actions are the
+system actor's too: `purge` deletes the events of a document that is being
+hard-deleted, in the purge's own transaction, and `prune` deletes the events a
+document's newest snapshot older than the retention window has superseded.
 
 ## Security audit log — `Security.Event`
 
@@ -1871,6 +2062,111 @@ A temporary platform admin grant reads the whole log, older events included,
 until it expires. Append-only for people, as `Security.Event` is. The page
 (`/editor/instance-security-log`) and its CSV re-check `platform_admin?`
 themselves. Not exposed over JSON:API, GraphQL or MCP.
+
+## One-button upgrades — `Security.UpgradeRequest`, `Security.UpgradeReport`, `Security.UpdaterCredential` (ADR 0121)
+
+`Security.UpgradeRequest`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `open` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `request` | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `cancel` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `claim` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `slot_for_update`, `for_update`, `timed_out`, `expire`, `release`, `close` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
+
+`Security.UpgradeReport`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `report` | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+`Security.UpdaterCredential`:
+
+| Action | platform admin | updater | site admin (any site, default included) | editor | viewer | anonymous | System actor |
+|--------|:--------------:|:-------:|:---------------------------------------:|:------:|:------:|:---------:|:------------:|
+| `read`, `list` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `mint` | ✅¹ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `revoke` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `live_by_token_hash`, `live_by_id`, `touch_last_used` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | `:upgrades` |
+
+¹ Not while the console shares an origin with several organizations' sites
+([above](#platform-admin-power-while-the-console-shares-an-origin)). `cancel`
+on a request and `revoke` on a credential are in
+`ConsoleOrigin.power_reducing/0` and stay allowed: one only takes a wish
+away, the other only ends a credential.
+
+All three are tenant-less and gated on the effective platform role
+(`Accounts.Checks.PlatformAdmin`, never `OrgAdmin`), so a site admin, the
+default site's included, reads and writes nothing.
+
+**No API key.** Every ✅ in the platform admin column is for a signed-in
+person. Each of those policies starts with
+`forbid_if AshAuthentication.Checks.UsingApiKey`, so a platform admin's key
+is refused `request`, `cancel`, `read`, `list` and `open` on a request,
+`read` and `list` on a report, and `mint`, `revoke`, `read` and `list` on a
+credential, whatever its access (`read`, `draft_write`
+or `read_write`): a refused read answers nothing, or `Forbidden` under
+`authorize_with: :error`. Asking for an upgrade or withdrawing one is done
+in the console, so the event names a person who was there. The forbid does
+not reach the updater's `open`: the updater is not an account and carries no
+key.
+
+The **updater** is `%KilnCMS.Security.Updater{}`, the actor of the program
+outside the app that swaps the image. It is not a person: it has no `:id` and
+no `:role`, so `Scoping.effective_tier/2` answers `:none` and no check
+written for people admits it. `Security.Checks.Updater` is its only grant,
+and these two resources are the only ones that name it
+(`test/kiln_cms/security/updater_test.exs`). It reads the open request, the
+one that is pending or claimed with its time not run out, judged on the
+database's clock in a read that writes nothing; claims it; and writes
+reports. It cannot list requests, read a report, ask or cancel.
+
+`claim`, `cancel`, `expire` and `close` lock the row and judge its state and
+time as locked, reading the database's clock once the lock is held. A refusal by the row is
+`Security.Errors.UpgradeRequestRefused`, not a permission refusal. The
+credential on a claim and on a report is the actor's own, never an input,
+and a claimed request is closed only by a terminal report from the
+credential that claimed it. Every change is recorded in the instance
+security log, in its own transaction; no read is. Neither resource has a
+destroy, a report has no update, and neither is on JSON:API, GraphQL or MCP.
+
+**The credential.** `Security.UpdaterCredential` is what the updater
+presents: a token that starts with `kilnup_`, stored only as a SHA-256 hash
+and returned once, by `mint`. It has a name, an expiry (required, in the
+future and at most 365 days away), and optionally up to 100 addresses or
+ranges it may be used from, validated as an API key's are. It belongs to no
+account and no site. No read returns the hash, to anyone: every read action
+deselects it. `revoke` is idempotent: a second revoke answers the row as it
+stood and records nothing. `mint` and the first `revoke` are recorded in the
+instance security log, in the action's transaction
+(`updater_credential_minted`, `updater_credential_revoked`).
+
+**A revoke releases the claim.** An admin cannot cancel a claimed request,
+so the first `revoke` of a credential also ends the open request that
+credential claimed: as `Security.upgrades_system/0`, in the revoke's
+transaction, it locks the row holding the slot (`slot_for_update`) and marks
+it `expired` (`release`, which records `upgrade_request_expired` with
+`reason: credential_revoked`), whether or not the claim's time has run out.
+A new request can be made at once. A pending request and one claimed by
+another credential are untouched, a second revoke releases nothing, and if
+the release is refused or fails the revoke does not commit.
+
+**A claim judges its credential again.** The plug admits a credential before
+the claim's transaction begins. Once `claim` holds the request's lock it
+reads the credential again (`live_by_id`, on the database's clock) and a
+credential revoked or expired since claims nothing, a repeat of its own
+earlier claim included (`UpgradeRequestRefused`, `credential_not_live`).
+`revoke` writes `revoked_at` and then locks the slot in one transaction, so
+whichever of the two takes the request's lock first, no revoked credential
+is left holding an open request
+(`test/kiln_cms/security/upgrade_request_race_test.exs`). No action
+changes a credential's name, networks or expiry, and none deletes one. The
+updater actor itself reaches no action of this resource: it cannot read,
+mint or revoke credentials, its own included. The three routes that accept
+the credential are in [api.md](api.md#updater-endpoints).
 
 ## Security alerts — `SiteSecurityAlerts`, `AlertDispatch` (#2245)
 
@@ -1986,18 +2282,16 @@ Not on JSON:API, GraphQL or MCP: exposed only at
 `check` calls `Kiln.Plugins.Health.warm(force: true)`: it starts a forced
 check on the node in the background, which asks hex.pm and the notices feed,
 at most once a minute per node (a floor shared with System's **Check plugins
-now**), and answers at once with `started`, `in_flight`, `floored`,
-`disabled` or `nothing_to_check`. Each call is logged with the actor's id.
+now**), and answers at once with `started`, `in_flight`, `floored`, `busy`
+(nothing could be started; the endpoint's `503`), `disabled` or
+`nothing_to_check`. Each call is logged with the actor's id.
 The policy is `forbid_if Accounts.Checks.DraftWriteKey`, then
 `forbid_if Accounts.Checks.ApiKeyWithoutWriteAccess` (a `read` key is
 refused, since the call makes the server send requests), then
-`authorize_if Accounts.Checks.PlatformAdmin`. `check` is not in
-`KilnCMS.Accounts.ConsoleOrigin.operational_reads/0` (only `cached` is), so
-it counts as a write under
-[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md):
-while `KILN_CONSOLE_HOST` is unset on an installation with more than one
-organization (or whose count can't be read), `PlatformAdmin` does not match
-it and every caller is refused. No tenant. Not on JSON:API, GraphQL or MCP:
+`authorize_if Accounts.Checks.PlatformAdmin`. `check` is in
+`KilnCMS.Accounts.ConsoleOrigin.power_neutral/0` (#3863), so a platform
+administrator may call it while the console shares an origin too
+([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). No tenant. Not on JSON:API, GraphQL or MCP:
 exposed only at `POST /api/security/plugin-health/check`
 ([API guide](api.md#start-a-plugin-health-check)).
 
@@ -2164,6 +2458,23 @@ settles them and the CDN purge worker records the purge half, each as its
 system actor (never `destroy`); the `prune_propagations` AshOban trigger runs
 under the `AshObanInteraction` bypass.
 
+## Read-back checks — `ReadbackTarget`, `ReadbackCheck`
+
+| Resource | Action | admin | editor | viewer | anonymous |
+|----------|--------|:-----:|:------:|:------:|:---------:|
+| `ReadbackTarget` | read, create, update, destroy | ✅ | ❌ | ❌ | ❌ |
+| `ReadbackCheck` | read | ✅ | ❌ | ❌ | ❌ |
+| `ReadbackCheck` | `open`, `acknowledge`, `record_look`, `supersede`, `mark_not_delivered`, `requeue`, `expire`, `destroy` | ❌ | ❌ | ❌ | ❌ |
+
+A read-back target (#3951) is an admin's approval for Kiln to fetch one page
+address per webhook endpoint and content type; the endpoint and the target must
+both belong to the request's site. An update is refused when the stored address,
+condition or switch is no longer what the admin was shown, unless it only
+switches the target off. What the pages then showed is written by the
+webhook pipeline's system actor alone, and no person can write or delete a
+result. The `prune_readback_checks` AshOban trigger runs under the
+`AshObanInteraction` bypass.
+
 ## The API-key axis
 
 Role and audience are not the only axes. An actor authenticated by a `kiln_…`
@@ -2197,7 +2508,7 @@ so **every resource above refuses it** — media, taxonomy, menus, links — exc
 | Refused | everything else, by allowlist: every other update action (`submit_for_review` included: a human moves work into review), publish/unpublish/schedule/archive, `destroy`, `purge`, a published row (also "Live · draft"), an in-review or archived row, another author's draft, any `scheduled_at` change |
 | Ordering | the `forbid_if ... mode: :outside_allowlist` sits ABOVE the `OrgAdmin` bypass, so promoting the key's owner after mint widens nothing |
 | Mint | admin-only; lifetime capped by `:draft_write_key_max_ttl_days` (default 30); owner must have no editor/admin tier (defense in depth, `Validations.DraftWriteKey`) |
-| Rotate | `ApiKey :rotate` (`POST /api/keys/rotate`): only the `:draft_write` key itself, unrevoked, unexpired, inside the admin-set `rotatable_until` (`RotatableDraftWriteKey`; admins and every other actor refused). No input; the successor copies owner, scope, name and window, expires at `min(now + TTL cap, rotatable_until)`, and the presenting key is revoked under a row lock in the same transaction. Reuse of a rotated-away key on that endpoint (after 120 s) revokes the lineage and mails platform admins (`ApiKeyReuse`) |
+| Rotate | `ApiKey :rotate` (`POST /api/keys/rotate`): only the `:draft_write` key itself, unrevoked, unexpired, inside the admin-set `rotatable_until` (`RotatableDraftWriteKey`; admins and every other actor refused). No input; the successor copies owner, scope, name, networks and window, expires at `min(now + TTL cap, rotatable_until)`, and the presenting key is revoked under a row lock in the same transaction. Reuse of a rotated-away key on that endpoint (after 120 s) revokes the lineage and mails platform admins (`ApiKeyReuse`) |
 | Reads | published, audience-permitted content plus the key owner's **own drafts** (`DraftWriteOwnDrafts`, so a PATCH can load its row). Version history: only versions of such drafts, nothing for a viewer-tier owner via the revisions API. That scope is per owner, so a second key on the same owner reads the first key's draft history (and coalesces its autosaves over it); the per-key provenance fields are therefore never written to version `changes` (`ignore_attributes`). A promoted owner reads as that role |
 | Preview links | `POST …/preview-token` is bounded to drafts the key's owner authored, on top of the editor-tier gate (`PreviewToken.mint/3`); a viewer-tier owner mints none |
 | Links | a draft cannot set tags, category or related links (those writes are refused to the key) |

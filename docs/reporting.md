@@ -134,7 +134,7 @@ WHERE custom_fields ->> 'region' = 'EU';
 
 The tall view, a typed aggregate. There are no typed columns in v1, so cast
 the text yourself and guard the cast, because the table can hold off-type
-values (a retype leaves old values behind):
+values (left by a change of a field's type on a release that didn't convert them):
 
 ```sql
 SELECT v.org_id,
@@ -186,10 +186,12 @@ raising "invalid input syntax" in the middle of a report. For dates use
   record, may show less than the API serves.
 - **`unpublish_at` lags.** A record past its `unpublish_at` stays visible
   until the minute sweep unpublishes it, the same as on delivery.
-- **Delete, then recreate, a field and the old value returns.** Stored values
-  are never cleared when a definition goes. Create a field of the same name
-  again and the old value is exposed again, if the new definition is not
-  private. Retyping behaves the same: off-type values stay.
+- **Values of an earlier type can remain.** Changing a field's type now converts
+  its stored values and removes those that don't fit
+  ([Change the type of a field](extending-content.md#change-the-type-of-a-field)).
+  A type changed before #3881 converted nothing, and those values are still
+  there, exposed as stored, until each record is saved again. Keep the guards
+  in your casts. Deleting a field removes its values.
 - **A stored computed value outlives a private flip.** A computed field stores
   its result, and a field that was public when it was computed may later be
   made private; the stored value is only recomputed on the next save of the

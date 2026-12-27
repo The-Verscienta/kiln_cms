@@ -14,9 +14,12 @@ defmodule KilnCMS.Test.RestoreStubs do
 
   `STUB_PSQL_DB` overrides the database it reports, `STUB_PSQL_FAIL` names a
   query (`connect`, `inventory`, `check`, `end:tokens`, `end:api_keys`,
-  `end:invitations`, `accounts`, `keeper`, `hold`) that fails, and
+  `end:invitations`, `end:updater_credentials`, `end:upgrade_requests`,
+  `accounts`, `keeper`, `hold`) that fails, and
   `STUB_PSQL_CHECK`, `STUB_PSQL_ACCOUNTS` and `STUB_PSQL_KEEPER` replace the
   result of the check, the account inventory and the kept admin's lookup.
+  `STUB_PSQL_UPGRADES=absent` answers as a database from before one-button
+  upgrades does: no `updater_credentials` and no `upgrade_requests`.
   The lookup reports the length of the `KILN_RESTORE_KEEP_ADMIN` it was
   given, as the real SQL does after `\\getenv`. `psql --version` answers
   `STUB_PSQL_VERSION` (default 18.1) and is not logged.
@@ -65,6 +68,8 @@ defmodule KilnCMS.Test.RestoreStubs do
         *"UPDATE public.tokens"*) echo "<end:tokens>" ;;
         *"UPDATE public.api_keys"*) echo "<end:api_keys>" ;;
         *"UPDATE public.invitations"*) echo "<end:invitations>" ;;
+        *"UPDATE public.updater_credentials"*) echo "<end:updater_credentials>" ;;
+        *"UPDATE public.upgrade_requests"*) echo "<end:upgrade_requests>" ;;
         *) printf '%s\n' "$1" ;;
       esac
     }
@@ -95,10 +100,17 @@ defmodule KilnCMS.Test.RestoreStubs do
     name="${url##*/}"
     name="${name%%\?*}"
     fail() { [ "${STUB_PSQL_FAIL:-}" = "$1" ] && { echo "psql: error: stub refused $1" >&2; exit 2; }; return 0; }
+    # The upgrade tables: there and clean, or (STUB_PSQL_UPGRADES=absent) not there.
+    up_inventory="updater_credentials=r upgrade_requests=r updater_credentials.revoked_at=ok upgrade_requests.state=ok"
+    up_check="updater_credentials=0 upgrade_requests=0"
+    if [ "${STUB_PSQL_UPGRADES:-}" = absent ]; then
+      up_inventory="updater_credentials=- upgrade_requests=- updater_credentials.revoked_at=- upgrade_requests.state=-"
+      up_check="updater_credentials=absent upgrade_requests=absent"
+    fi
     case "$sql" in
       *kiln-restore:inventory*)
         fail inventory
-        echo "tokens=r api_keys=r invitations=r migrations=r tokens.purpose=ok api_keys.revoked_at=ok invitations.expires_at=ok" ;;
+        echo "tokens=r api_keys=r invitations=r migrations=r tokens.purpose=ok api_keys.revoked_at=ok invitations.expires_at=ok $up_inventory" ;;
       *kiln-restore:accounts*)
         fail accounts
         echo "${STUB_PSQL_ACCOUNTS:-@accounts@}" ;;
@@ -112,10 +124,10 @@ defmodule KilnCMS.Test.RestoreStubs do
         case "$sql" in *"held_passkeys=absent"*) pk=absent ;; esac
         k=1
         case "$sql" in *"keeper=none"*) k=none ;; esac
-        echo "${STUB_PSQL_CHECK:-tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=$pk keeper=$k held=2}" ;;
+        echo "${STUB_PSQL_CHECK:-tokens=0 api_keys=0 invitations=0 $up_check migration=1 unheld_staff=0 held_passkeys=$pk keeper=$k held=2}" ;;
       *kiln-restore:check*)
         fail check
-        echo "${STUB_PSQL_CHECK:-tokens=0 api_keys=0 invitations=0 migration=1}" ;;
+        echo "${STUB_PSQL_CHECK:-tokens=0 api_keys=0 invitations=0 $up_check migration=1}" ;;
       *pg_stat_activity*) echo 0 ;;
       *current_database*)
         fail connect
@@ -123,6 +135,8 @@ defmodule KilnCMS.Test.RestoreStubs do
       *"UPDATE public.tokens"*) fail end:tokens ;;
       *"UPDATE public.api_keys"*) fail end:api_keys ;;
       *"UPDATE public.invitations"*) fail end:invitations ;;
+      *"UPDATE public.updater_credentials"*) fail end:updater_credentials ;;
+      *"UPDATE public.upgrade_requests"*) fail end:upgrade_requests ;;
       "") echo 3 ;;
       *) echo 3 ;;
     esac

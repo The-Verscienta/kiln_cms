@@ -287,7 +287,8 @@ defmodule KilnCMS.Notifications.Notification do
   # Multi-tenancy (epic #336): a notification belongs to the site whose content
   # it is about. A user who edits two sites sees each site's notifications in
   # that site's console and not in the other's — the same scoping every other
-  # editorial read already has. `global?: true` outside strict mode keeps the
+  # editorial read already has. The other's inbox says at most how many are
+  # unread there (`KilnCMS.Notifications.unread_on_other_sites/2`). `global?: true` outside strict mode keeps the
   # tenant optional, matching `KilnCMS.CMS.Task`.
   multitenancy do
     strategy :attribute

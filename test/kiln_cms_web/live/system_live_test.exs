@@ -194,6 +194,58 @@ defmodule KilnCMSWeb.SystemLiveTest do
       assert html =~ "released 2026-10-02"
     end
 
+    # ADR 0121, stage 1: the feed marks a release as a security fix. It is a
+    # label only; the feed is unsigned.
+    defp stub_feed(entries) do
+      Req.Test.stub(Updates, fn conn ->
+        assert conn.host == "kilncms.dev"
+
+        Req.Test.json(conn, %{
+          "data" =>
+            for {version, fields} <- entries do
+              %{"attributes" => %{"custom_fields" => Map.put(fields, "version", version)}}
+            end,
+          "links" => %{"next" => nil}
+        })
+      end)
+    end
+
+    test "marks a newer release the feed calls a security fix", %{conn: conn} do
+      "v" <> version = newer_tag()
+      stub_feed([{version, %{"security_fix" => true}}])
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      render_async(lv, 2_000)
+
+      assert lv |> element("#update-security-fix") |> render() =~ "Security fix"
+    end
+
+    test "says so when an earlier release in between was the security fix", %{conn: conn} do
+      "v" <> version = newer_tag()
+
+      next =
+        version |> Version.parse!() |> then(&%Version{&1 | patch: &1.patch + 1}) |> to_string()
+
+      stub_feed([{version, %{"security_fix" => true}}, {next, %{}}])
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      html = render_async(lv, 2_000)
+
+      assert html =~ "v" <> next
+      assert lv |> element("#update-security-fix") |> render() =~ "Includes security fixes"
+    end
+
+    test "shows no security label for an ordinary release, or a GitHub answer", %{conn: conn} do
+      "v" <> version = newer_tag()
+      stub_feed([{version, %{"security_fix" => "true"}}])
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/system")
+      html = render_async(lv, 2_000)
+
+      assert html =~ "Update available"
+      refute has_element?(lv, "#update-security-fix")
+    end
+
     # The pin is a submodule *or* a fetched ref, at a path the project chose,
     # and this image has no checkout to look in. A hardcoded `cd` would be a
     # copy-pasteable "no such file or directory" for everyone on a layout other

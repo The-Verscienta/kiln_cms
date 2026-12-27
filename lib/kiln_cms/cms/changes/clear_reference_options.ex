@@ -23,6 +23,7 @@ defmodule KilnCMS.CMS.Changes.ClearReferenceOptions do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.ReferenceSelection
 
   @impl true
@@ -30,7 +31,7 @@ defmodule KilnCMS.CMS.Changes.ClearReferenceOptions do
     reference? = Ash.Changeset.get_attribute(changeset, :field_type) == :reference
 
     cond do
-      reference? and KilnCMS.CMS.FieldDefinition.top_level?(changeset) ->
+      reference? and FieldDefinition.top_level?(changeset) ->
         changeset |> normalize_selection() |> normalize_edit_inline()
 
       # Not top-level: the target-side options are cleared, but `edit_inline`
@@ -49,9 +50,16 @@ defmodule KilnCMS.CMS.Changes.ClearReferenceOptions do
   defp clear_target_options(changeset) do
     changeset
     |> Ash.Changeset.force_change_attribute(:max_sources, nil)
-    |> Ash.Changeset.force_change_attribute(:on_target_delete, :keep)
-    |> Ash.Changeset.force_change_attribute(:schema_org_property, nil)
+    |> reset(:on_target_delete, :keep)
+    |> reset(:schema_org_property, nil)
     |> Ash.Changeset.force_change_attribute(:selection, nil)
+  end
+
+  # Never over a value a newer release wrote (#3890), unless the type changes.
+  defp reset(changeset, attribute, value) do
+    if FieldDefinition.keeps_unknown?(changeset, attribute),
+      do: changeset,
+      else: Ash.Changeset.force_change_attribute(changeset, attribute, value)
   end
 
   # Off is nil, whichever way the form said it ("false" or absent).

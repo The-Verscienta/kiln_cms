@@ -59,6 +59,7 @@ defmodule Kiln.UpdatesTest do
     case part do
       :major -> "#{parsed.major + 1}.0.0"
       :minor -> "#{parsed.major}.#{parsed.minor + 1}.0"
+      :patch -> "#{parsed.major}.#{parsed.minor}.#{parsed.patch + 1}"
     end
   end
 
@@ -514,6 +515,7 @@ defmodule Kiln.UpdatesTest do
         assert {:ok, {:behind, release}} = Updates.check()
         assert release.tag == "v#{newer}"
         assert release.highlights == []
+        assert release.security_fixes == []
       end
     end
 
@@ -592,6 +594,51 @@ defmodule Kiln.UpdatesTest do
 
       assert {:ok, {:behind, release}} = Updates.check()
       assert release.url == "https://github.com/The-Verscienta/kiln_cms/releases/tag/v#{newer}"
+    end
+
+    # ADR 0121: the feed's `security_fix` is repeated for display. Every
+    # release newer than this build that carries it is listed, oldest first.
+    test "lists the newer releases the feed marks as security fixes" do
+      current = current_version()
+      patch = bump(current, :patch)
+      minor = bump(current, :minor)
+
+      stub_legs(
+        feed_page([
+          feed_entry(minor),
+          feed_entry(patch, %{"security_fix" => true}),
+          # Not newer than this build: not this build's concern.
+          feed_entry(current, %{"security_fix" => true}),
+          feed_entry("0.0.1", %{"security_fix" => true})
+        ]),
+        unreachable("GitHub")
+      )
+
+      assert {:ok, {:behind, release}} = Updates.check()
+      assert to_string(release.version) == minor
+      assert Enum.map(release.security_fixes, &to_string/1) == [patch]
+      refute Map.has_key?(release, :security_fix)
+    end
+
+    test "only a literal true marks a security fix" do
+      newer = bump(current_version(), :minor)
+
+      for value <- ["true", 1, "yes", nil, %{"fix" => true}] do
+        Updates.clear_cache()
+
+        stub_legs(
+          feed_page([feed_entry(newer, %{"security_fix" => value})]),
+          unreachable("GitHub")
+        )
+
+        assert {:ok, {:behind, release}} = Updates.check()
+        assert release.security_fixes == []
+      end
+
+      Updates.clear_cache()
+      stub_legs(feed_page([feed_entry(newer, %{"security_fix" => true})]), unreachable("GitHub"))
+      assert {:ok, {:behind, release}} = Updates.check()
+      assert Enum.map(release.security_fixes, &to_string/1) == [newer]
     end
 
     test "bounds the highlights a feed entry can put on the page" do

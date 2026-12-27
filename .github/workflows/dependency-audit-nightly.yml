@@ -1,0 +1,81 @@
+# Runs the dependency audit every day (#3908). An advisory is published against
+# a version we already ship, so the lock can go bad on a day nobody pushes.
+#
+# On main it keeps one open issue while the audit is red and closes it when the
+# audit is green again; see scripts/ci/report_dependency_audit.sh.
+#
+# `docs/releasing.md` also has a maintainer run it on the commit to be tagged:
+#
+#   gh workflow run dependency-audit-nightly.yml --ref <branch> -f scope=shipped
+#
+# On any other branch than main, or with `shipped`, it only audits and leaves
+# the issue alone.
+#
+# GitHub turns a schedule off after 60 days without a commit in a public
+# repository, and mails a failed scheduled run only to whoever last changed the
+# cron line. The issue is the notification that reaches everyone.
+name: Nightly dependency audit
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "`all` lockfiles, or only what is `shipped` in the release image"
+        type: choice
+        options: [all, shipped]
+        default: all
+
+# Two runs at once could each open the issue.
+concurrency:
+  group: dependency-audit-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit
+    # Not in forks: they have their own copy of the schedule.
+    if: github.repository == 'The-Verscienta/kiln_cms'
+    uses: ./.github/workflows/dependency-audit.yml
+    with:
+      # Empty on a scheduled run.
+      scope: ${{ inputs.scope || 'all' }}
+
+  # Apart from the audit, so the job that can write issues runs no Mix, no npm
+  # and no dependency's code: a checkout for the script, and `gh`.
+  report:
+    name: Update the issue
+    needs: audit
+    if: >-
+      !cancelled() && github.repository == 'The-Verscienta/kiln_cms' &&
+      github.ref == 'refs/heads/main' && inputs.scope != 'shipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Missing when the audit job died before it could write anything; the
+      # script then says so in the issue.
+      - name: Download the findings
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-audit
+          path: ${{ runner.temp }}/dependency-audit
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.audit.result }}
+          FINDINGS: ${{ runner.temp }}/dependency-audit
+        run: scripts/ci/report_dependency_audit.sh "$RESULT" "$FINDINGS"

@@ -81,7 +81,9 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
   non-ASCII letters below it is looked for among its parent's entries
   (`PROPFIND`, `Depth: 1`) by NFC: exactly one is used under its own
   spelling; none leaves the stored spelling, for `ensure_dir/3` to make;
-  more than one is a permanent error.
+  more than one is a permanent error. So is a parent the account can't list
+  (#4040, as SFTP's since #3766): another spelling may be there unseen, and
+  making the stored one would make its twin.
   """
   @spec resolve_base(Client.t(), Target.t()) :: {:ok, Target.t()} | {:error, term()}
   def resolve_base(client, %Target{segments: segments} = target) do
@@ -111,7 +113,7 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
     rest = Enum.drop(segments, at + 1)
 
     with false <- ascii?(segment),
-         {:ok, names} <- child_names(client, target, known),
+         {:ok, names} <- child_names(client, target, known, segment),
          {:ok, spelling} <- SftpFiles.spelling(names, segment) do
       deeper(client, target, known ++ [spelling], at + 1, segments)
     else
@@ -134,19 +136,50 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
     end
   end
 
-  # A parent that can't be listed is no other spelling found.
-  defp child_names(client, target, parent) do
+  # The folders directly in `parent`, where `segment` isn't as stored. Never
+  # "no other spelling" when the parent can't be listed: that it isn't there
+  # under the stored one is all that is known (#4040). Said with SFTP's
+  # advice when that is why; what may pass (a server error, a dropped
+  # connection, a listing that couldn't be read) stays worth retrying.
+  defp child_names(client, target, parent, segment) do
     case propfind(client, Target.path_url(target, parent), 1) do
       {:ok, entries} ->
-        names =
-          for %{href: href, collection?: true} <- entries,
-              {:child, name} <- [href_is?(href, parent)],
-              do: name
+        folder_names(entries, parent, segment)
 
-        {:ok, names}
+      {:error, %Error{status: status}} when status in [403, 405, 501] ->
+        {:error, {:permanent, SftpFiles.unlisted(segment)}}
 
-      _unlisted ->
-        :unlisted
+      # It answered a moment ago.
+      :absent ->
+        {:error, SftpFiles.unlisted(segment)}
+
+      # A listing that couldn't be read.
+      {:error, message} when is_binary(message) ->
+        {:error, SftpFiles.unlisted(segment)}
+
+      {:error, reason} ->
+        {:error, looking_for(segment, reason)}
+    end
+  end
+
+  defp looking_for(segment, reason),
+    do: Errors.step("looking for the folder #{inspect(segment)}", reason)
+
+  # A listing that doesn't name the folder asked about is of some other path
+  # (as `children/3` reads it): not a look at what is in this one. Files
+  # count too: one that reads the same is in the way, not "none".
+  defp folder_names(entries, parent, segment) do
+    if Enum.any?(entries, &(href_is?(&1.href, parent) == :self)) do
+      {:ok,
+       for %{href: href} <- entries, {:child, name} <- [href_is?(href, parent)] do
+         name
+       end}
+    else
+      {:error,
+       looking_for(
+         segment,
+         {:permanent, "the server's listing names other paths than the folder's"}
+       )}
     end
   end
 
@@ -492,10 +525,40 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
   @doc "Deletes `url`, a file: `:ok` when it is gone (a `404` too)."
   @spec delete(Client.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def delete(client, url, what) do
+    with :gone <- delete_or_gone(client, url, what), do: :ok
+  end
+
+  @doc "`delete/3`, but a `404` is `:gone`: the caller decides what that proves."
+  @spec delete_or_gone(Client.t(), String.t(), String.t()) :: :ok | :gone | {:error, term()}
+  def delete_or_gone(client, url, what) do
     case Client.call(client, :delete, url) do
       {:ok, _response} -> :ok
-      {:error, %Error{class: :not_found}} -> :ok
+      {:error, %Error{class: :not_found}} -> :gone
       {:error, reason} -> {:error, Errors.step("deleting #{what}", reason)}
+    end
+  end
+
+  @doc """
+  `:ok` while `subdir` is a folder on the server. A backup file that
+  answers `404` counts as deleted only then (#4041): with the base folder
+  renamed or its volume unmounted, every path under it answers `404`.
+  `what` is the file asked about.
+  """
+  @spec subdir_present(Client.t(), Target.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def subdir_present(client, target, subdir, what) do
+    case propfind(client, Target.collection_url(target, [subdir]), 0) do
+      {:ok, entries} ->
+        case self_entry(entries, target.segments ++ [subdir]) do
+          %{collection?: true} -> :ok
+          %{collection?: false} -> {:error, SftpFiles.folder_gone(subdir, what)}
+          nil -> {:error, "the server's answer about #{subdir} couldn't be read"}
+        end
+
+      :absent ->
+        {:error, SftpFiles.folder_gone(subdir, what)}
+
+      {:error, reason} ->
+        {:error, Errors.step("reading #{subdir}", reason)}
     end
   end
 end

@@ -62,8 +62,28 @@ places platform power comes from:
 
 An action is classified from the policy context (`context.action.type`). A
 generic action counts as a write, unless it is one of the named operational
-reads (`PluginHealthReport :cached`, `Run :check_download`). A context with
-no action counts as a write.
+reads (`PluginHealthReport :cached`, `Run :check_download`) or the
+power-neutral trigger below. A context with no action counts as a write.
+
+### One power-neutral trigger (added 2026-12-24, #3863)
+
+`ConsoleOrigin.power_neutral/0` holds one pair, `PluginHealthReport :check`:
+the action behind `POST /api/security/plugin-health/check`. It neither gives
+power nor takes it, and it stays allowed under a shared origin. It was
+refused at first as "any generic action that isn't a read", which left a
+monitor unable to fill a cold cache on exactly the installations that hadn't
+set `KILN_CONSOLE_HOST`, while `GET /api/security/posture` started the same
+round there anyway.
+
+What this record guards against is a script riding an operator's session. The
+endpoint takes a bearer credential only, so there is no session to ride; and
+the action itself hands a script nothing: no input of the caller's reaches
+the request, the answer says only that a check started, and a node makes at
+most one forced round a minute. System's **Check plugins now** runs on the
+session and stays refused, with that page's other buttons.
+
+The list is closed and pinned by a test, like the power-reducing one. An
+action that sends or stores anything its caller says does not belong in it.
 
 ### The power-reducing list is data, and closed
 
@@ -98,7 +118,10 @@ Removing a membership can also raise a tier: an account with no membership
 left gets its `User.role` on the default organization
 (`Scoping`'s legacy branch). So under the refusal a removal is refused when
 the row isn't `:active` or is the account's last
-(`Validations.RemovalReducesPower`).
+(`Validations.RemovalReducesPower`). Since
+[ADR 0118](0118-a-self-registration-belongs-to-the-site-it-was-made-on.md) a
+last `:active` row may go when that role is a plain viewer's, as it is for
+everyone who only signed up.
 
 ### Reads stay, except personal data
 

@@ -19,6 +19,7 @@ defmodule KilnCMSWeb.PluginBlockEditorTest do
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Page
+  alias KilnCMS.Test.FieldLockHolder
   alias KilnCMSWeb.BlockComponents
   alias KilnCMSWeb.ContentEditor.BlockParams
 
@@ -140,6 +141,31 @@ defmodule KilnCMSWeb.PluginBlockEditorTest do
 
       assert block.title == "Launch"
       assert block.items == [%{"task" => "Write copy", "owner" => "Ana"}]
+    end
+
+    test "a declared row's input takes the field lock", %{conn: conn} do
+      items = [%{"task" => "Write", "owner" => "Ana"}, %{"task" => "Read", "owner" => "Ben"}]
+      page = draft_page(%{blocks: [%{"_type" => "checklist", "title" => "T", "items" => items}]})
+      {:ok, lv, _html} = conn |> log_in(editor()) |> live(~p"/editor/content/page/#{page.id}")
+
+      field = "form[blocks][0][items][1][owner]"
+      topic = KilnCMSWeb.Presence.topic("page", page.id)
+      {holder, :ok} = FieldLockHolder.hold(topic, field)
+
+      ring = ~s(fieldset div.ring-2[phx-click="ask_takeover"][phx-value-field="#{field}"])
+      assert has_element?(lv, ~s(#{ring} input[name="#{field}"][readonly]))
+      assert has_element?(lv, "#{ring} button", "bob")
+      refute has_element?(lv, ~s(input[name="form[blocks][0][items][0][owner]"][readonly]))
+      refute has_element?(lv, ring <> ~s( [phx-click="item_row_remove"]))
+
+      FieldLockHolder.release(holder, field)
+      refute has_element?(lv, ring)
+
+      lv |> element(~s(input[name="#{field}"])) |> render_focus()
+      assert %{pid: pid} = KilnCMS.Collab.FieldLock.holder(topic, field)
+      assert pid == lv.pid
+      lv |> element(~s(input[name="#{field}"])) |> render_blur()
+      refute KilnCMS.Collab.FieldLock.holder(topic, field)
     end
 
     test "a row event naming a field the block does not edit as rows is ignored", %{conn: conn} do

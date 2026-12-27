@@ -197,11 +197,12 @@ defmodule KilnCMSWeb.Plugs.ConsoleHost do
   `:viewer` reads the site, so their link opens on its public site host (its
   `custom_domain`, else the base host or `<slug>.<base host>`, whether or not
   the console gate is on); an `:editor` or `:admin` works in the console, so
-  theirs opens where `org_url/2` says.
+  theirs opens where `org_url/2` says. Anything else (a tier this release
+  does not know, #3508) is no console tier, and gets the site host.
   """
-  @spec tier_url(String.t(), Accounts.Organization.t() | nil, atom()) :: String.t()
-  def tier_url(path, org, :viewer), do: url_on(site_host(org), path)
-  def tier_url(path, org, _editor_or_admin), do: org_url(path, org)
+  @spec tier_url(String.t(), Accounts.Organization.t() | nil, term()) :: String.t()
+  def tier_url(path, org, tier) when tier in [:editor, :admin], do: org_url(path, org)
+  def tier_url(path, org, _viewer_or_unknown), do: url_on(site_host(org), path)
 
   @doc """
   Whether passkeys can work on the console hosts. The browser accepts the

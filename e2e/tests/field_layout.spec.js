@@ -269,21 +269,50 @@ test.describe("custom field layout", () => {
     const cell = (/** @type {string} */ field) => page.locator(`#cf-cell-${name}_${field}`);
 
     /**
-     * No field grid is wider than its box, and with `whole`, neither is the
-     * page. At phone width only the grids are checked: the editor's own
-     * chrome is wider than 375px on Linux Chromium (#3935), which this spec
-     * does not own.
+     * Neither a field grid nor the page is wider than its box. When the page
+     * is, the failure names the elements that reach furthest past its edge.
      */
-    async function expectNoSidewaysScroll({ whole = true } = {}) {
-      const overflow = await page.evaluate(whole => {
+    async function expectNoSidewaysScroll() {
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement;
         const wide = (/** @type {Element} */ el) => el.scrollWidth > el.clientWidth + 1;
         const grids = [...document.querySelectorAll("[id^='cf-cell-']")].map(c => c.parentElement);
+        const furthest = [...document.body.querySelectorAll("*")]
+          .map(el => ({ el, right: Math.round(el.getBoundingClientRect().right) }))
+          .filter(({ right }) => right > root.clientWidth + 1)
+          .sort((a, b) => b.right - a.right)
+          .slice(0, 8)
+          .map(({ el, right }) => `${el.tagName.toLowerCase()}#${el.id}.${el.getAttribute("class")} ends at ${right}`);
         return {
-          page: whole && wide(document.documentElement) ? document.documentElement.scrollWidth : null,
+          page: wide(root) ? { width: root.scrollWidth, fits: root.clientWidth, furthest } : null,
           grids: grids.filter(g => g && wide(g)).map(g => g?.firstElementChild?.id),
         };
-      }, whole);
+      });
       expect(overflow).toEqual({ page: null, grids: [] });
+    }
+
+    /**
+     * Put a box wider than any phone, which scrolls inside itself, at the top
+     * of the content column and of the inspector rail. Whether the editor's
+     * own text is wider than 375px depends on the platform's fonts (#3935:
+     * Linux, not macOS), so this asks the same question everywhere: does the
+     * layout hold the viewport whatever is in it?
+     */
+    async function widenColumns() {
+      await page.evaluate(() => {
+        const rail = document.getElementById("inspector-tabs")?.parentElement;
+        for (const column of [rail, rail?.previousElementSibling]) {
+          if (!column) throw new Error("no editor columns");
+          const box = document.createElement("div");
+          box.dataset.e2eWide = "";
+          box.style.overflowX = "auto";
+          const pre = document.createElement("pre");
+          pre.textContent = "x".repeat(1500);
+          box.appendChild(pre);
+          column.prepend(box);
+        }
+      });
+      await expect(page.locator("[data-e2e-wide]")).toHaveCount(2);
     }
 
     // Phone: below `sm` every cell takes the grid's full width, one per row.
@@ -302,7 +331,10 @@ test.describe("custom field layout", () => {
         bottom = box.y + box.height;
       }
     }
-    await expectNoSidewaysScroll({ whole: false });
+    await expectNoSidewaysScroll();
+    await widenColumns();
+    await expectNoSidewaysScroll();
+    await page.evaluate(() => document.querySelectorAll("[data-e2e-wide]").forEach(el => el.remove()));
 
     // Tablet: past `sm` the narrow fields share rows, and still fit.
     await page.setViewportSize({ width: 768, height: 1024 });

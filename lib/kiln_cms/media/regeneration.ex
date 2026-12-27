@@ -35,12 +35,21 @@ defmodule KilnCMS.Media.Regeneration do
   key, and a regeneration that rewrote originals would silently change what
   already-published documents serve. Variants are replaced wholesale by the worker,
   under fresh keys.
+
+  ## Audio and video
+
+  `run_av/1` is the same for `KilnCMS.Media.AVWorker` (#3295): it asks again
+  for every item without a duration, and every public video without a poster.
+  `KilnCMS.Media.DeriveSweepWorker` does that by itself for items whose
+  request is on record; this is for the ones that have none (uploaded before
+  there was one, given up on after 32 days, or processed on a node without
+  ffmpeg). A file that never yields either is asked for again on every run.
   """
 
   require Ash.Query
 
   alias KilnCMS.CMS.MediaItem
-  alias KilnCMS.Media.VariantWorker
+  alias KilnCMS.Media.{AVWorker, Derivation, VariantWorker}
 
   # Rows pulled from the DB per round. Bounds the enqueuer's memory on a large
   # library; the Oban queue's own concurrency is what bounds the *work*.
@@ -84,7 +93,7 @@ defmodule KilnCMS.Media.Regeneration do
     max_pixels = KilnCMS.ImageProcessor.max_pixels()
 
     org_id
-    |> stream_images()
+    |> stream_media(&fetch_batch/2)
     |> Enum.reduce(%{enqueued: 0, scanned: 0, over_pixel_cap: 0}, fn item, acc ->
       acc = %{acc | scanned: acc.scanned + 1}
 
@@ -222,9 +231,99 @@ defmodule KilnCMS.Media.Regeneration do
     end
   end
 
+  @type av_report :: %{
+          scanned: non_neg_integer(),
+          missing: non_neg_integer(),
+          enqueued: non_neg_integer()
+        }
+
+  @doc """
+  Enqueue `KilnCMS.Media.AVWorker` for every audio or video item in `org_id`
+  that lacks what it derives, whatever its age. `missing` counts those;
+  `enqueued` leaves out the ones that already had a job waiting or running.
+  """
+  @spec run_av(Ash.UUID.t()) :: av_report()
+  def run_av(org_id) do
+    org_id
+    |> stream_media(&fetch_av_batch/2)
+    |> Enum.reduce(%{scanned: 0, missing: 0, enqueued: 0}, fn item, acc ->
+      acc = %{acc | scanned: acc.scanned + 1}
+
+      if av_missing?(item),
+        do: %{
+          acc
+          | missing: acc.missing + 1,
+            enqueued: acc.enqueued + enqueue_av(item, org_id)
+        },
+        else: acc
+    end)
+  end
+
+  @doc "The one-line report `mix kiln.media.reprocess_av` and its release twin print."
+  @spec describe_av(av_report(), Ash.UUID.t()) :: String.t()
+  def describe_av(%{scanned: scanned, missing: missing, enqueued: enqueued}, org_id) do
+    "Enqueued #{enqueued} of #{missing} audio/video item(s) missing a duration or a poster " <>
+      "(#{scanned} scanned) in org #{org_id}. Watch the :media queue."
+  end
+
+  @doc """
+  What to tell an operator when this node can't probe or extract a frame, or
+  `nil`. A warning only: the jobs run wherever the `:media` queue does, which
+  may be another node that can.
+  """
+  @spec av_tools_warning() :: String.t() | nil
+  def av_tools_warning do
+    unless KilnCMS.AVProcessor.available?() do
+      "ffprobe or ffmpeg is not installed on this node. The jobs are enqueued anyway; they " <>
+        "add nothing unless the node running the :media queue has both."
+    end
+  end
+
+  defp av_missing?(%{duration_seconds: nil}), do: true
+
+  defp av_missing?(%{audience: :public, content_type: type} = item),
+    do:
+      KilnCMS.MediaKind.of(type) == :video and
+        not Map.has_key?(loaded_map(item.variants), KilnCMS.AVProcessor.poster_label())
+
+  defp av_missing?(_gated), do: false
+
+  # One waiting or running job per item, its upload's own included. A finished
+  # one doesn't count: a run after installing ffmpeg must not be refused by
+  # the job that found it missing.
+  defp enqueue_av(item, org_id) do
+    job =
+      AVWorker.new(%{media_item_id: item.id, org_id: org_id, source: @source},
+        priority: 9,
+        unique: [
+          period: :infinity,
+          keys: [:media_item_id],
+          states: Oban.Job.unique_states(:incomplete)
+        ]
+      )
+
+    if Derivation.request_with_job(item, job, org_id) == :enqueued, do: 1, else: 0
+  end
+
+  # A quarantined item is its strip's: it derives once the item is released.
+  defp fetch_av_batch(org_id, cursor) do
+    MediaItem
+    |> Ash.Query.filter(
+      (ilike(content_type, "video/%") or ilike(content_type, "audio/%")) and
+        quarantined == false and not is_nil(storage_key)
+    )
+    |> after_cursor(cursor)
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.Query.limit(@batch)
+    |> Ash.Query.select([:id, :variants, :content_type, :duration_seconds, :audience])
+    # As the media pipeline's system actor, `authorize_with: :error`: see
+    # `fetch_batch/2`.
+    |> Ash.read!(actor: KilnCMS.Media.system(), authorize_with: :error, tenant: org_id)
+  end
+
   # Keyset-free batching by id: media rows are immutable enough for this, and
   # ordering by id keeps the scan stable while jobs are being enqueued.
-  defp stream_images(org_id) do
+  defp stream_media(org_id, fetch_batch) do
     Stream.resource(
       fn -> nil end,
       fn
@@ -232,7 +331,7 @@ defmodule KilnCMS.Media.Regeneration do
           {:halt, :done}
 
         cursor ->
-          case fetch_batch(org_id, cursor) do
+          case fetch_batch.(org_id, cursor) do
             [] -> {:halt, :done}
             rows when length(rows) < @batch -> {rows, :done}
             rows -> {rows, List.last(rows).id}
@@ -270,12 +369,12 @@ defmodule KilnCMS.Media.Regeneration do
       priority: 9,
       unique: [period: @unique_period, fields: [:args, :worker]]
     )
-    |> Oban.insert()
+    |> then(&Derivation.request_with_job(item, &1, org_id))
     |> case do
-      # A duplicate inside the unique window comes back as a conflicted job —
-      # already scheduled, so it isn't counted as newly enqueued.
-      {:ok, %Oban.Job{conflict?: true}} -> 0
-      {:ok, _job} -> 1
+      :enqueued -> 1
+      # Inside the unique window: already scheduled, so it isn't counted as
+      # newly enqueued.
+      :duplicate -> 0
       {:error, _reason} -> 0
     end
   end

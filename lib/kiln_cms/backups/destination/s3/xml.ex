@@ -83,6 +83,80 @@ defmodule KilnCMS.Backups.Destination.S3.Xml do
   end
 
   @doc """
+  One page of `ListObjectVersions` (#3918): its entries, object versions and
+  delete markers alike (`key`, `version_id`, `latest?`, `marker?`), and where
+  the next page starts, `{key_marker, version_id_marker}`, or `nil` on the
+  last.
+
+  `{:error, :not_versions}` for any other document (a store that ignores
+  `?versions` answers a plain `ListBucketResult`), and for a page none of
+  whose entries has a version id. `{:error, :malformed}` for a body that
+  doesn't parse, an entry with no key, version ids on only some entries, and
+  a page that says more follow without saying where: read as the last page,
+  a cut-off listing would pass for the whole of an object's versions.
+  """
+  @spec list_versions(binary()) ::
+          {:ok,
+           [%{key: String.t(), version_id: String.t(), latest?: boolean(), marker?: boolean()}],
+           {String.t(), String.t()} | nil}
+          | {:error, :malformed | :not_versions}
+  def list_versions(body) do
+    with {:ok, doc} <- parse(body),
+         {:root, "ListVersionsResult"} <- {:root, SweetXml.xpath(doc, ~x"name(/*)"s)},
+         entries =
+           version_entries(doc, "Version", false) ++ version_entries(doc, "DeleteMarker", true),
+         :ok <- version_ids(entries),
+         {:ok, next} <- next_versions(doc) do
+      {:ok, entries, next}
+    else
+      {:root, _other} -> {:error, :not_versions}
+      :no_version_ids -> {:error, :not_versions}
+      _ -> {:error, :malformed}
+    end
+  end
+
+  # A page where no entry has a version id is a store without versions
+  # answering in this shape; one where only some do is not to be trusted.
+  defp version_ids(entries) do
+    cond do
+      Enum.any?(entries, &(&1.key == "")) -> :error
+      Enum.all?(entries, &(&1.version_id != "")) -> :ok
+      Enum.all?(entries, &(&1.version_id == "")) -> :no_version_ids
+      true -> :error
+    end
+  end
+
+  defp version_entries(doc, element, marker?) do
+    path =
+      case element do
+        "Version" -> ~x"/ListVersionsResult/Version"l
+        "DeleteMarker" -> ~x"/ListVersionsResult/DeleteMarker"l
+      end
+
+    doc
+    |> SweetXml.xpath(path,
+      key: ~x"./Key/text()"s,
+      version_id: ~x"./VersionId/text()"s,
+      latest: ~x"./IsLatest/text()"s
+    )
+    |> Enum.map(
+      &%{key: &1.key, version_id: &1.version_id, latest?: &1.latest == "true", marker?: marker?}
+    )
+  end
+
+  defp next_versions(doc) do
+    case SweetXml.xpath(doc, ~x"/ListVersionsResult/IsTruncated/text()"s) do
+      "true" ->
+        key = SweetXml.xpath(doc, ~x"/ListVersionsResult/NextKeyMarker/text()"s)
+        version = SweetXml.xpath(doc, ~x"/ListVersionsResult/NextVersionIdMarker/text()"s)
+        if key == "", do: :error, else: {:ok, {key, version}}
+
+      _last ->
+        {:ok, nil}
+    end
+  end
+
+  @doc """
   One page of `ListParts`: its parts (`number`, `etag` without quotes,
   `size`) and the part-number marker of the next page, `nil` on the last.
   """

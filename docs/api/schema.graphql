@@ -251,7 +251,8 @@ interface ContentRecord {
   The custom fields `names` (at most 50), each as a `CustomFieldValue`
   narrowed with `... on FloatValue { value }`. A name that is unknown,
   empty, private to the reader or of no value is left out. Priced at one
-  plus the child's price per name.
+  plus, per name, the selection every value shares and the most expensive
+  of its `... on` types.
   """
   fields(names: [String!]!): [CustomFieldValue!]!
 }
@@ -699,7 +700,8 @@ type Entry implements ContentRecord {
   The custom fields `names` (at most 50), each as a `CustomFieldValue`
   narrowed with `... on FloatValue { value }`. A name that is unknown,
   empty, private to the reader or of no value is left out. Priced at one
-  plus the child's price per name.
+  plus, per name, the selection every value shares and the most expensive
+  of its `... on` types.
   """
   fields(names: [String!]!): [CustomFieldValue!]!
 
@@ -2124,7 +2126,8 @@ type Page implements ContentRecord {
   The custom fields `names` (at most 50), each as a `CustomFieldValue`
   narrowed with `... on FloatValue { value }`. A name that is unknown,
   empty, private to the reader or of no value is left out. Priced at one
-  plus the child's price per name.
+  plus, per name, the selection every value shares and the most expensive
+  of its `... on` types.
   """
   fields(names: [String!]!): [CustomFieldValue!]!
 
@@ -3004,7 +3007,8 @@ type Post implements ContentRecord {
   The custom fields `names` (at most 50), each as a `CustomFieldValue`
   narrowed with `... on FloatValue { value }`. A name that is unknown,
   empty, private to the reader or of no value is left out. Priced at one
-  plus the child's price per name.
+  plus, per name, the selection every value shares and the most expensive
+  of its `... on` types.
   """
   fields(names: [String!]!): [CustomFieldValue!]!
 

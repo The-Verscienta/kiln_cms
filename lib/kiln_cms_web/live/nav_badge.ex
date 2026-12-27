@@ -67,7 +67,13 @@ defmodule KilnCMSWeb.NavBadge do
     end
   end
 
-  defp scope(assigns), do: {id_of(assigns[:user]), id_of(assigns[:org])}
+  # The mark `KilnCMSWeb.RoleExpiry` leaves on the user: a temporary role ending
+  # on an open page changes which of their tasks count.
+  defp scope(assigns),
+    do: {id_of(assigns[:user]), role_ended(assigns[:user]), id_of(assigns[:org])}
+
+  defp role_ended(%{__metadata__: %{role_ended: mark}}), do: mark
+  defp role_ended(_user), do: nil
 
   defp id_of(%{id: id}), do: id
   defp id_of(id) when is_binary(id), do: id

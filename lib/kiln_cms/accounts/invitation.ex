@@ -142,6 +142,12 @@ defmodule KilnCMS.Accounts.Invitation do
       validate KilnCMS.Accounts.Validations.StandingAdminOnly
       validate KilnCMS.Accounts.Validations.RoleBelongsToOrg
 
+      # A row at a tier a newer release wrote (#3508) can't be accepted
+      # (`Preparations.InvitationByToken`), so a resend that doesn't choose a
+      # tier this release knows would mail a link that opens nothing.
+      validate attribute_in(:role, KilnCMS.Accounts.RoleGrant.tiers()),
+        message: "is not a tier this release of Kiln knows; choose one to send it again"
+
       change KilnCMS.Accounts.Changes.GenerateInvitationToken
       change KilnCMS.Accounts.Changes.SendInvitation
 
@@ -341,8 +347,11 @@ defmodule KilnCMS.Accounts.Invitation do
       public? true
     end
 
-    # The site tier the membership will get. Least-privileged default.
-    attribute :role, :atom do
+    # The site tier the membership will get. Least-privileged default. A
+    # `KnownAtom` (#3508): an invitation at a tier this release does not know
+    # loads, so the prune can delete it, and can't be accepted
+    # (`KilnCMS.Accounts.Invitations`).
+    attribute :role, KilnCMS.Types.KnownAtom do
       constraints one_of: [:admin, :editor, :viewer]
       default :viewer
       allow_nil? false

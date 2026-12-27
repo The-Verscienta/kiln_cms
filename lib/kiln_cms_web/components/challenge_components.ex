@@ -42,6 +42,7 @@ defmodule KilnCMSWeb.ChallengeComponents do
 
   alias KilnCMS.Accounts.Errors.ChallengeRequired
   alias KilnCMS.Challenge
+  alias KilnCMS.Challenge.SiteSettings
 
   @typedoc "What a form keeps about its challenge."
   @type state :: %{
@@ -171,6 +172,9 @@ defmodule KilnCMSWeb.ChallengeComponents do
   The widget on a public form (#2249), or nothing when the form does not need
   one right now (`KilnCMS.Challenge.form_required?/2`) — so a form left `:off`,
   or every form while the operator has them off, renders exactly as before.
+  The provider and site key are the form's site's (`KilnCMS.Challenge.SiteSettings`).
+  Nothing either when that site's own settings cannot be used: the form still
+  needs a check, there is none to draw, and what it is sent is held.
 
   These pages are dead renders, so there is no hook: the element is marked
   `data-kiln-challenge` and `mountAll` in `assets/js/challenge.js` mounts it —
@@ -184,7 +188,7 @@ defmodule KilnCMSWeb.ChallengeComponents do
   rather than refused, and the fallback line says so.
   """
   def form_challenge(assigns) do
-    config = Challenge.config()
+    config = SiteSettings.for_form(assigns.form)
 
     assigns =
       assign(assigns,

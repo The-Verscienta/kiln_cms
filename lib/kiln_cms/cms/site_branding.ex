@@ -84,6 +84,8 @@ defmodule KilnCMS.CMS.SiteBranding do
   @spec app_icon_failure_threshold() :: pos_integer()
   def app_icon_failure_threshold, do: @app_icon_failure_threshold
 
+  # `OrgSettings` emits the policy bypass this trigger runs under, above the
+  # policies it shares with the other settings resources (#4058).
   oban do
     use_tenant_from_record? true
 
@@ -123,14 +125,6 @@ defmodule KilnCMS.CMS.SiteBranding do
     end
   end
 
-  policies do
-    # The nightly re-verify reads + updates as a trusted system job (no actor).
-    # Appended after the shared read/write policies `OrgSettings` emits.
-    bypass AshOban.Checks.AshObanInteraction do
-      authorize_if always()
-    end
-  end
-
   changes do
     change KilnCMS.CMS.Changes.NormalizeBrandColor, on: [:create, :update]
     change KilnCMS.CMS.Changes.NormalizeTwitterSite, on: [:create, :update]
@@ -138,7 +132,11 @@ defmodule KilnCMS.CMS.SiteBranding do
   end
 
   validations do
-    validate KilnCMS.CMS.Validations.BrandTokens
+    # Not on the nightly re-check, which writes no token: a stored one that no
+    # longer passes (a host taken out of `CSP_IMG_SRC`, on any of the images)
+    # would refuse the job every night, and the size would never clear (#4058).
+    validate KilnCMS.CMS.Validations.BrandTokens,
+      where: [negate(action_is(:reverify_app_icon))]
   end
 
   attributes do
@@ -208,8 +206,9 @@ defmodule KilnCMS.CMS.SiteBranding do
     # page. Arbitrary CSS stays on `SiteCodeInjection`, where the "stored XSS
     # on purpose" policy and paper trail already govern it; widening branding
     # to carry stylesheet text would undo the separation both moduledocs argue
-    # for. `nil` means "not chosen at this layer" and resolves to `:standard`.
-    attribute :theme, :atom,
+    # for. `nil` means "not chosen at this layer" and resolves to `:standard`,
+    # as does a preset a newer release added (`KnownAtom`, #3508).
+    attribute :theme, KilnCMS.Types.KnownAtom,
       public?: true,
       constraints: [one_of: KilnCMS.Branding.themes()]
 

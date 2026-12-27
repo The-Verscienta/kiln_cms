@@ -88,6 +88,12 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, assign(socket, :edit, nil)}
 
+  # The form is already closed: the second submit of a double click, or a
+  # change event that was on its way when the first one saved.
+  def handle_event(event, _params, %{assigns: %{edit: nil}} = socket)
+      when event in ["validate_edit", "save_edit"],
+      do: {:noreply, socket}
+
   def handle_event("validate_edit", %{"type_definition" => params}, socket) when is_map(params) do
     edit = %{
       socket.assigns.edit
@@ -104,7 +110,9 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
          socket |> assign(:edit, nil) |> load_definitions() |> put_flash(:info, gettext("Saved."))}
 
       {:error, form} ->
-        {:noreply, assign(socket, :edit, %{socket.assigns.edit | form: form})}
+        if stale?(form),
+          do: {:noreply, close_stale_edit(socket)},
+          else: {:noreply, assign(socket, :edit, %{socket.assigns.edit | form: form})}
     end
   end
 
@@ -134,7 +142,11 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
            {:ok, _} <- CMS.restore_type_definition(definition, actor: actor, tenant: org) do
         socket |> load_definitions() |> put_flash(:info, gettext("Content type restored."))
       else
-        _ -> put_flash(socket, :error, gettext("Couldn't restore that content type."))
+        # Someone may have restored it meanwhile: show the list as it is now.
+        _ ->
+          socket
+          |> load_definitions()
+          |> put_flash(:error, gettext("Couldn't restore that content type."))
       end
 
     {:noreply, socket}
@@ -152,6 +164,30 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
       CMS.list_type_definitions!(actor: actor, tenant: org, load: [:field_definitions])
     )
     |> assign(:archived, CMS.list_archived_type_definitions!(actor: actor, tenant: org))
+  end
+
+  # A pattern the form edits is no longer the one it was opened on (a field
+  # rename moved it, or another admin saved:
+  # `Changes.AttributesUnchangedSinceRead`), or the row is gone. No save of the
+  # form can go through.
+  defp stale?(form) do
+    form
+    |> AshPhoenix.Form.raw_errors(for_path: :all)
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.any?(&match?(%Ash.Error.Changes.StaleRecord{}, &1))
+  end
+
+  defp close_stale_edit(socket) do
+    socket
+    |> assign(:edit, nil)
+    |> load_definitions()
+    |> put_flash(
+      :error,
+      gettext(
+        "Someone else changed this content type while you were editing it, so nothing was changed. Open it again to see how it is now."
+      )
+    )
   end
 
   # The default reads exclude archived rows (AshArchival), so restore has to

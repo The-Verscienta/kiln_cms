@@ -32,7 +32,7 @@ defmodule KilnCMS.Media.StagedUploadClaim do
       spent, and makes the job due now so it runs, deletes again (a no-op, or
       the retry of a delete that failed) and finishes. An upload that was not
       consumed (completed before the client's `PUT` landed, or its store
-      could not be reached) drops the claim and restores the original
+      could not be reached or failed during the copy) drops the claim and restores the original
       `scheduled_at`, so the token can still be completed.
 
   Every statement is a compare-and-set on the job's state and the claim id,

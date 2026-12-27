@@ -162,22 +162,38 @@ defmodule KilnCMS.NewerReleaseRows do
   end
 
   @doc """
-  Set the stored `width` of field definition `field_id` to `width` (default
-  `unknown/0`), as a newer release that added a width would have written it.
-  `FieldDefinition.width` is still a plain `:atom`, so every read of that
-  field's owner then fails outright: the tests of the section layout code's
-  failure paths use it to make a layout prune fail (#3293), since a layout a
-  newer release wrote now loads. If `width` becomes a
-  `KilnCMS.Types.KnownAtom`, those tests need another row this release
-  cannot load. Returns `field_id`.
+  Set the stored `setting` of field definition `field_id` (one of the six
+  `FieldDefinition.unknown_settings/1` speaks about) to `value` (default
+  `unknown/0`), as a newer release that added a value would have written it
+  (#3890). Returns `field_id`.
   """
-  @spec field_width!(Ecto.UUID.t(), String.t()) :: Ecto.UUID.t()
-  def field_width!(field_id, width \\ @unknown) do
+  @spec field_setting!(Ecto.UUID.t(), atom(), String.t()) :: Ecto.UUID.t()
+  def field_setting!(field_id, setting, value \\ @unknown)
+      when setting in ~w(width format on_target_delete schema_org_property localization
+                         default_source)a do
     %{num_rows: 1} =
-      KilnCMS.Repo.query!("UPDATE field_definitions SET width = $1 WHERE id = $2", [
-        width,
+      KilnCMS.Repo.query!("UPDATE field_definitions SET #{setting} = $1 WHERE id = $2", [
+        value,
         dump(field_id)
       ])
+
+    field_id
+  end
+
+  @doc """
+  Make field definition `field_id` a row no read can load: its `validation`
+  holds a JSON string where the attribute is a map. Every read of the field's
+  owner then fails outright, which the tests of the section layout code's
+  failure paths need (#3293). No release writes such a row: a setting a newer
+  one wrote loads (#3890). Returns `field_id`.
+  """
+  @spec unloadable_field!(Ecto.UUID.t()) :: Ecto.UUID.t()
+  def unloadable_field!(field_id) do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!(
+        "UPDATE field_definitions SET validation = '\"broken\"'::jsonb WHERE id = $1",
+        [dump(field_id)]
+      )
 
     field_id
   end
@@ -212,12 +228,67 @@ defmodule KilnCMS.NewerReleaseRows do
     field_id
   end
 
+  @triggered_columns %{
+    "referrer_days" => ~w(source),
+    "form_submissions" => ~w(status challenge),
+    "propagations" => ~w(kind cdn_status),
+    "site_branding" => ~w(theme),
+    "webhook_deliveries" => ~w(status),
+    "federation_deliveries" => ~w(activity_type state),
+    "users" => ~w(nav_preset status_marks role granted_role),
+    "org_memberships" => ~w(role granted_role status),
+    "invitations" => ~w(role),
+    "billing_webhook_events" => ~w(provider status),
+    "idempotent_requests" => ~w(status),
+    "content_releases" => ~w(state),
+    "pages" => ~w(expiry_action audience state),
+    "posts" => ~w(expiry_action audience state),
+    "entries" => ~w(expiry_action audience state)
+  }
+
+  @audience_tables ~w(users org_memberships)
+
+  @doc """
+  Set the stored `audiences` of row `id` in `users` or `org_memberships` to
+  `values` (default `[unknown/0]`), as a newer release that added an audience,
+  or this one before the audience was taken out of its configured list, would
+  have written it (#3508). Returns `id`.
+  """
+  @spec audiences!(String.t(), Ecto.UUID.t(), [String.t()]) :: Ecto.UUID.t()
+  def audiences!(table, id, values \\ [@unknown]) when table in @audience_tables do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!("UPDATE #{table} SET audiences = $1 WHERE id = $2", [values, dump(id)])
+
+    id
+  end
+
+  @doc """
+  Set the stored `column` of row `id` in `table`, one of the atom columns of
+  the AshOban-triggered resources (#3508), to `value` (default `unknown/0`),
+  as a newer release that added a value would have written it. Returns `id`.
+  """
+  @spec triggered_column!(String.t(), Ecto.UUID.t(), String.t(), String.t()) :: Ecto.UUID.t()
+  def triggered_column!(table, id, column, value \\ @unknown) do
+    true = column in Map.fetch!(@triggered_columns, table)
+
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!("UPDATE #{table} SET #{column} = $1 WHERE id = $2", [value, dump(id)])
+
+    id
+  end
+
+  @doc "The columns `triggered_column!/4` writes, as `%{table => [column]}`."
+  @spec triggered_columns() :: %{String.t() => [String.t()]}
+  def triggered_columns, do: @triggered_columns
+
   @doc """
   A row as stored, read past every Ash type: a map of column name to raw
   value (uuids as 16-byte binaries).
   """
   @spec stored_row(String.t(), Ecto.UUID.t()) :: %{String.t() => term()}
-  def stored_row(table, id) when table in ~w(security_events notifications api_keys) do
+  def stored_row(table, id)
+      when table in ~w(security_events notifications api_keys field_definitions) or
+             is_map_key(@triggered_columns, table) do
     %{columns: columns, rows: [row]} =
       KilnCMS.Repo.query!("SELECT * FROM #{table} WHERE id = $1", [dump(id)])
 

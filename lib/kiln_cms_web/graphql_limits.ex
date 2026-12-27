@@ -42,7 +42,9 @@ defmodule KilnCMSWeb.GraphqlLimits do
   the batch.
   """
 
+  alias Absinthe.Blueprint.Document.Fragment.Inline
   alias Absinthe.Phase
+  alias Absinthe.Type
   alias KilnCMSWeb.GraphqlLimits.SocketDocumentBudget
 
   # The cost cap the `/gql` forward has always had. Only the documents it covers
@@ -187,17 +189,60 @@ defmodule KilnCMSWeb.GraphqlLimits do
   end
 
   @doc """
-  The complexity of `fields(names:)` (#2290): one, plus the child selection once
-  per name. The price cannot see which kind each name is, so every name pays for
-  the whole selection. A list longer than `max_custom_field_names/0` is refused
-  by the resolver, and a list that long is already over the cap.
+  The complexity of `fields(names:)` (#2290): one, plus the price of one value
+  per name. The price cannot see which kind each name is, so every name pays
+  for the most expensive kind the selection covers (`value_price/2`, below). A
+  list longer than `max_custom_field_names/0` is refused by the resolver, and a
+  list that long is already over the cap.
   """
   @spec custom_fields_complexity(map(), non_neg_integer(), term()) :: pos_integer()
-  def custom_fields_complexity(args, child_complexity, _info) do
+  def custom_fields_complexity(args, child_complexity, info) do
     names = Map.get(args, :names)
     count = if is_list(names), do: length(names), else: 0
-    1 + count * max(child_complexity, 1)
+    1 + count * max(value_price(child_complexity, info), 1)
   end
+
+  @doc """
+  The complexity of a list of `CustomFieldValue`s inside another one: a
+  `ListValue`'s `items`, a `GroupValue`'s `fields`, a `FlexibleItemValue`'s
+  `settings` and `fields`. The rows are priced as `list_complexity/3` prices
+  them, each at the most expensive kind the selection covers.
+  """
+  @spec custom_values_complexity(map(), non_neg_integer(), term()) :: pos_integer()
+  def custom_values_complexity(args, child_complexity, info),
+    do: list_complexity(args, value_price(child_complexity, info), info)
+
+  # What one `CustomFieldValue` costs at most (#3346). Absinthe adds up every
+  # `... on X { }` in a selection, but a value has exactly one object type, so
+  # only one type's fragments ever run for it. This keeps what every value
+  # resolves and, of the fragments on an object type, the dearest type's: no
+  # less than this selection resolves for a value of any type, and never more
+  # than Absinthe's sum.
+  #
+  # Only an inline fragment on an object type, directly in the selection, is
+  # set apart. A named spread and a fragment on the interface itself stay in
+  # the sum, even where they could be told apart: that errs on the dear side.
+  #
+  # It must not look the names up instead. That would read the definitions
+  # before the document is accepted, and the price in the error message would
+  # tell a stranger the kind of a private field.
+  defp value_price(child_complexity, %{definition: %{selections: selections}}) do
+    by_type =
+      Enum.reduce(selections, %{}, fn
+        %Inline{type_condition: %{schema_node: %Type.Object{identifier: type}}} = branch, acc ->
+          Map.update(acc, type, branch.complexity, &(&1 + branch.complexity))
+
+        _runs_for_every_value, acc ->
+          acc
+      end)
+
+    case Map.values(by_type) do
+      [] -> child_complexity
+      prices -> child_complexity - Enum.sum(prices) + Enum.max(prices)
+    end
+  end
+
+  defp value_price(child_complexity, _no_definition), do: child_complexity
 
   @doc "The most names one `fields(names:)` may ask for."
   @spec max_custom_field_names() :: pos_integer()

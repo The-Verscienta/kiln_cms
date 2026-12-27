@@ -55,6 +55,12 @@ defmodule KilnCMS.Crypto.CapabilitiesTest do
     refute Capabilities.post_quantum_key_exchange?(@classical)
   end
 
+  test "ml_dsa_65?/1 asks for that parameter set, not any ML-DSA" do
+    assert Capabilities.ml_dsa_65?(@full)
+    refute Capabilities.ml_dsa_65?(@classical)
+    refute Capabilities.ml_dsa_65?(%{@full | signatures: [:mldsa44, :mldsa87]})
+  end
+
   test "any one piece missing means no post-quantum key exchange" do
     for caps <- [
           %{@full | kems: [:mlkem512]},

@@ -32,9 +32,16 @@ defmodule KilnCMS.CMS.FieldKind do
   `t:scalar_kind/0`, is `:json` (a plugin cannot name a composite kind). A type that does not fit one scalar therefore
   needs no code to be served safely.
 
+  A callback that raises, throws or exits is a plugin fault, not a kind: the
+  field is `:json` too, and the fault is logged once per module, by the module
+  and the exception's name alone. `item_kind/1` tells it apart from a type
+  that answered, for a caller that must not guess (a filter operand).
+
   `names/0` of `KilnCMS.CMS.FieldTypes` is covered exhaustively by this
   module's test, so registering a type that `kind_for/1` cannot place fails CI.
   """
+
+  require Logger
 
   alias KilnCMS.CMS.FieldTypes
 
@@ -101,10 +108,18 @@ defmodule KilnCMS.CMS.FieldKind do
   """
   @spec item_kind_for(%{required(:field_type) => atom(), optional(any()) => any()}) ::
           item_kind()
-  def item_kind_for(%{field_type: type} = definition) when is_atom(type) do
+  def item_kind_for(definition), do: definition |> item_kind() |> or_json()
+
+  @doc """
+  `item_kind_for/1`, except that a type whose `graphql_kind/1` raised, threw or
+  exited is `{:error, :raised}` rather than `:json`.
+  """
+  @spec item_kind(%{required(:field_type) => atom(), optional(any()) => any()}) ::
+          {:ok, item_kind()} | {:error, :raised}
+  def item_kind(%{field_type: type} = definition) when is_atom(type) do
     case @core do
-      %{^type => kind} -> kind
-      _ -> kind_from_module(FieldTypes.get(type), definition)
+      %{^type => kind} -> {:ok, kind}
+      _ -> ask_module(FieldTypes.get(type), definition)
     end
   end
 
@@ -112,16 +127,46 @@ defmodule KilnCMS.CMS.FieldKind do
   # the callback probe must be provable for ones that are not.
   @doc false
   @spec kind_from_module(module() | nil, map()) :: item_kind()
-  def kind_from_module(nil, _definition), do: :json
+  def kind_from_module(module, definition), do: module |> ask_module(definition) |> or_json()
 
-  def kind_from_module(module, definition) do
+  defp or_json({:ok, kind}), do: kind
+  defp or_json({:error, :raised}), do: :json
+
+  defp ask_module(nil, _definition), do: {:ok, :json}
+
+  # `graphql_kind/1` is third-party code run on every list render, API filter,
+  # typed read and schema export, so no way it can fail may reach them.
+  defp ask_module(module, definition) do
     if Code.ensure_loaded?(module) and function_exported?(module, :graphql_kind, 1) do
       case module.graphql_kind(definition) do
-        kind when kind in @scalar_kinds -> kind
-        _ -> :json
+        kind when kind in @scalar_kinds -> {:ok, kind}
+        _ -> {:ok, :json}
       end
     else
-      :json
+      {:ok, :json}
     end
+  rescue
+    exception -> failed(module, "raised #{inspect(exception.__struct__)}")
+  catch
+    :throw, _value -> failed(module, "threw")
+    :exit, _reason -> failed(module, "exited")
+  end
+
+  # `what` never holds the exception's message or a thrown value: a plugin may
+  # build either from the definition.
+  defp failed(module, what) do
+    key = {__MODULE__, :raising_graphql_kind, module}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "#{inspect(module)}.graphql_kind/1 #{what}; its fields have no kind: the content " <>
+          "list does not offer them as filters, sorts or columns, the APIs refuse to compare " <>
+          "their values in a filter and serve them as JSON, and schema exports type them as JSON"
+      )
+    end
+
+    {:error, :raised}
   end
 end

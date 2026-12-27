@@ -185,13 +185,22 @@ defmodule Kiln.Updates do
   The newest upstream release. `highlights` is the release's headline changes,
   one per line, as the feed publishes them; it is `[]` when the answer came
   from the GitHub leg, which has no such field.
+
+  `security_fixes` lists the releases newer than this build that the feed
+  marks as a security fix, oldest first, the newest release included when it
+  is one. It is `[]` from the GitHub leg. **It is for display only.** The
+  feed is content written with an API key, so nothing may decide on it: what
+  an updater acts on is the signed release manifest (`Kiln.Release.Manifest`,
+  ADR 0121), and whether this build is affected by a known flaw is
+  `Kiln.SecurityNotices.Core`'s answer, not this one's.
   """
   @type release :: %{
           version: Version.t(),
           tag: String.t(),
           url: String.t(),
           published_at: DateTime.t() | nil,
-          highlights: [String.t()]
+          highlights: [String.t()],
+          security_fixes: [Version.t()]
         }
 
   @doc """
@@ -491,9 +500,20 @@ defmodule Kiln.Updates do
   # developer build or an unreleased pin, not something to nag about.
   defp compare(current, release) do
     case Version.compare(release.version, current) do
-      :gt -> {:ok, {:behind, release}}
+      :gt -> {:ok, {:behind, newer_security_fixes(release, current)}}
       _ -> {:ok, :current}
     end
+  end
+
+  # The feed lists every release; only the security fixes this build does not
+  # have yet are worth showing.
+  defp newer_security_fixes(release, current) do
+    fixes =
+      release
+      |> Map.get(:security_fixes, [])
+      |> Enum.filter(&(Version.compare(&1, current) == :gt))
+
+    Map.put(release, :security_fixes, fixes)
   end
 
   # The repo is resolved even when `:releases_url` overrides the endpoint: it
@@ -608,7 +628,16 @@ defmodule Kiln.Updates do
         :skip
 
       releases ->
-        {:ok, Enum.max_by(releases, & &1.version, Version)}
+        newest = Enum.max_by(releases, & &1.version, Version)
+
+        fixes =
+          releases
+          |> Enum.filter(& &1.security_fix)
+          |> Enum.map(& &1.version)
+          |> Enum.uniq()
+          |> Enum.sort(Version)
+
+        {:ok, newest |> Map.delete(:security_fix) |> Map.put(:security_fixes, fixes)}
     end
   end
 
@@ -627,7 +656,10 @@ defmodule Kiln.Updates do
             tag: tag,
             url: feed_release_url(fields["release_url"], tag, repo),
             published_at: parse_date(fields["released_on"]),
-            highlights: parse_highlights(fields["highlights"])
+            highlights: parse_highlights(fields["highlights"]),
+            # Only a literal `true`: the field is a boolean on the site, and
+            # anything else in its place is not a claim worth repeating.
+            security_fix: fields["security_fix"] == true
           }
         ]
 
@@ -698,7 +730,8 @@ defmodule Kiln.Updates do
            tag: tag,
            url: body["html_url"] || "#{@github_web}/#{repo}/releases",
            published_at: parse_timestamp(body["published_at"]),
-           highlights: []
+           highlights: [],
+           security_fixes: []
          }}
 
       :error ->

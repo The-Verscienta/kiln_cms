@@ -82,6 +82,10 @@ defmodule KilnCMS.Docs.ExtrasLinksTest do
 
   @extras Mix.Project.config()[:docs][:extras] |> Enum.map(fn {path, _} -> to_string(path) end)
 
+  # Looked up once per link. `Map.new/2` keeps the last extra with a basename,
+  # which is the one ExDoc links to.
+  @extra_by_basename Map.new(@extras, &{Path.basename(&1), &1})
+
   # #2167: `[\`KilnCMS.Keys\`](KilnCMS.Keys.html)` is an ExDoc *output* page. It
   # resolves in the generated hexdocs and nowhere else — github.com and the
   # kilncms.dev docs render the Markdown source, where that path is a 404. Link
@@ -416,13 +420,7 @@ defmodule KilnCMS.Docs.ExtrasLinksTest do
   # The extra ExDoc actually links to for a path with this basename: the last
   # registered one, or nil when no extra shares the basename (which ExDoc
   # reports itself, as a warning the docs job turns into an error).
-  defp resolves_to(written) do
-    base = Path.basename(written)
-
-    @extras
-    |> Enum.filter(&(Path.basename(&1) == base))
-    |> List.last()
-  end
+  defp resolves_to(written), do: Map.get(@extra_by_basename, Path.basename(written))
 
   # Relative links to a Markdown-ish file, as {source, line, href, written,
   # fragment}, where `written` is the link target resolved to a

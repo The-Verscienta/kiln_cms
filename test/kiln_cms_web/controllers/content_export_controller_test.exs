@@ -870,6 +870,7 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
         [[:kiln_cms, :content_export, :stop], [:kiln_cms, :content_export, :exception]],
         fn event, %{rows: rows}, meta, _config ->
           send(me, {ref, List.last(event), rows, meta.outcome})
+          send(me, {ref, :type, meta.type})
           if meta[:kind], do: send(me, {ref, :raised, meta.kind, meta.reason})
         end,
         nil
@@ -880,6 +881,10 @@ defmodule KilnCMSWeb.ContentExportControllerTest do
 
       assert conn |> csv(%{"q" => prefix}) |> table()
       assert_received {^ref, :stop, 1, :complete}
+      # The scope, not the empty filter it comes from (#3816).
+      assert_received {^ref, :type, "all"}
+      assert conn |> csv(%{"type" => "page", "q" => prefix}) |> table()
+      assert_received {^ref, :type, "page"}
 
       Application.put_env(:kiln_cms, :content_export, time_limit_ms: -1)
       assert_raise ContentExport.AbortedError, fn -> csv(conn, %{"q" => prefix}) end

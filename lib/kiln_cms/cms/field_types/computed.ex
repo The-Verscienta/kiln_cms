@@ -34,6 +34,7 @@ defmodule KilnCMS.CMS.FieldTypes.Computed do
   is a defensive pass-through for JSON-native scalars.
   """
   use Kiln.FieldType
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   @impl Kiln.FieldType
   def label, do: "Computed"
@@ -47,7 +48,8 @@ defmodule KilnCMS.CMS.FieldTypes.Computed do
   def cast(value, _definition) when is_binary(value) or is_number(value) or is_boolean(value),
     do: {:ok, value}
 
-  def cast(_value, _definition), do: {:error, "is computed and can't be set directly"}
+  def cast(_value, _definition),
+    do: {:error, dgettext("errors", "is computed and can't be set directly")}
 
   # A real input rather than static text: it keeps the field in the editor's
   # normal layout, and `readonly` (not `disabled`) so the value stays

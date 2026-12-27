@@ -262,6 +262,16 @@ export interface ArtifactDocument {
   title: string;
   slug: string;
   blocks: Block[];
+  /**
+   * When the document was last written, in the webhook payload's
+   * `updated_at` format (ISO 8601). It can be later than the last webhook's
+   * value, so compare with "at or after", never equality. Not a content
+   * revision: it can move without the content changing, and the body can
+   * change without it moving (an embedded fragment, a computed field, a
+   * setting); use the ETag to detect a changed body. Absent on an `as_of`
+   * read and on an artifact fired before format version 5.
+   */
+  updated_at?: string;
   [key: string]: unknown;
 }
 
@@ -455,7 +465,13 @@ export interface FormField {
     | "url"
     | "hidden"
     | "number"
-    | "rating";
+    | "rating"
+    /**
+     * A file upload. The API takes no file (`supported` is `false`): leave
+     * the field out, and send the visitor to the form's own page when it is
+     * `required`, since such a form can't be submitted through the API.
+     */
+    | "file";
   required: boolean;
   /** A `select`, `radio` or `checkboxes` field's choices; `[]` for every other type. */
   options: string[];
@@ -483,6 +499,23 @@ export interface FormField {
    * dropped (`FormSubmitResult.discarded`).
    */
   condition?: FormCondition | null;
+  /**
+   * `false` for a `file` field: the API takes no file. A value sent for it is
+   * refused, and a form with a required one can't be submitted through the
+   * API. `true`, or absent from older servers, for every other field.
+   */
+  supported?: boolean;
+  /**
+   * The file extensions a `file` field takes, as an `<input accept>` value
+   * (`".pdf,.docx,.png"`); `null` for every other type (absent from older
+   * servers).
+   */
+  accept?: string | null;
+  /**
+   * The largest file a `file` field takes, in bytes; `null` for every other
+   * type (absent from older servers).
+   */
+  max_bytes?: number | null;
 }
 
 /**
@@ -906,6 +939,15 @@ export interface RevisionDetail extends Revision {
   snapshot: Record<string, unknown>;
 }
 
+/** A value a restore could not bring back. */
+export interface RestoreLeftOut {
+  /** The custom field's name, or `category_id` / `featured_image_id`. */
+  field: string;
+  reason: "invalid" | "gone" | "taken" | "missing" | "undeclared" | (string & {});
+  /** For people. Never holds the value. */
+  message: string;
+}
+
 /** The result of restoring a revision — the restore is itself a new revision. */
 export interface RestoreResult {
   id: string;
@@ -913,6 +955,8 @@ export interface RestoreResult {
   state: string;
   restored_version_id: string;
   revision: Revision;
+  /** What could not be brought back; `[]` for none. Absent before KilnCMS 1.19. */
+  left_out?: RestoreLeftOut[];
 }
 
 /** A content release (`/api/json/releases`), flattened. */

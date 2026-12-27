@@ -1,9 +1,9 @@
 defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   @moduledoc """
   On `KilnCMS.Accounts.OrgMembership`'s `:destroy`: when the row removed was
-  the account's last membership, its standing `User.role` drops to `:viewer`
-  and a live temporary role on the account ends, in the removal's
-  transaction.
+  the account's last membership, its standing `User.role` drops to `:viewer`,
+  a live temporary role on the account ends and its `User.audiences` are
+  cleared, in the removal's transaction.
 
   An account with no memberships at all is *unaffiliated*, and
   `KilnCMS.Accounts.Scoping` gives it its standing `User.role` on the default
@@ -13,11 +13,19 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   `KilnCMS.Accounts.LegacyAffiliation`, was an editor on the default site again
   the moment an admin removed them from it. Lowering the role here leaves the
   account a `:viewer` on the default site, with no write tier anywhere.
-  That is not quite what a new sign-up gets: a default site that requires
-  approval for registrations holds a new account at no tier until an admin
-  approves it, and the removed account is not put back in that queue. That
-  limit predates this change and is not changed by it. Erasure lowers the
-  same two columns on its own path (`Changes.AnonymizeUser`).
+  Erasure lowers the same two columns on its own path
+  (`Changes.AnonymizeUser`).
+
+  ## When the default site requires approval
+
+  Even `:viewer` there is a decision its admins make, and the removal would
+  hand it out unreviewed. So then, whichever site the row was on, the removal
+  also leaves a `:rejected` row on that site
+  (`OrgMembership.:keep_removed`, ADR 0118): the account stays affiliated and
+  holds nothing anywhere until an admin of that site approves it or a newer
+  invitation lets it in. The setting is read before the transaction; one that
+  cannot be read counts as "requires approval", which grants less. Not for a
+  platform admin or an erased account.
 
   A **platform admin** is left alone: a standing one (`User.role == :admin`)
   entirely, and a temporary one keeps its grant while the standing role under
@@ -25,6 +33,13 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   removing one of them neither takes that away nor gives it back, and a site's
   administration has no say over it: that is `User.:manage_access` and
   `User.:revoke_temporary_role`.
+
+  `User.audiences` grants nothing by itself, but it is what
+  `LegacyAffiliation` copies onto an unaffiliated account's first membership,
+  and billing keeps every site's paid audiences in it. An account whose last
+  row was just removed is not a pre-1.0 account to be carried. A paid
+  membership that still entitles the person puts the column back at billing's
+  next recompute. Cleared for a platform admin too: it takes no tier away.
 
   ## Locks
 
@@ -66,22 +81,53 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   platform admin who may remove a member; the removal's own event, in the
   same transaction, names who acted. The events land in the removed
   membership's org.
+
+  Both drop the account's open sockets, which join again at once, so that waits
+  for the removal's commit: it is held (`KilnCMS.AfterCommit.capture/1`) and
+  replayed from the removal's own `after_transaction`.
   """
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountLock
+  alias KilnCMS.Accounts.RegistrationPolicy
   alias KilnCMS.Accounts.RoleGrant
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.SystemActor
+
+  # The metadata key the held effects ride on, from `after_action` to
+  # `after_transaction`.
+  @effects :revoked_legacy_tier_effects
+
+  # The context key saying whether a last row is kept as a rejected one.
+  @keep_removed :keep_removed_membership?
 
   @impl true
   def change(changeset, _opts, _context) do
     changeset
+    |> Ash.Changeset.before_transaction(&read_default_setting/1)
     |> Ash.Changeset.before_action(&lock_account/1)
     |> Ash.Changeset.after_action(fn changeset, membership ->
-      with :ok <- revoke_if_last(membership, changeset), do: {:ok, membership}
+      {result, effects} = AfterCommit.capture(fn -> revoke_if_last(membership, changeset) end)
+
+      with :ok <- result,
+           do: {:ok, Ash.Resource.put_metadata(membership, @effects, effects)}
     end)
+    |> Ash.Changeset.after_transaction(&replay/2)
   end
+
+  defp read_default_setting(changeset) do
+    keep? = RegistrationPolicy.approval_required(Accounts.default_org_id()) != {:ok, false}
+    Ash.Changeset.set_context(changeset, %{@keep_removed => keep?})
+  end
+
+  defp replay(_changeset, {:ok, membership}) do
+    membership.__metadata__ |> Map.get(@effects, []) |> AfterCommit.replay()
+    {:ok, %{membership | __metadata__: Map.delete(membership.__metadata__, @effects)}}
+  end
+
+  defp replay(_changeset, result), do: result
 
   defp lock_account(changeset) do
     # `:not_found` is the foreign key's to refuse; an erased account is
@@ -95,7 +141,8 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   defp revoke_if_last(%{user_id: user_id, organization_id: org_id}, changeset) do
     with {:ok, []} <- remaining(user_id),
          {:ok, %Accounts.User{} = user} <- account(user_id) do
-      revoke(user, context(changeset, org_id))
+      with :ok <- revoke(user, context(changeset, org_id)),
+           do: keep_removed(user, org_id, changeset)
     else
       {:ok, _rows_or_no_account} -> :ok
       {:error, error} -> {:error, error}
@@ -120,19 +167,51 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
   # platform admin is not the site's to demote (see the moduledoc).
   defp revoke(%{anonymized_at: %DateTime{}}, _context), do: :ok
 
-  defp revoke(%{role: :admin}, _context), do: :ok
+  defp revoke(%{role: :admin} = user, context) do
+    with {:ok, _user} <- clear_audiences(user, context), do: :ok
+  end
 
   defp revoke(user, context) do
-    with {:ok, user} <- end_grant(user, context),
+    with {:ok, user} <- clear_audiences(user, context),
+         {:ok, user} <- end_grant(user, context),
          {:ok, _user} <- demote(user, context),
          do: :ok
   end
 
+  # After the demotion, so a failure undoes both. A platform admin, standing or
+  # temporary, is not this removal's to hold back, and an erased account
+  # cannot be given a row.
+  defp keep_removed(user, org_id, changeset) do
+    if changeset.context[@keep_removed] == true and is_nil(user.anonymized_at) and
+         RoleGrant.effective_role(user) != :admin do
+      with {:ok, _row} <-
+             Accounts.keep_removed_membership(
+               %{organization_id: org_id, user_id: user.id},
+               actor: SystemActor.new(:registrations)
+             ),
+           do: :ok
+    else
+      :ok
+    end
+  end
+
+  defp clear_audiences(%{audiences: [_ | _]} = user, context) do
+    # authorize?: false — as `end_grant/2`: authorized once as the
+    # membership's `:destroy`, and it can only empty the column.
+    Accounts.manage_user_access(user, %{audiences: []}, authorize?: false, context: context)
+  end
+
+  defp clear_audiences(user, _context), do: {:ok, user}
+
   # A live grant below admin only. An expired one already grants nothing, and
   # the expiry sweep clears it. A temporary platform admin keeps that grant, as
   # a standing one keeps its role, and is `:viewer` once it runs out.
+  #
+  # `RoleGrant.unexpired?/1`, not `live?/1`: a grant of a tier this release
+  # does not know (#3508) elevates nobody here, but a release that knows it
+  # would honour what is left of it.
   defp end_grant(user, context) do
-    if RoleGrant.live?(user) and user.granted_role != :admin do
+    if RoleGrant.unexpired?(user) and user.granted_role != :admin do
       # authorize?: false — a system write the removal makes on the removed
       # account's behalf (see the moduledoc), authorized once as the
       # membership's `:destroy`; it can only clear a grant, never confer one.
@@ -142,8 +221,11 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
     end
   end
 
+  # Anything but `:viewer` (a standing admin never gets here, `revoke/2`): a
+  # role this release does not know (#3508) is no tier here, and is demoted
+  # with the rest rather than left for a release that knows it.
   defp demote(user, context) do
-    if RoleGrant.elevation?(user.role, :viewer) do
+    if user.role != :viewer do
       # authorize?: false — as `end_grant/2`: authorized once as the
       # membership's `:destroy`, and it writes only `role: :viewer`, the tier
       # every signed-up account holds.
@@ -160,5 +242,6 @@ defmodule KilnCMS.Accounts.Changes.RevokeLegacyTier do
     changeset.context
     |> Map.take([Recorder.context_key()])
     |> Map.put(Recorder.tenant_key(), org_id)
+    |> Map.merge(AfterCommit.context())
   end
 end

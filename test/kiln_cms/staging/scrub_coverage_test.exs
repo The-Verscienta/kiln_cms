@@ -36,10 +36,6 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "chain_checkpoint_entries" => "provenance chain over content history (hashes)",
     "chain_checkpoints" => "provenance chain over content history (hashes)",
     "collab_doc_states" => "collaborative editing state of content documents",
-    "comments" =>
-      "editorial comments by staff accounts, which are anonymized; free-text body is a known follow-up",
-    "content_consents" =>
-      "consent records for content (rights, releases); the grantor column is listed in @kept_personal",
     "content_experiment_variant_days" => "aggregate experiment counts, no visitor identifiers",
     "content_experiment_variants" => "experiment configuration",
     "content_experiments" => "experiment configuration",
@@ -48,7 +44,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "content_view_days" => "aggregate view counts, no visitor identifiers",
     "content_views" => "aggregate view counts, no visitor identifiers",
     "document_chunk_embeddings" => "search vectors derived from content",
-    "document_events" => "content change log; actors are accounts, which are anonymized",
+    "document_events" =>
+      "content change log, holding the block bodies of every content type's documents, which are kept as content; actors are accounts, which are anonymized",
     "entries" => "content",
     "entries_versions" => "content history",
     "external_links" => "link-checker results for URLs in content",
@@ -69,7 +66,6 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "ip_block_rules" =>
       "operator-entered block rules; the cidr column is listed in @kept_personal",
     "media_derivatives" => "content assets",
-    "media_items" => "content assets",
     "menu_items" => "site navigation",
     "menus" => "site navigation",
     "newsletter_segments" => "segment definitions; the subscribers in them are purged",
@@ -84,6 +80,8 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "posts_versions" => "content history",
     "propagations" => "content propagation records",
     "published_artifacts" => "published content",
+    "readback_checks" =>
+      "what consumers' pages showed after a publish; no personal data, and the clone's targets are deactivated",
     "redirects" => "site configuration",
     "reference_edges" => "reference graph between content",
     "release_items" => "scheduled content releases",
@@ -122,16 +120,12 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
     "tag_groups" => "content taxonomy",
     "taggings" => "content taxonomy",
     "tags" => "content taxonomy",
-    "tasks" =>
-      "editorial tasks assigned to accounts, which are anonymized; free-text note is a known follow-up",
     "type_definitions" => "content schema"
   }
 
   # Columns of kept tables whose name says they may hold personal data, and
   # why each stays.
   @kept_personal %{
-    {"content_consents", "grantor"} =>
-      "who granted rights to a piece of content: part of the content's legal record (follow-up)",
     {"ip_block_rules", "cidr"} =>
       "operator-entered abuse blocks, not visitor logs; the clone should refuse the same sources",
     {"site_admin_allowlist", "cidrs"} =>

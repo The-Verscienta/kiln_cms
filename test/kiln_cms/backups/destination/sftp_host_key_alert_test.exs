@@ -17,7 +17,7 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
 
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Destination.Sftp
-  alias KilnCMS.Backups.Destination.Sftp.HostKeyAlert
+  alias KilnCMS.Backups.Destination.Sftp.{HostKeyAlert, PendingRefusals}
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Security
@@ -30,6 +30,9 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
 
   setup do
     SecurityAlerts.enable()
+    # The table is the VM's.
+    PendingRefusals.clear()
+    on_exit(&PendingRefusals.clear/0)
     # One long window, opened under a second ago: both mismatches fall in it.
     Application.put_env(:kiln_cms, :security_alert_window_ms, window())
 
@@ -241,6 +244,122 @@ defmodule KilnCMS.Backups.Destination.SftpHostKeyAlertTest do
     test "a failed write is logged, never raised" do
       log = capture_log(fn -> assert :ok = HostKeyAlert.refused("not-a-uuid", @trusted) end)
       assert log =~ "an SFTP host key refusal was not stamped"
+
+      # No row can have that id: kept, it would stop retention for good.
+      assert PendingRefusals.all() == []
+    end
+  end
+
+  # A refusal whose write failed, or was cut off (#3767). The write is made to
+  # fail by taking the `:backups` system actor's grant away.
+  describe "a refusal that couldn't be stamped" do
+    defp unstamped!(row, fingerprint \\ @trusted) do
+      log =
+        capture_log(fn ->
+          assert :ok =
+                   Backups.with_actor(nil, fn -> HostKeyAlert.refused(row.id, fingerprint) end)
+        end)
+
+      assert log =~ "an SFTP host key refusal was not stamped"
+      assert [{id, ^fingerprint, at}] = PendingRefusals.all()
+      assert id == row.id
+      at
+    end
+
+    test "is kept, and stamped later with the time it was met", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      at = unstamped!(row)
+      assert refused_at(row) == nil
+
+      assert :ok = HostKeyAlert.flush_refusals()
+      assert refused_at(row) == at
+      assert PendingRefusals.all() == []
+    end
+
+    test "stays kept while it still can't be written", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      at = unstamped!(row)
+
+      assert {:error, _kind} = Backups.with_actor(nil, &HostKeyAlert.flush_refusals/0)
+      assert [{_id, @trusted, ^at}] = PendingRefusals.all()
+    end
+
+    test "one that was stamped leaves nothing behind", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      assert :ok = HostKeyAlert.refused(row.id, @trusted)
+      assert PendingRefusals.all() == []
+    end
+
+    test "never moves a later stamp back", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      at = unstamped!(row)
+      # Met on another node since, which could write it.
+      later = DateTime.add(at, 60)
+
+      assert {:ok, _row} =
+               Backups.record_backup_destination_host_key_refused(
+                 row,
+                 @trusted,
+                 %{refused_at: later},
+                 actor: Backups.system()
+               )
+
+      assert :ok = HostKeyAlert.flush_refusals()
+      assert refused_at(row) == later
+      assert PendingRefusals.all() == []
+    end
+
+    test "is dropped once the row trusts another key, or is gone", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@offered, ctx.platform)
+      unstamped!(row, @trusted)
+      assert :ok = HostKeyAlert.flush_refusals()
+      assert refused_at(row) == nil
+      assert PendingRefusals.all() == []
+
+      gone = destination!(ctx.platform)
+      unstamped!(gone)
+      :ok = Backups.destroy_backup_destination(gone, actor: ctx.platform)
+      assert :ok = HostKeyAlert.flush_refusals()
+      assert PendingRefusals.all() == []
+    end
+
+    test "counts on the rows before it is stamped, for the key it was met with", ctx do
+      row = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      other = ctx.platform |> destination!() |> trusting!(@trusted, ctx.platform)
+      at = unstamped!(row)
+
+      assert [%{host_key_refused_at: ^at}, ^other] = HostKeyAlert.with_pending([row, other])
+
+      later = %{row | host_key_refused_at: DateTime.add(at, 60)}
+      assert HostKeyAlert.with_pending([later]) == [later]
+
+      earlier = %{row | host_key_refused_at: DateTime.add(at, -60)}
+      assert [%{host_key_refused_at: ^at}] = HostKeyAlert.with_pending([earlier])
+
+      retrusted = put_in(row.host_key["fingerprint"], @offered)
+      assert HostKeyAlert.with_pending([retrusted]) == [retrusted]
+
+      # Rows of other kinds, or trusting nothing, pass through.
+      assert HostKeyAlert.with_pending([%{id: row.id, kind: "local"}]) ==
+               [%{id: row.id, kind: "local"}]
+    end
+
+    test "only the latest of one key is kept, and a later one outlives a drop" do
+      id = Ash.UUID.generate()
+      first = DateTime.utc_now()
+      second = DateTime.add(first, 5)
+
+      :ok = PendingRefusals.keep(id, @trusted, first)
+      :ok = PendingRefusals.keep(id, @trusted, second)
+      # An older one arriving late takes nothing from the newer.
+      assert {id, @trusted, second} in PendingRefusals.all()
+
+      :ok = PendingRefusals.keep(id, @offered, first)
+      :ok = PendingRefusals.drop(id, @trusted, first)
+      assert PendingRefusals.all() == [{id, @offered, first}, {id, @trusted, second}]
+
+      :ok = PendingRefusals.drop(id, @trusted, second)
+      assert PendingRefusals.all() == [{id, @offered, first}]
     end
   end
 end

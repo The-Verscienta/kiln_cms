@@ -10,13 +10,16 @@ defmodule KilnCMS.Accounts.RegistrationBulkRejectTest do
   import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Errors.ErasureFailed
   alias KilnCMS.Accounts.Errors.ErasureRefused
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMS.Repo
   alias KilnCMS.Security
+  alias KilnCMS.Test.ShadowTable
 
   @moduletag :capture_log
 
@@ -195,6 +198,44 @@ defmodule KilnCMS.Accounts.RegistrationBulkRejectTest do
       assert %{anonymized_at: %DateTime{}} = Accounts.get_user!(applicant.id, authorize?: false)
     end
 
+    # #4018: one account's failed erasure rolls back its own rejection only.
+    test "a failed erasure leaves its row waiting, and the run goes on", ctx do
+      CMS.save_site_registration!(
+        %{approval_required: true, rejected_accounts: :erase_unconfirmed},
+        actor: user(:admin),
+        tenant: ctx.site.id
+      )
+
+      {first, first_row} = applicant(ctx.site.id, days_ago: 12)
+      {stuck, stuck_row} = applicant(ctx.site.id, days_ago: 11)
+      {last, last_row} = applicant(ctx.site.id, days_ago: 10)
+
+      # A finished mail job of the one account's, which the erasure can't change.
+      Repo.insert!(%Oban.Job{
+        queue: "mail",
+        worker: "KilnCMS.Mail.DeliveryWorker",
+        state: "completed",
+        args: %{"to" => ["Someone", to_string(stuck.email)]}
+      })
+
+      ShadowTable.shadow!("oban_jobs", "queue <> 'mail' OR jsonb_exists(args, 'to')")
+
+      assert {:ok, %{rejected: 2, erased: 2, skipped: 1, erasure_refused: 1}} =
+               Registrations.bulk_reject(ctx.site, {:unconfirmed_older_than, 7},
+                 actor: ctx.site_admin,
+                 erase?: true
+               )
+
+      assert Enum.map([first_row, stuck_row, last_row], &status/1) ==
+               [:rejected, :pending, :rejected]
+
+      assert [%DateTime{}, nil, %DateTime{}] =
+               Enum.map(
+                 [first, stuck, last],
+                 &Accounts.get_user!(&1.id, authorize?: false).anonymized_at
+               )
+    end
+
     test "days outside 1..bulk_max_days raise", ctx do
       for days <- [0, Registrations.bulk_max_days() + 1] do
         assert_raise ArgumentError, fn ->
@@ -291,6 +332,10 @@ defmodule KilnCMS.Accounts.RegistrationBulkRejectTest do
     refused = ErasureRefused.exception([])
     assert Registrations.erasure_refused?(%Ash.Error.Forbidden{errors: [refused]})
     refute Registrations.erasure_refused?(%Ash.Error.Forbidden{errors: []})
+
+    # So does a step of the erasure that failed (#4018).
+    failed = ErasureFailed.exception(step: :mail, error: "RuntimeError")
+    assert Registrations.erasure_refused?(Ash.Error.to_error_class(failed))
     refute Registrations.erasure_refused?(:other)
   end
 end

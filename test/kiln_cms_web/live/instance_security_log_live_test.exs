@@ -64,7 +64,7 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
       assert render(lv) =~ "203.0.113.7"
     end
 
-    test "events are refused once the platform grant expires mid-session", %{conn: conn} do
+    test "the page closes once the platform grant expires mid-session", %{conn: conn} do
       record!(%{actor_label: "ops@example.com"})
       # Long enough for a slow sign-in and mount on a busy host to finish first.
       expires_at = DateTime.add(DateTime.utc_now(), 5, :second)
@@ -77,14 +77,33 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
 
       {:ok, lv, _html} = conn |> log_in(user) |> live(~p"/editor/instance-security-log")
 
-      Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0) + 100)
+      # Nobody touches it: the trail must not stay on screen either. This
+      # person is no site admin without the grant, so the route's need is named.
+      wait_ms = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0)
+      assert_redirect(lv, "/access-denied?needs=admin", wait_ms + 2_000)
+    end
 
-      html =
-        lv
-        |> form("#instance-security-log-filters", filters: %{type: "backup_canceled"})
-        |> render_submit()
+    test "an event is refused for a user who is no platform admin" do
+      # The page's own check, which does not depend on the page being closed.
+      expired = %{
+        role: :editor,
+        granted_role: :admin,
+        granted_role_expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
+      }
 
-      assert html =~ "Only platform administrators can view the instance security log."
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, flash: %{}, current_user: expired}
+      }
+
+      assert {:noreply, socket} =
+               KilnCMSWeb.InstanceSecurityLogLive.handle_event(
+                 "filter",
+                 %{"filters" => %{"type" => "backup_canceled"}},
+                 socket
+               )
+
+      assert Phoenix.Flash.get(socket.assigns.flash, :error) =~
+               "Only platform administrators can view the instance security log."
     end
   end
 
@@ -179,6 +198,28 @@ defmodule KilnCMSWeb.InstanceSecurityLogLiveTest do
         assert json_response(c, 403)["error"] == "admin_required"
         refute c.resp_body =~ "ops-secret@example.com"
       end
+    end
+
+    test "the download is recorded in the instance log, never a site's (#4042)", %{conn: conn} do
+      record!(%{actor_label: "ops@example.com"})
+      admin = authed_user(:admin)
+      path = ~p"/editor/instance-security-log/export.csv"
+
+      assert conn |> log_in(admin) |> get(path) |> response(200)
+      assert build_conn() |> log_in(admin) |> head(path) |> response(200)
+      assert build_conn() |> log_in(default_site_admin()) |> get(path) |> json_response(403)
+
+      assert [event] =
+               Security.list_instance_events!(%{type: :security_log_exported}, authorize?: false)
+
+      assert event.metadata == %{"format" => "csv", "rows" => 1, "outcome" => "complete"}
+      assert event.actor_id == admin.id
+      assert is_binary(event.ip)
+
+      assert Security.list_events!(%{type: :security_log_exported},
+               authorize?: false,
+               tenant: Accounts.default_org_id()
+             ) == []
     end
 
     test "the site CSV does not carry an instance event", %{conn: conn} do

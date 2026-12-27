@@ -85,6 +85,9 @@ defmodule Kiln.Plugins do
   #2220). Installing one changes nothing until a platform admin adds a
   destination of its kind. A plugin compiled against a `kiln_plugin` older than
   1.5 has no such callback and contributes none.
+
+  Runs plugin code in the calling process, with no deadline. The core reads
+  the adapters through `KilnCMS.Backups.Destination` instead (#4043).
   """
   @spec backup_destinations() :: [module()]
   def backup_destinations, do: Enum.flat_map(all(), &backup_destinations_of/1)

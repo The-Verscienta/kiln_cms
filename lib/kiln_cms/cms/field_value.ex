@@ -93,12 +93,13 @@ defmodule KilnCMS.CMS.FieldValue do
   # A rich `:text` field (the default `format`) is HTML the TipTap field
   # editor wrote, or an importer did: sanitized to the rich-text block's
   # allow-list (`KilnCMS.CMS.TextFormat`), so the field is no wider a hole
-  # than a block. A plain one is stored as typed.
+  # than a block. A plain one is stored as typed. A format this release does
+  # not know (#3890) is sanitized too: a newer one may read it as HTML.
   def coerce(value, %{field_type: :text} = def) do
     with {:ok, text} <- single_text(value) do
       text = String.trim(text)
 
-      if Map.get(def, :format, :rich) == :rich,
+      if FieldDefinition.sanitized_text?(def),
         do: {:ok, KilnCMS.CMS.TextFormat.sanitize(text)},
         else: {:ok, text}
     end

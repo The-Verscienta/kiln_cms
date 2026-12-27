@@ -21,6 +21,7 @@ defmodule KilnCMSWeb.TwoFactorPolicyLiveTest do
   alias KilnCMS.Accounts.Totp
   alias KilnCMS.CMS
   alias KilnCMS.TwoFactorFixtures
+  alias KilnCMSWeb.SecurityLog
 
   @moduletag :capture_log
 
@@ -59,6 +60,16 @@ defmodule KilnCMSWeb.TwoFactorPolicyLiveTest do
       {:ok, [row]} -> row
       {:ok, []} -> nil
     end
+  end
+
+  # A `second_factor_policy_changed` event with no actor, as the release
+  # console records it.
+  defp event!(site, metadata) do
+    KilnCMS.Security.record!(
+      %{type: :second_factor_policy_changed, metadata: metadata},
+      actor: KilnCMS.Security.system(),
+      tenant: site.id
+    )
   end
 
   defp submit(view, params) do
@@ -205,6 +216,70 @@ defmodule KilnCMSWeb.TwoFactorPolicyLiveTest do
                ~r{<td[^>]*>2</td>\s*<td[^>]*>1</td>\s*<td[^>]*>\s*1}
 
       refute html =~ to_string(in_grace.email)
+    end
+
+    # #3943: the last change is worded with the security log's own labels
+    # (`KilnCMSWeb.SecurityLog.metadata_value_label/3`), so the two can't
+    # drift.
+    test "the last change by the server operator reads as the log words it", %{conn: conn} do
+      site = org("tfpl-console")
+      policy_row!(site, :off)
+      {admin, _secret} = app_admin(site)
+
+      event!(site, %{
+        "required_for" => "off",
+        "previous_required_for" => "editors",
+        "change" => "weakened",
+        "via" => "console"
+      })
+
+      {:ok, view, _html} = conn |> session(admin, site, 60) |> live(@path)
+
+      operator = SecurityLog.metadata_value_label(:second_factor_policy_changed, "via", "console")
+      assert operator == "the server operator"
+
+      previous =
+        SecurityLog.metadata_value_label(
+          :second_factor_policy_changed,
+          "previous_required_for",
+          "editors"
+        )
+
+      assert previous == "Editors and administrators"
+
+      text = view |> element("#two-factor-policy-last-change") |> render()
+      assert text =~ "by #{operator}, from “#{previous}”."
+    end
+
+    test "a previous choice this release does not know shows as stored", %{conn: conn} do
+      site = org("tfpl-unknown-previous")
+      policy_row!(site, :admins)
+      {admin, _secret} = app_admin(site)
+
+      event!(site, %{
+        "required_for" => "admins",
+        "previous_required_for" => "contributors",
+        "via" => "admin"
+      })
+
+      {:ok, view, _html} = conn |> session(admin, site, 60) |> live(@path)
+
+      assert view |> element("#two-factor-policy-last-change") |> render() =~
+               "from “contributors”."
+    end
+
+    test "the choices carry the log's labels", %{conn: conn} do
+      site = org("tfpl-choice-labels")
+      {admin, _secret} = app_admin(site)
+      {:ok, view, _html} = conn |> session(admin, site, 60) |> live(@path)
+
+      for choice <- ~w(off admins editors everyone) do
+        label =
+          SecurityLog.metadata_value_label(:second_factor_policy_changed, "required_for", choice)
+
+        refute label == choice
+        assert has_element?(view, "label[for=policy_required_for_#{choice}]", label)
+      end
     end
 
     test "previews how many would be asked, and how many at once", %{conn: conn} do

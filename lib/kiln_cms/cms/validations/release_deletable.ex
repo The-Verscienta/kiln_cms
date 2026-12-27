@@ -36,6 +36,14 @@ defmodule KilnCMS.CMS.Validations.ReleaseDeletable do
            message: "cannot be deleted after it has been published; archive it instead"
          )}
 
+      # A state this release doesn't know (#3508): something else may own it.
+      release.state not in KilnCMS.CMS.ContentRelease.deletable_states() ->
+        {:error,
+         InvalidChanges.exception(
+           fields: [:state],
+           message: "cannot be deleted in its current state"
+         )}
+
       true ->
         :ok
     end

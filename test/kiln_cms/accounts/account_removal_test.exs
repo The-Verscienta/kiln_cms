@@ -5,10 +5,13 @@ defmodule KilnCMS.Accounts.AccountRemovalTest do
   """
   use KilnCMS.DataCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.AccountRemoval
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.Test.ShadowTable
 
   defp user(role) do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -203,6 +206,37 @@ defmodule KilnCMS.Accounts.AccountRemovalTest do
                AccountRemoval.remove(author, :archive, actor: admin, types_for_org: with_ghost)
 
       assert {:ok, %{state: :archived}} = reread(post)
+    end
+  end
+
+  # #4018: the sweep's log lines name the kind of error only.
+  describe "a failed document" do
+    test "is logged without a value of its row", %{admin: admin, author: author} do
+      marker = "marker-#{System.unique_integer([:positive])}"
+      post = author |> post_by() |> Ash.Seed.update!(%{title: marker}, tenant: org_id())
+      ShadowTable.shadow_refusing!("posts", "UPDATE", "title")
+
+      log =
+        capture_log(fn ->
+          assert {:ok, %{affected: 0, failed: 1}} =
+                   AccountRemoval.remove(author, :archive, actor: admin)
+        end)
+
+      refute log =~ marker
+      assert log =~ "Account removal could not archive post #{post.id}: Ash.Error."
+    end
+
+    test "an unreadable type is logged by the kind of error", %{admin: admin, author: author} do
+      ghost = fn _org_id -> [%{type: :vanished_type, label: "Vanished"}] end
+
+      log =
+        capture_log(fn ->
+          AccountRemoval.authored_counts(author, types_for_org: ghost)
+          AccountRemoval.remove(author, :archive, actor: admin, types_for_org: ghost)
+        end)
+
+      assert log =~ ~r/authored_counts failed for :vanished_type: \w+\n/
+      assert log =~ ~r/Account removal could not read :vanished_type: \w+\n/
     end
   end
 end

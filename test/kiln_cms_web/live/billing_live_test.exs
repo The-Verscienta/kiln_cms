@@ -64,6 +64,13 @@ defmodule KilnCMSWeb.BillingLiveTest do
     settings
   end
 
+  @disconnect ~s{button[phx-click="clear_credentials"]}
+
+  defp billing_page(conn) do
+    {:ok, view, _html} = conn |> log_in(authed_user(:admin)) |> live(~p"/editor/billing")
+    view
+  end
+
   # Deleted by another admin, behind the page's back.
   defp gone!(tier),
     do: Billing.destroy_tier!(tier, authorize?: false, tenant: KilnCMS.Accounts.default_org_id())
@@ -200,6 +207,70 @@ defmodule KilnCMSWeb.BillingLiveTest do
 
       refute Billing.configured?()
       assert render(view) =~ "Not configured"
+    end
+
+    test "disconnect is offered for a key that can't be read, and clears it", %{conn: conn} do
+      ciphertext = KilnCMS.Keys.Vault.encrypt("sk_test_abc", String.duplicate("other base", 8))
+      Ash.Seed.update!(configure_billing!(), %{secret_key_encrypted: ciphertext})
+      refute Billing.configured?()
+
+      view = billing_page(conn)
+      view |> element(@disconnect) |> render_click()
+
+      assert %{secret_key_encrypted: nil, webhook_secret_encrypted: nil} = Billing.get_settings()
+      refute has_element?(view, @disconnect)
+      # Testing the connection still takes both keys.
+      assert has_element?(view, ~s{button[phx-click="verify"][disabled]})
+    end
+
+    test "disconnect is offered with one key of the two, not with none", %{conn: conn} do
+      view = billing_page(conn)
+      refute has_element?(view, @disconnect)
+
+      view
+      |> form("#secret-webhook_secret", %{"secret" => %{"value" => "whsec_abc"}})
+      |> render_submit()
+
+      assert has_element?(view, @disconnect)
+    end
+
+    test "disconnect is offered for a variable that is gone", %{conn: conn} do
+      var = "KILN_TEST_BILLING_#{System.unique_integer([:positive])}"
+      System.put_env(var, "sk_test_abc")
+      on_exit(fn -> System.delete_env(var) end)
+
+      Billing.configure_billing_key_source!(
+        Billing.ensure_settings!(),
+        :secret_key,
+        :env,
+        %{"var" => var},
+        authorize?: false
+      )
+
+      System.delete_env(var)
+
+      view = billing_page(conn)
+      assert has_element?(view, "#key-source-secret_key")
+      view |> element(@disconnect) |> render_click()
+
+      assert %{secret_key_provider: :database} = Billing.get_settings()
+      refute has_element?(view, "#key-source-secret_key")
+      refute has_element?(view, @disconnect)
+    end
+
+    # Ash drops a change equal to the record it was given.
+    test "disconnect also clears a key another admin stored since the page opened",
+         %{conn: conn} do
+      Billing.store_billing_secret!(Billing.ensure_settings!(), :secret_key, "sk_test_abc",
+        authorize?: false
+      )
+
+      view = billing_page(conn)
+      configure_billing!()
+
+      view |> element(@disconnect) |> render_click()
+
+      assert %{secret_key_encrypted: nil, webhook_secret_encrypted: nil} = Billing.get_settings()
     end
 
     test "selecting the env provider swaps in the pointer form", %{conn: conn} do

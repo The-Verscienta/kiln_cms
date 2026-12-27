@@ -86,6 +86,17 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   A list of references, the reverse field's add control and the related
   content picker (none of which offer a widget) always search.
 
+  ## A refused choice says why (#4033, #4044)
+
+  A choice or a removal the server refuses changes nothing, and the picker
+  shows the reason under the dropdown, in the one place a screen reader hears
+  it from too (`refuse/2`, `refusal_text/1`): the record in the field has a
+  card that is unsaved, failed its save, can't be changed or is out of date;
+  the chosen record is full or no longer offered; or the field itself can't be
+  changed (which the editor, not the picker, may find: `refused:`). It goes
+  with the next change of the value, or once that card is no longer in the
+  state it named.
+
   ## Thumbnails (#3223)
 
   Each result and row shows its record's featured image, small and
@@ -161,6 +172,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldAccess
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldWidgets
@@ -226,6 +238,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:inline_open_reported, nil)
      |> assign(:expand_new, nil)
      |> assign(:refusals, 0)
+     |> assign(:refusal, nil)
      |> assign(:announcement, "")}
   end
 
@@ -234,9 +247,19 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # a draft and the row should show the new title.
   def update(%{inline_event: event}, socket), do: {:ok, inline_event(socket, event)}
 
+  # The editor would not write the pick this picker sent on (#4033): the field
+  # is `:locked` on a translation, or `:forbidden` to this person.
+  def update(%{refused: reason}, socket) when reason in [:locked, :forbidden],
+    do: {:ok, refuse(socket, reason)}
+
   def update(assigns, socket) do
+    # The editor's role ended while the page was open (`KilnCMSWeb.RoleExpiry`):
+    # whatever this picker read, it read as someone who could see more.
+    reread? = Map.get(socket.assigns, :actor, assigns.actor) != assigns.actor
+
     socket =
       socket
+      |> forget_reads(reread?)
       |> assign(assigns)
       |> assign_new(:locked, fn -> false end)
       |> assign_new(:row_extra, fn -> [] end)
@@ -263,7 +286,8 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       cond do
         ids == socket.assigns.ids -> socket
         not socket.assigns.rows -> assign(socket, :ids, ids)
-        true -> socket |> assign(:ids, ids) |> resolve(ids)
+        # The value changed, so a refusal of an earlier choice is over.
+        true -> socket |> assign(:ids, ids) |> assign(:refusal, nil) |> resolve(ids)
       end
 
     socket =
@@ -300,7 +324,56 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      socket
      |> assign(:items, items(socket.assigns))
      |> assign_capacity()
+     |> read_again(reread?)
      |> assign_inline()}
+  end
+
+  # Everything `update/2` reads once, as it was before the first read, and the
+  # search's results.
+  defp forget_reads(socket, false), do: socket
+
+  defp forget_reads(socket, true) do
+    socket
+    |> assign(:known, %{})
+    |> assign(:ids, nil)
+    |> assign(:results, [])
+    |> assign(:more?, false)
+    |> assign(:creatable, nil)
+    |> assign(:summary, nil)
+    |> assign(:plans, nil)
+    |> assign(:candidates, nil)
+    |> assign(:candidates_read_at, nil)
+    |> assign(:filter, @no_filter)
+    |> assign(:filter_options, nil)
+    |> assign(:inline_ok, %{})
+    |> assign(:refusal, nil)
+    |> assign(:announcement, "")
+  end
+
+  # The rest, once the picker is up to date: an open search runs again, the
+  # "Add new" form stays only for a type that may still be created, and a record
+  # card stays only on a row that may still be written. A card reads its own
+  # record again (`ReferenceInline`).
+  defp read_again(socket, false), do: socket
+
+  defp read_again(socket, true) do
+    socket =
+      update(socket, :creating, fn
+        %{type: type} = creating -> if creatable_type(socket, type), do: creating
+        nil -> nil
+      end)
+
+    socket = decide_inline(socket)
+    writable? = fn {key, _card} -> Map.get(socket.assigns.inline_ok, key) == true end
+
+    socket =
+      socket
+      |> update(:inline_open, &Map.filter(&1, writable?))
+      |> update(:inline_dirty, &Map.filter(&1, writable?))
+
+    if socket.assigns.open?,
+      do: socket |> load_filter_options() |> search(0),
+      else: socket
   end
 
   # The rows that get a record card (`edit_inline`, #2283): the connected
@@ -308,8 +381,21 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # type, for the rows not yet decided). An open card of a row that left the
   # field is dropped. The server re-decides when a card opens.
   defp assign_inline(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
-    %{items: items, inline_ok: decided, inline_open: open} = socket.assigns
-    keys = Enum.map(items, & &1.id)
+    keys = Enum.map(socket.assigns.items, & &1.id)
+
+    socket
+    |> decide_inline()
+    |> update(:inline_open, &Map.take(&1, keys))
+    |> update(:inline_dirty, &Map.take(&1, keys))
+    |> expand_created(keys)
+    |> report_dirty()
+    |> report_open()
+  end
+
+  defp assign_inline(socket), do: socket
+
+  defp decide_inline(%{assigns: %{rows: true, definition: %{edit_inline: true}}} = socket) do
+    %{items: items, inline_ok: decided} = socket.assigns
 
     # The record being edited never gets a card on its own field: its write
     # would move the very row the parent's Save is built on.
@@ -337,16 +423,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         )
       end
 
-    socket
-    |> assign(:inline_ok, Map.take(decided, keys))
-    |> assign(:inline_open, Map.take(open, keys))
-    |> update(:inline_dirty, &Map.take(&1, keys))
-    |> expand_created(keys)
-    |> report_dirty()
-    |> report_open()
+    assign(socket, :inline_ok, Map.take(decided, Enum.map(items, & &1.id)))
   end
 
-  defp assign_inline(socket), do: socket
+  defp decide_inline(socket), do: socket
 
   # A record just created from this field (I11) opens its card, so the
   # editor can fill the rest without leaving. Decided once, on the first
@@ -369,10 +449,16 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
        else: socket
   end
 
-  defp inline_event(socket, {:dirty, key, dirty?}) do
+  # `held` is why the card holds its row (`t:ReferenceInline.held/0`), or
+  # false. A refusal that named the card's last state is out of date.
+  defp inline_event(socket, {:dirty, key, held}) do
     socket
     |> update(:inline_dirty, fn dirty ->
-      if dirty?, do: Map.put(dirty, key, true), else: Map.delete(dirty, key)
+      if held, do: Map.put(dirty, key, held), else: Map.delete(dirty, key)
+    end)
+    |> update(:refusal, fn
+      {:card, ^key, _held} -> nil
+      refusal -> refusal
     end)
     |> report_dirty()
   end
@@ -463,6 +549,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp replaces_dirty?(socket),
     do: not multiple?(socket) and Enum.any?(socket.assigns.ids || [], &card_dirty?(socket, &1))
 
+  # A row held by its card, refused with the card's own reason.
+  defp refuse_dirty(socket, id),
+    do: refuse(socket, {:card, id, Map.fetch!(socket.assigns.inline_dirty, id)})
+
   # A refused dropdown change (#3253) leaves the server's pick as it was, so
   # nothing in the `<select>` would re-render and it would keep showing the
   # refused option. A patch can't put it back either: LiveView morphs a
@@ -470,14 +560,55 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # moves `selected` onto the refused option (#3792). So the select carries
   # `refusals` and the pick it holds (`data-current`), and when `refusals`
   # changes the `ReferencePicker` hook sets it back to that pick.
-  defp refuse_dirty(socket) do
-    socket
-    |> assign(
-      :announcement,
-      gettext("Save or discard the changes to this record before removing it.")
-    )
-    |> update(:refusals, &(&1 + 1))
-  end
+  defp refuse(socket, reason),
+    do: socket |> assign(:refusal, reason) |> update(:refusals, &(&1 + 1))
+
+  defp refusal_text({:card, _id, :unsaved}),
+    do: gettext("Save or discard the changes to this record before removing it.")
+
+  defp refusal_text({:card, _id, :invalid}),
+    do:
+      gettext(
+        "This record has problems and was not saved. Fix them or discard the changes before removing it."
+      )
+
+  defp refusal_text({:card, _id, :forbidden}),
+    do: gettext("You can't change this record. Discard the changes before removing it.")
+
+  defp refusal_text({:card, _id, :stale}),
+    do:
+      gettext(
+        "This record changed since you opened it, so your changes were not saved. Reload it before removing it."
+      )
+
+  defp refusal_text({:card, _id, :failed}),
+    do:
+      gettext(
+        "This record could not be saved. Try again, or discard the changes before removing it."
+      )
+
+  defp refusal_text({:full, count, max}),
+    do:
+      gettext("That record is full: %{count} of %{max} connected. Choose another.",
+        count: count,
+        max: max
+      )
+
+  # Trashed, deleted, hidden from the editor or outside the field's selection:
+  # which one is not said, since an id the editor can't read ends here too.
+  defp refusal_text(:not_offered),
+    do: gettext("That record is no longer one you can choose here. Choose another.")
+
+  defp refusal_text(:too_many),
+    do: gettext("There are now too many records to list, so your choice was not made.")
+
+  defp refusal_text(:locked),
+    do:
+      gettext(
+        "This field is shared between translations and can't be changed here, so your choice was not made."
+      )
+
+  defp refusal_text(:forbidden), do: gettext("Your role can see this field but not change it.")
 
   defp parent?(item, %{source: %{id: id, type: type}}) when is_binary(id),
     do: Map.get(item, :record_id) == id and to_string(item.type) == type
@@ -579,7 +710,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       # A single reference put over a row with unsaved card edits would drop
       # them with the card.
       _result when replaces_dirty? ->
-        {:noreply, refuse_dirty(socket)}
+        {:noreply, refuse_dirty(socket, Enum.find(socket.assigns.ids, &card_dirty?(socket, &1)))}
 
       result ->
         notify(socket, if(multiple?(socket), do: :add, else: :put), id)
@@ -597,14 +728,19 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   # The dropdown widget's choice (#2284): an id among the candidates it was
   # offered, or blank for "— None —". Sent on as a pick or a removal, as the
   # search's are; a full target, an id it never offered, or a locked field
-  # changes nothing.
+  # changes nothing and says why.
   def handle_event("ref_select", %{"_kiln_ref_pick" => picks}, socket) when is_map(picks) do
-    id = picks |> Map.get(socket.assigns.key, "") |> to_string()
+    id = Map.get(picks, socket.assigns.key, "")
     current = List.first(socket.assigns.ids || [])
 
-    if socket.assigns.locked or not is_list(socket.assigns.candidates),
-      do: {:noreply, socket},
-      else: {:noreply, select_pick(socket, id, current)}
+    cond do
+      not is_binary(id) -> {:noreply, socket}
+      # The select was on the page when it was chosen from, and is gone now.
+      socket.assigns.locked -> {:noreply, refuse(socket, :locked)}
+      socket.assigns.candidates == :too_many -> {:noreply, refuse(socket, :too_many)}
+      not is_list(socket.assigns.candidates) -> {:noreply, socket}
+      true -> {:noreply, select_pick(socket, id, current)}
+    end
   end
 
   def handle_event("ref_select", _params, socket), do: {:noreply, socket}
@@ -617,7 +753,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
   def handle_event("ref_remove", %{"id" => id}, socket) when is_binary(id) do
     if card_dirty?(socket, id) do
-      {:noreply, refuse_dirty(socket)}
+      {:noreply, refuse_dirty(socket, id)}
     else
       notify(socket, :remove, id)
       {:noreply, socket}
@@ -819,12 +955,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   end
 
   defp plain_field?(%{field_type: :computed}), do: false
-  defp plain_field?(%{default_source: source}) when not is_nil(source), do: false
 
-  defp plain_field?(%{validation: %{} = validation}),
-    do: Map.get(validation, "unique", Map.get(validation, :unique)) not in [true, "true"]
+  defp plain_field?(definition),
+    do: not DynamicDefaults.dynamic?(definition) and not unique?(definition)
 
-  defp plain_field?(_definition), do: true
+  defp unique?(%{validation: %{} = validation}),
+    do: Map.get(validation, "unique", Map.get(validation, :unique)) in [true, "true"]
+
+  defp unique?(_definition), do: false
 
   defp prefill_writable?(%{ct: ct, prefill: {:ok, values}}, actor, tenant) do
     grant = Scoping.field_grant(actor, tenant, to_string(ct.type))
@@ -837,7 +975,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
   defp select_pick(socket, id, current) when id != current and not is_nil(current) do
     if card_dirty?(socket, current),
-      do: refuse_dirty(socket),
+      do: refuse_dirty(socket, current),
       else: do_select(socket, id, current)
   end
 
@@ -852,15 +990,15 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
   defp do_select(socket, id, _current) do
     case Enum.find(socket.assigns.candidates, &(&1.id == id)) do
-      %{full?: true} ->
-        socket
+      %{full?: true, connected: connected} ->
+        refuse(socket, {:full, connected, socket.assigns.definition.max_sources})
 
       %{} = candidate ->
         notify(socket, :put, id)
         update(socket, :known, &Map.put(&1, id, candidate))
 
       nil ->
-        socket
+        refuse(socket, :not_offered)
     end
   end
 
@@ -1736,6 +1874,21 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         refusals={@refusals}
         target={@myself}
       />
+
+      <%!-- Why a choice or a removal was refused (#4033): the one copy, seen
+            and announced. The region is always there, so filling it is what
+            a screen reader hears; the id makes a second refusal for the same
+            reason a new node, heard again. --%>
+      <div id={"#{@root}-refusal"} role="status">
+        <p
+          :if={@refusal}
+          id={"#{@root}-refusal-#{@refusals}"}
+          class="my-1.5 flex items-start gap-1 text-xs text-warning-ink"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0" />
+          <span>{refusal_text(@refusal)}</span>
+        </p>
+      </div>
 
       <p
         :if={@candidates == :too_many and @searchable?}

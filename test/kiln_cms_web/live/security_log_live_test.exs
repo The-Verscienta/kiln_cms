@@ -484,11 +484,14 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
 
       list = "#security-event-#{event.id}-metadata"
       assert has_element?(lv, "#{list} [data-key=via]", "Via:")
-      assert has_element?(lv, "#{list} [data-key=via] dd", "server console")
+      assert has_element?(lv, "#{list} [data-key=via] dd", "the server operator")
       assert has_element?(lv, "#{list} [data-key=change]", "Change:")
       assert has_element?(lv, "#{list} [data-key=change] dd", "weakened")
       assert has_element?(lv, "#{list} [data-key=required_for]", "Required for:")
-      assert has_element?(lv, "#{list} [data-key=previous_required_for] dd", "admins")
+      # A value this release does not know ("none") shows as stored; a known
+      # one in the two-step sign-in page's words (#3943).
+      assert has_element?(lv, "#{list} [data-key=required_for] dd", "none")
+      assert has_element?(lv, "#{list} [data-key=previous_required_for] dd", "Administrators")
     end
 
     test "a person's save reads as an admin's", %{conn: conn, org: org} do

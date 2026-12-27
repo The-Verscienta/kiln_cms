@@ -20,8 +20,9 @@ defmodule PublishReleases do
   @index_title "Release notes"
 
   # The custom fields the `release` type must define, by machine name, and the
-  # field types each may have. `required?` fields fail the run when missing;
-  # the value a release carries is always written.
+  # field types each may have. A missing or mistyped field fails the run,
+  # except one marked `optional?`: that one is written only where the type
+  # defines it, so a site that has not added it yet still gets its releases.
   @fields [
     %{name: "version", types: ["string"], label: "Version", note: "e.g. 1.0.0, no leading v"},
     %{name: "released_on", types: ["date"], label: "Released on", note: "YYYY-MM-DD"},
@@ -31,7 +32,16 @@ defmodule PublishReleases do
       label: "Release URL",
       note: "the GitHub release"
     },
-    %{name: "highlights", types: ["text"], label: "Highlights", note: "one per line"}
+    %{name: "highlights", types: ["text"], label: "Highlights", note: "one per line"},
+    # ADR 0121. Display only: `Kiln.Updates` shows it beside the release on
+    # the System page. What an updater decides on is the signed manifest.
+    %{
+      name: "security_fix",
+      types: ["boolean"],
+      label: "Security fix",
+      note: "set when the release has a Security section",
+      optional?: true
+    }
   ]
 
   # `KilnCMS.Limits.paragraph/0`, the longest text a paragraph-sized field
@@ -286,6 +296,7 @@ defmodule PublishReleases do
          date: date,
          release_url: release_url(parsed.tag),
          highlights: highlights(section),
+         security_fix: security_fix?(section),
          source: source,
          html: render(File.read!(source), source, parsed.tag)
        })}
@@ -332,18 +343,45 @@ defmodule PublishReleases do
         }
       }
   """
-  def entry_attrs(release) do
-    %{
-      "title" => release.title,
-      "block_tree" => API.rich_text_tree(release.html),
-      "custom_fields" => %{
+  def entry_attrs(release), do: entry_attrs(release, [])
+
+  @doc """
+  `entry_attrs/1` plus the optional fields the site's type defines, by name
+  (`check_type/2` returns them). `"security_fix"` adds
+  `"security_fix" => true | false`.
+  """
+  def entry_attrs(release, optional) do
+    custom_fields =
+      %{
         "version" => release.version,
         "released_on" => release.date,
         "release_url" => release.release_url,
         "highlights" => release.highlights
       }
+      |> Map.merge(
+        if("security_fix" in optional,
+          do: %{"security_fix" => Map.get(release, :security_fix, false)},
+          else: %{}
+        )
+      )
+
+    %{
+      "title" => release.title,
+      "block_tree" => API.rich_text_tree(release.html),
+      "custom_fields" => custom_fields
     }
   end
+
+  @doc """
+  Whether a release's CHANGELOG.md section has a `### Security` heading: the
+  same rule `Kiln.Release.Manifest` applies for `security.fix`, restated here
+  because this script may not reach a `KilnCMS.*` or `Kiln.*` module. A
+  release whose manifest declares otherwise (`security: false` in
+  `rel/release_manifest.exs`) is still marked here; the manifest is the one
+  an updater reads.
+  """
+  def security_fix?(nil), do: false
+  def security_fix?(section), do: Regex.match?(~r/^### Security[ \t]*$/m, section)
 
   @doc """
   The `/releases` index page body: every final release, newest first.
@@ -396,8 +434,10 @@ defmodule PublishReleases do
 
   @doc """
   Checks a `GET /type-definitions/by-name/:name?include=field_definitions`
-  body against `fields/0`: `{:ok, %{id, path_segment}}`, or `{:error,
-  message}` naming every missing or mistyped field.
+  body against `fields/0`: `{:ok, %{id, path_segment, optional}}`, or
+  `{:error, message}` naming every missing or mistyped field. `optional` is
+  the optional fields the type defines, by name; a missing one is no error,
+  a mistyped one is.
   """
   def check_type(%{"data" => %{"id" => id, "attributes" => attrs}} = body, type_name) do
     defined =
@@ -407,9 +447,12 @@ defmodule PublishReleases do
 
     problems = Enum.flat_map(@fields, &field_problem(&1, Map.get(defined, &1.name)))
 
+    optional =
+      for %{optional?: true, name: name} <- @fields, Map.has_key?(defined, name), do: name
+
     case problems do
       [] ->
-        {:ok, %{id: id, path_segment: attrs["path_segment"]}}
+        {:ok, %{id: id, path_segment: attrs["path_segment"], optional: optional}}
 
       _ ->
         {:error,
@@ -420,6 +463,7 @@ defmodule PublishReleases do
     end
   end
 
+  defp field_problem(%{optional?: true}, nil), do: []
   defp field_problem(field, nil), do: ["`#{field.name}` is missing"]
 
   defp field_problem(field, type) do
@@ -464,6 +508,14 @@ defmodule PublishReleases do
           )
       end
 
+    for %{optional?: true, name: name} = field <- @fields, name not in type.optional do
+      IO.puts(
+        "note: the \"#{type_name}\" type has no `#{name}` field (#{hd(field.types)}, " <>
+          "label \"#{field.label}\"), so it is not written. Add it in /editor/types " <>
+          "and run this again with --all."
+      )
+    end
+
     entries = {"/entries", "entry", [{"type_name", type_name}]}
     pages = {"/pages", "page", []}
     create_entry = &%{"slug" => &1, "type_definition_id" => type.id}
@@ -472,7 +524,13 @@ defmodule PublishReleases do
       Enum.map(releases, fn release ->
         API.report(
           release.slug,
-          API.upsert(req, entries, release.slug, entry_attrs(release), create_entry)
+          API.upsert(
+            req,
+            entries,
+            release.slug,
+            entry_attrs(release, type.optional),
+            create_entry
+          )
         )
       end)
 
@@ -608,7 +666,11 @@ defmodule PublishReleases do
           "<h1>#{Markdown.escape(release.title)}</h1>\n" <> release.html
         )
 
-        attrs = put_in(entry_attrs(release), ["block_tree"], "(see #{release.slug}.html)")
+        optional = for %{optional?: true, name: name} <- @fields, do: name
+
+        attrs =
+          put_in(entry_attrs(release, optional), ["block_tree"], "(see #{release.slug}.html)")
+
         write_file(out, release.slug <> ".json", Jason.encode!(attrs, pretty: true))
       end
     end

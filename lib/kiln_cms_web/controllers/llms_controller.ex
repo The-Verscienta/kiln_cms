@@ -26,9 +26,12 @@ defmodule KilnCMSWeb.LlmsController do
     org = KilnCMSWeb.Tenant.current_org(conn)
 
     body =
-      Cache.fetch(Cache.llms_key(org.id), @cache_ttl, fn ->
-        build_body(build_groups(org), org)
-      end)
+      Cache.fetch(
+        Cache.llms_key(org.id),
+        @cache_ttl,
+        fn -> build_body(build_groups(org), org) end,
+        began: KilnCMSWeb.Tenant.resolution_began(conn)
+      )
 
     conn
     |> put_resp_content_type("text/markdown")

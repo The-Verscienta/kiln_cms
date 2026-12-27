@@ -15,6 +15,11 @@ defmodule KilnCMS.CMS.Changes.BustBranding do
   the whole cache for nothing. A destroy (the settings page's reset) and the
   first save always purge.
 
+  A re-verify that leaves `app_icon_size` as it was busts nothing at all
+  (#4058): the failure streak renders nowhere, and the head generation is part
+  of every content page's ETag, so a bump each night would cost every reader
+  of a site with an icon their cached copy.
+
   The per-record published-content cache is deliberately **not** cleared: it
   holds `%{record, blocks, translations}`, not rendered HTML — the layout
   re-reads branding every request — so a rare settings save must not flush every
@@ -35,10 +40,21 @@ defmodule KilnCMS.CMS.Changes.BustBranding do
     # a remote node re-cache the pre-write value under a fresh TTL.
     |> Ash.Changeset.after_transaction(fn changeset, result ->
       # A destroy may answer a bare `:ok`; the row it removed is the data.
-      if match?({:ok, _}, result) or result == :ok, do: bust(changeset, result)
+      if (match?({:ok, _}, result) or result == :ok) and rendered_change?(changeset, result),
+        do: bust(changeset, result)
+
       result
     end)
   end
+
+  defp rendered_change?(%{action: %{name: :reverify_app_icon}} = changeset, {:ok, record}) do
+    case changeset.context[:branding_previous] do
+      %{app_icon_size: size} -> size != record.app_icon_size
+      _unknown -> true
+    end
+  end
+
+  defp rendered_change?(_changeset, _result), do: true
 
   defp bust(changeset, result) do
     org_id = org_id(changeset, result)

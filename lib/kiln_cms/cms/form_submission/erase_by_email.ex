@@ -17,6 +17,11 @@ defmodule KilnCMS.CMS.FormSubmission.EraseByEmail do
   nothing matched, so the request itself is on record. The address is never
   logged or recorded.
 
+  The files attached to those entries are deleted too, by a job queued in the
+  same transaction (`KilnCMS.Forms.Files.sweep_released/1`). What is **inside** a
+  file is not searched: an entry whose only mention of the address is in its
+  attached document is not matched.
+
   What it does not reach: a mail job still queued for one of these entries
   (it then finds no entry and sends nothing), a webhook delivery already
   made, and any CSV an admin exported earlier.
@@ -43,6 +48,7 @@ defmodule KilnCMS.CMS.FormSubmission.EraseByEmail do
     with :ok <- check_email(email),
          {:ok, org_id} <- tenant(context),
          {:ok, deleted} <- delete(email, org_id),
+         :ok <- KilnCMS.Forms.Files.sweep_released(org_id),
          :ok <- audit(deleted, org_id, context) do
       {:ok, deleted}
     end

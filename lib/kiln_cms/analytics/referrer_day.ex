@@ -203,7 +203,11 @@ defmodule KilnCMS.Analytics.ReferrerDay do
     # Bounded to five categories by the type system — see the moduledoc. The
     # classifier (`KilnCMSWeb.ReferrerSource`) is the only intended writer of
     # this value.
-    attribute :source, :atom do
+    #
+    # A `KnownAtom` (#3508): a category a newer release recorded loads as an
+    # `UnknownAtom`, and `KilnCMS.Analytics.suppress_referrer_group/1` then
+    # hides that item-day's breakdown whole.
+    attribute :source, KilnCMS.Types.KnownAtom do
       allow_nil? false
       public? true
       constraints one_of: [:direct, :internal, :search, :social, :other]

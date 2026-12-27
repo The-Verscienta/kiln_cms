@@ -661,6 +661,28 @@ defmodule KilnCMS.CMS.TypedBlocks do
   def input_map(%Ash.Union{value: value}), do: input_map(value)
   def input_map(%_{} = struct), do: struct |> attrs_of() |> drop_nils()
 
+  @doc """
+  A block list in the one form the event log stores and compares
+  (`KilnCMS.History`): each top-level block as a flat, string-keyed map
+  carrying `"id"` and `"_type"` beside its fields, nils dropped, with every
+  nested value as JSON would return it.
+
+  The column itself dumps as a `{"type", "value"}` envelope, under which
+  `KilnCMS.History.replay/3` finds no top-level `"id"` and its update, remove
+  and reorder events change nothing. The JSON pass is what makes a list held
+  in memory equal to the same list read back from an event's payload, so two
+  canonical lists can be compared with `==`. `to_typed/1` reads the result
+  back.
+  """
+  @spec canonical([term()] | nil) :: [%{String.t() => term()}]
+  def canonical(blocks) do
+    blocks
+    |> to_typed()
+    |> Enum.map(&input_map/1)
+    |> Jason.encode!()
+    |> Jason.decode!()
+  end
+
   # The read-only legacy reader: a pre-flip stored block map (`type`/`content`/
   # `data`) as a typed struct. Reached only from the read direction —
   # `to_typed/1` and `to_union_stored/1` — and from `legacy_loss/1`, which the

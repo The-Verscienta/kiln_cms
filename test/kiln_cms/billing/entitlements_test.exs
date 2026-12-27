@@ -127,6 +127,101 @@ defmodule KilnCMS.Billing.EntitlementsTest do
     end
   end
 
+  # The recompute writes the reader's memberships inside a transaction of its
+  # own, or of the membership change it belongs to. The reader's open sockets
+  # are dropped once that has committed, never before it and never not at all.
+  describe "the reader's open sockets" do
+    alias KilnCMS.Accounts.SessionEviction
+    alias KilnCMS.AfterCommit
+
+    # A reader with a row on the default site and nothing in `User.audiences`
+    # to change, so what is counted is the membership's own announcement.
+    defp reader_with_row(audiences) do
+      user = user()
+
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        user_id: user.id,
+        organization_id: default_org_id(),
+        role: :viewer,
+        audiences: audiences
+      })
+
+      Ash.Seed.update!(user, %{audiences: [@gated]})
+    end
+
+    defp evictions(count \\ 0) do
+      receive do
+        %Phoenix.Socket.Broadcast{event: "disconnect"} -> evictions(count + 1)
+      after
+        0 -> count
+      end
+    end
+
+    defp watch(user),
+      do: Phoenix.PubSub.subscribe(KilnCMS.PubSub, SessionEviction.topic(user.id))
+
+    test "drop once a recompute of its own has committed" do
+      user = reader_with_row([])
+      membership(user, tier(), :active)
+      watch(user)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          {{:ok, _delta}, held} = AfterCommit.capture(fn -> Entitlements.recompute(user.id) end)
+          assert evictions() == 0
+          AfterCommit.replay(held)
+          assert evictions() == 1
+        end)
+
+      refute log =~ "after_transaction"
+    end
+
+    test "drop at once when nothing holds the recompute" do
+      user = reader_with_row([])
+      membership(user, tier(), :active)
+      watch(user)
+      assert {:ok, _delta} = Entitlements.recompute(user.id)
+      assert evictions() == 1
+    end
+
+    test "are left alone when the recompute rolls back" do
+      user = reader_with_row([])
+      watch(user)
+      by_org = %{default_org_id() => [@gated], Ecto.UUID.generate() => [@gated]}
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, _reason} =
+                 Entitlements.persist(user, [@gated], [@gated], [@gated], by_org)
+      end)
+
+      assert evictions() == 0
+    end
+
+    test "drop once a comp has committed" do
+      user = reader_with_row([])
+      tier = tier()
+      watch(user)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          {{:ok, comped}, held} =
+            AfterCommit.capture(fn ->
+              Billing.comp_membership(%{user_id: user.id, tier_id: tier.id},
+                actor: admin(),
+                tenant: default_org_id()
+              )
+            end)
+
+          assert comped.status == :comped
+          assert evictions() == 0
+          AfterCommit.replay(held)
+          assert evictions() == 1
+        end)
+
+      refute log =~ "after_transaction"
+    end
+  end
+
   describe "granting and revoking" do
     test "an active membership grants its tier's audience" do
       u = user()

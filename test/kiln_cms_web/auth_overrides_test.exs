@@ -204,7 +204,13 @@ defmodule KilnCMSWeb.AuthOverridesTest do
 
         assert kiln =~ ~s(id="user-magic-link-request-magic-link_email")
 
-        assert squash(kiln) == squash(render_component(Components.SignIn, assigns)),
+        upstream =
+          Components.SignIn
+          |> render_component(assigns)
+          # The one text Kiln words itself (`AuthSignIn.sso_button_text/2`).
+          |> String.replace("Sign in with Sso", "Sign in with single sign-on")
+
+        assert squash(kiln) == squash(upstream),
                "KilnCMSWeb.AuthSignIn drifted from Components.SignIn on #{live_action}"
       end
     end

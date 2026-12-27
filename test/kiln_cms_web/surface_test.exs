@@ -29,15 +29,17 @@ defmodule KilnCMSWeb.SurfaceTest do
     /editor/backups/runs/:id/log.txt /editor/backups/schedules /editor/backups/settings
     /editor/backups/setup
     /editor/billing /editor/bot-budgets /editor/branding /editor/calendar /editor/code-injection
-    /editor/compliance /editor/configure /editor/content/:type/:id /editor/content/:type/new
+    /editor/compliance /editor/configure /editor/content-signing
+    /editor/content/:type/:id /editor/content/:type/new
     /editor/content/export.csv /editor/content/export.json
     /editor/experiments
     /editor/experiments/:id
     /editor/federation /editor/feeds /editor/fields /editor/fields/export.json /editor/fields/sync /editor/forms
-    /editor/forms/:id /editor/forms/:id/entries/export.csv /editor/forms/settings
+    /editor/forms/:id /editor/forms/:id/entries/:entry_id/files/:file_id
+    /editor/forms/:id/entries/export.csv /editor/forms/settings
     /editor/funnels /editor/funnels/:id /editor/governance /editor/governance/:type/:id
     /editor/governance/:type/:id/export.csv /editor/governance/:type/:id/export.json
-    /editor/governance/health.csv /editor/inbox /editor/instance-security-log
+    /editor/governance/health.csv /editor/human-verification /editor/inbox /editor/instance-security-log
     /editor/instance-security-log/export.csv /editor/ip-blocks
     /editor/links /editor/locales /editor/mail /editor/menus /editor/menus/:id /editor/newsletter /editor/organize
     /editor/overview /editor/pages/:id /editor/password-policy /editor/posts/:id /editor/presentation/:type/:slug
@@ -63,7 +65,7 @@ defmodule KilnCMSWeb.SurfaceTest do
     /api/menus/:key /api/provenance/:type/:slug /api/provenance/:type/:slug/verify
     /api/provenance/public-key /api/provenance/verify/:type/:slug /api/resolve /api/schema /api/search
     /api/security/plugin-health /api/security/plugin-health/check /api/security/posture /api/site
-    /api/sync
+    /api/sync /api/updater/reports /api/updater/request /api/updater/request/claim
     /api/visual-editing/:type/:slug /auth /auth/passkey/options /auth/passkey/verify
     /auth/invite/:invite_token /auth/site-sso /auth/site-sso/callback /auth/unlock/:unlock_token
     /confirm_new_user/:token /gql /locale/:locale /magic_link/:token /manifest.webmanifest /mcp

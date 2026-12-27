@@ -14,7 +14,8 @@ defmodule KilnCMSWeb.AshJsonApiRouter do
 
   `KilnCMSWeb.CustomFieldAliases` runs as `before_dispatch`: on an index route it
   moves the names of admin-defined custom fields from `filter[...]` / `sort`
-  to the `custom_filter` / `custom_sort` arguments.
+  to the `custom_filter` / `custom_sort` arguments, and on any route that takes
+  `custom_where` it turns the indexed form (`custom_where[0][…]`) into a list.
 
   `KilnCMSWeb.OpenApi.modify/3` enriches the generated spec with auth/usage
   documentation and concrete servers.
@@ -29,6 +30,7 @@ defmodule KilnCMSWeb.AshJsonApiRouter do
     modify_open_api: {KilnCMSWeb.OpenApi, :modify, []},
     # `filter[price]=10` / `sort=-price` for a custom field named `price`
     # (#2292): rewritten to `custom_filter` / `custom_sort` before
-    # `ash_json_api` parses them against the public fields.
+    # `ash_json_api` parses them against the public fields. An indexed
+    # `custom_where[0][…]` becomes a list the same way (#2912).
     before_dispatch: {KilnCMSWeb.CustomFieldAliases, :call, []}
 end

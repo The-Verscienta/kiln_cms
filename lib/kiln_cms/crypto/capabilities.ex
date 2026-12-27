@@ -76,6 +76,10 @@ defmodule KilnCMS.Crypto.Capabilities do
   def ml_dsa?(%__MODULE__{signatures: signatures}),
     do: Enum.any?(signatures, &(&1 in [:mldsa44, :mldsa65, :mldsa87]))
 
+  @doc "Whether `:crypto` offers ML-DSA-65, which operator SSO can verify (#4002)."
+  @spec ml_dsa_65?(t()) :: boolean()
+  def ml_dsa_65?(%__MODULE__{signatures: signatures}), do: :mldsa65 in signatures
+
   @doc "Whether `:ssl` offers the hybrid group by default."
   @spec hybrid_tls?(t()) :: boolean()
   def hybrid_tls?(%__MODULE__{tls_groups: groups}), do: @hybrid_tls_group in groups

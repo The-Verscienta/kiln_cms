@@ -56,6 +56,8 @@ defmodule KilnCMS.CMS.JoinGraduation do
     * `:keep` becomes `on_delete: :delete` too. A foreign key cannot point at
       nothing, so a broken reference is no longer possible; the generator
       says so.
+    * A rule this release does not know (#3890) graduates as `:restrict`, which
+      is how it acts here.
     * `max_sources` becomes `KilnCMS.CMS.JoinGraduation.SourceCap` on the
       resource's create: the same count, under the same advisory lock, as
       `KilnCMS.CMS.ContentLinks.reconcile/1`.
@@ -74,6 +76,7 @@ defmodule KilnCMS.CMS.JoinGraduation do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.TargetStillConnected
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldValueLock
 
   @domain_namespace KilnCMS.CMS
 
@@ -164,7 +167,7 @@ defmodule KilnCMS.CMS.JoinGraduation do
          table: "#{type}_#{name}_links",
          base: "#{type}_#{name}_link",
          org_id: org_id,
-         on_target_delete: definition.on_target_delete || :keep,
+         on_target_delete: FieldDefinition.target_delete_of(definition),
          max_sources: definition.max_sources
        }}
     end
@@ -536,6 +539,8 @@ defmodule KilnCMS.CMS.JoinGraduation do
   check and the delete.
 
   `dry_run: true` stops after the check: `{:ok, :dry_run, reports}`.
+  `lock_timeout:` is how long to wait for saves and other changes to the field,
+  in milliseconds (ten seconds); past it the result is `{:error, message}`.
   """
   @spec retire(spec(), keyword()) ::
           {:ok, :retired | :dry_run, %{Ash.UUID.t() => report()}}
@@ -563,7 +568,19 @@ defmodule KilnCMS.CMS.JoinGraduation do
     end
   end
 
+  # Each definition and its field lock BEFORE the table: the destroy's value
+  # sync takes both, and a content save that holds the field lock goes on to
+  # write its edges (`KilnCMS.CMS.FieldValueLock`, "The lock order", which also
+  # says why a save of an existing value can still deadlock with this). The
+  # definitions are read again afterwards, as they are now.
   defp retire_locked(spec, opts) do
+    fields = spec |> definitions_by_org() |> Enum.map(&elem(&1, 1))
+
+    case FieldValueLock.lock_fields(fields, timeout: opts[:lock_timeout]) do
+      :ok -> :ok
+      {:error, message} -> KilnCMS.Repo.rollback(message)
+    end
+
     KilnCMS.Repo.query!("LOCK TABLE content_links IN SHARE MODE")
 
     definitions = definitions_by_org(spec)

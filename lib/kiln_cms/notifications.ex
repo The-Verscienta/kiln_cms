@@ -113,6 +113,7 @@ defmodule KilnCMS.Notifications do
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.EditorialReadScope
+  alias KilnCMS.ErrorSummary
   alias KilnCMS.Notifications.Notification
   alias KilnCMS.Notifications.WorkflowMailWorker
   alias KilnCMS.Push
@@ -147,8 +148,9 @@ defmodule KilnCMS.Notifications do
   Deliberately content-free messages (`:notifications_changed`) on a per-user
   topic: a subscriber re-reads under its **own** actor and tenant, so a user
   with two consoles open on two sites cannot be handed the other site's row by
-  a broadcast. Re-reading costs two indexed queries; getting the scoping wrong
-  costs a cross-tenant leak.
+  a broadcast. Re-reading costs a few indexed queries (on the inbox, one more
+  per other site of theirs); getting the scoping wrong costs a cross-tenant
+  leak.
   """
   @spec topic(String.t()) :: String.t()
   def topic(user_id) when is_binary(user_id), do: "notifications:user:#{user_id}"
@@ -287,6 +289,95 @@ defmodule KilnCMS.Notifications do
   end
 
   def unread_platform_alert_count(_user, _org), do: 0
+
+  @typedoc "One other site with unread notifications — see `unread_on_other_sites/2`."
+  @type other_site :: %{org: Accounts.Organization.t(), count: pos_integer()}
+
+  @doc """
+  The user's **other** sites, not `org`, where they have unread notifications.
+  A push reaches every device of theirs whichever site it is about, and opens
+  the site the device subscribed on; this is how that site's inbox says where
+  else to look.
+
+    * `{:named, sites}` — each site and its unread count, by name;
+    * `:unnamed` — there are some, and this console must not say where;
+    * `:none` — nothing unread elsewhere.
+
+  ## Which sites
+
+  Those the user holds an `:active` membership on **now**, read afresh as
+  themselves, with an editor's or admin's tier there: a viewer can't open the
+  inbox a link would lead to. So a removed member, a registration still
+  waiting and a lapsed temporary role all count for nothing, whatever unread
+  rows are left. A platform admin hears only of sites they are a member of,
+  not of every site.
+
+  Each site is counted by its own read, under that site's tenant and the
+  user's own self-only policy. There is no tenant-less read of notifications
+  here, and must not be one. A failed read counts for nothing, like
+  `unread_count/2`.
+
+  ## When it won't name them
+
+  While the console shares an origin with several organizations' sites
+  (`KilnCMSWeb.Tenant.console_origin_refusal/0`, threat model residual risk
+  16), script a site's admin injects can read this console as the user. Names
+  or counts would tell that admin where else the person works, so the answer
+  is `:unnamed`, decided here rather than in a template, and it fails closed.
+  Even with a console host, answer a site and a number, never a title, an
+  event or a time: the other site's own sign-in requirements were not applied
+  to this session.
+  """
+  @spec unread_on_other_sites(struct(), term()) :: {:named, [other_site()]} | :unnamed | :none
+  def unread_on_other_sites(%{id: _user_id} = user, org) do
+    current_org_id = Accounts.org_id(org)
+
+    sites =
+      for %{organization: %Accounts.Organization{} = site} = membership <- own_memberships(user),
+          site.id != current_org_id,
+          {tier, _source, _row} = Scoping.tier_source_for_membership(user, site.id, membership),
+          tier in [:admin, :editor],
+          count = unread_elsewhere(user, site.id, current_org_id),
+          count > 0,
+          do: %{org: site, count: count}
+
+    cond do
+      sites == [] -> :none
+      KilnCMSWeb.Tenant.console_origin_refusal() -> :unnamed
+      true -> {:named, Enum.sort_by(sites, &{String.downcase(&1.org.name), &1.org.slug})}
+    end
+  end
+
+  def unread_on_other_sites(_user, _org), do: :none
+
+  defp own_memberships(%{id: user_id} = user) do
+    active = Ash.Query.filter(KilnCMS.Accounts.OrgMembership, status == :active)
+
+    case Accounts.list_memberships_for_user(user_id,
+           actor: user,
+           query: active,
+           load: [:organization]
+         ) do
+      {:ok, memberships} ->
+        memberships
+
+      {:error, error} ->
+        Logger.warning("other sites' memberships could not be read: #{Exception.message(error)}")
+        []
+    end
+  end
+
+  # The default org also holds the platform alerts, which other consoles
+  # already show a platform admin as an entry of their own
+  # (`unread_platform_alert_count/2`), so they are not counted twice. Anyone
+  # else's leftover ones are counted: nothing else mentions them.
+  defp unread_elsewhere(user, org_id, viewing_org_id) do
+    count = unread_count(user, org_id)
+
+    if count > 0 and org_id == Accounts.default_org_id(),
+      do: Kernel.max(count - unread_platform_alert_count(user, viewing_org_id), 0),
+      else: count
+  end
 
   @doc """
   The `limit` most recent notifications for `user` on `org`, newest first —
@@ -439,7 +530,8 @@ defmodule KilnCMS.Notifications do
         rescue
           error ->
             Logger.error(
-              "notification anonymize_actor failed for org #{org_id}: #{inspect(error)}"
+              "notification anonymize_actor failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
             )
 
             false
@@ -492,7 +584,8 @@ defmodule KilnCMS.Notifications do
         rescue
           error ->
             Logger.error(
-              "notification forget_recipient failed for org #{org_id}: #{inspect(error)}"
+              "notification forget_recipient failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
             )
 
             false
@@ -749,9 +842,23 @@ defmodule KilnCMS.Notifications do
     # read of the deployment's whole account graph — wider than this roster.
     # `custom_role` is loaded for the read scope: a role's `readable_types`
     # is part of who reads the type (`EditorialReadScope.readers/5` raises
-    # without it).
+    # without it). Only rows that can hold a staff tier: a reader is on no
+    # roster, and an open site has a row per reader (ADR 0118). The staff
+    # tiers are named, so a row whose tier this release does not know (#3508)
+    # is no more staff here than it is to `Scoping`.
+    staff_tiers = [:editor, :admin]
+
+    staff =
+      Ash.Query.filter(
+        KilnCMS.Accounts.OrgMembership,
+        role in ^staff_tiers or granted_role in ^staff_tiers or user.role == :admin or
+          user.granted_role in ^staff_tiers
+      )
+
+    # authorize?: false — the roster read described above
     members =
       KilnCMS.Accounts.list_memberships_for_org!(org_id,
+        query: staff,
         authorize?: false,
         load: [:custom_role]
       )
@@ -855,6 +962,7 @@ defmodule KilnCMS.Notifications do
     # authorize?: false — a membership read for the mention roster: its policy
     # is self-only, and a system grant would read the whole account graph.
     KilnCMS.Accounts.OrgMembership
+    |> Ash.Query.select([:id, :user_id])
     |> Ash.read!(authorize?: false)
     |> MapSet.new(& &1.user_id)
   end
@@ -1292,38 +1400,6 @@ defmodule KilnCMS.Notifications do
   end
 
   @doc """
-  `mail_recipient/2` for a job queued before #3019, which names its
-  recipient by `address` rather than by account: the account holding that
-  address now, if it already existed at `queued_at` (the job's
-  `inserted_at`), and `{:skip, reason}` otherwise.
-
-  Erasure replaces the address with a tombstone, so an erased recipient has
-  no account here. An account registered since with the freed address is
-  somebody else, and is skipped. No action changes an account's address once
-  it exists (only a create sets it, and erasure replaces it), so the
-  account's age is the whole test.
-  """
-  @spec mail_recipient_by_address(String.t(), DateTime.t() | nil, atom() | nil) ::
-          {:ok, User.t()} | {:skip, atom()} | {:error, term()}
-  def mail_recipient_by_address(address, queued_at, preference) when is_binary(address) do
-    # authorize?: false — an `Accounts.User` read by address (self-only
-    # policy), as `KilnCMS.Security.AuthEvents` does: the job already names
-    # the address, and the account only decides whether the mail still goes.
-    case Accounts.get_user_by_email(address, authorize?: false, not_found_error?: false) do
-      {:ok, %User{} = user} ->
-        if predates?(user, queued_at),
-          do: mail_recipient(user, preference),
-          else: {:skip, :address_reassigned}
-
-      {:ok, nil} ->
-        {:skip, :no_account}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
   Whether a queued workflow mail for `event` may still go to `user` (#3037):
   `:ok`, or `{:skip, reason}` when they are no longer who the event is for.
 
@@ -1346,9 +1422,8 @@ defmodule KilnCMS.Notifications do
   is `{:skip, :cannot_read_thread}` whatever the rule above says.
 
   `context` carries what the rule needs: `:org_id` (the site), `:author_id`
-  (the content's author now) and `:comment` (the comment, as it is now). A
-  job without a comment (queued before mail jobs named one) passes the type
-  as `:content_type` instead; with neither, a comment event is skipped.
+  (the content's author now) and `:comment` (the comment, as it is now);
+  without a comment, a comment event is skipped.
   Event names are the job's strings, matched explicitly and never turned into
   atoms. A read that fails raises: it is never read as either answer.
   """
@@ -1377,14 +1452,10 @@ defmodule KilnCMS.Notifications do
 
   def entitled(_event, _user, _context), do: {:skip, :unknown_event}
 
-  # The thread's org and stored type: the comment's own, or what a job without
-  # a comment named.
+  # The thread's org and stored type, from the comment.
   defp thread_type(%{comment: %{content_type: content_type, org_id: org_id}})
        when is_binary(content_type),
        do: {:ok, org_id, content_type}
-
-  defp thread_type(%{content_type: content_type} = context) when is_binary(content_type),
-    do: {:ok, Map.get(context, :org_id), content_type}
 
   defp thread_type(_context), do: :error
 
@@ -1399,7 +1470,7 @@ defmodule KilnCMS.Notifications do
   # it names out of the thread audience, so a participant who was mentioned
   # has only this job. Off the roster but still on the thread or the author,
   # they are still sent it, as the thread notice they would otherwise have
-  # had. A legacy job's context has no comment, so only the roster counts.
+  # had.
   defp comment_entitled("comment_mention", %User{} = user, context, {org_id, content_type}) do
     cond do
       mention_roster_member?(org_id, user, content_type) -> :ok
@@ -1408,17 +1479,8 @@ defmodule KilnCMS.Notifications do
     end
   end
 
-  defp comment_entitled(_event, _user, _context, _thread), do: {:skip, :not_on_the_thread}
-
   defp on_the_thread?(%User{id: user_id}, %{comment: %{} = comment} = context),
     do: user_id in comment_audience_ids(comment, Map.get(context, :author_id))
-
-  defp on_the_thread?(_user, _context), do: false
-
-  defp predates?(%User{inserted_at: %DateTime{} = created}, %DateTime{} = queued_at),
-    do: DateTime.compare(created, queued_at) != :gt
-
-  defp predates?(_user, _queued_at), do: false
 
   @doc """
   The display name of the account `actor_id` names, as it is now, for a mail

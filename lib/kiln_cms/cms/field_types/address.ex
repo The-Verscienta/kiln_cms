@@ -287,7 +287,8 @@ defmodule KilnCMS.CMS.FieldTypes.Address do
     end
   end
 
-  def cast(_value, _definition), do: {:error, "must be an address with a country"}
+  def cast(_value, _definition),
+    do: {:error, dgettext("errors", "must be an address with a country")}
 
   defp parts(map) do
     parts = Map.new(map, fn {key, value} -> {key_name(key), value} end)
@@ -296,7 +297,10 @@ defmodule KilnCMS.CMS.FieldTypes.Address do
       do: {:ok, parts},
       else:
         {:error,
-         "may only have country, address_line1, address_line2, locality, administrative_area and postal_code"}
+         dgettext(
+           "errors",
+           "may only have country, address_line1, address_line2, locality, administrative_area and postal_code"
+         )}
   end
 
   defp key_name(key) when is_binary(key), do: key
@@ -324,23 +328,61 @@ defmodule KilnCMS.CMS.FieldTypes.Address do
         {:ok, nil}
 
       String.length(text) > max ->
-        {:error, "#{label_of(key)} is too long (at most #{max})"}
+        {:error, too_long(key, max)}
 
       Regex.match?(~r/[[:cntrl:]\x{2028}\x{2029}]/u, text) ->
-        {:error, "#{label_of(key)} must be a single line"}
+        {:error, not_single_line(key)}
 
       true ->
         {:ok, text}
     end
   end
 
-  defp text(_value, key, _max), do: {:error, "#{label_of(key)} must be text"}
+  defp text(_value, key, _max), do: {:error, not_text(key)}
 
-  defp label_of(key), do: String.replace(key, "_", " ")
+  # One whole sentence per part, not a part name put into one: a translation
+  # has to agree with the part's gender.
+  defp too_long("address_line1", max),
+    do: dgettext("errors", "address line1 is too long (at most %{max})", max: max)
+
+  defp too_long("address_line2", max),
+    do: dgettext("errors", "address line2 is too long (at most %{max})", max: max)
+
+  defp too_long("locality", max),
+    do: dgettext("errors", "locality is too long (at most %{max})", max: max)
+
+  defp too_long("administrative_area", max),
+    do: dgettext("errors", "administrative area is too long (at most %{max})", max: max)
+
+  defp too_long("postal_code", max),
+    do: dgettext("errors", "postal code is too long (at most %{max})", max: max)
+
+  defp not_single_line("address_line1"),
+    do: dgettext("errors", "address line1 must be a single line")
+
+  defp not_single_line("address_line2"),
+    do: dgettext("errors", "address line2 must be a single line")
+
+  defp not_single_line("locality"), do: dgettext("errors", "locality must be a single line")
+
+  defp not_single_line("administrative_area"),
+    do: dgettext("errors", "administrative area must be a single line")
+
+  defp not_single_line("postal_code"),
+    do: dgettext("errors", "postal code must be a single line")
+
+  defp not_text("address_line1"), do: dgettext("errors", "address line1 must be text")
+  defp not_text("address_line2"), do: dgettext("errors", "address line2 must be text")
+  defp not_text("locality"), do: dgettext("errors", "locality must be text")
+
+  defp not_text("administrative_area"),
+    do: dgettext("errors", "administrative area must be text")
+
+  defp not_text("postal_code"), do: dgettext("errors", "postal code must be text")
 
   # No part given at all: the field is empty, which is not an address.
   defp country(nil, texts) when map_size(texts) == 0,
-    do: {:error, "needs a country"}
+    do: {:error, dgettext("errors", "needs a country")}
 
   defp country(value, texts) when is_binary(value) do
     case String.trim(value) do
@@ -349,13 +391,16 @@ defmodule KilnCMS.CMS.FieldTypes.Address do
     end
   end
 
-  defp country(nil, _texts), do: {:error, "needs a country"}
-  defp country(_value, _texts), do: {:error, "country must be an ISO 3166-1 alpha-2 code"}
+  defp country(nil, _texts), do: {:error, dgettext("errors", "needs a country")}
+
+  defp country(_value, _texts),
+    do: {:error, dgettext("errors", "country must be an ISO 3166-1 alpha-2 code")}
 
   defp known_country(code) do
     if Countries.valid?(code),
       do: {:ok, code},
-      else: {:error, "country must be an ISO 3166-1 alpha-2 code (like GB or US)"}
+      else:
+        {:error, dgettext("errors", "country must be an ISO 3166-1 alpha-2 code (like GB or US)")}
   end
 
   defp postal(%{"postal_code" => code} = texts, country) do
@@ -366,7 +411,10 @@ defmodule KilnCMS.CMS.FieldTypes.Address do
         {:ok, Map.put(texts, "postal_code", normalized)}
 
       :error ->
-        {:error, "postal code is not a valid #{Countries.name(country)} postal code"}
+        {:error,
+         dgettext("errors", "postal code is not a valid %{country} postal code",
+           country: Countries.name(country)
+         )}
     end
   end
 

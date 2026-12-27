@@ -17,6 +17,14 @@ defmodule KilnCMSWeb.AshStateMachineErrors do
   the state was already wrong at request time; `StaleRecord` is what the
   identical race looks like when it resolves *during* the request instead.
 
+  A content update or transition over JSON:API or GraphQL does not raise that
+  `StaleRecord`: both run it as a bulk update, which drops it. There
+  `KilnCMS.CMS.Changes.ReportWriteConflict` reports the race, with the code
+  `conflict` (`KilnCMSWeb.AshConflictErrors`, #4030). What still answers with
+  the `StaleRecord` below is a write that is not a bulk update, such as a
+  version restore, and a first value for a custom field that is being changed
+  (`KilnCMS.CMS.FieldValueLock`).
+
   Neither is implemented for `AshJsonApi.ToJsonApiError` / `AshGraphql.Error`
   upstream, so without the impls below:
 

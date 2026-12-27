@@ -16,8 +16,10 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DirId, Retention}
   alias KilnCMS.Backups.Destination.{Rclone, Sftp}
+  alias KilnCMS.Backups.Destination.Sftp.{HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
-  alias KilnCMS.Test.{BackupChain, BackupSchedules, SftpServer}
+  alias KilnCMS.Test.{BackupChain, BackupSchedules, MuteDestinations, SftpServer}
+  alias KilnCMS.Test.MuteDestinations.{Chatty, Mute}
 
   @moduletag :capture_log
 
@@ -289,6 +291,23 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert deleted == dump_and_sidecar(@f)
     end
 
+    test "an SFTP refusal waiting to be stamped doesn't hold up another kind (#3767)", %{
+      dir: dir,
+      key: key
+    } do
+      on_exit(&PendingRefusals.clear/0)
+      PendingRefusals.clear()
+      PendingRefusals.keep(Ash.UUID.generate(), "SHA256:x", DateTime.utc_now())
+      run!(@a, [key])
+      run!(@b, [key])
+
+      assert {:ok, %{deleted: [_, _]}} =
+               prune(dir, fake(key, %{"entries" => listed(@a) ++ listed(@b)}))
+
+      # Not its business: left for an SFTP destination's pass.
+      assert [_kept] = PendingRefusals.all()
+    end
+
     test "dry_run returns the plan and deletes nothing (#3456)", %{dir: dir, key: key} do
       run!(@a, [key])
       run!(@b, [key])
@@ -425,6 +444,43 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       assert {:error, :not_prunable} = prune(dir, config)
       refute_received {:fake_destination, :list, _, _}
       assert deletes() == []
+    end
+  end
+
+  # -- a plugin that doesn't answer (#4043) --------------------------------------
+
+  describe "run_on_destination/3 while a plugin doesn't say what its adapter can do (#4043)" do
+    defp mute_config(key), do: %Config{key: key, id: nil, kind: "mute_test", settings: %{}}
+
+    setup %{key: key} do
+      MuteDestinations.install!([Mute], entries: listed(@a) ++ listed(@b))
+      run!(@a, [key])
+      run!(@b, [key])
+      :ok
+    end
+
+    test "nothing is listed, deleted or marked pruned, whichever way it fails", %{
+      dir: dir,
+      key: key
+    } do
+      for callback <- [:kind, :supports],
+          mode <- [:sleep, :raise, :exit, :malformed] do
+        MuteDestinations.mute!(Mute, callback, mode)
+
+        assert prune(dir, mute_config(key)) == {:error, :plugin_unanswered}, "#{callback} #{mode}"
+        MuteDestinations.mute!(Mute, callback, nil)
+      end
+
+      assert MuteDestinations.did() == []
+      assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@a).artifacts
+      assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@b).artifacts
+    end
+
+    test "the same pass prunes once it answers", %{dir: dir, key: key} do
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, mute_config(key))
+      assert [{Mute, :list} | deletes] = MuteDestinations.did()
+      assert deletes == [{Mute, :delete}, {Mute, :delete}]
+      assert [%{destinations: %{^key => %{"status" => "pruned"}}}] = stored(@a).artifacts
     end
   end
 
@@ -1907,6 +1963,57 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
       end
     end
 
+    test "a refusal whose stamp couldn't be written blocks the pair all the same (#3767)",
+         %{dir: dir, servers: [one, two]} do
+      PendingRefusals.clear()
+      on_exit(&PendingRefusals.clear/0)
+
+      a = sftp_destination!(one, {one.type, one.fingerprint})
+      b = sftp_destination!(two, {two.type, two.fingerprint})
+      assert {:ok, %{last_test_ok: true}} = test!(a)
+      assert {:ok, %{last_test_ok: true}} = test!(b)
+
+      run!(@a, ["dest:" <> a.id, "dest:" <> b.id])
+      run!(@b, ["dest:" <> a.id, "dest:" <> b.id])
+      seed_sftp(one, [@a, @b])
+      whole = Enum.sort(dump_and_sidecar(@a) ++ dump_and_sidecar(@b))
+
+      # B is refused, and the row can't be told.
+      Backups.with_actor(nil, fn -> HostKeyAlert.refused(b.id, two.fingerprint) end)
+      assert reload(b).host_key_refused_at == nil
+      assert [{_id, _fingerprint, at}] = PendingRefusals.all()
+
+      # The tab and a dry run already count it, and write nothing.
+      rows = [reload(a), reload(b)]
+
+      assert [:blocked, :blocked] =
+               rows
+               |> Enum.map(&%{&1 | enabled: true, prune: true})
+               |> Retention.prune_states(env: nil, env_location: nil)
+               |> Enum.map(& &1.state)
+
+      assert Retention.cleared_by_test?(config!(a), rows, nil)
+
+      assert {:error, :destination_overlap_possible_sftp} =
+               prune(dir, config!(a), dry_run: true)
+
+      assert reload(b).host_key_refused_at == nil
+      assert [_still_kept] = PendingRefusals.all()
+
+      # While it still can't be written, nothing is pruned, and it says why.
+      assert {:error, {:record_refusals, _kind} = reason} =
+               Backups.with_actor(nil, fn -> prune(dir, config!(a)) end)
+
+      assert Retention.describe(reason) =~ "refused for another host key"
+      assert remaining(one) == whole
+
+      # Once it can, A's next pass stamps B first, and is blocked by it.
+      assert {:error, :destination_overlap_possible_sftp} = prune(dir, config!(a))
+      assert reload(b).host_key_refused_at == at
+      assert remaining(one) == whole
+      assert PendingRefusals.all() == []
+    end
+
     defp reload(row),
       do: Backups.get_backup_destination!(row.id, actor: BackupSchedules.platform_admin())
 
@@ -1918,6 +2025,456 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
   end
 
   # -- after a real backup -----------------------------------------------------
+
+  describe "run_on_destination/3 on an SFTP base path with non-ASCII folders (#3765)" do
+    @describetag :tmp_dir
+
+    @accented "/volume1/Sauvegardes Société/kiln"
+
+    setup do
+      previous = Application.get_env(:kiln_cms, Sftp, [])
+      Application.put_env(:kiln_cms, Sftp, Keyword.put(previous, :private_hosts, ["127.0.0.1"]))
+      server = SftpServer.start!(exact_names: true)
+
+      on_exit(fn ->
+        Application.put_env(:kiln_cms, Sftp, previous)
+        SftpServer.stop(server)
+      end)
+
+      # The folder as macOS or a NAS made it: decomposed, where the path is
+      # stored composed.
+      nfd = :unicode.characters_to_nfd_binary("Sauvegardes Société")
+      db = Path.join([server.root, "volume1", nfd, "kiln", "db"])
+      File.mkdir_p!(db)
+
+      config = %Config{
+        id: nil,
+        key: "dest:" <> Ecto.UUID.generate(),
+        kind: "sftp",
+        settings: %{
+          "host" => "127.0.0.1",
+          "port" => server.port,
+          "username" => SftpServer.user(),
+          "path" => @accented,
+          Sftp.algorithm_key() => server.type,
+          Sftp.fingerprint_key() => server.fingerprint
+        },
+        secrets: %{"password" => SftpServer.password()}
+      }
+
+      %{server: server, db: db, nfd: nfd, config: config}
+    end
+
+    # `count` old units on the server, each sent by this backup directory,
+    # plus the newest, which every pass keeps.
+    defp seed_accented(db, key, count) do
+      stamps = for n <- 1..(count + 1), do: "202001#{String.pad_leading("#{n}", 2, "0")}-000000"
+      old = @now - 400 * @day
+
+      for stamp <- stamps do
+        run!(stamp, [key])
+
+        for name <- dump_and_sidecar(stamp) do
+          File.write!(Path.join(db, name), "x")
+          File.touch!(Path.join(db, name), old)
+        end
+      end
+
+      stamps
+    end
+
+    # What the server was asked about the base's folders since the last call:
+    # `{stats, listings of a base folder}`.
+    defp base_lookups(server) do
+      {length(drain(:sftp_stat)),
+       :sftp_list |> drain() |> Enum.count(&(&1 == physical(server.root) <> "/volume1"))}
+    end
+
+    defp drain(tag) do
+      receive do
+        {^tag, path} -> [path | drain(tag)]
+      after
+        0 -> []
+      end
+    end
+
+    defp physical(dir) do
+      {path, 0} = System.cmd("pwd", ["-P"], cd: dir)
+      String.trim_trailing(path, "\n")
+    end
+
+    test "a pass resolves the base once, whether it prunes one unit or six", %{
+      dir: dir,
+      server: server,
+      db: db,
+      config: config
+    } do
+      [one, _newest] = seed_accented(db, config.key, 1)
+      _seeding = base_lookups(server)
+
+      # Not an absolute number: a stat of a spelling that is not there
+      # reaches the test server's counter on macOS and not on Linux.
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, config)
+      assert {stats, 1} = for_one = base_lookups(server)
+      assert stats > 0
+      refute File.exists?(Path.join(db, "kiln-db-#{one}.dump"))
+
+      # Six more old units (the last pass's newest is now one of them).
+      stamps = for n <- 10..15, do: "202002#{n}-000000"
+
+      for stamp <- stamps do
+        run!(stamp, [config.key])
+
+        for name <- dump_and_sidecar(stamp) do
+          File.write!(Path.join(db, name), "x")
+          File.touch!(Path.join(db, name), @now - 400 * @day)
+        end
+      end
+
+      assert {:ok, %{units: 6, deleted: deleted, stopped: nil}} = prune(dir, config)
+      assert length(deleted) == 12
+      assert base_lookups(server) == for_one
+
+      # All from the folder as the server spells it; no twin was made.
+      assert File.ls!(db) |> Enum.sort() == dump_and_sidecar(List.last(stamps)) |> Enum.sort()
+      assert length(SftpServer.raw_names(Path.join(server.root, "volume1"))) == 1
+    end
+
+    test "a folder renamed between passes is still found and pruned", %{
+      dir: dir,
+      server: server,
+      db: db,
+      nfd: nfd,
+      config: config
+    } do
+      [first, second, _newest] = seed_accented(db, config.key, 2)
+
+      # Only the first unit is old enough for the first pass.
+      for name <- dump_and_sidecar(second), do: File.touch!(Path.join(db, name), @now)
+      assert {:ok, %{units: 1, stopped: nil}} = prune(dir, config)
+
+      key = config.key
+      assert [%{destinations: %{^key => %{"status" => "pruned"}}} | _] = stored(first).artifacts
+
+      volume = Path.join(server.root, "volume1")
+      File.rename!(Path.join(volume, nfd), Path.join(volume, "moving"))
+      File.rename!(Path.join(volume, "moving"), Path.join(volume, "Sauvegardes Société"))
+      assert SftpServer.raw_names(volume) == ["Sauvegardes Société"]
+
+      assert {:ok, %{units: 1, deleted: deleted, stopped: nil}} =
+               prune(dir, config, now: @now + 30 * @day)
+
+      assert Enum.sort(deleted) == Enum.sort(dump_and_sidecar(second))
+      refute File.exists?(Path.join([volume, "Sauvegardes Société", "kiln", "db", hd(deleted)]))
+      assert SftpServer.raw_names(volume) == ["Sauvegardes Société"]
+    end
+
+    test "a base that is gone is a skipped pass, never 'nothing to prune' marked as pruned", %{
+      dir: dir,
+      server: server,
+      db: db,
+      nfd: nfd,
+      config: config
+    } do
+      [first, _newest] = seed_accented(db, config.key, 1)
+      volume = Path.join(server.root, "volume1")
+      File.rename!(Path.join(volume, nfd), Path.join(volume, "unmounted"))
+
+      # Nothing is listed there, so nothing is deleted or marked.
+      assert {:ok, %{deleted: [], units: 0}} = prune(dir, config)
+
+      assert stored(first).artifacts |> hd() |> get_in([Access.key(:destinations), config.key]) ==
+               %{"status" => "ok"}
+    end
+  end
+
+  describe "run_on_destination/3 on an S3 bucket that keeps versions (#3918)" do
+    alias KilnCMS.Test.FakeS3
+
+    # The fake store stamps every object 2026-11-17: a pass well after it.
+    @later DateTime.to_unix(~U[2027-06-01 12:00:00Z])
+
+    setup %{key: key} do
+      config = %Config{
+        id: nil,
+        key: key,
+        kind: "s3",
+        settings: %{
+          "endpoint" => "https://s3.test",
+          "region" => "us-east-1",
+          "bucket" => "kiln-backups",
+          "prefix" => "site/a",
+          "path_style" => true
+        },
+        secrets: %{"access_key_id" => "AKIDTESTKEY123", "secret_access_key" => "s3-secret-test"}
+      }
+
+      %{config: config}
+    end
+
+    defp object(name), do: "site/a/db/" <> name
+
+    # Each unit sent twice, so every file has an older version; @c is the
+    # newest and stays.
+    defp seed_s3(store, key, stamps \\ [@a, @f, @b, @c]) do
+      for stamp <- stamps do
+        run!(stamp, [key])
+
+        for name <- dump_and_sidecar(stamp),
+            body <- ["first", "again"],
+            do: FakeS3.put_object(store, object(name), body)
+      end
+
+      :ok
+    end
+
+    defp status(stamp, key),
+      do: stored(stamp).artifacts |> hd() |> get_in([Access.key(:destinations), key, "status"])
+
+    defp left(store, stamp),
+      do: for(name <- dump_and_sidecar(stamp), do: length(FakeS3.versions(store, object(name))))
+
+    test "the versions of the units it deletes go with them; the units it keeps are untouched", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 3, store_kept: [], versions_remain: [], stopped: nil} = result
+      assert length(result.deleted) == 6
+
+      for stamp <- [@a, @f, @b] do
+        assert left(store, stamp) == [0, 0]
+        assert status(stamp, config.key) == "pruned"
+      end
+
+      assert left(store, @c) == [2, 2]
+      assert status(@c, config.key) == "ok"
+      assert FakeS3.count(store, :delete_object) == 0
+      refute Enum.any?(FakeS3.header_names(store), &String.contains?(&1, "bypass"))
+
+      # A second pass finds nothing old there.
+      assert {:ok, %{deleted: [], units: 0}} = prune(dir, config, now: @later)
+    end
+
+    test "a locked unit is kept, not deleted and not a failure; the pass goes on, and takes " <>
+           "it once the lock ends",
+         %{dir: dir, config: config} do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      [dump, sidecar] = dump_and_sidecar(@f)
+      FakeS3.lock(store, object(dump))
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 2, stopped: nil, versions_remain: []} = result
+
+      assert result.store_kept == [
+               %{stamp: @f, kind: :db, name: dump, reason: :locked_or_refused, removed: 0}
+             ]
+
+      # The locked file is whole and still listed; its sidecar was not
+      # touched; nothing of the unit is marked pruned; no marker was added.
+      assert left(store, @f) == [2, 2]
+      refute dump in result.deleted
+      refute sidecar in result.deleted
+      assert status(@f, config.key) == "ok"
+      assert FakeS3.count(store, :delete_object) == 0
+
+      # The units after it in the plan went all the same.
+      assert left(store, @a) == [0, 0]
+      assert left(store, @b) == [0, 0]
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "left 1 old backup(s) the store would not delete: db #{@f}"
+      assert line =~ "Object Lock"
+      assert line =~ "were not counted as deleted"
+
+      assert KilnCMS.Backups.Steps.removed_text(result) ==
+               "removed 4 file(s) from 2 backup(s)"
+
+      FakeS3.unlock(store, object(dump))
+
+      assert {:ok, %{units: 1, store_kept: [], deleted: deleted}} =
+               prune(dir, config, now: @later)
+
+      assert Enum.sort(deleted) == Enum.sort([dump, sidecar])
+      assert left(store, @f) == [0, 0]
+      assert status(@f, config.key) == "pruned"
+    end
+
+    test "a unit kept part-way is counted in part, never as a whole backup", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key, [@a, @c])
+      [dump, sidecar] = dump_and_sidecar(@a)
+      FakeS3.lock(store, object(sidecar))
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 0, deleted: [^dump], stopped: nil} = result
+      assert [%{stamp: @a, name: ^sidecar, removed: 1}] = result.store_kept
+      assert left(store, @a) == [0, 2]
+
+      assert KilnCMS.Backups.Steps.removed_text(result) ==
+               "removed 1 file(s): 0 backup(s) in full, 1 in part"
+    end
+
+    test "a key that may not list versions: deleted as before, and the pass says versions remain",
+         %{dir: dir, config: config} do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{units: 0, store_kept: [], stopped: nil} = result
+      assert length(result.deleted) == 6
+      assert Enum.map(result.versions_remain, & &1.stamp) == [@a, @f, @b]
+
+      # Asked once in the pass, then one DeleteObject per file, as before.
+      assert FakeS3.count(store, :list_versions) == 1
+      assert FakeS3.count(store, :delete_object) == 6
+      assert left(store, @a) == [3, 3]
+      assert status(@a, config.key) == "pruned"
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "took 6 file(s) of 3 backup(s) out of the listing"
+      assert line =~ "s3:ListBucketVersions"
+      assert line =~ "lifecycle rule"
+    end
+
+    test "an unversioned bucket and that key see one refused listing and today's deletes", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, %{units: 3, store_kept: [], versions_remain: [], stopped: nil} = result} =
+               prune(dir, config, now: @later)
+
+      assert length(result.deleted) == 6
+      assert KilnCMS.Backups.Steps.store_lines("Bucket", result) == []
+
+      asked = store |> FakeS3.requests() |> Enum.map(&elem(&1, 0)) |> Enum.frequencies()
+      assert asked == %{list_objects: 2, list_versions: 1, delete_object: 6}
+    end
+
+    test "a store without the versions call is asked once in the pass, then pruned as before", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 501, "NotImplemented"}, times: :infinity)
+
+      assert {:ok, %{units: 3, versions_remain: [], stopped: nil}} =
+               prune(dir, config, now: @later)
+
+      assert FakeS3.count(store, :list_versions) == 1
+      assert FakeS3.count(store, :delete_object) == 6
+    end
+
+    test "a key that may not delete: every unit kept, none deleted or marked, and no failure", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :list_versions, {:error, 403, "AccessDenied"}, times: :infinity)
+      FakeS3.inject(store, :delete_object, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, result} = prune(dir, config, now: @later)
+
+      assert %{deleted: [], units: 0, stopped: nil, versions_remain: []} = result
+
+      assert Enum.map(result.store_kept, &{&1.stamp, &1.reason}) ==
+               Enum.map([@a, @f, @b], &{&1, :delete_refused})
+
+      for stamp <- [@a, @f, @b], do: assert(status(stamp, config.key) == "ok")
+      # One try per unit: its sidecar is not asked for after the dump stays.
+      assert FakeS3.count(store, :delete_object) == 3
+
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "left 3 old backup(s) the store would not delete"
+      assert line =~ "s3:DeleteObject"
+    end
+
+    test "a key that may list versions but not delete them names the permission", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start()
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :delete_version, {:error, 403, "AccessDenied"}, times: :infinity)
+
+      assert {:ok, %{deleted: [], units: 0, stopped: nil} = result} =
+               prune(dir, config, now: @later)
+
+      assert length(result.store_kept) == 3
+      assert FakeS3.count(store, :delete_object) == 0
+      assert [line] = KilnCMS.Backups.Steps.store_lines("Bucket", result)
+      assert line =~ "s3:DeleteObjectVersion"
+    end
+
+    test "a delete that fails for another reason stops the pass, as before", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+      FakeS3.inject(store, :delete_version, {:error, 500, "InternalError"}, times: :infinity)
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], stopped: {:delete, name, reason}}} =
+               prune(dir, config, now: @later)
+
+      assert name == hd(dump_and_sidecar(@a))
+      assert reason =~ "HTTP 500"
+      assert left(store, @a) == [2, 2]
+      assert status(@a, config.key) == "ok"
+    end
+
+    test "a dry run names what the store kept as nothing, and asks for no version", %{
+      dir: dir,
+      config: config
+    } do
+      store = FakeS3.start(versioning: true)
+      seed_s3(store, config.key)
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], versions_remain: [], plan: plan}} =
+               prune(dir, config, now: @later, dry_run: true)
+
+      assert length(plan.delete) == 3
+      assert FakeS3.count(store, :list_versions) == 0
+      assert left(store, @a) == [2, 2]
+    end
+
+    test "only Kiln's own S3 adapter may say a file was kept: from any other it is a failure", %{
+      dir: dir,
+      key: key
+    } do
+      run!(@a, [key])
+      run!(@b, [key])
+
+      config =
+        fake(key, %{
+          "entries" => listed(@a) ++ listed(@b),
+          "delete_mode" => "kept"
+        })
+
+      assert {:ok, %{deleted: [], units: 0, store_kept: [], stopped: {:delete, _name, reason}}} =
+               prune(dir, config)
+
+      assert reason =~ "kept"
+    end
+  end
 
   describe "the off-site step" do
     @describetag :pg_tools
@@ -2004,6 +2561,71 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
         BackupChain.drain()
         BackupChain.settled(chain)
       end)
+    end
+
+    defp plugin!(name, kind, position) do
+      Backups.create_backup_destination!(
+        %{name: name, kind: kind, position: position, settings: %{}},
+        actor: BackupSchedules.platform_admin()
+      )
+    end
+
+    defp destination_of(run, row), do: Enum.find(run.destinations, &(&1.key == "dest:" <> row.id))
+
+    # Each way `supports/0` can go missing after the files were sent (#4043).
+    for mode <- [:sleep, :raise, :exit, :malformed] do
+      test "a plugin whose supports/0 goes wrong (#{mode}) during the uploads: nothing aborted, " <>
+             "listed, deleted or recorded as pruned, and the skip is said" do
+        MuteDestinations.install!([Mute], entries: listed(@a) ++ listed(@b))
+        row = plugin!("Store", "mute_test", 0)
+        key = "dest:" <> row.id
+        run!(@a, [key])
+        run!(@b, [key])
+        # It says it can when the destination is reached, and not once a file is sent.
+        MuteDestinations.mute_after_put!(Mute, :supports, unquote(mode))
+
+        assert :ok = BackupChain.run()
+        run = current_run()
+
+        assert MuteDestinations.did() |> Enum.uniq() == [{Mute, :put}]
+        assert %{status: :ok} = sent = destination_of(run, row)
+        assert sent.pruned in [nil, 0]
+        assert [%{destinations: %{^key => %{"status" => "ok"}}}] = stored(@a).artifacts
+
+        assert Enum.any?(
+                 run.log,
+                 &(&1.level == :error and
+                     &1.message =~ "Retention on Store skipped: a plugin didn't say in time" and
+                     &1.message =~ "nothing was deleted")
+               )
+
+        # Not cleared, as it is where there is no retention.
+        assert [%{outcome: :skipped}] =
+                 Backups.list_backup_notices!(actor: Backups.system())
+                 |> Enum.filter(&(&1.scope == key))
+      end
+    end
+
+    test "a plugin that doesn't say its kind: tried again, then that destination fails, and " <>
+           "one listed before it is still sent to" do
+      MuteDestinations.install!([Chatty, Mute])
+      mute = plugin!("Mute", "mute_test", 0)
+      chatty = plugin!("Chatty", "chatty_test", 1)
+      MuteDestinations.mute!(Mute, :kind, :sleep)
+
+      assert :ok = BackupChain.run()
+      run = current_run()
+
+      assert MuteDestinations.did() |> Enum.map(&elem(&1, 0)) |> Enum.uniq() == [Chatty]
+      assert %{status: :ok} = destination_of(run, chatty)
+      assert %{status: :failed, permanent: false, error: error} = destination_of(run, mute)
+      assert error =~ "a plugin didn't answer in time"
+      refute error =~ "not installed"
+
+      assert Enum.any?(
+               run.log,
+               &(&1.message =~ "Mute: a plugin didn't" and &1.message =~ "retrying")
+             )
     end
 
     @tag :tmp_dir

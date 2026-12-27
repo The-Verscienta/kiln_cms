@@ -26,7 +26,8 @@ defmodule KilnCMS.Media.QuarantineReaperStrictTest do
     Ash.Seed.seed!(MediaItem, %{
       filename: "clip-#{n}.mp4",
       content_type: "video/mp4",
-      storage_key: "strict-q-#{n}.mp4",
+      # Names no file, so whether it goes doesn't depend on a store.
+      storage_key: nil,
       url: "/uploads/strict-q-#{n}.mp4",
       quarantined: true,
       org_id: org_id,

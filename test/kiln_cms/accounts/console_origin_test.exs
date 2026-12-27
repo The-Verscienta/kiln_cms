@@ -84,7 +84,9 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
                {Accounts.OrgMembership, :destroy},
                {Accounts.Invitation, :revoke},
                {Backups.DestinationConfig, :destroy},
-               {Backups.DestinationConfig, :reorder}
+               {Backups.DestinationConfig, :reorder},
+               {KilnCMS.Security.UpgradeRequest, :cancel},
+               {KilnCMS.Security.UpdaterCredential, :revoke}
              ]
     end
 
@@ -122,6 +124,18 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       for {resource, name} <- ConsoleOrigin.operational_reads(),
           do: assert(%{type: :action} = Ash.Resource.Info.action(resource, name))
     end
+
+    # Closed (#3863): an entry is a trigger that gives a script nothing. One
+    # that sends what its caller says, or changes stored data, never is.
+    test "the power-neutral actions are exactly these, and are generic actions" do
+      assert ConsoleOrigin.power_neutral() == [{KilnCMS.Security.PluginHealthReport, :check}]
+
+      for {resource, name} <- ConsoleOrigin.power_neutral() do
+        assert %{type: :action} = Ash.Resource.Info.action(resource, name)
+        refute {resource, name} in ConsoleOrigin.operational_reads()
+        refute {resource, name} in ConsoleOrigin.power_reducing()
+      end
+    end
   end
 
   describe "PlatformAdmin under a shared origin" do
@@ -136,7 +150,8 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       refute PlatformAdmin.match?(admin, context(Backups.Schedule, :destroy), [])
     end
 
-    test "refuses a generic action unless it is an operational read", %{admin: admin} do
+    test "refuses a generic action unless it is an operational read or power-neutral",
+         %{admin: admin} do
       refute PlatformAdmin.match?(admin, context(Accounts.Invitation, :add_or_invite), [])
       refute PlatformAdmin.match?(admin, context(Backups.Run, :download), [])
       assert PlatformAdmin.match?(admin, context(Backups.Run, :check_download), [])
@@ -144,6 +159,12 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
       assert PlatformAdmin.match?(
                admin,
                context(KilnCMS.Security.PluginHealthReport, :cached),
+               []
+             )
+
+      assert PlatformAdmin.match?(
+               admin,
+               context(KilnCMS.Security.PluginHealthReport, :check),
                []
              )
     end
@@ -426,6 +447,25 @@ defmodule KilnCMS.Accounts.ConsoleOriginTest do
 
       ConsoleOriginHelpers.declare_console_host()
       assert :ok = Accounts.remove_org_membership(last, actor: admin)
+    end
+
+    test "removing a reader's last membership is allowed: there is nothing to fall back to",
+         %{admin: admin} do
+      reader = user(:viewer)
+      last = member!(reader, org("co-reader").id, :viewer)
+      assert :ok = Accounts.remove_org_membership(last, actor: admin)
+
+      for attrs <- [
+            %{audiences: [:member]},
+            %{
+              granted_role: :editor,
+              granted_role_expires_at: DateTime.add(DateTime.utc_now(), 3600)
+            }
+          ] do
+        person = Ash.Seed.update!(user(:viewer), attrs)
+        last = member!(person, org("co-reader").id, :viewer)
+        assert {:error, %Ash.Error.Invalid{}} = Accounts.remove_org_membership(last, actor: admin)
+      end
     end
 
     test "removing a pending or rejected membership is refused", %{admin: admin} do

@@ -36,7 +36,12 @@ defmodule KilnCMSWeb.SitemapController do
     org = KilnCMSWeb.Tenant.current_org(conn)
 
     xml =
-      Cache.fetch(Cache.sitemap_key(org.id), @cache_ttl, fn -> sitemap_xml(build_urls(org)) end)
+      Cache.fetch(
+        Cache.sitemap_key(org.id),
+        @cache_ttl,
+        fn -> sitemap_xml(build_urls(org)) end,
+        began: KilnCMSWeb.Tenant.resolution_began(conn)
+      )
 
     conn
     |> put_resp_content_type("application/xml")

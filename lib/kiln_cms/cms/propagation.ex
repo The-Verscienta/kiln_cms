@@ -161,8 +161,10 @@ defmodule KilnCMS.CMS.Propagation do
     end
 
     # `:publish` (the document went on the delivery path) or `:withdraw` (it
-    # came off it: unpublished, or trashed while live).
-    attribute :kind, :atom do
+    # came off it: unpublished, or trashed while live). A `KnownAtom` (#3508):
+    # a kind a newer release wrote is in no percentile and on no transition of
+    # the governance trail, and its record settles like any other.
+    attribute :kind, KilnCMS.Types.KnownAtom do
       allow_nil? false
       public? true
       constraints one_of: [:publish, :withdraw]
@@ -190,8 +192,10 @@ defmodule KilnCMS.CMS.Propagation do
     attribute :endpoints_expected, :integer, allow_nil?: false, default: 0, public?: true
 
     # The CDN purge: `:not_configured` (no purge URL, or nothing to purge),
-    # `:pending`, then `:acknowledged` (a 2xx) or `:failed` (gave up).
-    attribute :cdn_status, :atom do
+    # `:pending`, then `:acknowledged` (a 2xx) or `:failed` (gave up). A
+    # `KnownAtom` (#3508): `KilnCMS.Propagation` settles no record whose status
+    # it doesn't know, since the purge may still be running.
+    attribute :cdn_status, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :not_configured
       public? true

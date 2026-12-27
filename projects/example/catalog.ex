@@ -55,6 +55,8 @@ defmodule Example.Catalog do
       define :list_trashed_products, action: :trashed
       define :restore_product, action: :restore
       define :purge_product, action: :purge
+      define :purge_expired_product, action: :purge_expired
+      define :sweep_untitled_product, action: :sweep_untitled
       define :list_published_products, action: :published
       define :retag_product, action: :retag
     end
@@ -82,6 +84,8 @@ defmodule Example.Catalog do
       define :list_trashed_team_members, action: :trashed
       define :restore_team_member, action: :restore
       define :purge_team_member, action: :purge
+      define :purge_expired_team_member, action: :purge_expired
+      define :sweep_untitled_team_member, action: :sweep_untitled
       define :list_published_team_members, action: :published
     end
 
@@ -108,6 +112,8 @@ defmodule Example.Catalog do
       define :list_trashed_testimonials, action: :trashed
       define :restore_testimonial, action: :restore
       define :purge_testimonial, action: :purge
+      define :purge_expired_testimonial, action: :purge_expired
+      define :sweep_untitled_testimonial, action: :sweep_untitled
       define :list_published_testimonials, action: :published
     end
 
@@ -134,6 +140,8 @@ defmodule Example.Catalog do
       define :list_trashed_faqs, action: :trashed
       define :restore_faq, action: :restore
       define :purge_faq, action: :purge
+      define :purge_expired_faq, action: :purge_expired
+      define :sweep_untitled_faq, action: :sweep_untitled
       define :list_published_faqs, action: :published
     end
 

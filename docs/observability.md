@@ -120,11 +120,13 @@ and `reason`). Each unmarked bust also logs a warning,
 A steady `busted` rate tracks how often rules, hosts, content and settings
 change; any `bust_unmarked` is worth a look at the node's cache processes.
 
-The guard works on the node it runs on. A bust reaches every node only where
-the cache sends it through `KilnCMS.Cache.ClusterBust` (code injection,
-branding, the feed policy, the `<head>` generation and a few others); a
-per-record content bust after a publish or an edit runs on the node that did
-the write, and other nodes serve their copy until its TTL. The content cache's
+The guard works on the node it runs on. Each bust counts once per node: the
+node that did the write doesn't act on its own cluster message (#3695). A bust
+reaches the other nodes where the cache sends it through
+`KilnCMS.Cache.ClusterBust`: a site's settings, and since 1.15.0 a publish, an
+unpublish or another change to published content. A re-fire wave or an
+automation rule clears a page on its own node only, and the others serve their
+copy until its TTL. The content cache's
 lookups are still counted by `kiln_cms.cache.content.count`, tagged `result`
 `hit`, `miss`, `coalesced` or `error`; a discarded fill counts as a `miss` or
 `coalesced` there and as `busted` here.
@@ -402,9 +404,14 @@ Useful panels:
   when it first saw a DuckDuckBot address outside the list; `postgres` right
   after an upgrade usually means the migration has not run.
 
-Three warnings are also logged, each once per node: the first time the
+Four warnings are also logged, each once per node: the first time the
 concurrency limit turns a lookup away, after 20 lookups in a row got no DNS
-answer (that one names `KILN_CRAWLER_VERIFICATION=false`), and "Crawler
+answer (that one names `KILN_CRAWLER_VERIFICATION=false`; an answered PTR query
+ends the run even when the forward query after it fails or runs out of time,
+#2840, #4013, so a node on which only forward queries fail shows it only in
+`lookup`'s `result` and `reason`), "Crawler verification could not charge a
+lookup to the rate limiter ..." the first time the limiter fails while a lookup
+is being charged (#4013; the claim goes unchecked), and "Crawler
 verification could not refund a rate-limit charge ..." if a lookup turned away
 as busy could not give back its lookup-budget charge (#2588; it then keeps the
 charge, and requests are unaffected). The published IP lists (#2586) add three:
@@ -421,8 +428,8 @@ once a minute per node, while the database cannot answer a first-sighting
 question; it names no address.
 
 The resolver-health canary (#2588) emits no event and is not counted in
-`lookup`: with the smart 404 guard on, a node whose lookups have had no answer
-for a minute sends one PTR query a minute for `8.8.8.8` to tell a failing
+`lookup`: with the smart 404 guard on, a node on which no lookup's PTR query
+has been answered for a minute sends one PTR query a minute for `8.8.8.8` to tell a failing
 resolver from a silent reverse zone, or from a silent name that is not one of
 the engine's documented crawl hosts (#3451; see
 [Block scanners automatically](ip-blocking.md#block-scanners-automatically)).
@@ -462,6 +469,62 @@ set: `config :kiln_cms, KilnCMS.Accounts.BreachedPassword, sign_in_deadline:
 [`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex); alert on
 the `result="error"` share.
 
+## Malware scans
+
+Every `KilnCMS.AntiVirus.scan/1` (#2263) emits one event,
+`[:kiln_cms, :antivirus, :scan]`. The files visitors send with a public form
+are what is scanned ([Take a file on a form](forms.md#take-a-file-on-a-form)):
+a PDF or an image twice, as it arrived and as it is stored, and an Office
+file once. The event never carries a file name or a signature's name.
+
+- **Measurement:** `:duration` (native units), waiting for a free slot included.
+- `:result` -- `:clean`, `:infected`, or `:error` (the file could not be
+  vouched for, and is refused).
+- `:reason` -- on `:error`: `:not_configured`, `:invalid_config`, `:busy`,
+  `:unreachable`, `:timeout`, `:connection_lost`, `:size_limit`,
+  `:limits_exceeded`, `:too_small`, `:scanner_error`, `:unexpected_reply`,
+  `:unreadable_file` or `:failed`, explained in `KilnCMS.AntiVirus`;
+  otherwise `:none`.
+
+The metrics `kiln_cms.antivirus.scan.count` (tags `result`, `reason`) and
+`kiln_cms.antivirus.scan.duration` (tag `result`) are defined in
+[`KilnCMSWeb.Telemetry.metrics/0`](../lib/kiln_cms_web/telemetry.ex). Every
+infected file and every failed scan also logs a warning starting "Antivirus:",
+an infected one with the signature's name.
+
+## Form file uploads
+
+Each file a visitor sends with a form (#2263) emits one event when it has
+been checked, `[:kiln_cms, :forms, :upload]`, from
+`KilnCMS.Forms.Uploads`. It says how the file ended and nothing else: no
+file name, size, form or site.
+
+- **Measurement:** `count`, always `1`.
+- `:result` -- one of:
+
+| `result` | The file |
+| --- | --- |
+| `:accepted` | passed every check and the scan, and goes on to be stored |
+| `:infected` | was refused by the scanner |
+| `:not_scanned` | could not be scanned: the scanner didn't answer, was busy or isn't set up. Compare with `reason` on the scan event above |
+| `:unreadable` | could not have its metadata removed (a damaged file, mostly) |
+| `:strip_unavailable` | is a PDF, and the server has no usable `qpdf` |
+| `:macros` | is an Office file with macros |
+| `:encrypted`, `:restricted` | is protected by a password, or a PDF that limits its use |
+| `:unsupported_type`, `:empty`, `:too_large` | is no accepted type, has no bytes or is over the size limit. Rare here: these are normally refused earlier, before the event |
+| `:not_stored` | passed, and the store then refused it. Emitted after the file's `:accepted` |
+
+A file refused before anything reads it emits nothing: one that is too
+large, empty or of no accepted type by its first bytes, one on a submission
+whose other fields or human check failed, and one over a byte budget
+([File limits](forms.md#file-limits)). So the event counts scanner and
+storage work, not attempts.
+
+It is exported as the counter `kiln_cms.forms.upload.count`, tagged by
+`result`. Worth an alert: a rising share of `:not_scanned` (the
+scanner is down, so every file is refused) and any `:not_stored`, which
+also logs a warning that names the form's id and never the file.
+
 ## Human verification
 
 The adaptive sign-in and registration check and the check on public forms
@@ -472,7 +535,7 @@ any of them.
 | Event | Fired by | Measurements | Metadata |
 |-------|----------|--------------|----------|
 | `[:kiln_cms, :challenge, :decision]` | `KilnCMS.Challenge.Gate`, once per password sign-in or registration that the check applies to, and once per submission to a form that asks for a check | `count` (always `1`) | `action`, `decision` |
-| `[:kiln_cms, :challenge, :verify, :stop]` | `KilnCMS.Challenge.verify/4`, once per token check (only when a check is required) | `duration` (native units) | `provider`, `action`, `result` |
+| `[:kiln_cms, :challenge, :verify, :stop]` | `KilnCMS.Challenge.verify/4`, once per token check (only when a check is required) | `duration` (native units) | `provider`, `action`, `result`, `source` |
 | `[:kiln_cms, :challenge, :probe, :stop]` | `KilnCMS.Challenge.probe_outage/1`, once per outage probe actually sent: a required sign-in or registration with no token, at most once per node per `outage_probe_interval` (#2499). Never for a form, and never counted as a token check | `duration` (native units) | `provider`, `result`, `armed` |
 
 - `:action` -- `:sign_in`, `:register` or `:form`.
@@ -493,13 +556,21 @@ any of them.
 - For `action: :form` the decision is what happened to the submission:
   `:passed`; `:failed` (refused, the visitor got the form back); or one of
   the three *held* outcomes, stored in Spam and not acted on: `:missing` (no
-  token), `:wrong_host` (solved on a host this deployment does not serve) or
-  `:unavailable` (the provider could not be asked, or this node could not run
-  the check). A form never fails open or closed, and is never `:overloaded`:
+  token), `:wrong_host` (solved on a host the form doesn't accept) or
+  `:unavailable` (the provider could not be asked, this node could not run the
+  check, or the site's own settings can't be used). When a site's settings
+  can't be read, or its provider is no longer available, no token is checked:
+  there is a decision and no verify event. A form never fails open or closed,
+  and is never `:overloaded`:
   only `:result` tells the two kinds of `:unavailable` apart. A form that does
   not ask, a submission with a field error and a tripped honeypot emit nothing.
-- `:provider` -- the id the operator chose: `"turnstile"`, `"recaptcha"`,
-  or a plugin provider's id.
+- `:provider` -- the id the operator chose, or for a form with the
+  [site's own keys](human-verification.md#a-sites-own-keys) the one the site
+  chose: `"turnstile"`, `"recaptcha"`, or a plugin provider's id.
+- `:source` -- whose keys the token was checked with: `:operator`, or `:site`
+  for a form with the site's own. Always `:operator` for sign-in and
+  registration. It is on the event only: none of the metrics below is tagged
+  with it, so to split them, attach a handler of your own.
 - `:result` -- `:passed`; a refusal: `:missing` and `:malformed` (Kiln's own
   check before the provider is asked), `:invalid`, `:expired`,
   `:hostname_mismatch`, `:action_mismatch`; or why the provider could not be
@@ -565,7 +636,9 @@ add it to CHALLENGE_HOSTNAMES." at most once a minute per node, naming the
 host the provider reported. A high `missing` share on a form usually means a
 headless front end is not sending `_kiln_challenge`.
 `result="not_configured"` in the verify counter is the secret (wrong or
-unreadable); `timeout` or `transport` is usually the network path to the provider
+unreadable), and with `action="form"` it may be one site's own rather than
+yours: the log line then starts "Human verification for site" and names it.
+`timeout` or `transport` is usually the network path to the provider
 (`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for
 reCAPTCHA). With reCAPTCHA, `result="invalid"` on nearly every check, with
 no `passed`, points at a wrong secret first. Any `fail_closed` means password sign-in is being
@@ -782,6 +855,16 @@ tells you which limits real clients run into.
 
 Useful Grafana panel: `sum(rate(kiln_cms_security_api_key_trip_count[5m])) by (result, bucket)`.
 
+`[:kiln_cms, :security, :api_key_network_refused]` (#2494, measurement
+`count`) fires when a key bound to its own networks is used from outside
+them, with `surface` (`api`, `rotate` or `bridge`) and `result`: `noted`, or
+`debounced` for a key already noted in this window on this server. It carries
+no key, user or address, and is not in `KilnCMSWeb.Telemetry.metrics/0`:
+attach a handler to count it. The key's name is in the site's security log,
+under `api_key_network_refused`. If every bound key is refused, the server is
+probably seeing its proxy's address
+([Client addresses](deploy-platforms.md#client-addresses-and-rate-limiting)).
+
 ### Refused API credentials
 
 Two events count user tokens the API refused. Neither writes a security event
@@ -821,7 +904,7 @@ move it to an API key. The sign-ins themselves are in the security log as
 ## Backups
 
 In-app backups, the last-good and hold markers, retention and the in-app
-backup schedules emit `[:kiln_cms, :backups, …]` events. Four of them are in
+backup schedules emit `[:kiln_cms, :backups, …]` events. Five of them are in
 `KilnCMSWeb.Telemetry.metrics/0` (#2487, #2931), each labeled by a small
 enumeration and nothing else:
 
@@ -829,6 +912,7 @@ enumeration and nothing else:
 |--------|------|-------|--------|
 | `kiln_cms_backups_retention_skipped_count` | counter | `scope` (`local`, `destination`) | Retention passes that deleted nothing because they couldn't start. Backups build up while it rises. |
 | `kiln_cms_backups_retention_stopped_count` | counter | `scope` | Retention passes that stopped part-way through deleting. |
+| `kiln_cms_backups_retention_store_kept_count` | sum of `count` | `scope` (`destination`) | Old backups retention chose that an S3 destination would not delete: a version under Object Lock, or a key that may not delete. They stay in the bucket and are tried again after the next backup. Not a failed pass, and expected on a [ransomware-resistant setup](backups.md#a-ransomware-resistant-setup). |
 | `kiln_cms_backups_hold_deleted_outside_count` | sum of `count` | `scope` (`local`) | Backups a schedule or an editor operation keeps found deleted outside the app, usually by a host `scripts/backup.sh` older than the hold markers. |
 | `kiln_cms_backups_notice_failed_count` | counter | `kind` (`retention`, `held_deleted`) | Warnings that couldn't be recorded, so the Backups page and Home don't show them. The log line and the events above still fire. |
 
@@ -955,15 +1039,53 @@ billing is configured. Not in `KilnCMSWeb.Telemetry.metrics/0` either.
 
 | Event | Emitted when | Measurements | Metadata |
 |-------|--------------|--------------|----------|
-| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (the provider does not know the subscription, or its status is unknown), `failed` (a provider or transport error, or a write that raced a webhook; retried next run) | none |
+| `[:kiln_cms, :billing, :reconcile]` | A reconcile run finished (also one that found nothing to check, or whose org failed before it raised) | `checked`, `changed` (state applied), `unchanged` (the provider reports what the row holds), `ignored` (not applied: the provider does not know the subscription, its status is unknown, a newer event was already applied, or the account was erased), `failed` (a provider or transport error, or a write that raced a webhook; tried again after about an hour), `backlog` (due rows the 100-per-site limit left for a later run) | none |
 
 The same counts are logged once per run that checked anything,
-`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0`,
-at `warning` when anything was ignored or failed and at `info` otherwise. A
-subscription the provider does not know logs its own warning,
-`billing reconcile: the provider does not know subscription "sub_…" of membership …`.
-A steady `ignored` or `failed` count is worth a look: those rows are retried
-every run and, oldest first, can crowd out others past the 100-per-site bound.
+`billing reconcile: checked 3, changed 1, unchanged 1, ignored 1, failed 0, backlog 0`,
+at `warning` when a row failed or was newly warned about and at `info`
+otherwise.
+
+A row that could not be brought up to date logs its own warning, for example
+`billing reconcile: the provider does not know subscription "sub_…" of membership …`,
+when its answer differs from the last one, and then at most every 7 days while
+it stays the same; in between it is logged at `debug` (#3878). Don't alert on
+those lines repeating every hour. What to watch instead:
+
+| Signal | What it means |
+|---|---|
+| `failed` above 0 in several runs in a row | The provider is failing, or refuses the credentials. On a single-site install an outage shows as `failed` 3, since that site's turn ends there |
+| The warning `billing reconcile: stopped early, with 4 more organization(s) not reached. …` | The run ended before every site was swept: refused credentials, an outage across sites, or the 20-minute limit. The rest of the line says which |
+| The warning `billing reconcile: skipped, no membership is checked until this is fixed: …` | Billing is set up, but a credential can't be read, so runs check nothing and emit no event. The line names the secret and the reason; it comes when the reason changes, then about once a day per node ([what to do](memberships.md#when-the-reconcile-cannot-read-its-credentials)) |
+| The warning `billing webhook: refused with 404, provider events are not received until this is fixed: …` | The same cause, met by a provider's delivery: events are refused and have to be resent from the provider's dashboard once it is fixed. It has its own once-a-day limit per node |
+| `ignored` staying above 0 | Rows only an operator can settle. A settled answer stands for about 6 hours, so each such row counts in about one run in six ([how to list them](memberships.md#see-what-the-reconcile-found)) |
+| `backlog` staying above 0 | A site has more due rows than its runs get through. Rows an early stop left out are not counted in it |
+| The job fails with `billing reconcile incomplete for orgs […]` | A site's rows could not be read, or a check could not be saved. The error gives the sites' ids, and a log line at `error` gives the cause |
+
+## Read-back checks
+
+Where an admin approved a page address, Kiln looks at a consumer's page after
+its webhook is answered
+([webhooks.md](webhooks.md#check-that-the-page-really-changed)). Each check
+emits one event when it ends:
+
+| Event | When | Measurements | Metadata |
+|---|---|---|---|
+| `[:kiln_cms, :readback, :settled]` | A check ended, however it ended. Once per check | `count` (1), and `elapsed_ms` only when the page was verified | `kind` (`publish`, `update`, `withdraw`), `state` (below), `org_id` |
+
+`state` is `verified`, `stale`, `unreachable`, `unsupported`, `not_delivered`,
+`superseded`, or `no_answer` for a check that ended before any look was
+finished. `elapsed_ms` runs from the change to the look that saw it, the
+longest it can have taken. A check that ended any other way has no time, so it
+never counts as a slow one.
+
+Exported as the counter `kiln_cms.readback.settled.count`, tagged `kind` and
+`state`, and the distribution `kiln_cms.readback.settled.elapsed_ms`, tagged
+`kind`. Neither carries the site. The count worth an alert is
+`kind="withdraw", state="stale"`: a page that still showed a withdrawn document
+two hours after its site acknowledged the withdrawal. Kiln sends no notice of
+its own for that; it is on the document's
+[governance page](governance-dashboard.md). `superseded` is ordinary.
 
 ## Where the metrics go
 
@@ -1429,7 +1551,10 @@ Wiring (all gated on the DSN):
   must not send out: a mail job's message (#1843), and the submitted form
   data, autoresponder address or automation payload of the workers
   `KilnCMS.Jobs.PrivateArgs` registers (#2992). For those workers it also
-  drops every stack frame's variables, which can quote the same data. See
+  drops every stack frame's variables, which can quote the same data. A
+  backup step (`KilnCMS.Backups.StepWorker`) loses its frames' variables
+  too, since they can hold the plaintext of a backup it is encrypting; its
+  args stay. See
   [Job args retention](data-flows.md#job-args-retention). Since #3668 it
   also drops the recipient (`to`) and `subject` of every job's
   `extra.args`, the same keys `KilnCMS.Mail` forgets of a skipped mail job,

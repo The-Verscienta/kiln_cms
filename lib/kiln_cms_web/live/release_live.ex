@@ -24,6 +24,7 @@ defmodule KilnCMSWeb.ReleaseLive do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.ReleasePreview
   alias KilnCMS.CMS.Releases
+  alias KilnCMS.Types.UnknownAtom
 
   # State groups the list offers. "Planned" is where the work happens; the other
   # two are history.
@@ -92,10 +93,17 @@ defmodule KilnCMSWeb.ReleaseLive do
     releases =
       states
       |> Enum.flat_map(&CMS.list_releases_by_state!(&1, opts))
+      |> Kernel.++(unknown_state_releases(socket.assigns.view, opts))
       |> Enum.sort_by(& &1.inserted_at, {:desc, DateTime})
 
     socket |> assign(:releases, releases) |> assign(:counts, item_counts(releases, opts))
   end
+
+  # A release a newer version of Kiln left in a state this one doesn't know
+  # (#3508) is in none of the groups. It may still hold its records, so it is
+  # listed with the work in progress rather than nowhere.
+  defp unknown_state_releases("planned", opts), do: CMS.list_releases_in_unknown_state!(opts)
+  defp unknown_state_releases(_view, _opts), do: []
 
   # One read for every release on the page, not one per release.
   defp item_counts([], _opts), do: %{}
@@ -517,18 +525,18 @@ defmodule KilnCMSWeb.ReleaseLive do
   # release has shipped or been scheduled, closing it out is an admin decision —
   # the resource policy enforces the same split. Mirrored here only so an editor
   # isn't offered a button that always errors.
-  defp archivable?(%{state: state}, _tier) when state in [:archived, :publishing, :rolling_back],
-    do: false
-
-  defp archivable?(_release, :admin), do: true
+  #
+  # Both name the states they offer the button in, so a release in a state a
+  # newer version wrote (#3508) gets neither.
+  defp archivable?(%{state: state}, :admin),
+    do: state in [:open, :scheduled, :failed, :published, :rolled_back]
 
   defp archivable?(%{state: state, published_at: published_at}, _tier),
-    do: is_nil(published_at) and state != :scheduled
+    do: is_nil(published_at) and state in [:open, :failed]
 
-  defp deletable?(%{state: state}, _tier) when state in [:publishing, :rolling_back], do: false
   defp deletable?(%{published_at: published_at}, _tier) when not is_nil(published_at), do: false
-  defp deletable?(_release, :admin), do: true
-  defp deletable?(%{state: state}, _tier), do: state != :scheduled
+  defp deletable?(%{state: state}, :admin), do: state in ContentRelease.deletable_states()
+  defp deletable?(%{state: state}, _tier), do: state in [:open, :failed, :archived]
 
   # Archiving a *published* release is the end of its rollback, because there is
   # no transition out of `:archived`. Say that, rather than the generic prompt.
@@ -553,6 +561,7 @@ defmodule KilnCMSWeb.ReleaseLive do
   defp release_state_label(:rolling_back), do: gettext("Rolling back")
   defp release_state_label(:rolled_back), do: gettext("Rolled back")
   defp release_state_label(:archived), do: gettext("Archived")
+  defp release_state_label(%UnknownAtom{value: value}), do: value
 
   defp item_status_label(:pending), do: gettext("Pending")
   defp item_status_label(:applied), do: gettext("Applied")

@@ -27,6 +27,9 @@ defmodule KilnCMSWeb.ImageBackendLive do
   """
   use KilnCMSWeb, :live_view
 
+  # Closes the page when a temporary platform role ends.
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
   alias Kiln.ImageBackend.Registry
   alias KilnCMS.Media.Adoption
 

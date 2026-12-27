@@ -10,8 +10,8 @@ at a point in time and which endpoints acknowledged the update.
 > **Follow a correction.** Publish a fix, inspect dependent pages, withdraw
 > the entry and check the governance record. A receiver can acknowledge
 > the withdrawal before rebuilding its site. The record cannot establish
-> what an individual reader saw. [Downstream checks](https://github.com/The-Verscienta/kiln_cms/issues/3951)
-> would add observations of specific consumers.
+> what an individual reader saw. [Read-back checks](webhooks.md#check-that-the-page-really-changed)
+> record what Kiln saw at page addresses an admin approved.
 
 These guides describe shipped behavior. The [strategy](path-forward.md)
 explains the decisions behind it.
@@ -89,6 +89,15 @@ hours reached the last endpoint at **p50 0.14 s, p95 0.58 s, none lost**
 (measured 2026-10-26 on Kiln 1.5.1). The method and the caveats are in
 [benchmarks](benchmarks.md#live-delivery-unpublish-to-last-endpoint).
 
+### Whether the page changed can be checked
+
+A webhook's 200 says it was received, not that the page is right. Where an
+admin approves a page address and the site puts a revision marker on its pages,
+Kiln requests the page after each publish, live edit and withdrawal and records
+what it showed. A page with no marker is never counted as right, and what is
+recorded is one request from Kiln's server, not what every reader has
+([check that the page really changed](webhooks.md#check-that-the-page-really-changed)).
+
 ### What else 1.6 added on this side
 
 - **A change feed, server side.** `KilnCMS.Delivery.Feed` announces
@@ -145,7 +154,9 @@ record for each document ([governance dashboard](governance-dashboard.md)):
   ([changelog](changelog/v1.6.0.md#governance-what-readers-saw)).
 - **Version timeline**: every change, who made it and which fields it touched.
 - **Retractions not delivered** (since 1.4), when there are any.
-- **Export** as JSON or CSV, carrying the same rows.
+- **What consumer pages showed**, for the page addresses an admin approved.
+- **Export** as JSON or CSV, carrying the same rows (what consumer pages showed
+  is in the JSON only).
 
 The history behind the trail is tamper-evident. Signed anchors chain each
 document's versions together, and scheduled checkpoints publish a signed

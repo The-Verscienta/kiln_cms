@@ -70,9 +70,19 @@ defmodule KilnCMS.Security.Changes.RecordRoleChange do
 
     cond do
       previous == record.role -> nil
-      RoleGrant.elevation?(record.role, previous) -> :role_granted
+      granted?(record.role, previous) -> :role_granted
       true -> :role_revoked
     end
+  end
+
+  # An elevation, or a tier written over a role this release does not know
+  # (#3508): that one was no tier here, so the tier is new. `elevation?/2`
+  # alone would call it a demotion, and a new admin would raise no alert.
+  # `:viewer` over one is still a demotion (the removal of a last membership
+  # writes it).
+  defp granted?(role, previous) do
+    RoleGrant.elevation?(role, previous) or
+      (role in [:editor, :admin] and is_struct(previous, KilnCMS.Types.UnknownAtom))
   end
 
   # An upsert that met the row already there returns that row: nothing was
@@ -87,7 +97,7 @@ defmodule KilnCMS.Security.Changes.RecordRoleChange do
     do: record |> role_metadata(changeset) |> Map.put("level", level(record))
 
   defp role_metadata(record, %{action: %{type: :update}} = changeset) do
-    if RoleGrant.elevation?(record.role, changeset.data.role),
+    if granted?(record.role, changeset.data.role),
       do: via(%{"role" => record.role, "previous_role" => changeset.data.role}, changeset),
       else: %{"role" => changeset.data.role, "change" => "demoted"}
   end

@@ -7,11 +7,12 @@ defmodule KilnCMS.Push do
   `docs/mobile-admin-spike.md` §5.1 named as a real reason to prefer a native
   app. This closes that without a native toolchain.
 
-  Four parts: `KilnCMS.Push.Keys` decides which key pair a site and each of
+  Five parts: `KilnCMS.Push.Keys` decides which key pair a site and each of
   its subscriptions use (the site's own, #1560, or the deployment's),
   `KilnCMS.Push.Vapid` signs with it to identify the sender to the push
   service, `KilnCMS.Push.Encryption` encrypts the payload so the push service
-  cannot read it, and `KilnCMS.Push.Worker` does one delivery per subscription
+  cannot read it, `KilnCMS.Push.Payload` decides how much it says, and
+  `KilnCMS.Push.Worker` does one delivery per subscription
   with Oban's retries.
 
   ## Off unless configured
@@ -37,6 +38,10 @@ defmodule KilnCMS.Push do
   whether this is worth unlocking their phone for, and a type name is site
   structure that the public site's own URLs already publish. Nothing else about
   the document travels.
+
+  An installation can leave out even that (`KilnCMS.Push.Payload`, #3825):
+  every push is then the same generic line and a link to the notifications
+  inbox. The worker decides when it sends.
 
   ## Delivery goes through SafeFetch
 

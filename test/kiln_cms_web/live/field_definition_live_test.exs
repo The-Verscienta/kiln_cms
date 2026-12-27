@@ -294,6 +294,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
     |> render_submit()
 
+    render_async(lv, 2_000)
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_plain
   end
 
@@ -443,6 +444,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     lv
     |> form("#edit-field-#{field.id}", field_definition: %{field_type: "integer"})
     |> render_submit()
+
+    render_async(lv, 2_000)
 
     refute CMS.get_field_definition!(field.id, authorize?: false).deliver_llm
   end
@@ -948,6 +951,49 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     assert html =~ "custom_fields][store][zoom]"
   end
 
+  # #4027: a rename rewrites the formulas that read the field, so a form opened
+  # before it holds the old name.
+  test "an edited formula that a rename has moved is refused, and the form closes",
+       %{conn: conn} do
+    admin = authed_user(:admin)
+    n = System.unique_integer([:positive])
+    define = &CMS.create_field_definition!(Map.put(&1, :content_type, :page), actor: admin)
+    town = define.(%{name: "town_#{n}", label: "Town", field_type: :string})
+
+    shout =
+      define.(%{
+        name: "shout_#{n}",
+        label: "Shout",
+        field_type: :computed,
+        compute: "{{ upcase(town_#{n}) }}"
+      })
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+    lv |> element("#field-#{shout.id} button[phx-click=edit]") |> render_click()
+    CMS.update_field_definition!(town, %{name: "city_#{n}"}, actor: admin)
+
+    params = %{
+      "field_definition" => %{
+        "field_type" => "computed",
+        "label" => "Shout",
+        "name" => shout.name,
+        "compute" => "{{ downcase(town_#{n}) }}"
+      }
+    }
+
+    assert render_submit(lv, "save_edit", params) =~
+             "Someone else changed this field while you were editing it"
+
+    # The second submit of a double click finds the form closed, and the
+    # message stays.
+    assert render_submit(lv, "save_edit", params) =~ "Someone else changed this field"
+    render_change(lv, "validate_edit", params)
+    refute has_element?(lv, "#edit-field-#{shout.id}")
+
+    assert CMS.get_field_definition!(shout.id, authorize?: false).compute ==
+             "{{ upcase(city_#{n}) }}"
+  end
+
   test "the editor renders a computed field read-only and live", %{conn: conn} do
     admin = authed_user(:admin)
 
@@ -1346,6 +1392,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "string"})
       |> render_submit()
 
+      render_async(lv, 2_000)
+
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :string
       assert saved.options == []
@@ -1531,6 +1579,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       lv
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "media"})
       |> render_submit()
+
+      render_async(lv, 2_000)
 
       saved = CMS.get_field_definition!(field.id, actor: admin)
       assert saved.field_type == :media
@@ -2456,6 +2506,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       )
       |> render_submit()
 
+      render_async(lv, 2_000)
+
       field = CMS.get_field_definition!(field.id, authorize?: false)
       assert field.field_type == :integer
       assert field.validation == %{"unique" => true}
@@ -2466,6 +2518,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       lv
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "boolean"})
       |> render_submit()
+
+      render_async(lv, 2_000)
 
       assert CMS.get_field_definition!(field.id, authorize?: false).validation == %{}
     end
@@ -3034,6 +3088,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         }
       })
 
+      render_async(lv, 2_000)
       saved = CMS.get_field_definition!(field.id, authorize?: false)
       assert saved.field_type == :text
       assert saved.widget == nil
@@ -3143,7 +3198,7 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
                "Saving keeps only the first item of each list already filled in."
     end
 
-    test "retyping a list into another list says the items are kept, not narrowed", %{
+    test "retyping a list into another list does not warn that it narrows", %{
       conn: conn
     } do
       admin = authed_user(:admin)
@@ -3167,7 +3222,6 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> form("#edit-field-#{field.id}", field_definition: %{field_type: "date"})
       |> render_change()
 
-      assert has_element?(lv, "#edit-field-multiple-#{field.id}-retyped")
       refute has_element?(lv, "#edit-field-multiple-#{field.id}-narrowing")
 
       # Retyped to a type that holds no list, the list narrows.
@@ -3176,7 +3230,6 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
       |> render_change()
 
       assert has_element?(lv, "#edit-field-multiple-#{field.id}-narrowing")
-      refute has_element?(lv, "#edit-field-multiple-#{field.id}-retyped")
     end
 
     test "making a field a list warns when a formula reads it", %{conn: conn} do
@@ -3372,6 +3425,8 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
         lv
         |> form("#link-field-form-#{image.id}", link_field: params)
         |> render_submit()
+
+        render_async(lv, 2_000)
 
         CMS.get_field_definition!(image.id, authorize?: false)
       end

@@ -32,18 +32,22 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
   the lock is what gets compared.
 
   A mismatch is `KilnCMS.CMS.Errors.PreconditionFailed` — a 412 over JSON:API.
+  It names the current version and state only to a caller who may still read the
+  record (`KilnCMS.CMS.CallerVersion`); to anyone else it says what it says of a
+  record that is gone.
   """
   use Ash.Resource.Change
 
   require Ash.Query
 
+  alias KilnCMS.CMS.CallerVersion
   alias KilnCMS.CMS.Errors.PreconditionFailed
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, _opts, context) do
     case expectations(changeset) do
       [] -> changeset
-      expected -> Ash.Changeset.before_action(changeset, &check(&1, expected))
+      expected -> Ash.Changeset.before_action(changeset, &check(&1, expected, context))
     end
   end
 
@@ -64,19 +68,33 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
     argument ++ if_match
   end
 
-  defp check(changeset, expected) do
+  defp check(changeset, expected, context) do
     current = current(changeset)
 
     if current && Enum.all?(expected, &holds?(&1, current)) do
       changeset
     else
+      told = current && told(changeset, current, context)
+
       Ash.Changeset.add_error(
         changeset,
         PreconditionFailed.exception(
-          lock_version: current && current.lock_version,
-          state: current && current.state
+          lock_version: told && told.lock_version,
+          state: told && told.state
         )
       )
+    end
+  end
+
+  # What the refusal may say. A trusted caller (`authorize?: false`) has no read
+  # policy to ask.
+  defp told(_changeset, current, %{authorize?: authorize?}) when authorize? == false,
+    do: current
+
+  defp told(changeset, _current, context) do
+    case CallerVersion.read(changeset, context.actor) do
+      {:ok, told} -> told
+      {:error, _error} -> nil
     end
   end
 
@@ -101,7 +119,7 @@ defmodule KilnCMS.CMS.Changes.CheckExpectedVersion do
     # authorize?: false — the caller has already been authorized for this very
     # write on this very record; this re-reads two columns of it, under its own
     # tenant, to compare versions. Nothing read here reaches the caller except
-    # through the 412, which reports the version of a record they may write.
+    # through the 412, and that says only what `told/3` lets it.
     |> Ash.read_one(authorize?: false, tenant: changeset.to_tenant)
     |> case do
       {:ok, row} -> row

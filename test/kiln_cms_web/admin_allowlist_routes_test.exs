@@ -137,6 +137,31 @@ defmodule KilnCMSWeb.AdminAllowlistRoutesTest do
     refute Enum.any?(api, &gated?/1)
   end
 
+  # The updater (ADR 0121) runs on the host and calls the site's public
+  # address, so the console's allowlist would lock it out of a site whose
+  # admins listed only their office. Its credential carries networks of its
+  # own instead (`KilnCMS.Security.UpdaterCredential`'s `allowed_cidrs`), and
+  # its pipeline reads no session, JWT or API key: nothing an admin holds
+  # opens these routes, so there is nothing of the console's to gate.
+  test "the updater's routes are outside both gates, on a pipeline of their own" do
+    updater = for route <- routes(), String.starts_with?(route.path, "/api/updater"), do: route
+
+    assert updater |> Enum.map(&{&1.verb, &1.path}) |> Enum.sort() == [
+             {"GET", "/api/updater/request"},
+             {"POST", "/api/updater/reports"},
+             {"POST", "/api/updater/request/claim"}
+           ]
+
+    for route <- updater do
+      assert route.pipe_through == [:no_store, :updater], "#{route.verb} #{route.path}"
+      refute gated?(route) or gated_api?(route)
+      assert route.surface == :shared
+    end
+
+    # And nothing else is on that pipeline.
+    assert Enum.filter(routes(), &(:updater in &1.pipe_through)) == updater
+  end
+
   test "outside the console, exactly /setup and the sign-in family are gated" do
     gated =
       for route <- routes(), route.surface != :console, gated?(route), uniq: true, do: route.path

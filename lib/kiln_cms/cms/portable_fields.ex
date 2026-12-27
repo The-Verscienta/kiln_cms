@@ -53,7 +53,7 @@ defmodule KilnCMS.CMS.PortableFields do
   @spec names([KilnCMS.CMS.FieldDefinition.t()]) :: [String.t()]
   def names(definitions) do
     for %{deliver_portable: true, field_type: :text} = definition <- definitions,
-        Map.get(definition, :format, :rich) == :rich,
+        KilnCMS.CMS.FieldDefinition.rich_text?(definition),
         KilnCMS.CMS.FieldDefinition.top_level?(definition),
         do: definition.name
   end

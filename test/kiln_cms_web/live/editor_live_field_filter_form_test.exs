@@ -133,8 +133,11 @@ defmodule KilnCMSWeb.EditorLiveFieldFilterFormTest do
       pick(lv, "elfff_note", "contains")
       assert has_element?(lv, "#field-filter-value[type=text]")
 
+      # A person is picked, not typed (#3937): the picker takes the plain
+      # control's place (`editor_live_person_filter_test.exs`).
       pick(lv, "elfff_owner", "eq")
-      assert has_element?(lv, "#field-filter-value[type=text][placeholder]")
+      assert has_element?(lv, "#field-filter-person-input[role=combobox]")
+      refute has_element?(lv, "#field-filter-value")
 
       pick(lv, "active", "eq")
       assert has_element?(lv, "select#field-filter-value option[value=true]")

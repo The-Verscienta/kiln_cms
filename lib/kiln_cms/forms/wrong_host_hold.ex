@@ -3,7 +3,8 @@ defmodule KilnCMS.Forms.WrongHostHold do
   The security signal for a form's first entry held as `:wrong_host` (#2503).
 
   An entry whose human-verification check was completed on a host this
-  deployment does not serve is held in Spam (`KilnCMS.Challenge.Gate.form/3`),
+  deployment does not serve, or with a site's own keys (#2505) one the site does
+  not, is held in Spam (`KilnCMS.Challenge.Gate.form/3`),
   and Spam is pruned after the form's `spam_retention_days`. Almost always
   that is a headless site missing from `CHALLENGE_HOSTNAMES`, and without a
   signal its entries would go unread until they were deleted.

@@ -204,7 +204,9 @@ defmodule KilnCMS.Media.VariantWorkerTest do
   end
 
   test "is a no-op when the stored original is missing" do
-    # MediaItem points at a key that was never stored.
+    # MediaItem points at a key that was never stored, in a store that holds
+    # another item's file (an empty one reads as a volume not mounted).
+    store(&File.write!(&1, "other"), ".png")
     item = media_item("orig-#{System.unique_integer([:positive])}.png")
 
     assert :ok = perform_job(VariantWorker, job(item))
@@ -255,8 +257,10 @@ defmodule KilnCMS.Media.VariantWorkerTest do
       assert CMS.get_media_item!(item.id, authorize?: false).variants == %{}
     end
 
-    test "an object store's 404, or a :not_found, completes the job" do
-      for reason <- [{:http_error, 404, %{status_code: 404, body: ""}}, :not_found] do
+    test "an object store's NoSuchKey, or a :not_found, completes the job" do
+      gone = {:http_error, 404, %{status_code: 404, body: "<Code>NoSuchKey</Code>"}}
+
+      for reason <- [gone, :not_found] do
         item = media_item(store_png(1200, 800))
         HookedStorage.install(%{fetch: {:error, reason}})
 

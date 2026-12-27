@@ -332,6 +332,38 @@ defmodule KilnCMS.Billing.SystemActorAuthorizationTest do
       assert reload_membership(m).status == :incomplete
     end
 
+    # The reconcile sweep's bookkeeping (#3878). An org admin, who may comp, and
+    # the member, who may read the row, are refused like anyone else; so are the
+    # other subsystems the read policy admits.
+    test "only the billing system actor records a reconcile check" do
+      m = membership()
+      attrs = %{reconcile_checked_at: DateTime.utc_now(), reconcile_outcome: "unchanged"}
+
+      refused = [
+        user(:admin),
+        user(:editor),
+        Accounts.get_user!(m.user_id, authorize?: false),
+        nil,
+        KilnCMS.SystemActor.new(:accounts),
+        KilnCMS.SystemActor.new(:newsletter)
+      ]
+
+      for actor <- refused do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 Billing.record_reconcile_check(m, attrs, actor: actor, tenant: m.org_id)
+      end
+
+      assert reload_membership(m).reconcile_checked_at == nil
+
+      assert {:ok, _membership} =
+               Billing.record_reconcile_check(m, attrs,
+                 actor: Billing.system(),
+                 tenant: m.org_id
+               )
+
+      assert reload_membership(m).reconcile_outcome == "unchanged"
+    end
+
     test "a refused trail append rolls the transition back" do
       # The comp itself is the admin's; the trail row is appended as
       # `Billing.system/0`. Answering an admin there (a person, whom

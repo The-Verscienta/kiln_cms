@@ -175,9 +175,8 @@ own cache. To fill it from the script, call
 (#3136) first: it starts a check on the server that answers and replies at
 once, and the script then polls the `GET` on that server until `state` is
 no longer `not_checked`, for up to 90 seconds. Behind a load balancer, repeat
-the `POST` so every server fills its own. It is refused to a `read` key, and
-to every account while the console shares an origin with several
-organizations' sites (`KILN_CONSOLE_HOST` unset). Opening System or this
+the `POST` so every server fills its own. It is refused to a `read` key.
+Opening System or this
 page, or a platform administrator's call to
 [`GET /api/security/posture`](#monitor-the-posture-from-a-script), also
 fills that server's cache, a `read` key's call included.
@@ -248,7 +247,7 @@ at all, set `KILN_SECURITY_NOTICES_URL=false` or `KILN_UPDATE_CHECK=false`
 | "Plugin checks are off." | `KILN_PLUGIN_HEALTH_CHECK=false`, or `KILN_UPDATE_CHECK=false` with `KILN_PLUGIN_HEALTH_CHECK` unset. Hex, git and path plugins show **Not checked** (or **Incompatible with this Kiln**, which needs no request); there is no **Check plugins now**. Nothing is logged at boot. |
 | "No dependency plugins to check." | Every plugin is built from this project. No request is made. |
 | "The security notices feed is turned off; only Hex's own advisories were checked. Set KILN_SECURITY_NOTICES_URL to check plugins against a notices feed; a fork or mirror of the update feed has none by default." | `KILN_SECURITY_NOTICES_URL=false`, or a fork or mirror whose `KILN_UPDATE_FEED_URL` is its own site and that doesn't name a notices feed. Set `KILN_SECURITY_NOTICES_URL` to a published-entries URL to check notices, or leave it if you turned it off on purpose. After "Hex could not be reached; these results are unknown, not OK." the same two sentences follow: with the feed off, only Hex can have failed. |
-| "You need admin access to do that." | You selected **Check plugins now** after losing platform administrator rights (a temporary grant that expired, say). Nothing was asked. |
+| "You need admin access to do that." | Your platform administrator role ended just as you selected **Check plugins now**. Nothing was asked. Normally the page closes by itself when the role ends. |
 | Every Hex, git and path plugin is **Unknown**, and the log says "KILN_SECURITY_NOTICES_URL is not an absolute http(s) URL; security notices are unknown." | Fix the value: it must be `http://` or `https://` with a host. The same value makes [Security notices for Kiln](#security-notices-for-kiln) **Unknown** too. |
 | Every plugin is **Unknown** with `KILN_SECURITY_NOTICES_URL` pointing at an internal mirror | Requests go through Kiln's outbound guard, which refuses private and loopback addresses. Serve the mirror on a public address, or set `KILN_SECURITY_NOTICES_URL=false`. |
 | The log says "Plugin health check failed for: *name* (*reason*)" | A check that just asked Hex found a plugin that fails. Open System for the details. Kiln sends no alert for it. |
@@ -298,7 +297,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Idle sign-out (`core.idle_timeout`) | This site | The site's session policy | | Neither timeout is set | Unknown: the policy can't be read | **Sign-in & access → Sessions** (`/editor/sessions`) |
 | Admin allowlist (`core.admin_allowlist`) | This site | The site's allowlist, and `KILN_ADMIN_ALLOWLIST_DISABLED` | A list is saved, but the switch turns it off | | N/A: no list. Unknown: the list can't be read | **Sign-in & access → Admin allowlist** (`/editor/admin-allowlist`) |
 | Breached passwords (`core.breached_passwords`) | This site | The policy for administrators: the site's choice, else `BREACHED_PASSWORD_POLICY`, and `BREACHED_PASSWORD_CHECK` | Off, or `BREACHED_PASSWORD_CHECK=false` | Warn | Unknown: the site's policy can't be read | **Sign-in & access → Password policy** (`/editor/password-policy`) |
-| Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; or no admin gets them and some kind on has no webhook | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
+| Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; no admin gets them and some kind on has no webhook; or **Registration waiting** is on with no webhook for it and no one to get the registration notice | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
 | Two-step sign-in for platform administrators (`core.operator_second_factor`) | This installation | Every platform administrator and whether each has an authenticator app | A platform administrator has none | | N/A: no platform administrators | **Your settings** (`/editor/settings`), by each person |
 | HTTPS and secure cookies (`core.transport`) | This installation | What the running release was built with: `force_ssl`, HSTS, the public URL's scheme, the session cookie's `Secure` flag | Any of the four is off | | N/A: not a production build | Environment |
 | Post-quantum key exchange (`core.post_quantum`) | This installation | What this node's crypto offers: ML-KEM, the TLS groups `:ssl` offers by default, the SSH key exchanges `:ssh` offers by default | | No ML-KEM, or the hybrid TLS group or SSH key exchange is not offered | | Environment (the build) |
@@ -308,6 +307,8 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Kiln version (`core.release`) | This installation | The cached answer of the update check | | A newer release exists | Unknown: no answer yet, or the update check failed. N/A: `KILN_UPDATE_CHECK=false` | **Operations → System** (`/editor/system`) |
 | Security notices for Kiln (`core.security_notices`) | This installation | The cached security notices feed, against the running Kiln's version and the plugin SDK (`kiln_plugin`) it bundles | A notice of any severity covers this version or the SDK's | | Unknown: no answer yet, the feed didn't answer or its URL is invalid, a notice names Kiln or the SDK but can't be matched, or the version it names can't be read. N/A: `KILN_UPDATE_CHECK=false`, or the notices feed is off | **Operations → System** (`/editor/system`) |
 | Backups before risky operations (`core.pre_operation_backups`) | This installation | `BACKUP_ENABLED`, `BACKUP_BEFORE_MIGRATE`, `BACKUP_BEFORE_EMPTY_TRASH`, `BACKUP_BEFORE_DELETE_FORM` and `BACKUP_BEFORE_ALLOW_FAILURE` | | `BACKUP_BEFORE_ALLOW_FAILURE` names an operation whose backup is on | N/A: `BACKUP_ENABLED=false`, or all three `BACKUP_BEFORE_*` operation settings are false | Environment |
+| Malware scanner (`core.antivirus`) | This installation | The `CLAMAV_*` settings, the answer of the ClamAV daemon they name and, with no scanner set up, whether any form has a file upload field | | The settings contradict each other, the daemon doesn't answer, its signatures are more than 7 days old or undated, or no scanner is set up while a form has a file upload field | N/A: no scanner is set up and no form has a file upload field | Environment |
+| File uploads on forms (`core.form_file_uploads`) | This installation | How many forms, on any site, have a file upload field, how many of those don't ask for a human check, and whether the operator's human-verification settings give forms a usable provider | | Human verification is off or not set up for forms, or a form with a file upload field asks for no human check | N/A: no form has a file upload field | Environment, or the form's **General** tab (`/editor/forms`) |
 | Installed plugins (`core.plugin_health`) | This installation | The cached answer of the plugin health check: each plugin against hex.pm and the security notices feed | A plugin's package changed on Hex since this build, a high, critical or unrated security notice covers it, or Hex retired it for security | A low or medium notice, not on Hex, retired for another reason, no release on Hex for 24 months, or a `kiln_plugin` requirement this Kiln doesn't meet | Unknown: no answer yet, or Hex or the notices feed didn't answer. N/A: no plugin from Hex, git or a path, or plugin checks are off | **Operations → System** (`/editor/system`) |
 
 One more line, **Plugin security checks** (`core.plugin_checks_unread`),
@@ -395,6 +396,10 @@ console is open to every network, though the list is still saved. The check
 reads the switch on the server that runs the report, so on a deployment
 where the nodes disagree, the line can differ from one page load to the next.
 
+The line reads the list in force. One still
+[waiting for confirmation](admin-allowlist.md#confirming-a-change-that-narrows-the-list)
+doesn't count until an admin confirms it.
+
 ### Breached passwords
 
 What happens when an administrator picks a password that has been in a breach
@@ -442,7 +447,20 @@ It is **Review** when:
   existed does not carry that kind until it is ticked: after upgrading to
   the release that added `security.blocked_ip`, a webhook-only site reads
   **Review** until its endpoint ticks it or **Requests from blocked
-  addresses** is turned off.
+  addresses** is turned off;
+- **Registration waiting** (`registration_pending`) is on and reaches
+  nobody: no endpoint subscribes to it, and the site has no one to get the
+  [registration notice](account-administration.md#get-told-when-someone-is-waiting)
+  (a standing platform admin, or a member whose standing role on the site is
+  admin).
+
+`registration_pending` is counted on its own (#2515). The alert itself goes
+only by webhook, and the admins hear of a waiting registration through the
+registration notice instead, so the bell and email facts say nothing about
+it. It reaches someone when an endpoint subscribes to it, or when that notice
+has a recipient, whatever **Notify this site's admins by bell and email**
+says. A temporary admin never gets the notice. A site whose only kind on is
+**Registration waiting** is not "every alert kind unticked".
 
 It is **OK**, and says how alerts arrive, when:
 
@@ -454,6 +472,10 @@ It is **OK**, and says how alerts arrive, when:
 - they go only by webhook, and every kind the site has on has an endpoint
   subscribed to it.
 
+A site whose only kind on is **Registration waiting** reads as reaching its
+administrators when the registration notice has a recipient, and as going
+only by webhook otherwise.
+
 **Unknown** means the site's alert settings or its webhook endpoints could
 not be read. An unreadable setting is not the site's choice, and a refused
 read of the endpoints is not "no endpoints".
@@ -461,7 +483,8 @@ read of the endpoints is not "no endpoints".
 The **Fix** link depends on the case: **Security alerts**
 (`/editor/security-alerts`) when kinds or admin notifications are off or
 webhooks are the only route, **Team** (`/editor/team`, a platform
-administrator's page) when the site has no admins of its own, and **Your
+administrator's page) when the site has no admins of its own or no one to get
+the registration notice, and **Your
 settings** (`/editor/settings`) when every admin muted the email: each of
 them turns it back on there for themselves.
 
@@ -470,8 +493,13 @@ flags only, never who the recipients are: `deployment_enabled`,
 `enabled_kinds`, `notify_admins`, `member_admins`, `fallback` (alerts go to
 the platform administrators), `bell_recipients`, `email_recipients`,
 `subscribed_endpoints` (endpoints carrying at least one kind the site has
-on) and `uncovered_kinds` (kinds the site has on that no endpoint carries,
-whether or not admins get them). With alerts off for the deployment, only
+on), `uncovered_kinds` (kinds the site has on that no endpoint carries,
+whether or not admins get them, not counting webhook-only kinds),
+`webhook_only_kinds` (how many of the kinds on go only by webhook: `1` while
+**Registration waiting** is on), `registration_notice_recipients` (how many
+accounts get the registration notice; `0` when no webhook-only kind is on)
+and `unheard_webhook_only_kinds` (webhook-only kinds on with neither an
+endpoint nor a notice recipient). With alerts off for the deployment, only
 `deployment_enabled: false` is given.
 
 ### HTTPS and secure cookies
@@ -551,6 +579,19 @@ server whether it offers `X25519MLKEM768`. A Postgres refusal shows only as
 a connection error in the log, so check Postgres before you switch. Webhooks
 and backups also refuse a plain `http://` URL.
 
+The profile also changes three defaults. Under `pq_required`, a form's
+notification mail holds only a link to its entries instead of the submitted
+answers, unless that form is set to **The submitted answers** (#3826). Check
+who receives each form's mail before you switch: only an administrator of the
+site can open the link
+([Choose what the notification contains](forms.md#choose-what-the-notification-contains)).
+Push notifications say only that something is new, unless
+`KILN_PUSH_PAYLOAD=full` ([Web Push](environment-variables.md#web-push-notifications-628), #3825).
+And mail about reviews, publishing, comments and tasks holds only a link to
+Kiln, with no title, name or comment, unless `KILN_WORKFLOW_MAIL_CONTENTS=full`
+([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)).
+Automation rules' email isn't covered: it can still hold a title.
+
 Some links stay on the default profile, because Kiln can't expect their
 servers to support the hybrid:
 - media storage;
@@ -569,6 +610,12 @@ Some gaps remain under this profile:
 - **rclone negotiates its own TLS too.** rclone backup destinations and
   `BACKUP_RCLONE_REMOTE` run the `rclone` program, which the profile
   doesn't restrict and the check doesn't test.
+- **Form answers can still leave Kiln.** A form set to **The submitted
+  answers** mails them. A visitor's confirmation email carries each answer its
+  subject or text names with a `[field:…]` token, and the `form.submitted`
+  webhook carries all of them. Kiln can't choose how a mail relay or a
+  webhook's receiver passes them on
+  ([Where answers are still sent](forms.md#where-answers-are-still-sent)).
 - **Inbound HTTPS is outside Kiln.** Kiln can't refuse what the edge in
   front of it negotiates.
 
@@ -909,6 +956,13 @@ You need to be a platform administrator.
    its line. A notice that can't be matched has an **Unknown** badge. A clean
    version has no badge. **How notices are matched** opens this section of
    the guide.
+
+   A red **Security fix** badge beside "Update available" is a different
+   thing. It repeats what the release list on kilncms.dev says about the
+   newer release (**Includes security fixes** when an earlier release you
+   have not taken was the fix). It does not say this installation is
+   affected, and it is missing when the release list could not be read. The
+   **Security notices** line is the one that answers that.
 3. To ask past the cache, select **Check now**. It checks for updates and
    asks the notices feed again; a second press within a minute shows the
    answer already cached.
@@ -958,6 +1012,69 @@ every backup off the check is **Not applicable** even with it set. The check rea
 node serving the page. A value of
 `BACKUP_BEFORE_ALLOW_FAILURE` with an unknown name is refused at boot, so it
 reads as unset here.
+
+### Malware scanner
+
+Whether the ClamAV daemon that `CLAMAV_HOST` or `CLAMAV_SOCKET` names is ready
+to scan files (#2263). It scans the files visitors send through a **File
+upload** field on a public form
+([Take a file on a form](forms.md#take-a-file-on-a-form)), and nothing else
+in Kiln uses it. When a scan can't be made the
+file is refused, so none of these lines means that files got through unchecked.
+
+| Line | When |
+| --- | --- |
+| **OK**: "The malware scanner answers and its signatures are up to date." | It answered, and its signatures are at most 7 days old. **Details** has its version and the date. |
+| **Review**: "The malware scanner's signatures are more than 7 days old. Check that freshclam runs." | `freshclam` downloads new signatures. It has stopped, or can't reach ClamAV's servers. |
+| **Review**: "The malware scanner answers, but doesn't say how old its signatures are." | Usually a daemon that has no signatures yet. |
+| **Review**: "The malware scanner doesn't answer, so every file would be refused." | Nothing at that address, something that isn't `clamd`, or no answer within 3 seconds. A daemon that has just started takes a minute or more to load its signatures. |
+| **Review**: "The malware scanner's settings can't be used, so it is off. ..." | `CLAMAV_HOST` and `CLAMAV_SOCKET` are both set, or the socket's path is not a full path. |
+| **Review**: "No malware scanner is set up, so forms can't take files: a form with a required file upload is closed." | Neither is set, and at least one form on the installation, on any site, has a file upload field. Until a scanner is set up, those forms' optional file fields are not shown, and a form that requires a file is closed. |
+| **Not applicable**: "No malware scanner is set up. No form has a file upload field, so nothing uses one." | Neither is set, and no form on any site has a file upload field. |
+
+This check asks the daemon each time it runs, from the node serving the page.
+It can't see how the daemon is configured: `clamd` has no command for that, so
+check the [`clamd.conf` settings](environment-variables.md#malware-scanner-clamav-2263)
+yourself.
+
+### File uploads on forms
+
+Whether the forms that have a **File upload** field are held to a human
+check (#2263). A file a visitor sends is read only after a passed check, so
+a form with a file field and no check takes no file: its optional file
+fields are not shown, and a form that requires a file is closed
+([When the site cannot take files](forms.md#when-the-site-cannot-take-files)).
+Nothing is exposed in that state, and it is rarely what the admin who added
+the field wants, so this check is **Review** at most, never **Fix now**.
+
+| Line | When |
+| --- | --- |
+| **OK**: "Every form with a file upload field asks for a human check." | The operator's settings give forms a usable provider, and every form with a file upload field has **Ask visitors to complete a human-verification check** ticked. |
+| **Review**: "Human verification is off or not set up for forms in this installation's settings. A form takes no files unless its site has its own verification set up, and a form with a required file upload is closed." | At least one form has a file upload field, and the operator's settings give forms no check: no usable provider (`CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret), `CHALLENGE_FORMS=false`, or `KILN_CHALLENGE_DISABLED`. [Turn on human verification](human-verification.md#turn-on-human-verification). |
+| **Review**: "2 forms have a file upload field and ask for no human check, so they take no files. Turn on human verification for them." | The operator's settings give forms a check, and that many forms with a file upload field don't have the box ticked. Tick it on each form's **General** tab ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+| **Not applicable**: "No form has a file upload field." | No form on any site has one. |
+
+The line names no form and no site. Find the forms in each site's
+**Forms** list: the builder shows "File uploads are off: file uploads need a
+human check on this form." on the file field.
+
+Its facts, for monitoring: `forms_with_file_fields` (a count, across
+sites), `check_available` (whether the operator's settings give forms a
+check; absent when no form has a file field) and `unchecked` (how many of
+those forms ask for no check; present only while `check_available` is
+true).
+
+The check counts from two things only: the operator's human-verification
+settings on the node serving the page, and each form's own box. It doesn't
+read a site's own settings, so:
+
+- A site whose own verification settings are broken, or whose admin turned
+  verification off for the site, is not seen here. Its forms take no files,
+  and the builder says so on each form.
+- With no provider in the operator's settings, the second line is shown even
+  when a site has [keys of its own](human-verification.md#a-sites-own-keys).
+  That site's forms do take files when they ask for a check; open one in the
+  builder to confirm that its file field carries no warning.
 
 ### Installed plugins
 
@@ -1035,7 +1152,7 @@ so the page waits at most as long as the slowest deadline.
 - **Each check has a deadline.** It is one second unless the check asks for
   more, and never less than 0.1 seconds or more than five. The core's three
   two-step sign-in checks, the API key check and the security alerts check
-  take three. A check still running at its
+  take three, and the malware scanner check four. A check still running at its
   deadline is stopped and shows "This check could not run: it took too
   long."
 - **A broken check is one line, not a broken page.** A check that raises,
@@ -1148,8 +1265,9 @@ the same requests ([what is sent](data-flows.md)).
 ## What it does not check yet
 
 - Whether a connection actually negotiated post-quantum key exchange, and
-  what the proxy in front of Kiln offers browsers. Both need a network call,
-  which a posture check never makes. Run
+  what the proxy in front of Kiln offers browsers. Both need calls to other
+  servers, which this page doesn't make (the malware scanner check, which asks
+  your own ClamAV daemon, is the one exception). Run
   [`mix kiln.crypto.check`](#check-the-other-side-of-each-link) instead.
 
 The report is also available as JSON for monitoring; see

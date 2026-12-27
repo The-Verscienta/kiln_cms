@@ -266,7 +266,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
     """
   end
 
-  defp narrow?(definition), do: Map.get(definition, :width, :full) not in [nil, :full]
+  defp narrow?(definition), do: FieldDefinition.width_of(definition) in [:half, :third]
 
   attr :definition, :map, required: true
   attr :form, :any, required: true

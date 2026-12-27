@@ -135,7 +135,9 @@ defmodule KilnCMSWeb.ContentEditorRestorePreviewTest do
     lv |> element(restore_button(first.id)) |> render_click()
     html = lv |> element("#confirm-restore") |> render_click()
 
-    assert html =~ "Restored that version."
+    # The discarded key is named again.
+    assert html =~ "Restored that version, without"
+    assert html =~ "cerp_price."
     refute has_element?(lv, "#restore-preview-dialog")
 
     restored = CMS.get_page!(page.id, actor: admin)

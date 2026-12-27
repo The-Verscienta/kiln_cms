@@ -1776,6 +1776,24 @@ defmodule KilnCMSWeb.Layouts do
 
       <.connection_notice id="client-error" title={gettext("We can't find the internet")} />
       <.connection_notice id="server-error" title={gettext("Something went wrong!")} />
+      <.undecided_notice />
+    </div>
+    """
+  end
+
+  # Shown by `assets/js/connection_notice.js` while a page can't be judged again
+  # after a temporary role ended (`KilnCMSWeb.RoleExpiry`).
+  defp undecided_notice(assigns) do
+    ~H"""
+    <div id="undecided-notice" role="status" class="fixed top-3 right-3 z-50" hidden>
+      <div class="flex items-start gap-3 rounded-lg border border-warning/30 bg-base-100 px-4 py-3 text-base-content shadow-lg w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap">
+        <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-warning" />
+        <p class="flex-1">
+          {gettext(
+            "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
+          )}
+        </p>
+      </div>
     </div>
     """
   end

@@ -582,6 +582,37 @@ defmodule KilnCMSWeb.MediaLiveTest do
              )
     end
 
+    test "an item someone trashed meanwhile is reported, not tagged, and leaves the grid (#3900)",
+         %{conn: conn} do
+      editor = authed_user(:editor)
+      tag = make_tag(editor, "bulk-raced")
+      kept = typed_media("kept.png", "image/png")
+      trashed = typed_media("raced.png", "image/png")
+
+      # With the raced item's drawer open, which must close with it.
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/media?id=#{trashed.id}")
+      lv |> element(~s(button[phx-click="toggle_selecting"])) |> render_click()
+
+      for item <- [kept, trashed] do
+        lv
+        |> element(~s(#media-#{item.id} button[phx-click="toggle_selected"]))
+        |> render_click()
+      end
+
+      :ok = CMS.destroy_media_item!(trashed, actor: authed_user(:admin))
+
+      html =
+        lv
+        |> form("#bulk-tag-form", %{tag_id: tag.id})
+        |> render_submit(%{op: "add"})
+
+      assert html =~ "Tagged 1; 1 couldn&#39;t be updated."
+      assert_patch(lv, ~p"/media")
+      html = render(lv)
+      assert html =~ "kept.png"
+      refute html =~ "raced.png"
+    end
+
     test "editors don't get the bulk delete button", %{conn: conn} do
       typed_media("nodelete.png", "image/png")
 
@@ -670,6 +701,48 @@ defmodule KilnCMSWeb.MediaLiveTest do
                ctx.admin
                |> then(&CMS.list_trashed_media_items!(actor: &1, load: [:tags]))
                |> Enum.filter(&(&1.id == ctx.item.id))
+    end
+
+    test "moving the focal point says it was trashed and moves nothing", ctx do
+      html = render_hook(ctx.lv, "set_focal", %{"x" => 0.1, "y" => 0.9})
+
+      assert html =~ "This item was moved to the trash or deleted."
+      refute html =~ "Couldn&#39;t set the focal point."
+      assert_patch(ctx.lv, ~p"/media")
+
+      assert [%{focal_x: 0.5, focal_y: 0.5}] =
+               ctx.admin
+               |> then(&CMS.list_trashed_media_items!(actor: &1))
+               |> Enum.filter(&(&1.id == ctx.item.id))
+    end
+
+    # A real stored image: the edit is made and stored before the write is
+    # refused, and an unreadable original would fail with the other message.
+    test "rotating says it was trashed, changes nothing and leaves no file", ctx do
+      root = local_storage("kiln_held_rotate")
+      key = store_png("held-rotate")
+
+      item =
+        seed_trashable(key, "held-rotate.png", "image/png", %{width: 60, height: 40})
+
+      {:ok, lv, _html} =
+        ctx.conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      :ok = CMS.destroy_media_item!(item, actor: ctx.admin)
+
+      html = render_hook(lv, "transform", %{"op" => "rotate_right"})
+
+      assert html =~ "This item was moved to the trash or deleted."
+      refute html =~ "Couldn&#39;t edit that image."
+      refute html =~ "Image updated"
+      assert_patch(lv, ~p"/media")
+
+      assert [%{storage_key: ^key, width: 60, height: 40}] =
+               ctx.admin
+               |> then(&CMS.list_trashed_media_items!(actor: &1))
+               |> Enum.filter(&(&1.id == item.id))
+
+      assert File.ls!(root) == [key]
     end
   end
 
@@ -992,6 +1065,63 @@ defmodule KilnCMSWeb.MediaLiveTest do
       refute File.exists?(derivative)
     end
 
+    test "purge deletes the files the row names, not the ones the trash listed", %{conn: conn} do
+      root = Path.join(System.tmp_dir!(), "kiln_ui_named_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(root)
+      Application.put_env(:kiln_cms, KilnCMS.Storage.Local, root: root, base_url: "/uploads")
+
+      on_exit(fn ->
+        File.rm_rf!(root)
+        Application.delete_env(:kiln_cms, KilnCMS.Storage.Local)
+      end)
+
+      admin = authed_user(:admin)
+      item = trashed_media("late.mp4", admin)
+      lv = open_trash(conn, admin)
+
+      # The job that was running when the item was trashed writes back.
+      src = Path.join(root, "src")
+      File.write!(src, "a still frame")
+      key = KilnCMS.Storage.generate_key("poster.jpg")
+      {:ok, ^key} = KilnCMS.Storage.store(key, src)
+
+      CMS.record_media_processing!(item, %{variants: %{"poster" => %{"key" => key}}},
+        actor: KilnCMS.Media.system(),
+        tenant: item.org_id
+      )
+
+      click_trash_button(lv, "purge", item)
+
+      assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
+      refute File.exists?(Path.join(root, key))
+    end
+
+    test "purge logs each public file its store would not delete", %{conn: conn} do
+      admin = authed_user(:admin)
+      item = seed_media("kept.mp4")
+      n = System.unique_integer([:positive])
+
+      item =
+        Ash.Seed.update!(item, %{
+          storage_key: "orig-#{n}.mp4",
+          variants: %{"poster" => %{"key" => "poster-#{n}.jpg"}}
+        })
+
+      :ok = CMS.destroy_media_item(item, actor: admin)
+      lv = open_trash(conn, admin)
+      KilnCMS.Test.HookedStorage.install(%{delete: {:error, :eio}})
+
+      log = ExUnit.CaptureLog.capture_log(fn -> click_trash_button(lv, "purge", item) end)
+
+      assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
+
+      assert log =~
+               "Media #{item.id}: the file orig-#{n}.mp4 in the operator's store, public copy"
+
+      assert log =~
+               "Media #{item.id}: the file poster-#{n}.jpg in the operator's store, public copy"
+    end
+
     # #2531: the trash list was rendered before someone else restored the
     # item. The purge is refused, so the live item and its blob both stay.
     test "purge of an item someone restored meanwhile keeps the item and its file",
@@ -1229,7 +1359,10 @@ defmodule KilnCMSWeb.MediaLiveTest do
           assert html =~ "Permanently deleted stuck.pdf."
         end)
 
-      assert log =~ "Purged media #{item.id} left its private blob #{key} behind: :eio"
+      assert log =~
+               "Purged media #{item.id} left its private blob #{key} behind in " <>
+                 "the operator's store, private copy: :eio"
+
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
     end
 

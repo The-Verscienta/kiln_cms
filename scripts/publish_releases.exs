@@ -38,6 +38,11 @@
 #       highlights   the bold lead of each CHANGELOG.md summary line under
 #                    Upgrade notes, Breaking and Added — one per line, plain
 #                    text, at most 4000 characters (whole lines)
+#       security_fix true when the release's CHANGELOG.md section has a
+#                    `### Security` heading (ADR 0121). Written only where the
+#                    type defines the field. For display: the System page
+#                    shows it beside the release. It is not signed, and what
+#                    an updater decides on is the release manifest.
 #
 # `--dry-run --out DIR` writes each entry's HTML and its attributes as JSON,
 # so the shape can be checked without a site.
@@ -51,6 +56,9 @@
 #     released_on  — date
 #     release_url  — url
 #     highlights   — text
+#     security_fix — boolean   (optional: without it releases are published
+#                               as before, and the run says the field is
+#                               missing; add it, then run with --all)
 #
 # The script checks the type and every field before writing anything, and
 # fails naming what is missing. The index ends with a newsletter sign-up

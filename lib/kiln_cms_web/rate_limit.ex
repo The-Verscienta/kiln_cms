@@ -96,6 +96,15 @@ defmodule KilnCMSWeb.RateLimit do
     # Public form submissions — tight per IP; a human fills a handful of
     # forms a minute, a spammer fills hundreds.
     form: {20, :timer.minutes(1)},
+    # BYTES of files sent with form submissions (#2263,
+    # `KilnCMS.Forms.UploadBudget`), not requests: per client address, and per
+    # form whoever sends them. Each byte is read by the malware scanner and
+    # the metadata tools and then stored, and `:form` alone admits 160 MB a
+    # minute from one address. Charged with the files' real sizes before
+    # anything reads them. The form's is five times what one address can
+    # send in its window, so no single address can use it up for the others.
+    form_upload_bytes: {40_000_000, :timer.minutes(1)},
+    form_upload_form_bytes: {2_000_000_000, :timer.minutes(10)},
     # Always-on Swagger UI explorer (#225) — generous for human browsing, caps
     # crawler/abuse traffic against the docs UI.
     docs: {60, :timer.minutes(1)},

@@ -29,15 +29,32 @@ defmodule KilnCMS.Repo do
   @timeout_key {__MODULE__, :timeout}
 
   @doc """
-  Run `fun` with every statement it sends from this process allowed
-  `timeout` milliseconds, rather than the pool's default (15 seconds). A
-  statement that passes its own `timeout:` keeps it.
+  Run `fun` with `timeout` milliseconds, rather than the pool's default (15
+  seconds), for what it asks of the database from this process. What that
+  limits depends on the transaction:
 
-  For a write Ash cannot hand a timeout to: an atomic bulk update
-  (`strategy: :atomic`) drops the `timeout:` it is given before the
-  statement is sent. `Repo.transaction/2`'s own `timeout:` is no substitute:
-  it bounds how long the whole transaction holds its connection, while each
-  statement inside it still gets the default.
+    * **Outside a transaction**, each Ecto or Ash statement gets the limit,
+      unless it passes a `timeout:` of its own. `query/3` does not ask for the
+      repository's defaults, so a raw statement gets the limit only where it is
+      given `statement_options/0`.
+    * **A transaction opened inside `fun`** gets the limit for its whole length,
+      all its statements together, unless it is given a `timeout:` of its own.
+      Ash always gives one to the transaction it opens for an action: the
+      action's timeout, or `:infinity` where it has none.
+    * **Inside a transaction that is already open**, it changes nothing: that
+      transaction's limit applies, and a statement's own `timeout:` is ignored
+      too. To limit the statements there, have the database do it, with
+      `SET LOCAL statement_timeout` (`KilnCMS.Accounts.Sessions` does).
+
+  It also reaches a write Ash cannot hand a timeout to: an atomic bulk update
+  (`strategy: :atomic`) drops the `timeout:` it is given before the statement is
+  sent.
+
+  A statement that runs out of time is not sent again. The pool ends one by
+  closing its connection, and where the caller sees only that, `DBConnection`
+  takes the connection for a lost one and by default sends the statement up to
+  three more times, each with the whole `timeout`. So a connection the server
+  had closed isn't replaced here either: that is an error for the caller.
   """
   @spec with_timeout(pos_integer(), (-> result)) :: result when result: term()
   def with_timeout(timeout, fun) when is_integer(timeout) and timeout > 0 do
@@ -51,10 +68,17 @@ defmodule KilnCMS.Repo do
   end
 
   @impl true
-  def default_options(_operation) do
+  def default_options(_operation), do: statement_options()
+
+  @doc """
+  The options that give a raw `query/3` the limit of the `with_timeout/2` it
+  runs in, and none outside one.
+  """
+  @spec statement_options() :: [timeout: pos_integer(), checkout_retries: 0]
+  def statement_options do
     case Process.get(@timeout_key) do
       nil -> []
-      timeout -> [timeout: timeout]
+      timeout -> [timeout: timeout, checkout_retries: 0]
     end
   end
 

@@ -37,24 +37,26 @@ every fire signs, and an install with no key is at 0% and shows a banner.
 
 ### How it is measured
 
-`KilnCMS.Provenance.coverage/1` counts `published_artifacts` rows on the
+`KilnCMS.Provenance.coverage/2` counts `published_artifacts` rows on the
 `json` surface (one per published document): every row, the rows with a
 stored manifest, and the rows whose manifest names a key the instance can
 resolve (active or registered retired). The share is the last over the first.
 
 ```bash
 mix kiln.provenance.coverage
-/app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.coverage())"
+/app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.coverage(nil, key_ids: :manifest))"
 ```
 
-The same three numbers are emitted every five minutes as
-`kiln_cms.provenance.coverage.{share,verifiable,total}` telemetry.
+These numbers are emitted every five minutes as
+`kiln_cms.provenance.coverage.{share,verifiable,both_signed,total}` telemetry.
+`both_signed` is how many manifests have an RSA and an ML-DSA-65 signature
+([provenance.md](provenance.md#how-much-is-signed)).
 
 ## Live delivery: unpublish to last endpoint
 
 The 1.5 baseline measures **unpublish to last webhook acknowledgement,
-p95**. [Downstream verification](path-forward.md) would measure a later
-event, when an observer can confirm that a site applied the change.
+p95**. [Read-back checks](webhooks.md#check-that-the-page-really-changed)
+measure when Kiln first observes the change on an approved page.
 
 | Measurement | Site and endpoints | Window | Withdrawals measured | p50 | p95 | Lost | Measured on |
 |---|---|---|---|---|---|---|---|
@@ -96,7 +98,9 @@ What this does **not** measure:
 - **Endpoint processing:** a webhook is delivered when the endpoint answers
   2xx, not when the consumer has finished acting on it. A consumer that
   accepts the request and then rebuilds asynchronously adds its own time on
-  top.
+  top. [Read-back checks](webhooks.md#check-that-the-page-really-changed)
+  look at the page itself, on a site that approved its address. Their numbers
+  are separate, and none has been published here.
 - **Open pages:** the later SSE measurement ends at event parsing. When a
   browser renders the change remains a separate question.
 
@@ -112,7 +116,9 @@ On the site being measured, with its real endpoint set subscribed:
    mix kiln.propagation --kind withdraw --days 1
    ```
 
-   It prints `withdraw  n=…  p50=…  p95=…  max=…  lost=…  no-endpoints=…  open=…`.
+   It prints `withdraw  n=…  p50=…  p95=…  max=…  lost=…  no-endpoints=…  open=…`,
+   which is this number. A second line that starts `withdraw  read-back` appears
+   when the site had read-back checks in the window; don't mix the two.
    In a release, call `KilnCMS.Propagation.percentiles/2` from a remote
    console (`bin/kiln_cms remote`).
 3. Record the row above:

@@ -119,7 +119,9 @@ defmodule KilnCMS.I18n.SharedFields do
     links = if siblings == [], do: %{}, else: links(source, relationships)
 
     Enum.reduce_while(siblings, {:ok, 0}, fn sibling, {:ok, written} ->
-      case sync_one(sibling, plan(source, sibling, definitions, attributes, links)) do
+      changes = plan(source, sibling, definitions, attributes, links)
+
+      case sync_one(sibling, changes, definitions) do
         :unchanged -> {:cont, {:ok, written}}
         {:ok, _updated} -> {:cont, {:ok, written + 1}}
         {:error, error} -> {:halt, {:error, error}}
@@ -129,13 +131,15 @@ defmodule KilnCMS.I18n.SharedFields do
 
   def sync(_source, _definitions, _opts), do: {:ok, 0}
 
-  defp sync_one(_sibling, changes) when changes == %{}, do: :unchanged
-  defp sync_one(sibling, changes), do: write(sibling, changes)
+  defp sync_one(_sibling, changes, _definitions) when changes == %{}, do: :unchanged
+  defp sync_one(sibling, changes, definitions), do: write(sibling, changes, definitions)
 
-  defp write(sibling, changes) do
+  # The definitions go along for `Changes.GuardNewFieldValues`: a copy planned
+  # from ones a rename has replaced since is refused, and the job retries.
+  defp write(sibling, changes, definitions) do
     sibling
     |> Ash.Changeset.for_update(:sync_shared_fields, %{},
-      context: %{shared_fields: changes},
+      context: %{shared_fields: changes, kiln_written_definitions: definitions},
       actor: KilnCMS.SystemActor.new(:localization),
       tenant: sibling.org_id
     )

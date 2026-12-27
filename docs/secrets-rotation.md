@@ -269,12 +269,14 @@ is neither that type nor explained, so the list cannot fall behind the code.
 | `private_key_encrypted` | `KilnCMS.CMS.SiteVapidKey` (one per site that generated its own push key) | That site's push notifications are **held**, and its settings page stops offering a key to new devices. They are never signed with the deployment's `KILN_VAPID_*` key instead | `/editor/site-push` on each such site: *Rotate key*. Every device subscribed with the old key has to turn notifications on again |
 | `api_key_encrypted` | `KilnCMS.CMS.SiteMeilisearch` (one per site that set its own search instance) | That site's indexing is **held**: the jobs retry for ~16 hours and then give up, and its search falls back to the built-in Postgres search. Its content is never sent to the operator's instance instead | `/editor/site-search` on each such site: enter the API key again (the save reindexes the site) |
 | `api_key_encrypted` | `KilnCMS.CMS.SiteAiProvider` (one per site that set its own AI provider) | That site's SEO suggestions, block assist and `/api/ask` answers are **refused**: the editor says the key can't be read, and `/api/ask` answers retrieval-only with `"generation": "failed"`. They are never sent to the operator's AI provider instead | `/editor/site-ai` on each such site: enter the API key again |
+| `secret_encrypted` | `KilnCMS.CMS.SiteChallengeSettings` (one per site that set its own human-verification keys) | Entries to that site's forms that ask for a check are **held** in Spam, even when the visitor completed it. They are never checked with the operator's keys instead. Sign-in is unaffected | `/editor/human-verification` on each such site: enter the secret key again, then review the held entries before Spam is pruned |
 | `secret_encrypted` | `KilnCMS.CMS.WebhookEndpoint` (one per endpoint) | Outbound webhook deliveries are refused — the ledger says `"delivery failed: signing secret unreadable"` and the endpoint row reports the secret unreadable | `/editor/webhooks`: *Rotate secret* on each endpoint (the old ciphertext is never opened), then give its receiver the new secret |
 | `secret_access_key_encrypted` | `KilnCMS.CMS.StorageProfile` (one per bucket a site has stored files in) | That site's uploads are **refused**, and its files in that bucket can't be read, derived or deleted (downloads 404, variant jobs retry). Nothing is written to, or read from, the operator's storage instead | `/editor/site-storage` on each such site: enter the secret access key again. A profile the site has since moved away from has no form; move the site back to that bucket, re-enter the key, then move it forward again |
 | `private_key_encrypted` | `KilnCMS.Federation.SiteFederation` | The site can no longer sign ActivityPub deliveries | `/editor/federation` → *Re-key*, or `mix kiln.federation rekey`. See [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor) |
 | `secrets_encrypted` | `KilnCMS.Backups.DestinationConfig` (one per backup destination whose adapter has secret fields: an **S3-compatible storage** destination's access key ID and secret access key, an **SFTP server** destination's password and private key, a **WebDAV server** destination's password, or a plugin's; Kiln's own Local and Rclone destinations have none) | In-app backups stop reaching that destination: each records it failed with "credentials can't be decrypted (was SECRET_KEY_BASE changed?); re-enter them", and reads partly off-site (or fails, when it was the only destination) | Backups → **Destinations**: **Edit** the destination, enter every secret field again, **Save destination** ([backups.md](backups.md#keep-destination-credentials-outside-kiln)) |
 | `users.totp_secret_encrypted`, `users.totp_pending_secret_encrypted` | `KilnCMS.Accounts.User` (one per account with an authenticator app) | The account's authenticator codes are refused, so it signs in with a recovery code or a passkey; an enrollment in progress can't be confirmed | The person turns the authenticator app off and sets it up again under **Settings → Two-factor authentication**, after signing in with a recovery code. An admin can't do it for them |
-| `private_key_encrypted` | `KilnCMS.Provenance.Settings` (the one content-signing key `/setup` generated; absent when you mount your own) | With no key mounted, new fires are served `unsigned`. Each node logs a warning once, and the console overview tells platform admins the key can't be decrypted instead of offering to generate one. Manifests the lost key signed read *unverifiable*, because the instance no longer holds that key | None in the app: the row has no rotate action. Mount a new key (`KILN_PROVENANCE_KEY_FILE`), and register the lost key's public half, which is stored in the clear (`SELECT public_key_pem FROM provenance_settings`), in `KILN_PROVENANCE_RETIRED_KEY_FILES`, so what it signed verifies again ([provenance.md](provenance.md#key-rotation)) |
+| `private_key_encrypted` | `KilnCMS.Provenance.Settings` (the one content-signing key `/setup` generated; absent when you mount your own) | With no key mounted, new fires are served `unsigned`. Each node logs a warning once, and the console overview tells platform admins the key can't be decrypted instead of offering to generate one. Manifests the lost key signed read *unverifiable*, because the instance no longer holds that key | None in the app: the row has no rotate action. Mount a new key (`KILN_PROVENANCE_KEY_FILE`), then fire published content again so that it is signed with it. The lost key's public half is still in the row (`public_key_pem` in `provenance_settings`), and registering it in `KILN_PROVENANCE_RETIRED_KEY_FILES` makes what it signed verify again, history anchors included. Do that only after checking the key's id against a copy kept outside the database ([how](provenance.md#register-a-public-half-from-the-database)) |
+| `sealed_public_key`, `private_key_encrypted` | `KilnCMS.Provenance.SigningKey` (the ML-DSA-65 content-signing key `/setup` or a background job generated, for a manifest's second signature; most installs have one, also with a mounted RSA key) | With no ML-DSA-65 key mounted, new manifests get an RSA signature alone. If [both signatures are required](provenance.md#require-both-signatures), newly published content can't be verified, and the console overview says so. If `sealed_public_key` doesn't open, the key isn't published in `additional_keys` either, and what it signed reads *unverifiable* (`unknown_key`), although the RSA signature is valid. Each node logs a warning | **Configure → Outbound → Content signing** → *Rotate key* ([steps](provenance.md#rotate-the-generated-ml-dsa-65-key)), then fire published content again. The old key stays as a retired row that opens with nothing: *Forget* it there once the old secret is lost for good ([when](provenance.md#forget-a-retired-key)). Registering the lost key's public half instead is safe only after checking its id against a copy kept outside the database ([how](provenance.md#register-a-public-half-from-the-database)) |
 
 A few more things are sealed under this secret but are not columns: the
 subject and body of each **queued** mail job (`KilnCMS.Mail.open_args/1`,
@@ -360,6 +362,12 @@ fails at boot and nothing sends an alert:
   told the same, and each refused request logs `"Refusing AI requests for
   site …: … its API key could not be decrypted"`. Nothing is sent through the
   operator's provider instead.
+- **A site's own human-verification keys** (#2505):
+  `/editor/human-verification` shows *"The saved secret key can't be read.
+  Re-enter it."*, the **Entries** tab of each form that asks says every entry
+  is held, and submissions log `"Human verification for site …: its secret key
+  for … was refused by the provider, could not be read, or had just been
+  changed"`. The widget is still drawn, so visitors notice nothing.
 - **Provenance** (#1929): with no key mounted, each fire stores no manifest
   and the artifact is served `unsigned`. Each node logs `Provenance: the
   generated signing key cannot be decrypted` once, and the console overview
@@ -508,6 +516,15 @@ afterwards signs new URLs but does not make the old ones verify again.
    It is safe to run against the live deployment and safe to run twice. A
    non-zero exit means some value opened under neither secret. Those values
    are listed by id and left untouched. Stop and find out why before going on.
+
+   If one is in `provenance_signing_keys`, the message ends with two functions.
+   Use them only once the old secret is lost for good, because with it the task
+   recovers the key. For the active key,
+   `KilnCMS.Release.rotate_provenance_signing_key/1` puts a new one in its place.
+   For a retired one, `KilnCMS.Release.forget_provenance_signing_key/1` deletes
+   the row, which is otherwise reported on every run. Both take the id the task
+   printed, and both are on the Content signing page too
+   ([provenance.md](provenance.md#forget-a-retired-key)).
 8. **Confirm nothing is left:** run the dry run once more. Every column should
    report `0 would re-encrypt, 0 unreadable`.
 9. **Close the window.** Remove `PREVIOUS_SECRET_KEY_BASE` and restart. From
@@ -549,20 +566,24 @@ password to rotate):
    in `/editor/site-search` on that site.
 8. **A site's AI provider key** (`KilnCMS.CMS.SiteAiProvider`): roll it at
    the provider, then enter it in `/editor/site-ai` on that site.
-9. **Webhook signing secrets** (`KilnCMS.CMS.WebhookEndpoint`):
-   `/editor/webhooks` → *Rotate secret* on each endpoint, then give its
-   receiver the new secret.
-10. **A site's storage key** (`KilnCMS.CMS.StorageProfile`): create a new
+9. **A site's human-verification secret key**
+   (`KilnCMS.CMS.SiteChallengeSettings`): create a new secret at the site's
+   provider account and retire the old one there, then enter it in
+   `/editor/human-verification` on that site.
+10. **Webhook signing secrets** (`KilnCMS.CMS.WebhookEndpoint`):
+    `/editor/webhooks` → *Rotate secret* on each endpoint, then give its
+    receiver the new secret.
+11. **A site's storage key** (`KilnCMS.CMS.StorageProfile`): create a new
     access key at the storage provider, enter it in `/editor/site-storage` on
     that site, then delete the old key at the provider.
-11. **The ActivityPub actor key** (`KilnCMS.Federation.SiteFederation`):
+12. **The ActivityPub actor key** (`KilnCMS.Federation.SiteFederation`):
     re-key, as described in
     [Re-keying the ActivityPub actor](#re-keying-the-activitypub-actor).
-12. **Backup destination credentials** (`KilnCMS.Backups.DestinationConfig`):
+13. **Backup destination credentials** (`KilnCMS.Backups.DestinationConfig`):
     replace each S3-compatible storage destination's key and each SFTP
     destination's password or private key, as in
     [Backup destination keys](#backup-destination-keys).
-13. **Authenticator app seeds** (`KilnCMS.Accounts.User`): with a seed, anyone
+14. **Authenticator app seeds** (`KilnCMS.Accounts.User`): with a seed, anyone
     who also has that person's password passes the code prompt. Ask everyone
     with an authenticator app to replace it: under **Two-factor
     authentication** in their settings, **Disable** it with a current code,
@@ -572,7 +593,8 @@ password to rotate):
     **Disable** is not offered: they add a passkey first
     ([the last-factor rule](two-factor-auth.md#your-last-second-factor-stays-while-a-site-requires-one)).
     No one else can do it for them.
-14. **The generated provenance key** (`KilnCMS.Provenance.Settings`): mount a
+15. **The generated provenance keys** (`KilnCMS.Provenance.Settings` and
+    `KilnCMS.Provenance.SigningKey`): for the RSA key, mount a
     key of your own (`KILN_PROVENANCE_KEY_FILE`) and, in the same deploy,
     revoke the generated key by listing its id
     (`SELECT key_id FROM provenance_settings;`) in
@@ -582,7 +604,19 @@ password to rotate):
     signed with the new key, and keep the id listed for good: removing it, or
     rolling back to a release without the variable, trusts the key again
     ([Revoke a key you no longer trust](provenance.md#revoke-a-key-you-no-longer-trust)).
-15. **Emailed links in queued mail.** A queued mail job in the copy can hold
+    Do the same for the ML-DSA-65 key Kiln generated, before you re-fire:
+    **rotate it, but only now that every node runs on the new secret.** The new
+    key is sealed under the secret the server is running with, so one made
+    earlier could be opened with the leaked value. Then list the old id in
+    `KILN_PROVENANCE_REVOKED_KEY_IDS`, restart every node, and re-fire
+    ([the steps in order](provenance.md#if-the-generated-ml-dsa-65-key-leaked)).
+    If you mount an ML-DSA-65 key, the generated one can't be rotated and is
+    still trusted as retired: revoke its id. Retired keys you rotated out before
+    the leak had their private half erased, but the copy that leaked may be older
+    than that. Revoke those ids too if it could be. Revoke both kinds: with only
+    the RSA key revoked, a manifest that the ML-DSA-65 key also signed still
+    verifies.
+16. **Emailed links in queued mail.** A queued mail job in the copy can hold
     a password-reset or magic link, which `TOKEN_SIGNING_SECRET` signs and
     which stays valid until it expires (up to 3 days). Revoke every unused
     one with the statement in
@@ -866,6 +900,33 @@ destination and delete the old one.
 An **Rclone remote** destination stores no credential in Kiln: rotate it in
 rclone's configuration, as the off-site row of the next table says.
 
+### Backup encryption keys
+
+The key new backups are encrypted to
+([Encrypting backups](backups.md#encrypting-backups)). Rotating it changes
+new backups only: Kiln never re-encrypts one, so **each old backup still
+needs the key it was encrypted to**. The steps are in
+[Change a backup encryption key](backups.md#change-a-backup-encryption-key);
+the change needs a restart of every node, and of nothing else.
+
+- **Routine rotation.** Make a new key and put it in place of the old one on
+  every node and on cron's line. In recipient mode the old recipient may
+  stay listed beside the new one for a while (at most 16 keys in all). In
+  key mode, replace the key itself: a recipient added beside the old key
+  rotates nothing. Keep the old key, off the server, until every backup
+  encrypted to it has aged out, off-site copies included.
+- **After a compromise.** Remove the old key or recipient at once, with no
+  overlap. The backups already encrypted to it stay readable to whoever has
+  the key, so take and check a new backup, then delete the old ones
+  everywhere they were sent, and change the credentials of those places
+  ([Backup destination keys](#backup-destination-keys)).
+- **Which key a backup needs.** `bin/backup verify <stamp> --identity-file
+  /path/to/old.key` checks an older backup with the key you give it. With
+  the wrong one it answers `wrong_key` and names the short ids of the keys
+  that open it (`--json` has the full ids, in `key_ids`).
+- **A lost key can't be recovered.** The backups encrypted to it alone are
+  gone; one that also went to an offline key opens with that.
+
 ---
 
 ## Every other secret `runtime.exs` reads
@@ -882,13 +943,17 @@ verify the feature.
 | `MEILI_MASTER_KEY` | Must match the running Meilisearch instance's key — rotate both together | None; search degrades between the two restarts | A search returns results; run `mix kiln.meili.reindex` if the index was rebuilt |
 | `KILN_VAPID_PRIVATE_KEY` / `KILN_VAPID_PUBLIC_KEY` | `mix kiln.vapid.gen`, set **both** halves, restart | **None** — rotation invalidates every live push subscription; the push service answers 403 and the row is pruned | Subscribers must re-enable notifications; expect the subscription count to drop to zero |
 | `KILN_PROVENANCE_PRIVATE_KEY` (or `KILN_PROVENANCE_KEY_FILE`) | Set the new key; **add the old key's public half** to `KILN_PROVENANCE_RETIRED_KEY_FILES` so previously signed anchors still verify | **Yes** — this is the one secret in the whole system with a real retired-key mechanism | `mix kiln.audit.verify` still verifies anchors signed under the old key; if it starts reporting them unsigned, the retired-key list is wrong. If you no longer trust the old key, don't register it as retired: revoke its id in `KILN_PROVENANCE_REVOKED_KEY_IDS` in the same deploy and re-fire published content (`mix kiln.refire_all`); anchors it signed then read unverifiable ([provenance.md](provenance.md#revoke-a-key-you-no-longer-trust)) |
+| The file `KILN_PROVENANCE_ML_DSA_KEY_FILE` names | Add the old key's public half to `KILN_PROVENANCE_RETIRED_KEY_FILES`, then set the new file on every node and restart | **Yes**, through the same retired-key list | `GET /api/provenance/public-key` lists the new key as `active` in `additional_keys` and the old one as `retired`. If you no longer trust the old key, revoke its id instead and re-fire published content |
+| The ML-DSA-65 key Kiln generated (`KilnCMS.Provenance.SigningKey`) | In the app: **Configure → Outbound → Content signing** → *Rotate key*, as a platform admin, or `KilnCMS.Release.rotate_provenance_signing_key/1` over `rpc`. No restart. Save the new public key outside the database ([steps](provenance.md#rotate-the-generated-ml-dsa-65-key)) | **Yes**: the old key stays as retired, without its private half | `additional_keys` on `GET /api/provenance/public-key` lists the new key as `active` and the old one as `retired`, within five minutes. If the old key leaked, revoke its id as well ([order](provenance.md#if-the-generated-ml-dsa-65-key-leaked)) |
 | `KILN_GOVERNANCE_WITNESS_TOKEN` | Set and restart; rotate at the witness endpoint in the same window | Endpoint-dependent | The next checkpoint posts successfully |
 | `UNSPLASH_ACCESS_KEY` | Set and restart | None needed — read-only, no stored state | The Unsplash tab in the media library returns results |
 | `CHALLENGE_SECRET_KEY` (or the file `CHALLENGE_SECRET_KEY_FILE` names) | Create the new secret at the provider, then set it. The variable needs a restart on every node; the file is read at each verification, so replacing its contents takes effect with no restart. Rotate `CHALLENGE_SITE_KEY` with it if the provider issued a new pair (that one needs a restart) | Provider-dependent. While a node holds a secret the provider no longer accepts, Turnstile verifications count as the provider being unavailable (sign-ins are let through within [the outage bounds](human-verification.md#when-the-provider-is-down)), and reCAPTCHA refuses every challenged sign-in, registration and form | Trigger a challenge (a few failed sign-ins on one address) and complete it |
+| A site's human-verification secret key (`KilnCMS.CMS.SiteChallengeSettings`) | Per-site, in the database, vault-encrypted. Create the new secret at the site's provider account, enter it in `/editor/human-verification` on that site and save. No restart | Until it is saved, once the provider no longer accepts the old one: Turnstile entries are held in Spam, and with reCAPTCHA every visitor gets the form back | Send a real entry: it carries a **Verified** badge |
 | Off-site backup credentials (`RCLONE_CONFIG_<NAME>_*`, a mounted `rclone.conf`, or a connection-string `BACKUP_RCLONE_REMOTE`; also what **Rclone remote** destinations read) | Create the new key at the storage provider, set it in the app's environment (and in the cron entry, for `backup.sh`), restart, then revoke the old key. A mounted `rclone.conf` is read each time a backup starts `rclone`, so replacing it needs no restart. An S3-compatible storage destination's key is rotated in the app instead ([Backup destination keys](#backup-destination-keys)) | Yes, while both provider keys are valid | Click **Test** on each affected row of Backups → **Destinations**, then take a backup from **Backups** (`/editor/backups`): it ends `Succeeded` with no **Partly off-site** badge, and **Last in-app backup off-site** under **Where backups go** lists each destination as `ok`. A rejected key fails that destination with the rclone error beside it; it fails the run, in the **Last run failed** box, only when no destination was reached |
+| Backup encryption key (`BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_KEY_FILE`; an offline key in `BACKUP_ENCRYPTION_RECIPIENT`) | Make a new key, put it on every node and on cron's line as a new file, restart, and keep the old key as long as a backup encrypted to it is left ([Backup encryption keys](#backup-encryption-keys)) | Yes: old backups open with the old key, new ones with the new key | **Backups → Settings** shows the new short id, and `bin/backup verify` on a new backup prints an `ok decrypt` line |
 | `ADMIN_PASSWORD` / `EDITOR_PASSWORD` | Seed-only; change the password in the app, not the variable | — | — |
 | Webhook endpoint secrets (`KilnCMS.CMS.WebhookEndpoint`) | Per-endpoint, in the database, vault-encrypted — so they move with the rest of the vault when you re-encrypt (*Data at rest*, under `SECRET_KEY_BASE` above). *Rotate secret* at `/editor/webhooks` only to mint a *new* secret; it takes effect at once, with no overlap | Consumer-dependent — a consumer verifying signatures will reject deliveries until it has the new secret | A delivery succeeds; `consecutive_failures` stays at 0 |
-| API keys (`kiln_…`) | Mint a new key, hand it to the consumer, then destroy the old row. A drafts-only (`draft_write`) key minted with a **Self-rotation** window at `/editor/api-keys` rotates itself: the service calls `POST /api/keys/rotate` with it and gets a new key, and the old one is revoked in the same step | Overlap is under your control — both keys work until you delete one. A self-rotated key has none: the old key stops working when the new one is issued | The consumer's requests still succeed |
+| API keys (`kiln_…`) | Create a new key at `/editor/api-keys`, hand it to the consumer, then click **Revoke** on the old one once its **Last used** date stops moving. If the old key was limited to networks, enter the same ones on the new key: they are not copied. A drafts-only (`draft_write`) key minted with a **Self-rotation** window at `/editor/api-keys` rotates itself: the service calls `POST /api/keys/rotate` with it and gets a new key limited to the same networks, and the old one is revoked in the same step | Overlap is under your control — both keys work until you revoke one. A self-rotated key has none: the old key stops working when the new one is issued | The consumer's requests still succeed |
 
 ---
 
@@ -979,8 +1044,8 @@ to be exercised.
 | Coolify (this project's production) | Application → Environment variables | *Redeploy* |
 | `docker-compose.prod.yml` reference stack | `.env.prod` | `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d` |
 | Kubernetes / other orchestrator | Secret → env | Roll the deployment; instances restart one at a time |
-| Backup cron | `/etc/cron.d/kiln-backup` (`DATABASE_URL`, `BACKUP_RCLONE_REMOTE`) | Next scheduled run — test it by hand first |
-| In-app backups and backup schedules | The app's own environment (`DATABASE_URL` or `BACKUP_DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `RCLONE_CONFIG*`) | Restart the app; test with **Back up now** on `/editor/backups` |
+| Backup cron | `/etc/cron.d/kiln-backup` (`DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `BACKUP_ENCRYPTION_*`) | Next scheduled run — test it by hand first |
+| In-app backups and backup schedules | The app's own environment (`DATABASE_URL` or `BACKUP_DATABASE_URL`, `BACKUP_RCLONE_REMOTE`, `RCLONE_CONFIG*`, `BACKUP_ENCRYPTION_*`) | Restart the app; test with **Back up now** on `/editor/backups` |
 | Backup destinations' secret fields (an S3-compatible storage destination's keys, an SFTP server destination's password or private key, a WebDAV server destination's password) | The database, entered on Backups → **Destinations** | **Save destination**, no restart; test with the row's **Test** ([Backup destination keys](#backup-destination-keys)) |
 | rclone off-site remote | `rclone.conf` on the host | Next run — test with `./scripts/backup.sh all` |
 

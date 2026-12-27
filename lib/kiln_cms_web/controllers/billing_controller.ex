@@ -135,6 +135,15 @@ defmodule KilnCMSWeb.BillingController do
           :settings_unavailable ->
             {:halted, registration_unavailable(conn)}
 
+          :closed ->
+            {:halted,
+             conn
+             |> put_flash(
+               :error,
+               gettext("Registration is closed on this site, so you can't join it.")
+             )
+             |> redirect(to: ~p"/account")}
+
           _other ->
             Logger.error("billing checkout: could not start membership: #{inspect(reason)}")
             {:halted, fail(conn)}

@@ -139,6 +139,7 @@ defmodule KilnCMSWeb.SignInLive do
       socket
       |> assign(:site_sso, KilnCMS.Accounts.SiteSso.sign_in_option(resolved.assigns.current_org))
       |> assign(:passkey?, passkey_host?(resolved))
+      |> close_registration(resolved.assigns.current_org)
 
     # The client and org the sign-in action's audit hook records (#2241).
     socket =
@@ -167,8 +168,35 @@ defmodule KilnCMSWeb.SignInLive do
   # vouched for at mount, so a `live_patch` naming another org's host cannot
   # hand AshAuthentication that host.
   @impl true
+  def handle_params(
+        _params,
+        _uri,
+        %{assigns: %{live_action: :register, registration_closed?: true}} = socket
+      ) do
+    {:noreply,
+     socket
+     |> put_flash(:error, gettext("Registration is closed on this site."))
+     |> push_navigate(to: ~p"/sign-in")}
+  end
+
   def handle_params(params, uri, socket),
     do: Upstream.handle_params(params, KilnCMSWeb.LiveUserAuth.vouch_uri(socket, uri), socket)
+
+  # A site that closed registration (`SiteRegistration` `registration_closed`)
+  # offers no register form: `AuthOverrides.RegistrationClosed` takes the form
+  # and its link off the page, and `handle_params/3` above sends `/register`
+  # itself to `/sign-in`. Only a setting read as closed does: an unreadable one
+  # leaves the form up, and the action answers that registration is
+  # unavailable for a moment, which is true and worth retrying.
+  defp close_registration(socket, org) do
+    closed? = KilnCMS.Accounts.RegistrationPolicy.closed(org) == {:ok, true}
+
+    socket
+    |> assign(:registration_closed?, closed?)
+    |> update(:overrides, fn overrides ->
+      if closed?, do: [AuthOverrides.RegistrationClosed | overrides], else: overrides
+    end)
+  end
 
   # Upstream's page, then — on `/sign-in` only — the site's own single sign-on
   # (#1561): a button when the site has a usable provider with a verified

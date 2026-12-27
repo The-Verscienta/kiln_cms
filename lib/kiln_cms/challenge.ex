@@ -12,11 +12,11 @@ defmodule KilnCMS.Challenge do
   actions themselves; this module is the operator's configuration and the one
   place a token is verified.
 
-  ## Operator-only, and deployment-wide
+  ## Sign-in and registration are the operator's, deployment-wide
 
-  Everything here is the operator's: the provider, its keys, and the modes.
-  There is no per-site setting, and that is a security property rather than a
-  missing feature. An account is global — one `User` signs in on every site it
+  Everything about them is the operator's: the provider, its keys, and the
+  modes. They have no per-site setting, and that is a security property rather
+  than a missing feature. An account is global — one `User` signs in on every site it
   belongs to — so a site that could turn sign-in challenges off would be the
   door every *other* site's users are guessed through. Whether a challenge is
   needed is decided from the account's and the caller's own counters, never
@@ -60,6 +60,14 @@ defmodule KilnCMS.Challenge do
   (`KilnCMS.CMS.Validations.ChallengeAvailable`). What a form submission's
   answer does is `KilnCMS.Challenge.Gate.form/3`'s to decide.
 
+  A site may also bring its own provider and keys for its forms, or turn them
+  off for all of them (#2505, `KilnCMS.CMS.SiteChallengeSettings`). So nothing
+  about a form reads `config/0`: `KilnCMS.Challenge.SiteSettings` answers the
+  `Config` in force for the form's site, whose `source` says whose keys it
+  carries, and the functions here take that. A site's keys are kept out of
+  everything node-wide on this page: the outage window, the probe, and the
+  counter that notices a wrong reCAPTCHA secret.
+
   ## When nothing is required
 
   With no provider, an id no installed provider answers to, a provider that
@@ -73,7 +81,7 @@ defmodule KilnCMS.Challenge do
 
   ## Resolved once
 
-  The named provider is resolved and checked once per node and value
+  A provider in use is resolved and checked once per node and value
   (`:persistent_term`), into a `Descriptor`. Request paths read only that:
   they never call a provider's callbacks, so a plugin's provider cannot slow
   or crash a page by what its `widget/0` does. Only `verify/2` runs per
@@ -251,6 +259,7 @@ defmodule KilnCMS.Challenge do
   alias KilnCMS.Challenge.Providers.Recaptcha
   alias KilnCMS.Challenge.Providers.Turnstile
   alias KilnCMS.Challenge.Registry
+  alias KilnCMS.Challenge.SiteSettings
   alias KilnCMS.Challenge.Siteverify
   alias KilnCMS.Challenge.Transport
 
@@ -360,6 +369,11 @@ defmodule KilnCMS.Challenge do
     The resolved configuration: `provider` (the module) and `descriptor` are
     `nil` whenever nothing may be required (see `KilnCMS.Challenge`), and both
     modes are then `:off`.
+
+    `source` is whose keys these are: the operator's, or one site's own for its
+    public forms (`KilnCMS.Challenge.SiteSettings`). `held` is set when a site's
+    own settings exist but cannot be used: nothing can be drawn or verified, and
+    a form that asks for a check still needs one, so what it is sent is held.
     """
     @enforce_keys [
       :provider,
@@ -370,7 +384,10 @@ defmodule KilnCMS.Challenge do
       :api_sign_in,
       :forms
     ]
-    defstruct @enforce_keys
+    defstruct @enforce_keys ++ [source: :operator, held: nil]
+
+    @type source :: :operator | {:site, Ash.UUID.t()}
+    @type held :: :settings_unreadable | :provider_gone
 
     @type t :: %__MODULE__{
             provider: module() | nil,
@@ -379,7 +396,9 @@ defmodule KilnCMS.Challenge do
             sign_in: :off | :adaptive,
             registration: :off | :adaptive | :always,
             api_sign_in: boolean(),
-            forms: boolean()
+            forms: boolean(),
+            source: source(),
+            held: held() | nil
           }
   end
 
@@ -409,6 +428,66 @@ defmodule KilnCMS.Challenge do
         off()
     end
   end
+
+  @doc """
+  Whether the operator lets public forms ask for a challenge at all: the kill
+  switch is off and `forms` is not `false` (`CHALLENGE_FORMS`). The ceiling a
+  site's own keys are held to (`KilnCMS.Challenge.SiteSettings`), which unlike
+  `forms_available?/1` does not depend on the operator having a provider.
+  """
+  @spec forms_allowed?() :: boolean()
+  def forms_allowed? do
+    opts = settings()
+    opts[:disabled] != true and opts[:forms] != false
+  end
+
+  @doc """
+  The providers a site may pick for its own keys, as `{id, label}`: the
+  built-in ones, and the plugin's the operator named (`CHALLENGE_PROVIDER`),
+  whether or not the operator's own keys are set. A plugin's provider is the
+  operator's to vet, because its script runs on the site's pages.
+  """
+  @spec site_providers() :: [{String.t(), String.t()}]
+  def site_providers do
+    named = settings()[:provider]
+    built_in = Enum.map(Registry.built_in(), & &1.id())
+    ids = if is_binary(named) and named != "", do: built_in ++ [named], else: built_in
+
+    for id <- Enum.uniq(ids), {:ok, descriptor} <- [descriptor(id)] do
+      {descriptor.id, descriptor.label}
+    end
+  end
+
+  @doc """
+  The `Config` for a site's own keys on its public forms, or `:provider_gone`
+  when `provider_id` is no longer one a site may pick (`site_providers/0`).
+  Sign-in and registration are `:off` in it: they are never a site's.
+  """
+  @spec site_config(Ash.UUID.t(), String.t(), String.t()) :: {:ok, Config.t()} | :provider_gone
+  def site_config(org_id, provider_id, site_key) do
+    with true <- List.keymember?(site_providers(), provider_id, 0),
+         {:ok, descriptor} <- descriptor(provider_id) do
+      {:ok,
+       %{
+         off()
+         | provider: descriptor.module,
+           descriptor: descriptor,
+           site_key: site_key,
+           forms: true,
+           source: {:site, org_id}
+       }}
+    else
+      _not_usable -> :provider_gone
+    end
+  end
+
+  @doc "The `Config` of a site whose own settings exist but cannot be used."
+  @spec held_config(Ash.UUID.t(), Config.held()) :: Config.t()
+  def held_config(org_id, reason), do: %{off() | source: {:site, org_id}, held: reason}
+
+  @doc "The `Config` of a site that turned the check off for its forms."
+  @spec site_off_config(Ash.UUID.t()) :: Config.t()
+  def site_off_config(org_id), do: %{off() | source: {:site, org_id}}
 
   @doc "Whether any surface can ask for a challenge right now."
   @spec enabled?(Config.t()) :: boolean()
@@ -480,9 +559,11 @@ defmodule KilnCMS.Challenge do
   end
 
   @doc """
-  Whether a form may ask for a challenge at all: a usable provider, and the
+  Whether a form's widget can be drawn at all: a usable provider, and the
   operator has not turned forms off (`forms: false`, `CHALLENGE_FORMS`). The
-  kill switch and an unusable provider both leave `provider` `nil`.
+  kill switch and an unusable provider both leave `provider` `nil`. `false`
+  too when a site's own settings cannot be used (`held`), where
+  `form_required?/2` is still `true`.
   """
   @spec forms_available?(Config.t()) :: boolean()
   def forms_available?(%Config{provider: nil}), do: false
@@ -493,8 +574,13 @@ defmodule KilnCMS.Challenge do
   one (`challenge: :always`) and `forms_available?/1`. The form's own setting
   is clamped here on every read, so turning the operator's switch off takes
   effect everywhere at once without touching a single row.
+
+  Also when the site's own settings are set but cannot be used (`held`): there
+  is no widget to complete, and everything the form is sent is held. A fault in
+  the settings must not quietly take the check off.
   """
   @spec form_required?(Config.t(), map() | nil) :: boolean()
+  def form_required?(%Config{held: held}, %{challenge: :always}) when held != nil, do: true
   def form_required?(%Config{} = config, %{challenge: :always}), do: forms_available?(config)
   def form_required?(%Config{}, _form), do: false
 
@@ -502,10 +588,13 @@ defmodule KilnCMS.Challenge do
   What a page that draws a form's widget depends on beyond the form itself:
   the provider, the site key and a digest of the widget data the page is
   rendered with, as `"provider:site_key:digest"` — or `""` when no form can
-  ask for a challenge. Part of a delivered page's ETag, so changing any of
+  ask for a challenge, or `"held"` when the site's own settings cannot be used,
+  so a page without the widget is never taken for one with it. Part of a delivered page's ETag, so changing any of
   them (a plugin update that changes its script, say) moves it.
   """
   @spec forms_fingerprint(Config.t()) :: String.t()
+  def forms_fingerprint(%Config{held: held}) when held != nil, do: "held"
+
   def forms_fingerprint(%Config{} = config) do
     if forms_available?(config),
       do: "#{provider_id(config)}:#{config.site_key}:#{config.descriptor.fingerprint}",
@@ -578,14 +667,27 @@ defmodule KilnCMS.Challenge do
   it for; a host the deployment does not serve is someone else's page.
   """
   @spec hostname_allowed?(String.t()) :: boolean()
-  def hostname_allowed?(hostname) when is_binary(hostname) do
-    host = hostname |> String.trim_trailing(".") |> String.downcase()
-
-    host in Enum.map(Keyword.get(settings(), :hostnames, []), &String.downcase/1) or
-      KilnCMSWeb.Tenant.deployment_host?(host)
-  end
+  def hostname_allowed?(hostname) when is_binary(hostname),
+    do: listed_hostname?(hostname) or KilnCMSWeb.Tenant.deployment_host?(hostname)
 
   def hostname_allowed?(_hostname), do: false
+
+  @doc """
+  `hostname_allowed?/1` for the keys `config` carries. A site's own keys are
+  good only on that site's hosts (`KilnCMSWeb.Tenant.serves_org?/2`) and the
+  operator's `hostnames:`: a token solved on another site of the deployment was
+  solved for somebody else's form. The operator's keys keep the wider rule.
+  """
+  @spec hostname_allowed?(String.t(), Config.t()) :: boolean()
+  def hostname_allowed?(hostname, %Config{source: {:site, org_id}}) when is_binary(hostname),
+    do: listed_hostname?(hostname) or KilnCMSWeb.Tenant.serves_org?(hostname, org_id)
+
+  def hostname_allowed?(hostname, %Config{}), do: hostname_allowed?(hostname)
+
+  defp listed_hostname?(hostname) do
+    host = hostname |> String.trim_trailing(".") |> String.downcase()
+    host in Enum.map(Keyword.get(settings(), :hostnames, []), &String.downcase/1)
+  end
 
   @doc """
   Whether the provider has answered "unavailable" on this node within the
@@ -704,7 +806,7 @@ defmodule KilnCMS.Challenge do
       do: OutageProbe.note_answer()
 
     if config.provider == Recaptcha and provider_answered?(token, result),
-      do: note_recaptcha_answer(result)
+      do: note_recaptcha_answer(config, result)
 
     with {:error, {:unavailable, reason}} <- result do
       # A form check never opens the outage window: that window is what lets a
@@ -727,7 +829,8 @@ defmodule KilnCMS.Challenge do
       %{
         provider: provider_id(config),
         action: action,
-        result: result_class(result)
+        result: result_class(result),
+        source: source_class(config)
       }
     )
 
@@ -814,6 +917,36 @@ defmodule KilnCMS.Challenge do
     outcome
   end
 
+  @doc """
+  Asks a built-in provider about the secret a site saved, with a token that
+  cannot be genuine (`KilnCMS.Challenge.Siteverify.probe/3`), for the "test the
+  keys" button. `:refused` when the provider said the secret is wrong,
+  `:answered` when it judged the token instead, `:unreachable` when there was no
+  answer to read (including when this node could not ask), and `:not_supported`
+  for a plugin's provider, which is never called for a token nobody submitted.
+
+  Not `probe_outage/1`: it notes nothing and arms nothing, so what a site admin
+  tests can never open the window that lets sign-ins through.
+  """
+  @spec probe_secret(Config.t(), String.t()) ::
+          :answered | :refused | :unreachable | :not_supported
+  def probe_secret(%Config{} = config, secret) when is_binary(secret) do
+    case probe_target(config) do
+      nil ->
+        :not_supported
+
+      url ->
+        fn post -> Siteverify.probe(url, secret, Siteverify.conclusive(post)) end
+        |> run_check(true)
+        |> case do
+          {:error, {:unavailable, :not_configured}} -> :refused
+          {:error, {:unavailable, _reason}} -> :unreachable
+          {:error, {:overloaded, _reason}} -> :unreachable
+          _judged_the_token -> :answered
+        end
+    end
+  end
+
   # Only the built-in providers, whose request Kiln writes itself: a plugin's
   # `verify/2` is never called for a token nobody submitted.
   defp probe_target(%Config{provider: provider} = config),
@@ -846,7 +979,7 @@ defmodule KilnCMS.Challenge do
   defp precheck(_token), do: {:error, :malformed}
 
   defp ask(config, token, action, opts) do
-    case secret() do
+    case secret(config) do
       {:ok, secret} ->
         test_keys? = test_keys_active?(config, secret)
 
@@ -865,7 +998,9 @@ defmodule KilnCMS.Challenge do
             Keyword.get(opts, :hostname?)
           end
 
-        fn post -> config.provider.verify(token, provider_opts ++ [post: post]) end
+        fn post ->
+          config.provider.verify(token, provider_opts ++ [post: provider_post(config, post)])
+        end
         |> run_check(built_in?(config))
         |> enforce_claims(action_name(action), hostname?)
 
@@ -873,6 +1008,19 @@ defmodule KilnCMS.Challenge do
         {secret_error(reason), nil}
     end
   end
+
+  # Turnstile answers a wrong secret with a 400, which `Siteverify` reads as
+  # the token being refused. With a site's own keys that would turn every
+  # visitor away for a typo in the settings, so there it is read as the secret
+  # being refused and the submission is held. Not for the operator's keys: the
+  # same reading at sign-in would open the outage window where it is closed.
+  defp provider_post(%Config{source: {:site, _org_id}} = config, post),
+    do: if(built_in?(config), do: Siteverify.secret_refusals(post), else: post)
+
+  defp provider_post(%Config{}, post), do: post
+
+  defp secret(%Config{source: {:site, _org_id}} = config), do: SiteSettings.secret(config)
+  defp secret(%Config{}), do: secret()
 
   @doc false
   # What a check comes to when its secret could not be read (`reason` is
@@ -1296,6 +1444,9 @@ defmodule KilnCMS.Challenge do
   defp provider_id(%Config{descriptor: nil}), do: nil
   defp provider_id(%Config{descriptor: descriptor}), do: descriptor.id
 
+  defp source_class(%Config{source: {:site, _org_id}}), do: :site
+  defp source_class(%Config{}), do: :operator
+
   defp action_name(:sign_in), do: "sign_in"
   defp action_name(:register), do: "register"
   defp action_name(:form), do: "form"
@@ -1442,6 +1593,16 @@ defmodule KilnCMS.Challenge do
   # The provider refused the secret, or it could not be read: every check now
   # fails open (within its bounds) until an operator fixes it, so say so
   # loudly — at most once a minute per node.
+  defp log_secret_refused(%Config{source: {:site, org_id}} = config) do
+    SiteSettings.log_once(
+      org_id,
+      :secret,
+      "its secret key for #{provider_id(config)} was refused by the provider, could not be " <>
+        "read, or had just been changed. The site's form submissions are held for review " <>
+        "until its keys work again (/editor/human-verification on that site)."
+    )
+  end
+
   defp log_secret_refused(config) do
     allowed? =
       match?(
@@ -1479,35 +1640,50 @@ defmodule KilnCMS.Challenge do
   @all_invalid_window :timer.minutes(5)
   @all_invalid_min 20
 
-  defp note_recaptcha_answer(result) do
+  # A site's own keys are counted apart from the operator's and from every
+  # other site's: one site's wrong secret says nothing about the operator's, and
+  # its refusals must not hide, or look like, theirs.
+  defp note_recaptcha_answer(config, result) do
     local = KilnCMS.Accounts.ThrottleStore.Local
-    answers = local.inc(:challenge_recaptcha_answers, @all_invalid_window)
+    answers = local.inc({:challenge_recaptcha_answers, config.source}, @all_invalid_window)
+    not_invalid = {:challenge_recaptcha_not_invalid, config.source}
 
-    if result != {:error, :invalid},
-      do: local.inc(:challenge_recaptcha_not_invalid, @all_invalid_window)
+    if result != {:error, :invalid}, do: local.inc(not_invalid, @all_invalid_window)
 
-    if answers >= @all_invalid_min and
-         local.get(:challenge_recaptcha_not_invalid, @all_invalid_window) == 0 and
+    if answers >= @all_invalid_min and local.get(not_invalid, @all_invalid_window) == 0 and
          match?(
            {:allow, _count},
-           local.hit(:challenge_recaptcha_all_invalid_logged, @all_invalid_window, 1)
+           local.hit(
+             {:challenge_recaptcha_all_invalid_logged, config.source},
+             @all_invalid_window,
+             1
+           )
          ) do
-      Logger.warning(
-        "Human verification (recaptcha): all #{answers} reCAPTCHA checks Google answered on " <>
-          "this node in the current 5-minute window were refused as invalid, so nobody who " <>
-          "must pass the check can sign in, register or send a form. The most likely cause " <>
-          "is a wrong CHALLENGE_SECRET_KEY: Google answers a wrong secret with " <>
-          "invalid-input-response, the same code as a bad token. Check that the secret " <>
-          "belongs to the same reCAPTCHA v2 key as CHALLENGE_SITE_KEY. If it does, the " <>
-          "tokens came from a v3 key, or were junk sent by a script (to a public form, say) " <>
-          "while no real visitor passed."
-      )
+      Logger.warning(all_invalid_message(config, answers))
     end
 
     :ok
   rescue
     # The node-local table is not running: nothing to count with.
     ArgumentError -> :ok
+  end
+
+  defp all_invalid_message(%Config{source: {:site, org_id}}, answers) do
+    "Human verification for site #{org_id} (recaptcha, its own keys): all #{answers} reCAPTCHA " <>
+      "checks Google answered on this node in the current 5-minute window were refused as " <>
+      "invalid. The most likely cause is a wrong secret key: Google answers one with the same " <>
+      "code as a bad token. Check the site's keys at /editor/human-verification on that site."
+  end
+
+  defp all_invalid_message(%Config{}, answers) do
+    "Human verification (recaptcha): all #{answers} reCAPTCHA checks Google answered on " <>
+      "this node in the current 5-minute window were refused as invalid, so nobody who " <>
+      "must pass the check can sign in, register or send a form. The most likely cause " <>
+      "is a wrong CHALLENGE_SECRET_KEY: Google answers a wrong secret with " <>
+      "invalid-input-response, the same code as a bad token. Check that the secret " <>
+      "belongs to the same reCAPTCHA v2 key as CHALLENGE_SITE_KEY. If it does, the " <>
+      "tokens came from a v3 key, or were junk sent by a script (to a public form, say) " <>
+      "while no real visitor passed."
   end
 
   # Says what this node was short of, and never that the provider failed. At
@@ -1573,18 +1749,23 @@ defmodule KilnCMS.Challenge do
 
   # Resolved and checked at most once per node for each provider id and
   # `providers:` value — the only parts that can change after boot (the
-  # plugin list is fixed per build). One slot, so a test that cycles through
-  # configurations never grows `:persistent_term`.
+  # plugin list is fixed per build). One term holding an entry per id, because
+  # the operator's provider and the sites' are in use at the same time (#2505)
+  # and a single slot would be rewritten on every other request. It stays small:
+  # an id gets here only as the operator's or as one of `site_providers/0`. Two
+  # processes adding an entry at once can drop one, which is resolved again.
   defp descriptor(id) do
-    cache_key = {id, Keyword.get(settings(), :providers, [])}
+    providers = Keyword.get(settings(), :providers, [])
+    memo = :persistent_term.get(@descriptor_key, nil)
 
-    case :persistent_term.get(@descriptor_key, nil) do
-      {^cache_key, resolved} ->
+    case memo do
+      {^providers, %{^id => resolved}} ->
         resolved
 
-      _stale ->
+      _missing ->
         resolved = resolve(id)
-        :persistent_term.put(@descriptor_key, {cache_key, resolved})
+        known = if match?({^providers, _known}, memo), do: elem(memo, 1), else: %{}
+        :persistent_term.put(@descriptor_key, {providers, Map.put(known, id, resolved)})
         resolved
     end
   end

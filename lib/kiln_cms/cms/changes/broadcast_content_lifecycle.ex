@@ -4,8 +4,9 @@ defmodule KilnCMS.CMS.Changes.BroadcastContentLifecycle do
   restored, so an editor learns it the moment it happens rather than on its
   next write (#2529).
 
-  Attached to `:destroy` (`event: :trashed`), `:purge` (`event: :purged`) and
-  `:restore` (`event: :restored`) in `KilnCMS.CMS.Content`. It hangs off the
+  Attached to `:destroy` and `:sweep_untitled` (`event: :trashed`), `:purge`
+  and `:purge_expired` (`event: :purged`) and `:restore` (`event: :restored`)
+  in `KilnCMS.CMS.Content`. It hangs off the
   actions, not the editor, for the reason `BroadcastTaskBlock` does: most
   trashes never pass through an editor. The bulk bar, the JSON:API and GraphQL
   deletes, account removal and the `sweep_untitled`/`purge_trashed` triggers

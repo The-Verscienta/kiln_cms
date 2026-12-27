@@ -101,7 +101,7 @@ Found with `grep` for `:crypto.*`, `:public_key.*` and algorithm names in `lib/`
 | DKIM (`KilnCMS.Keys`, RSA-2048) | RSA | Email ecosystem | Forge (short-lived) | P4 |
 | ActivityPub HTTP signatures (`lib/kiln_cms/federation/http_signature.ex`) | RSA-SHA256 | Fediverse | Forge | P4 |
 | WebAuthn / passkeys (`wax`) | ES256/RS256 COSE | Authenticators | Forge (live attack only) | P4 |
-| Site SSO (OIDC via Assent) | IdP's JWKS (RS256…) | IdP | Forge | P4 |
+| SSO (OIDC via Assent) | RS256; the operator's provider may use ML-DSA-65 instead ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | IdP | Forge | P4 |
 | SFTP host-key pinning (`…/sftp/host_key.ex`) | Ed25519/ECDSA/RSA | Server | Forge (live MITM only) | P4 |
 | Release image / Hex packages | Hex package signing, container digests | Hex / registry | Forge | P4 |
 
@@ -255,10 +255,19 @@ Audit what Kiln pushes. Add a `push_payload: :minimal` setting, on by default
 under the strict profile. In that mode the payload is only an id and a generic
 title, and the client fetches the detail over TLS.
 
+*As built (#3825):* `KILN_PUSH_PAYLOAD=minimal`, with no id and no fetch.
+Kiln's pushes never held an id, so adding one would disclose more, and
+fetching the detail would put it back on the lock screen. The notification
+opens the inbox instead.
+
 **2.3 Email: no PHI in notification bodies.** Form-submission notifications
 and similar mail travel through relays Kiln does not control. Add a
 per-form or site-wide "notify without contents" option ("New submission —
 view it in Kiln"), on by default under the strict profile.
+
+*As built:* a choice on each form (#3826), and `KILN_WORKFLOW_MAIL_CONTENTS`
+for the whole installation's review, publishing, comment and task mail.
+Automation rules' email is left to the administrator who writes the rule.
 
 **2.4 `SECRET_KEY_BASE` strength.** The vault, cookies and tokens are only as
 strong as this secret. Warn at boot if it has less than 256 bits of entropy
@@ -273,35 +282,115 @@ Document rotation (`docs/secrets-rotation.md` already covers the mechanics).
 `:crypto.generate_key(:mldsa65, …)` and PEM/PKCS#8 encoding. The OID handling
 must follow the IETF LAMPS documents for ML-DSA in X.509, not ad-hoc bytes.
 
-**3.2 Dual-signed provenance manifests.** The manifest's `"alg": "rsa-sha256"`
-becomes a list of signatures, for example `[{alg: "rsa-sha256", kid}, {alg:
-"ml-dsa-65", kid}]`.
+Built as `KilnCMS.Keys.Signing` (#3828). OTP writes the standard forms itself, so
+Kiln has no key encoding of its own. Deriving a public key from the seed needs OTP
+29.2. Provenance manifests are what it signs (3.2). DKIM and federation stay RSA only.
 
-- Verifiers accept a manifest if all the signatures they understand verify.
-  Old verifiers keep working on the RSA signature.
-- Published verification keys gain the ML-DSA key.
+**3.2 Dual-signed provenance manifests.** A manifest gains an ML-DSA-65
+signature beside its RSA one. Manifests are meant to be checked years later, so
+this is the one signature surface worth moving before a quantum computer exists.
+
+- Old verifiers keep working on the RSA signature.
 - The canonicalisation (`provenance/canonical.ex`) is unchanged.
-- `GenerateKeyWorker` creates both keys at `/setup`. Existing installs get an
-  ML-DSA key on upgrade through the same worker.
-- Manifests are meant to be checked years later, so this is the one signature
-  surface worth moving before a quantum computer exists.
+- Shape settled 2026-12-24: `signature` stays the RSA one that old verifiers read,
+  and the ML-DSA one goes inside it, under `additional`. Every verifier drops
+  `signature` before it checks the rest, so old ones still pass. A signed
+  `signed_with` list names each algorithm and its key, so a removed signature
+  or a swapped key id is noticed.
+- A manifest is verified when its ML-DSA signature is valid and its RSA one is
+  valid or by a revoked key. An RSA key id the instance has never held doesn't
+  pass: anyone can write one, while a revocation is the operator's own statement.
+  RSA alone is enough only when `signed_with` doesn't name ML-DSA or the runtime
+  can't check ML-DSA, and never with both signatures required. A signature
+  that fails against a key Kiln holds is always tampering.
+- ML-DSA keys are published in their own list, `additional_keys`. Every entry in
+  `keys` has always been RSA, and some tools fail on any other kind.
+
+*Built (#3829, first part):* storing, publishing and verifying.
+[provenance.md](../provenance.md#manifests-with-two-signatures) describes it.
+
+- `KilnCMS.Provenance.SigningKey`, a table for ML-DSA-65 keys, and
+  `KilnCMS.Provenance.StoredKeys`, which checks a row before it is trusted.
+- `additional_keys` on `/api/provenance/public-key`. The two retired-key lists
+  take ML-DSA-65 public keys, and revocation covers them.
+- `KilnCMS.Provenance.Verdict`, the rules above, and `signatures` on the two
+  verify endpoints.
+- `published_artifacts.manifest_key_ids`, so the coverage count doesn't read
+  every manifest.
+
+*Built (#3829, second part):* generating, signing and requiring both.
+
+- **Generation:** a key at `/setup`, and one for existing installs through a
+  background job about ten minutes after boot. A key of the operator's own can be
+  mounted with `KILN_PROVENANCE_ML_DSA_KEY_FILE`, and is then the only one that
+  signs. A key that exists is never replaced by itself.
+- **Signing:** `signed_with` and the ML-DSA signature on each fire
+  (`KilnCMS.Provenance.MlDsaKey`). The stored private half has to derive the
+  sealed public key. With no usable key the manifest has RSA alone and says so.
+- **Staging:** a new key for the clone after the scrub, which deletes
+  production's.
+- **Requiring both:** `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES`, off by default,
+  and `both_signed` in the coverage count, which says when it is safe to turn on.
+  `required_signatures` on `/api/provenance/public-key` tells outside verifiers.
+
+*Built (#3829, third part):* rotating the generated ML-DSA key. See 3.3.
+
+*Settled:* when RSA alone stops being enough. It does when the operator says so,
+after a full re-fire, and not by a date or by itself. See question 5 under
+[Open questions](#open-questions-for-the-owner). History anchors, checkpoints and
+version signatures stay RSA only, whatever the setting.
 
 **3.3 Key rotation and revocation for provenance keys.** A `kid` on every
 signature, a published key history, and a "retire" that keeps old public keys
 verifiable.
 
-**3.4 SFTP host keys.** Accept new host-key types when OTP adds them. Nothing
-to build until then; host-key pinning only needs to resist a live attacker.
+*Built.* Key ids, the published lists and revocation came before this plan. The
+generated ML-DSA-65 key can now be replaced
+([provenance.md](../provenance.md#rotate-the-generated-ml-dsa-65-key)):
+
+- **Rotate** makes a new key, retires the old one and erases its private half, in
+  one transaction with its entry in the instance security log. From the console's
+  Content signing page, or from a shell on the server.
+- **Retired keys keep verifying.** Rotating revokes nothing and never vouches again
+  for a row that failed its check.
+- **Forget** deletes a retired key that no configured secret opens, and no other.
+
+The generated RSA key still has no rotate action: history anchors and version
+signatures rest on it, and they can't be signed again. Mounting a key takes its place.
+
+**3.4 SFTP host keys.** Accept new host-key types when OTP and OpenSSH have one in
+common. Host-key pinning only needs to resist a live attacker.
+
+*Checked 2026-12-25: nothing to build yet.* OTP 29.2 and OpenSSH both have
+post-quantum host keys now, but not the same ones:
+
+- **OTP** has ML-DSA alone (`ssh-mldsa-44`, `-65` and `-87`), turned off by default
+  because the SSH specification is still a draft.
+- **OpenSSH** has only ML-DSA paired with a classical key (`ssh-mldsa44-ed25519`, on
+  by default in recent releases, and `ssh-mldsa87-p384` in its development branch).
+
+Trusting OTP's types would therefore not work with an OpenSSH server. It would also
+tie a pinned key to names that may still change. Build this when OTP supports a type
+that OpenSSH offers.
 
 ## Phase 4: watch list (ecosystem-dependent)
 
 Check these each release during `release-docs`. Act when the dependency
 ships support, not before.
 
+Updated 2026-12-22: single sign-on is the first row to move, for the operator's
+provider only. ML-DSA in signed tokens is a published standard (RFC 9964), and
+Assent takes a JWT adapter, so support in Assent itself wasn't needed. Accepting
+"what the JWKS offers" wouldn't have been enough: Assent compares each token with
+one expected algorithm, so the operator has to name it.
+
 | Surface | Waiting on | Kiln action when it lands |
 |---|---|---|
 | WebAuthn | ML-DSA COSE algorithms (IANA/IETF COSE) in authenticators and `wax` | Add the algorithms to the allowed list in `KilnCMS.Accounts.WebAuthn` |
-| Site SSO | IdPs publishing ML-DSA JWKs (JOSE drafts), Assent support | Nothing: accept what the JWKS offers |
+| Operator SSO (`OIDC_*`) | More providers that sign with ML-DSA-65. A full sign-in from a release image passed on 2026-12-23 ([#4002](https://github.com/The-Verscienta/kiln_cms/issues/4002)) | Built: `OIDC_ID_TOKEN_ALG=ML-DSA-65` ([sso.md](../sso.md#accept-id-tokens-signed-with-ml-dsa-65)). Next, drop the `KilnCMS.Accounts.OperatorSso` transformer once ash_authentication accepts the algorithm's name |
+| SFTP host keys | OTP and OpenSSH sharing a post-quantum host key type (3.4) | Add the type to `KilnCMS.Backups.Destination.Sftp.HostKey` |
+| Site SSO (`/editor/site-sso`) | A site that needs it | Offer the same choice per site. `KilnCMS.Accounts.SiteSso` calls Assent directly and is `RS256` only today |
+| Hybrid ID token signatures | The IETF JOSE composite signature draft becoming final | Accept it beside ML-DSA-65 ([ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md), amendment of 2026-12-22) |
 | DKIM | An IETF post-quantum DKIM algorithm | A new `KilnCMS.Keys` type + DNS record helper |
 | ActivityPub | RFC 9421 adoption, then PQ algorithms in the fediverse | Medical sites will usually leave federation off. Document that |
 | Web Push / VAPID | A new RFC 8291 successor | Swap in `push/encryption.ex` |
@@ -392,3 +481,12 @@ on 5. Issue 8 can run alongside Phase 1.
    history) but it is the larger, riskier build.
 4. **Which hosting platforms do medical customers actually use?** Phase 1.3
    should verify those first.
+5. **From when does an RSA signature alone stop counting?** *Settled
+   2026-12-25:* when the operator turns on
+   `KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES`, which is off by default. A manifest
+   without an ML-DSA signature is then `unverifiable`, never `tampered`, because
+   honest older ones look the same. A rule tied to a date would have been
+   guesswork for installs that upgrade at different times, and the claimed date is
+   part of what a forger writes
+   ([ADR 0109](../decisions/0109-key-exchange-goes-hybrid-post-quantum-first-on-otps-own-crypto-and-refusing-classical-is-opt-in.md),
+   amendment of 2026-12-25).

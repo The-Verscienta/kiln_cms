@@ -382,6 +382,23 @@ defmodule KilnCMS.DocumentProcessorTest do
 
       assert {:ok, stripped} = DocumentProcessor.strip_metadata(restricted)
       on_exit(fn -> File.rm(stripped) end)
+
+      # A stranger's is refused: a scanner may not see inside it (part of #2263).
+      assert DocumentProcessor.strip_metadata(restricted, strict: true) == {:error, :restricted}
+    end
+
+    @tag :qpdf
+    test "strict: strips an ordinary PDF, and names a password (part of #2263)" do
+      source = pdf_with_metadata()
+      locked = source <> "-locked"
+      on_exit(fn -> File.rm(locked) end)
+
+      {_out, 0} =
+        System.cmd("qpdf", ["--encrypt", "secret", "owner", "256", "--", source, locked])
+
+      assert {:ok, stripped} = DocumentProcessor.strip_metadata(source, strict: true)
+      on_exit(fn -> File.rm(stripped) end)
+      assert DocumentProcessor.strip_metadata(locked, strict: true) == {:error, :encrypted}
     end
 
     @tag :qpdf

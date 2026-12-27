@@ -18,6 +18,8 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Backups
+  alias KilnCMS.Test.LocatedDestinations
+  alias KilnCMS.Test.LocatedDestinations.{Located, LocatedOther}
   alias KilnCMSWeb.BackupDestinationsLive
 
   @path "/editor/backups/destinations"
@@ -450,6 +452,11 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
                "Required for a private host unless <bucket>.<host> is listed in BACKUP_S3_PRIVATE_HOSTS."
              )
 
+      assert has_element?(
+               lv,
+               ~s(#destination-new-path_style[aria-describedby="destination-new-path_style-hint"])
+             )
+
       html =
         lv
         |> form("#destination-form",
@@ -712,6 +719,138 @@ defmodule KilnCMSWeb.BackupDestinationsLiveTest do
 
       refute has_element?(lv, "#backup-destination-#{unpruned.id} [data-role=prune-blocked]")
       refute has_element?(lv, "#backup-destination-#{disabled.id} [data-role=prune-blocked]")
+    end
+
+    test "a plugin's destination beside another plugin's says why it isn't pruned (#3864)", %{
+      conn: conn
+    } do
+      LocatedDestinations.install!([Located, LocatedOther])
+
+      own =
+        fake!(%{kind: "located_test", settings: %{"store" => "eu-1", "path" => "kiln"}})
+
+      fake!(%{kind: "located_other_test", settings: %{"store" => "x"}, enabled: false})
+
+      assert has_element?(
+               mount(conn),
+               "#backup-destination-#{own.id} [data-role=prune-blocked]",
+               "Not pruned: another plugin's destination, or one of this kind whose " <>
+                 "location can't be told, may write to the same place"
+             )
+    end
+
+    test "plugins that don't say where they write hold the page up for one deadline, and " <>
+           "aren't pruned (#3864)",
+         %{conn: conn} do
+      LocatedDestinations.install!([Located], callback_timeout_ms: 300)
+
+      # Seeded: a save asks the plugin, and is refused.
+      rows =
+        for n <- 1..8 do
+          Ash.Seed.seed!(KilnCMS.Backups.DestinationConfig, %{
+            name: "Slow #{n}",
+            kind: "located_test",
+            settings: %{"store" => "eu-1", "path" => "p#{n}", "location_mode" => "sleep"},
+            enabled: true,
+            prune: true
+          })
+        end
+
+      conn = log_in(conn, platform_admin())
+      {micros, {:ok, lv, _html}} = :timer.tc(fn -> live(conn, @path) end)
+
+      # The page is loaded twice (the request, then the socket). One deadline
+      # per row would be 4.8 s of waiting alone.
+      assert micros < 4_000_000
+
+      for row <- rows do
+        assert has_element?(
+                 lv,
+                 "#backup-destination-#{row.id} [data-role=prune-blocked]",
+                 "Not pruned: its plugin didn't say in time where it writes"
+               )
+      end
+    end
+
+    test "a plugin that doesn't answer: the others render, and the page says which it is (#4043)",
+         %{conn: conn} do
+      alias KilnCMS.Test.MuteDestinations
+      alias KilnCMS.Test.MuteDestinations.{Chatty, Mute}
+
+      MuteDestinations.install!([Chatty, Mute], callback_timeout_ms: 300)
+      chatty = fake!(%{kind: "chatty_test", settings: %{}})
+      mute = fake!(%{kind: "mute_test", settings: %{"store" => "eu-1"}})
+      conn = log_in(conn, platform_admin())
+
+      refute conn |> live(@path) |> elem(1) |> has_element?("#destinations-unread")
+
+      for callback <- [:kind, :supports, :fields, :label],
+          {mode, said} <- [
+            sleep: "didn't answer in time",
+            raise: "failed",
+            exit: "failed",
+            malformed: "failed"
+          ] do
+        MuteDestinations.mute!(Mute, callback, mode)
+        MuteDestinations.asked()
+        {:ok, lv, _html} = live(conn, @path)
+        # The page's two renders, however many rows and callbacks there are.
+        assert Enum.count(MuteDestinations.asked(), &(&1 == {Mute, callback})) <= 2
+
+        assert has_element?(lv, "#destinations-unread li", inspect(Mute))
+        assert has_element?(lv, "#destinations-unread li", "#{callback}/0 #{said}")
+
+        assert has_element?(
+                 lv,
+                 "#backup-destination-#{chatty.id} [data-role=prunes]"
+               )
+
+        assert has_element?(lv, "#backup-destination-#{chatty.id}", "The chatty_test store")
+
+        row = "#backup-destination-#{mute.id}"
+        refute has_element?(lv, row, "not installed")
+
+        if callback in [:kind, :supports] do
+          refute has_element?(lv, "#{row} [data-role=prunes]")
+
+          assert has_element?(
+                   lv,
+                   "#{row} [data-role=prune-blocked]",
+                   "Not pruned: a plugin didn't say in time, or failed"
+                 )
+        else
+          assert has_element?(lv, "#{row} [data-role=prunes]")
+        end
+
+        MuteDestinations.mute!(Mute, callback, nil)
+      end
+
+      # What it crashed with is the log's.
+      MuteDestinations.mute!(Mute, :supports, :raise)
+      refute conn |> live(@path) |> elem(2) =~ "supports broke"
+      assert MuteDestinations.did() == []
+    end
+
+    test "while a plugin's fields can't be read, Edit renames and stops pruning, and keeps the " <>
+           "settings (#4043)",
+         %{conn: conn} do
+      alias KilnCMS.Test.MuteDestinations
+      alias KilnCMS.Test.MuteDestinations.Mute
+
+      MuteDestinations.install!([Mute], callback_timeout_ms: 300)
+      row = fake!(%{kind: "mute_test", settings: %{"store" => "eu-1"}})
+      lv = mount(conn)
+      MuteDestinations.mute!(Mute, :fields, :sleep)
+
+      lv |> element("#backup-destination-#{row.id} button[phx-click=edit]") |> render_click()
+      assert has_element?(lv, "#destination-fields-unread")
+
+      lv
+      |> form("#destination-form", destination: %{name: "Renamed", prune: "false"})
+      |> render_submit()
+
+      stored = Backups.get_backup_destination!(row.id, actor: Backups.system())
+      assert %{name: "Renamed", prune: false, settings: %{"store" => "eu-1"}} = stored
     end
 
     test "a disabled destination inside an enabled one blocks it, as bin/backup prune says " <>

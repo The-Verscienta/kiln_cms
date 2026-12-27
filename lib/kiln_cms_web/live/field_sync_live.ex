@@ -28,9 +28,19 @@ defmodule KilnCMSWeb.FieldSyncLive do
      between that check and the write is not locked against another admin's
      edit of the same field in the same moment; the whole import still runs in
      one transaction.
-  5. **Audit.** A successful apply records an `org_setting_changed` security
+  5. **Audit.** A successful apply records, in the task that made it, an `org_setting_changed` security
      event (`setting` `field_definitions`, with the counts and whether pruning
      or data loss was confirmed). A command-line import is not recorded.
+
+  Both the preview and the apply run in a task (`job`), since a file that changes
+  a field's type converts every stored value of it, the preview included, before
+  it rolls back (#3881). One runs at a time: a flag changed during a preview
+  starts it over, and nothing else is taken until the work is done.
+
+  Leaving the page stops a preview, which would write nothing and hold its locks
+  for nobody. It does not stop an import (`GuardedAsync.start_detached/4`), nor
+  the audit event after it. A preview made while one runs says that the fields
+  are being changed.
 
   Admin only: the route is in the `:admin_routes` live session, and every event
   re-checks the tier and `import_doc` authorizes again.
@@ -39,6 +49,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
 
   alias KilnCMS.CMS.FieldSync
   alias KilnCMS.Security.Recorder
+  alias KilnCMSWeb.GuardedAsync
 
   @max_bytes 2_000_000
 
@@ -49,6 +60,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
      |> assign(:page_title, gettext("Sync field definitions"))
      |> assign(:file_error, nil)
      |> assign(:applied, nil)
+     |> assign(:job, nil)
      |> reset_preview()
      |> allow_upload(:definitions,
        accept: ~w(.json),
@@ -70,7 +82,17 @@ defmodule KilnCMSWeb.FieldSyncLive do
 
   # --- events ----------------------------------------------------------------
 
+  # While a task runs. The buttons are off then; this is for a second press on
+  # its way, or a hand-made event.
   @impl true
+  def handle_event(event, _params, %{assigns: %{job: {:apply, _ref}}} = socket)
+      when event not in ["validate", "cancel_upload"],
+      do: {:noreply, socket}
+
+  def handle_event(event, _params, %{assigns: %{job: {:preview, _ref}}} = socket)
+      when event in ["preview", "ask_apply", "apply"],
+      do: {:noreply, socket}
+
   def handle_event("validate", _params, socket), do: {:noreply, socket}
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket) when is_binary(ref),
@@ -135,45 +157,110 @@ defmodule KilnCMSWeb.FieldSyncLive do
 
     with :ok <- admin(socket),
          true <- socket.assigns.confirming? and applicable?(preview, socket.assigns.allow?) do
-      case FieldSync.import_doc(doc, opts(socket, apply?: true, expect_digest: preview.digest)) do
-        {:ok, report} ->
-          audit(socket, report)
+      import = opts(socket, apply?: true, expect_digest: preview.digest)
+      audit = audit_context(socket)
 
-          {:noreply,
-           socket
-           |> reset_preview()
-           |> assign(:applied, summary(report))
-           |> put_flash(:info, gettext("Field definitions applied."))}
-
-        {:error, :stale} ->
-          {:noreply,
-           socket
-           |> assign(:confirming?, false)
-           |> run_preview()
-           |> put_flash(
-             :error,
-             gettext(
-               "The site's field definitions changed since this preview. Nothing was applied; review the updated changes."
-             )
-           )}
-
-        {:error, :forbidden} ->
-          {:noreply, forbidden(socket)}
-
-        {:error, report} ->
-          {:noreply,
-           socket
-           |> assign(:confirming?, false)
-           |> assign(:preview, slim(report))
-           |> put_flash(:error, gettext("Nothing was applied. See the problems below."))}
-      end
+      {:noreply,
+       socket
+       |> assign(:confirming?, false)
+       |> clear_flash()
+       |> start_job(:apply, fn ->
+         # Recorded here, so that an import that went through is on record
+         # even if the page is closed before it hears of it.
+         with {:ok, report} <- FieldSync.import_doc(doc, import) do
+           audit(audit, report)
+           {:ok, report}
+         end
+       end)}
     else
       :forbidden -> {:noreply, forbidden(socket)}
       false -> {:noreply, assign(socket, :confirming?, false)}
     end
   end
 
+  @impl true
+  def handle_async({kind, _ref} = job, result, %{assigns: %{job: job}} = socket) do
+    socket = assign(socket, :job, nil)
+
+    case result do
+      {:ok, {:done, answer}} -> {:noreply, finished(kind, answer, socket)}
+      _stopped_or_exited -> {:noreply, stopped(kind, socket)}
+    end
+  end
+
+  # A preview a changed flag has replaced.
+  def handle_async(_job, _result, socket), do: {:noreply, socket}
+
   # --- helpers ---------------------------------------------------------------
+
+  defp finished(_kind, {:error, :forbidden}, socket), do: forbidden(socket)
+
+  defp finished(:preview, {_ok_or_error, preview}, socket),
+    do: assign(socket, :preview, preview)
+
+  defp finished(:apply, {:ok, report}, socket) do
+    socket
+    |> reset_preview()
+    |> assign(:applied, summary(report))
+    |> put_flash(:info, gettext("Field definitions applied."))
+  end
+
+  defp finished(:apply, {:error, :stale}, socket) do
+    socket
+    |> run_preview()
+    |> put_flash(
+      :error,
+      gettext(
+        "The site's field definitions changed since this preview. Nothing was applied; review the updated changes."
+      )
+    )
+  end
+
+  defp finished(:apply, {:error, preview}, socket) do
+    socket
+    |> assign(:preview, preview)
+    |> put_flash(:error, gettext("Nothing was applied. See the problems below."))
+  end
+
+  defp stopped(:preview, socket) do
+    socket
+    |> reset_preview()
+    |> assign(
+      :file_error,
+      gettext(
+        "The preview stopped before it finished. Nothing was changed. Choose the file again."
+      )
+    )
+  end
+
+  # Whether it got as far as saving isn't known here, so the file is compared
+  # with the site again.
+  defp stopped(:apply, socket) do
+    socket
+    |> run_preview()
+    |> put_flash(
+      :error,
+      gettext(
+        "The import stopped before it finished. The preview shows what is still to be done."
+      )
+    )
+  end
+
+  # Answers with what the screen shows: the report's stored records stay in the
+  # task.
+  defp start_job(socket, kind, import) do
+    job = {kind, make_ref()}
+    socket = assign(socket, :job, job)
+    work = fn -> answer(import.()) end
+
+    case kind do
+      :preview -> GuardedAsync.start(socket, job, "field import preview", work)
+      :apply -> GuardedAsync.start_detached(socket, job, "field import", work)
+    end
+  end
+
+  defp answer({_error, reason} = answer) when is_atom(reason), do: answer
+  defp answer({ok_or_error, report}), do: {ok_or_error, slim(report)}
 
   # Re-checked on every event: the socket outlives a role change.
   defp admin(socket) do
@@ -217,12 +304,11 @@ defmodule KilnCMSWeb.FieldSyncLive do
     ] ++ extra
   end
 
-  defp run_preview(socket) do
-    case FieldSync.import_doc(socket.assigns.doc, opts(socket, apply?: false)) do
-      {:ok, report} -> assign(socket, :preview, slim(report))
-      {:error, :forbidden} -> forbidden(socket)
-      {:error, report} -> assign(socket, :preview, slim(report))
-    end
+  # Starts over if one is running: its flags are out of date.
+  defp run_preview(%{assigns: %{job: job, doc: doc}} = socket) do
+    import = opts(socket, apply?: false)
+    socket = if job, do: cancel_async(socket, job), else: socket
+    start_job(socket, :preview, fn -> FieldSync.import_doc(doc, import) end)
   end
 
   # Only what the screen shows and the digest: the report's stored records
@@ -263,20 +349,30 @@ defmodule KilnCMSWeb.FieldSyncLive do
     }
   end
 
-  defp audit(socket, report) do
+  defp audit_context(%{assigns: assigns}) do
+    %{
+      tenant: assigns.current_org.id,
+      user: assigns.current_user,
+      request: assigns.security_context[Recorder.context_key()],
+      prune?: assigns.prune?,
+      allow?: assigns.allow?
+    }
+  end
+
+  defp audit(context, report) do
     %{created: c, updated: u, deleted: d} = summary(report)
 
     Recorder.record_after_commit(:org_setting_changed,
-      tenant: socket.assigns.current_org.id,
-      user: socket.assigns.current_user,
-      request: socket.assigns.security_context[Recorder.context_key()],
+      tenant: context.tenant,
+      user: context.user,
+      request: context.request,
       metadata: %{
         "setting" => "field_definitions",
         "created" => c,
         "updated" => u,
         "deleted" => d,
-        "prune" => socket.assigns.prune?,
-        "data_loss" => socket.assigns.allow?
+        "prune" => context.prune?,
+        "data_loss" => context.allow?
       }
     )
   end
@@ -303,6 +399,33 @@ defmodule KilnCMSWeb.FieldSyncLive do
     do: changes |> Map.keys() |> Enum.sort() |> Enum.join(", ")
 
   defp op_detail(_op), do: nil
+
+  # A type change says what it would lose, in the reader's language. The other
+  # reasons are the import's own.
+  defp blocked_reason(%{loss: loss}) do
+    [
+      gettext("changes the field's type."),
+      loss.removed > 0 &&
+        ngettext(
+          "1 value can't be converted and will be removed.",
+          "%{count} values can't be converted and will be removed.",
+          loss.removed
+        ),
+      loss.rewritten > 0 &&
+        ngettext(
+          "1 value will be changed for good: it can't be converted back.",
+          "%{count} values will be changed for good: they can't be converted back.",
+          loss.rewritten
+        ),
+      ngettext("1 document is affected.", "%{count} documents are affected.", loss.documents),
+      loss.trashed > 0 &&
+        ngettext("1 of them is in the trash.", "%{count} of them are in the trash.", loss.trashed)
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" ")
+  end
+
+  defp blocked_reason(%{reason: reason}), do: reason
 
   defp deletes(preview), do: Enum.filter(preview.ops, &(&1.op == :delete))
 
@@ -343,7 +466,13 @@ defmodule KilnCMSWeb.FieldSyncLive do
           </p>
         </div>
 
-        <section :if={@applied} id="sync-applied" class="card card-pad space-y-1">
+        <section
+          :if={@applied}
+          id="sync-applied"
+          tabindex="-1"
+          phx-mounted={JS.focus()}
+          class="card card-pad space-y-1"
+        >
           <h2 class="text-lg font-medium">{gettext("Applied")}</h2>
           <p class="text-sm">
             {gettext("%{created} created, %{updated} updated, %{deleted} deleted.",
@@ -407,7 +536,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
               type="submit"
               class="btn btn-default"
               disabled={
-                !Enum.any?(@uploads.definitions.entries) or
+                @job != nil or !Enum.any?(@uploads.definitions.entries) or
                   Enum.any?(@uploads.definitions.entries, &(!&1.valid?))
               }
             >
@@ -416,7 +545,28 @@ defmodule KilnCMSWeb.FieldSyncLive do
           </form>
         </section>
 
-        <section :if={@preview} id="sync-preview" class="space-y-4">
+        <div id="sync-job" role="status">
+          <p :if={@job} class="flex items-start gap-2 text-sm">
+            <.icon name="hero-arrow-path" class="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+            <span :if={match?({:preview, _}, @job)} id="sync-previewing">
+              {gettext(
+                "Checking what the file would change. If it changes a field's type, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards."
+              )}
+            </span>
+            <span :if={match?({:apply, _}, @job)} id="sync-applying">
+              {gettext(
+                "Applying the changes. If a field's type changes, this can take minutes on a large site. Until it is done, saving a document that uses the field may wait or fail. It can be saved again afterwards. You can leave this page: the import carries on."
+              )}
+            </span>
+          </p>
+        </div>
+
+        <section
+          :if={@preview}
+          id="sync-preview"
+          inert={match?({:apply, _}, @job)}
+          class="space-y-4 inert:opacity-70"
+        >
           <h2 class="text-lg font-medium">
             {gettext("2. Review the changes")}
             <span class="text-sm font-normal text-base-content/70">— {@file_name}</span>
@@ -468,7 +618,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
             </h3>
             <ul class="list-disc space-y-1 pl-5 text-sm">
               <li :for={b <- @preview.blocked}>
-                <span class="font-mono">{b.path}</span>: {b.reason}
+                <span class="font-mono">{b.path}</span>: {blocked_reason(b)}
               </li>
             </ul>
             <p :if={!@allow?} class="text-sm text-base-content/70">
@@ -521,7 +671,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
                 </label>
                 <p id="sync-loss-help" class="ml-6 text-xs text-base-content/70">
                   {gettext(
-                    "Off: a delete, a type change or a list made single is refused while records hold a value."
+                    "Off: a delete, a list made single or a type change that can't keep every value is refused while records hold a value."
                   )}
                 </p>
               </div>
@@ -534,7 +684,7 @@ defmodule KilnCMSWeb.FieldSyncLive do
               id="sync-ask-apply"
               phx-click="ask_apply"
               class="btn btn-default"
-              disabled={!applicable?(@preview, @allow?)}
+              disabled={@job != nil or !applicable?(@preview, @allow?)}
             >
               {gettext("Apply…")}
             </button>

@@ -62,10 +62,6 @@ defmodule KilnCMS.Cache.ContentFillGuardTest do
   defp assert_straddle_discarded(fetch, bust) do
     held = hold(fetch)
     bust.()
-    # A cluster-wide bust deletes here a second time when its broadcast
-    # reaches this node's own subscriber. Let that land first, so it cannot
-    # remove a stored value after the fill and hide the store.
-    _ = :sys.get_state(ClusterBust)
 
     assert finish(held) == :old
     assert fetch.(fn -> :new end) == :new, "the straddling fill stored its value"
@@ -202,7 +198,6 @@ defmodule KilnCMS.Cache.ContentFillGuardTest do
         owner = hold(fetch)
         Cache.bust(org, "page", slug)
         Cache.bust_session_policy(org)
-        _ = :sys.get_state(ClusterBust)
 
         waiter = Task.async(fn -> fetch.(fn -> :new end) end)
         await_parked_in_cachex(waiter.pid)
@@ -223,23 +218,90 @@ defmodule KilnCMS.Cache.ContentFillGuardTest do
       assert finish(owner) == :old
       assert Task.await(waiter, 5_000) == :old
     end
+
+    # The Courier hands out a finished fill until it has handled its reply. So
+    # a request that missed after the bust can be given the value the bust has
+    # just deleted, and, filling a value of its own from it, would store that
+    # value as one begun after the bust (#3695).
+    test "computes its own value when the fill was stored, then busted", %{org: org} do
+      source = Cache.branding_key(org)
+      derived = Cache.compliance_key(org)
+      fetch = &Cache.fetch(source, @ttl, &1)
+
+      {owner, courier_worker} = hold(fetch)
+      stop_after_store(courier_worker, source)
+      Cache.bust_branding(org)
+
+      derive =
+        Task.async(fn ->
+          Cache.fetch(derived, @ttl, fn -> {:from, fetch.(fn -> :new end)} end)
+        end)
+
+      await_waiters(source, 2)
+      :erlang.resume_process(courier_worker)
+
+      assert Task.await(owner, 5_000) == :old
+      assert Task.await(derive, 5_000) == {:from, :new}
+      assert Cache.peek(derived) == {:from, :new}
+    end
+  end
+
+  describe "a fill that uses something its caller read earlier" do
+    test "is not stored when a bust landed after the caller's :began", %{org: org} do
+      key = Cache.llms_key(org)
+      began = Cache.FillGuard.begin()
+      Cache.bust_llms(org)
+
+      assert Cache.fetch(key, @ttl, fn -> :old end, began: began) == :old
+      assert Cache.peek(key) == nil
+
+      assert Cache.fetch(key, @ttl, fn -> :new end, began: Cache.FillGuard.begin()) == :new
+      assert Cache.peek(key) == :new
+    end
+  end
+
+  # Let the held fill store its value, and stop its process before it can tell
+  # the Courier: suspended while the lock queue holds its put.
+  defp stop_after_store(worker, key) do
+    queue = Process.whereis(:"#{Cache.cache_name()}_locksmith")
+    :ok = :sys.suspend(queue)
+
+    try do
+      send(worker, :go)
+      await(fn -> parked_in_cachex?(worker) end)
+      true = :erlang.suspend_process(worker)
+    after
+      :ok = :sys.resume(queue)
+    end
+
+    await(fn -> Cache.peek(key) == :old end)
+  end
+
+  # `count` callers are joined to the Courier's task for `key`.
+  defp await_waiters(key, count) do
+    await(fn ->
+      {_cache, tasks} = :sys.get_state(:"#{Cache.cache_name()}_courier")
+      match?({_worker, callers} when length(callers) == count, tasks[key])
+    end)
+  end
+
+  defp await(condition, tries \\ 400) do
+    cond do
+      condition.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("the condition never held")
+
+      true ->
+        Process.sleep(5)
+        await(condition, tries - 1)
+    end
   end
 
   # The waiter is blocked on the Courier's reply, so it joined the held fill
   # rather than arriving after it.
-  defp await_parked_in_cachex(pid, tries \\ 400) do
-    cond do
-      parked_in_cachex?(pid) ->
-        :ok
-
-      tries == 0 ->
-        flunk("#{inspect(pid)} never parked in the Cachex Courier")
-
-      true ->
-        Process.sleep(5)
-        await_parked_in_cachex(pid, tries - 1)
-    end
-  end
+  defp await_parked_in_cachex(pid), do: await(fn -> parked_in_cachex?(pid) end)
 
   defp parked_in_cachex?(pid) do
     with {:current_function, {:gen, :do_call, 4}} <- Process.info(pid, :current_function),

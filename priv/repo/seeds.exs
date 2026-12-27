@@ -30,6 +30,8 @@ if Mix.env() == :prod do
 end
 
 alias KilnCMS.Accounts
+alias KilnCMS.Accounts.Bootstrap
+alias KilnCMS.Accounts.SeededAccount
 alias KilnCMS.Accounts.User
 
 alias KilnCMS.CMS
@@ -50,28 +52,57 @@ alias KilnCMS.CMS
 # email was overridden: ADMIN_EMAIL is also how an operator bootstraps a REAL
 # admin (README), and that account's name is theirs to set — it is the byline
 # on everything they publish, and this script must stay safe to re-run.
-seed_user = fn email, password, role, name ->
+#
+# `audited?`: on an instance that already has an admin, a new account is raised
+# to its role on the record (`KilnCMS.Accounts.SeededAccount`, #3320), so the
+# security log shows it and the admins are alerted. On a fresh database the role
+# is written straight in, as `/setup` does: there is nobody to tell yet.
+#
+# An account that exists is never promoted or demoted: the line printed is the
+# role it has, not the one asked for.
+seed_user = fn email, password, role, name, audited? ->
   case Accounts.get_user_by_email(email, not_found_error?: false, authorize?: false) do
     {:ok, nil} ->
+      attrs = %{
+        email: email,
+        name: name,
+        hashed_password: Bcrypt.hash_pwd_salt(password),
+        confirmed_at: DateTime.utc_now()
+      }
+
       user =
-        Ash.Seed.seed!(User, %{
-          email: email,
-          name: name,
-          hashed_password: Bcrypt.hash_pwd_salt(password),
-          confirmed_at: DateTime.utc_now(),
-          role: role
-        })
+        if audited?,
+          do: SeededAccount.create!(attrs, role),
+          else: Ash.Seed.seed!(User, Map.put(attrs, :role, role))
 
       IO.puts("  created #{role} user: #{email}")
       user
 
-    {:ok, %{name: current} = user} when current in [nil, ""] and is_binary(name) ->
-      IO.puts("  #{role} user already exists: #{email} (adding display name)")
-      Ash.Seed.update!(user, %{name: name})
-
     {:ok, user} ->
-      IO.puts("  #{role} user already exists: #{email}")
-      user
+      IO.puts("  #{user.role} user already exists: #{email}")
+
+      cond do
+        user.role == role ->
+          :ok
+
+        # Nobody can open Accounts yet, and `/setup` is open until someone can.
+        role == :admin and not audited? ->
+          IO.puts(
+            "    left as it is, not made admin: there is no admin yet, so create one at /setup with another email address"
+          )
+
+        true ->
+          IO.puts(
+            "    left as it is, not made #{role}: an admin can change its role under Accounts (/editor/accounts)"
+          )
+      end
+
+      if user.name in [nil, ""] and is_binary(name) do
+        IO.puts("    adding display name")
+        Ash.Seed.update!(user, %{name: name})
+      else
+        user
+      end
   end
 end
 
@@ -98,12 +129,18 @@ demo_name = fn email, default_email, name -> if email == default_email, do: name
 
 IO.puts("Seeding users…")
 
+# Asked once, before the first account: this run's own admin must not make its
+# editor look like one added to an instance already in use. Below both `:prod`
+# guards, which must refuse before any database call.
+audited? = Bootstrap.bootstrapped?()
+
 admin =
   seed_user.(
     admin_email,
     admin_password,
     :admin,
-    demo_name.(admin_email, "admin@kiln.test", "Demo Admin")
+    demo_name.(admin_email, "admin@kiln.test", "Demo Admin"),
+    audited?
   )
 
 _editor =
@@ -111,7 +148,8 @@ _editor =
     editor_email,
     editor_password,
     :editor,
-    demo_name.(editor_email, "editor@kiln.test", "Demo Editor")
+    demo_name.(editor_email, "editor@kiln.test", "Demo Editor"),
+    audited?
   )
 
 # --- Demo content ----------------------------------------------------------
@@ -120,8 +158,15 @@ _editor =
 # exercises the same policies, validations, paper-trail versioning, and publish
 # workflow the app uses at runtime. `list`/`create`/`publish` are the resource's
 # code interfaces, captured per content item so each call uses the correct one.
+#
+# When ADMIN_EMAIL names an account that is not an admin, what is missing is
+# skipped: written as that account it would be refused, and stop the script
+# halfway (#3320).
 ensure_content = fn label, list, create, publish ->
   case list.() do
+    [] when admin.role != :admin ->
+      IO.puts("  skipped #{label}: #{admin.email} is not an admin")
+
     [] ->
       record = create.()
       record = if publish, do: publish.(record), else: record

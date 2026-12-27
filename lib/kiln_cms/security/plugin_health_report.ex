@@ -14,8 +14,9 @@ defmodule KilnCMS.Security.PluginHealthReport do
       forced check on this node in the background and answers at once with
       what happened (`Kiln.Plugins.Health.warm/1` with `force: true`):
       `:started`, `:in_flight`, `:floored` (a forced check ran less than a
-      minute ago: the floor System's **Check plugins now** shares),
-      `:disabled` or `:nothing_to_check`. This is what asks hex.pm and the
+      minute ago: the floor System's **Check plugins now** shares), `:busy`
+      (nothing could be started, #3863), `:disabled` or `:nothing_to_check`.
+      This is what asks hex.pm and the
       notices feed, so it is a write in every sense the policy cares about.
       Each call is logged, with the caller's id and the answer.
 
@@ -35,9 +36,10 @@ defmodule KilnCMS.Security.PluginHealthReport do
 
   `:check` also refuses a read-only API key
   (`KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess`): it makes the server
-  send requests. And while the console shares an origin with several
-  organizations' sites (ADR 0093), `PlatformAdmin` does not match it: only
-  `:cached` is one of `KilnCMS.Accounts.ConsoleOrigin.operational_reads/0`.
+  send requests. Both stay available while the console shares an origin with
+  several organizations' sites (ADR 0093): `:cached` is one of
+  `KilnCMS.Accounts.ConsoleOrigin.operational_reads/0`, and `:check` the one
+  entry of `KilnCMS.Accounts.ConsoleOrigin.power_neutral/0` (#3863).
   """
   use Ash.Resource,
     domain: KilnCMS.Security,
@@ -45,7 +47,7 @@ defmodule KilnCMS.Security.PluginHealthReport do
 
   require Logger
 
-  @check_states [:started, :in_flight, :floored, :disabled, :nothing_to_check]
+  @check_states [:started, :in_flight, :busy, :floored, :disabled, :nothing_to_check]
 
   actions do
     action :cached, :struct do
@@ -87,9 +89,9 @@ defmodule KilnCMS.Security.PluginHealthReport do
     end
 
     # Starting a check sends requests to hex.pm and the notices feed, so a
-    # read-only key, which may only read, is refused too. Not an operational
-    # read (`ConsoleOrigin`): under a shared console origin, `PlatformAdmin`
-    # does not match it.
+    # read-only key, which may only read, is refused too. Under a shared
+    # console origin `PlatformAdmin` still matches it
+    # (`ConsoleOrigin.power_neutral/0`).
     policy action(:check) do
       forbid_if KilnCMS.Accounts.Checks.DraftWriteKey
       forbid_if KilnCMS.Accounts.Checks.ApiKeyWithoutWriteAccess

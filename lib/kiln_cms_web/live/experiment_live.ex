@@ -443,8 +443,36 @@ defmodule KilnCMSWeb.ExperimentLive do
   # sentence is page-specific.
   defp experiment_error(error) do
     ash_error_message(error,
-      forbidden: gettext("You don't have permission to change experiments on this site.")
+      forbidden: gettext("You don't have permission to change experiments on this site."),
+      labels: %{
+        name: gettext("Variant name"),
+        weight: gettext("Weight"),
+        patch: gettext("Document fields"),
+        # A promotion writes the document's own fields.
+        title: gettext("Title"),
+        excerpt: gettext("Excerpt"),
+        experiment_id: if(variant_name_taken?(error), do: gettext("Variant name"), else: false),
+        # What refuses a start or a conclusion is a whole sentence.
+        state: false,
+        variants: false,
+        document_id: false,
+        winner_variant_id: false,
+        goal: false,
+        goal_form_id: false,
+        goal_funnel_id: false,
+        goal_content_type: false,
+        goal_document_id: false
+      }
     )
+  end
+
+  # A variant's name is unique per experiment, and that collision reports on
+  # `experiment_id`; so does `RefuseWhenRunning`, with a whole sentence.
+  defp variant_name_taken?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%{field: :experiment_id, message: "has already been taken"}, &1))
   end
 
   defp promote_error(:not_concluded), do: gettext("Conclude the experiment before promoting.")

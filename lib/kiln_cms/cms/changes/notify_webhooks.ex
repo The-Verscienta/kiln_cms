@@ -42,11 +42,27 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
       published, the tombstone otherwise. For `restored`: a document coming
       back from the trash straight onto the delivery path is something a
       mirror must re-ingest, and one coming back as a draft is not.
+
+  ## A withdrawal says what was live
+
+  An action that takes a document out of delivery folds its held edits into the
+  row first (`KilnCMS.CMS.Changes.FoldWorkingCopy`), so the row it leaves behind
+  is a draft nobody has published. `unpublished`, and the `archived` tombstone
+  beside it, carry the content and the address the document was live with
+  instead (`FoldWorkingCopy.live_row/1`); `state` and `updated_at` are the
+  row's, as on every event. One payload for every endpoint, those that also
+  subscribe to the events that carry drafts included: a draft's text goes out
+  on those events, never on this one.
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.FoldWorkingCopy
   alias KilnCMS.CMS.ContentSerializer
+  alias KilnCMS.CMS.Slugs
+  alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Firing.References
+  alias KilnCMS.Seo.Patterns
   alias KilnCMS.Webhooks
 
   @impl true
@@ -58,6 +74,8 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
     Ash.Changeset.after_transaction(changeset, fn
       changeset, {:ok, record} ->
         if dispatch?(only_when, changeset, record) do
+          live = FoldWorkingCopy.live_row(changeset)
+
           # Load the effective SEO calculations post-COMMIT so the payload carries
           # the type's #805 pattern, not just the stored column (#1132). `after_action`
           # runs inside the publishing transaction where a failing read aborts the
@@ -73,9 +91,14 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
           # draft's tombstone retracts nothing a consumer ever had (#1926).
           Webhooks.dispatch(
             "#{event_prefix(record)}.#{event}",
-            payload(payload, record),
+            payload(payload, record, live),
             record.org_id,
-            withdraws: changeset.data.state == :published
+            withdraws: changeset.data.state == :published,
+            live: live,
+            # Off the action's own record, before `payload/3` re-reads the
+            # row: the revision this write stamped, and the address the
+            # document was live under (#3951).
+            transition: KilnCMS.Readback.transition(changeset, record, event)
           )
         end
 
@@ -103,7 +126,7 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
   def notify(%{state: :published} = record, event, opts \\ []) do
     Webhooks.dispatch(
       "#{event_prefix(record)}.#{event}",
-      :full |> payload(record) |> put_reason(Keyword.get(opts, :reason)),
+      :full |> payload(record, nil) |> put_reason(Keyword.get(opts, :reason)),
       record.org_id,
       withdraws: true,
       announce: Keyword.get(opts, :announce, :full)
@@ -113,12 +136,17 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
   defp put_reason(payload, nil), do: payload
   defp put_reason(payload, reason), do: Map.put(payload, :reason, reason)
 
-  defp payload(:tombstone, record), do: ContentSerializer.tombstone(record)
+  # `live` is the row the document was live as, on an action that withdrew it.
+  defp payload(:tombstone, record, nil), do: ContentSerializer.tombstone(record)
 
-  defp payload(:full_when_published, %{state: :published} = record),
-    do: payload(:full, record)
+  defp payload(:tombstone, record, live) do
+    record |> Map.merge(Map.take(live, [:slug, :locale])) |> ContentSerializer.tombstone()
+  end
 
-  defp payload(:full_when_published, record), do: payload(:tombstone, record)
+  defp payload(:full_when_published, %{state: :published} = record, live),
+    do: payload(:full, record, live)
+
+  defp payload(:full_when_published, record, live), do: payload(:tombstone, record, live)
 
   # `affected` (#1925): the published documents whose fired artifacts embed
   # this one, so a consumer can invalidate the formula page that lists an
@@ -126,9 +154,10 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
   # tombstone is identity and nothing else by contract, and a published
   # document leaving delivery fires `unpublished` with a full payload anyway.
   # Read after COMMIT, like the SEO reload.
-  defp payload(:full, record) do
+  defp payload(:full, record, live) do
     record
     |> reload()
+    |> as_live(live)
     |> ContentSerializer.to_map()
     |> Map.put(:affected, References.affected(record))
   end
@@ -158,6 +187,39 @@ defmodule KilnCMS.CMS.Changes.NotifyWebhooks do
       _ -> record
     end
   end
+
+  # Every content column a fold can write goes back to its live value, whether
+  # or not this one did: the re-read runs after COMMIT, where an edit of the new
+  # draft may already have landed. The effective SEO values follow, since a
+  # type's pattern expands over those columns. The reader gates too: they say who
+  # may see the content they travel with, and the draft's may be others by now.
+  defp as_live(record, nil), do: record
+
+  defp as_live(%resource{} = record, live) do
+    live_fields =
+      [:title, :blocks, :audience, :access_password_hash] ++
+        WorkingCopy.held_attributes(resource)
+
+    record = record |> Map.merge(Map.take(live, live_fields)) |> load_category()
+    descriptor = fn -> Slugs.descriptor_for_record(record) end
+
+    Enum.reduce([:seo_title, :seo_description], record, fn field, acc ->
+      Map.put(acc, Patterns.calculation_name(field), Patterns.resolve(record, descriptor, field))
+    end)
+  end
+
+  # The category `[category]` names in a pattern: the live key's. By its id, as
+  # `Ash.load/3` would take the key from the row again.
+  defp load_category(%{category_id: id} = record) when is_binary(id) do
+    # authorize?: false — as `reload/1`: a name the live page showed, under the
+    # record's own org, for the operator's own endpoints.
+    case CMS.get_category(id, authorize?: false, tenant: record.org_id) do
+      {:ok, category} -> Map.put(record, :category, category)
+      _ -> Map.put(record, :category, nil)
+    end
+  end
+
+  defp load_category(record), do: Map.put(record, :category, nil)
 
   defp dispatch?(nil, _changeset, _record), do: true
   defp dispatch?(:published, _changeset, %{state: :published}), do: true

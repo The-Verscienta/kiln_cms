@@ -163,6 +163,38 @@ defmodule KilnCMSWeb.GovernanceHealthTest do
       assert body =~ "overdue"
     end
 
+    test "is in the security log, without a target (#3816)", %{conn: conn} do
+      admin = authed_user(:admin)
+      overdue_page(admin, "Logged guide")
+      conn = log_in(conn, admin)
+
+      exports = fn ->
+        KilnCMS.Security.list_events!(%{type: :governance_exported},
+          actor: admin,
+          tenant: KilnCMS.Accounts.default_org_id()
+        )
+      end
+
+      assert head(conn, ~p"/editor/governance/health.csv").status == 200
+      assert conn |> log_in(authed_user(:editor)) |> get(~p"/editor/governance/health.csv")
+      assert exports.() == []
+
+      body = conn |> get(~p"/editor/governance/health.csv") |> response(200)
+
+      assert [event] = exports.()
+      assert event.actor_id == admin.id
+      assert is_nil(event.target_type) and is_nil(event.target_id)
+
+      # Not a trail, which is what the type is named for.
+      assert KilnCMSWeb.SecurityLog.event_label(event) == "Content health list exported"
+
+      assert event.metadata == %{
+               "kind" => "health",
+               "format" => "csv",
+               "rows" => length(String.split(body, "\r\n", trim: true)) - 1
+             }
+    end
+
     test "is admin-only", %{conn: conn} do
       conn = conn |> log_in(authed_user(:editor)) |> get(~p"/editor/governance/health.csv")
 

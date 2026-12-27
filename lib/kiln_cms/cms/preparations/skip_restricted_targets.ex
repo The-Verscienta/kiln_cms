@@ -66,6 +66,10 @@ defmodule KilnCMS.CMS.Preparations.SkipRestrictedTargets do
     end
   end
 
+  # The rules that let a purge go ahead are named, not the one that refuses
+  # it: a rule this release does not know refuses it too (#3890,
+  # `FieldDefinition.target_delete_of/1`).
+  #
   # `[source_type: type, field: name]` per `:restrict` reference field: the
   # pair an edge carries. A field of a type that no longer exists has no
   # edges to protect.
@@ -74,7 +78,7 @@ defmodule KilnCMS.CMS.Preparations.SkipRestrictedTargets do
       actor: Bookkeeping.system(),
       authorize_with: :error,
       tenant: org_id,
-      query: [filter: [field_type: :reference, on_target_delete: :restrict]]
+      query: [filter: [field_type: :reference, not: [on_target_delete: [in: [:keep, :clear]]]]]
     ]
     |> CMS.list_field_definitions!()
     |> Enum.flat_map(fn definition ->

@@ -95,8 +95,13 @@ defmodule KilnCMS.CMS.Changes.BustContentCache do
     # `/fr/feed.xml` as well as the default-locale ones. `locale` is a plain
     # attribute already on the struct, so this costs no read — which is exactly
     # why it does not fall under the "cannot load relationships in an
-    # after_action" rule that keeps the taxonomy segments out.
-    Cache.bust_listings_everywhere(org_id, type, Map.get(record, :locale))
+    # after_action" rule that keeps the taxonomy segments out. Both sides of
+    # the write, as with the slug: a document leaves the feeds of the language
+    # it was live in.
+    [changeset.data, record]
+    |> Enum.map(&Map.get(&1, :locale))
+    |> Enum.uniq()
+    |> Enum.each(&Cache.bust_listings_everywhere(org_id, type, &1))
   end
 
   # The cache key's type segment. Compiled types use their type atom; entries

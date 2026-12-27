@@ -9,6 +9,7 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
   import KilnCMS.TypedFixtures
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Changes.RestoreVersion
   alias KilnCMS.CMS.VersionDiff
   alias KilnCMS.CMS.VersionFields
 
@@ -505,7 +506,7 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       refute Map.has_key?(restored.custom_fields, "rv_price")
     end
 
-    test "a :select value outside a since-narrowed option list fails the restore" do
+    test "a :select value outside a since-narrowed option list is left out" do
       admin = admin()
 
       size =
@@ -528,11 +529,11 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       CMS.update_field_definition!(size, %{options: ["s", "m"]}, actor: admin)
 
       # Without the registry pass the stale "l" was written back unchecked and the
-      # record could no longer be saved at all; now the restore refuses up front.
-      assert_refuses(page, create_version, :custom_fields, admin)
+      # record could no longer be saved at all.
+      assert_left_out(page, create_version, {"size", :invalid}, admin)
     end
 
-    test "a :media value pointing at since-trashed media fails the restore" do
+    test "a :media value pointing at since-trashed media is left out" do
       admin = admin()
       define_field!(admin, %{name: "hero", label: "Hero", field_type: :media})
       item = media!()
@@ -548,12 +549,10 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       page = CMS.update_page!(page, %{title: "P2"}, actor: admin)
       CMS.destroy_media_item!(item, actor: admin)
 
-      # The dangling-reference check PR #709 added for `featured_image_id` now
-      # covers an identical trashed id inside `custom_fields` too.
-      assert_refuses(page, create_version, :custom_fields, admin)
+      assert_left_out(page, create_version, {"hero", :gone}, admin)
     end
 
-    test "a :reference value pointing at a since-trashed record fails the restore" do
+    test "a :reference value pointing at a since-trashed record is left out" do
       admin = admin()
       target = CMS.create_page!(%{title: "Target", slug: slug()}, actor: admin)
 
@@ -575,7 +574,7 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       page = CMS.update_page!(page, %{title: "P2"}, actor: admin)
       CMS.destroy_page!(target, actor: admin)
 
-      assert_refuses(page, create_version, :custom_fields, admin)
+      assert_left_out(page, create_version, {"related", :gone}, admin)
     end
 
     test "computed fields refresh from the restored document, not the stored value" do
@@ -626,7 +625,7 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
   end
 
   describe "dangling references (#691)" do
-    test "fails cleanly when the restored category has been deleted" do
+    test "leaves out a restored category that has been deleted (#3995)" do
       admin = admin()
       category = category!(admin)
 
@@ -640,13 +639,12 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       page = CMS.update_page!(page, %{category_id: nil, title: "Unfiled"}, actor: admin)
       CMS.destroy_category!(category, actor: admin)
 
-      assert_refuses(page, create_version, :category_id, admin)
-
-      # Nothing was half-restored — the title did not move either.
-      assert CMS.get_page!(page.id, actor: admin).title == "Unfiled"
+      restored = assert_left_out(page, create_version, {"category_id", :gone}, admin)
+      assert restored.title == "Filed"
+      assert restored.category_id == nil
     end
 
-    test "fails cleanly when the restored featured image has been trashed" do
+    test "leaves out a restored featured image that has been trashed (#3995)" do
       admin = admin()
       image = media!()
 
@@ -660,8 +658,9 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       page = CMS.update_page!(page, %{featured_image_id: nil, title: "Plain"}, actor: admin)
       CMS.destroy_media_item!(image, actor: admin)
 
-      assert_refuses(page, create_version, :featured_image_id, admin)
-      assert CMS.get_page!(page.id, actor: admin).title == "Plain"
+      restored = assert_left_out(page, create_version, {"featured_image_id", :gone}, admin)
+      assert restored.title == "Illustrated"
+      assert restored.featured_image_id == nil
     end
 
     test "a reference the record already carries is checked too, not assumed intact" do
@@ -682,7 +681,8 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
       # check for those would read the current id off a caller-supplied struct
       # the editor LiveView holds for a whole session — so a reference another
       # editor moved and trashed meanwhile would sail past on a stale compare.
-      assert_refuses(page, create_version, :featured_image_id, admin)
+      restored = assert_left_out(page, create_version, {"featured_image_id", :gone}, admin)
+      assert restored.featured_image_id == nil
     end
   end
 
@@ -706,6 +706,20 @@ defmodule KilnCMS.CMS.RestoreVersionTest do
 
     assert Enum.any?(errors, &(&1.field == field)),
            "expected an error on #{field}, got #{inspect(errors)}"
+  end
+
+  # The restore lands, says it left `entry` out and nothing else, and the
+  # preview of it had said the same.
+  defp assert_left_out(page, version, entry, admin) do
+    plan = RestoreVersion.preview(page, version.id, actor: admin, tenant: page.org_id)
+    restored = CMS.restore_page_version!(page, %{version_id: version.id}, actor: admin)
+
+    assert [entry] == Enum.map(RestoreVersion.left_out(restored), &{&1.field, &1.reason})
+    assert plan.left_out == RestoreVersion.left_out(restored)
+
+    row = raw(page)
+    refute Map.has_key?(row.custom_fields, elem(entry, 0))
+    row
   end
 
   # `ApplyCustomFields` writes back only *defined* keys, so a custom-field test

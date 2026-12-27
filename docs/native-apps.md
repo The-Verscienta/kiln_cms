@@ -192,6 +192,7 @@ curl -s 'https://cms.example.com/api/content/recipe/pancakes?fields=title,slug,c
   `custom_fields`, `custom_fields_plain`, `custom_fields_portable`, `social`
   for a share sheet's link preview
   ([the `social` object](headless-consumer-guide.md#link-previews-the-social-object)),
+  `updated_at` ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)),
   and any other key the artifact carries) plus
   **`custom_fields.<name>`** for one custom field. `custom_fields` on its own
   keeps all of them.
@@ -415,18 +416,26 @@ mix kiln.export.schema --format kotlin-graphql --package com.example.kiln \
 - **Swift.** `PostCustomFields` is a `Codable` struct and
   `PostCustomFields.fragment` the fragment string. A string, integer, float,
   boolean, date or datetime field is an optional property under its alias
-  (`price` is `Double?`, `launch_date` is `launchDate: String?`). Every other
-  kind is in `fields: [KilnCustomFieldValue]`, an enum with a case per
-  `CustomFieldValue` member (`.geolocation(name:value:)` carries a
-  `KilnGeolocationValue`, `.media` a `KilnMediaValue`) and `.unknown` for a
-  kind added after you generated the file.
+  (`price` is `Double?`, `launch_date` is `launchDate: String?`). A field of
+  any other kind is a `[KilnCustomFieldValue]?` holding one value, or none:
+  `post.synonyms?.first`. The enum has a case per `CustomFieldValue` member
+  (`.geolocation(name:value:)` carries a `KilnGeolocationValue`, `.media` a
+  `KilnMediaValue`) and `.unknown` for a value the fragment does not read: one
+  of a kind added after you generated the file, or an image or reference inside
+  a flexible item.
 - **Kotlin.** `PostCustomFields` is a `@Serializable` data class and
   `PostCustomFields.FRAGMENT` the fragment string. Scalars are nullable
-  properties with a `null` default; `fields` is `List<KilnCustomFieldValue>`,
-  a sealed interface (`KilnCustomFieldValue.GeolocationValue`, `.MediaValue`,
-  `.Unknown`, ...) read by a bundled serializer that works with any `Json`
+  properties with a `null` default; a field of any other kind is a
+  `List<KilnCustomFieldValue>` of one value, or empty: `post.synonyms.firstOrNull()`.
+  `KilnCustomFieldValue` is a sealed interface
+  (`KilnCustomFieldValue.GeolocationValue`, `.MediaValue`, `.Unknown`, ...) read by a bundled serializer that works with any `Json`
   instance. The package is `kiln` unless you pass `?package=` (or
   `--package` to the Mix task).
+
+The server refuses a query over a complexity of 200, and a type with many
+fields can go over it. What fits in one query, and how to split one that
+doesn't, is in
+[headless-graphql-api.md](headless-graphql-api.md#generate-types-and-fragments-for-your-site).
 
 Dates and datetimes are strings, as in the rest of the file. Regenerate after
 an admin changes fields; the names are the site's definitions *now*.
@@ -480,7 +489,7 @@ The leniency rules above still apply: give the generated block and document
 unions a fallback for an unknown tag if your generator can, because a Kiln
 upgrade or a plugin can add a block kind your binary has never seen.
 
-`info.version` is the fired-artifact format version (`"4"` today), not the
+`info.version` is the fired-artifact format version (`"5"` today), not the
 Kiln version, so it moves only when the delivered shape does.
 
 ### Fail CI when the models are stale

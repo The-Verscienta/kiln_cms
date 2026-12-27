@@ -19,6 +19,7 @@ defmodule KilnCMS.Cache.ClusterBustTest do
 
   alias KilnCMS.Cache
   alias KilnCMS.Cache.ClusterBust
+  alias KilnCMS.Cache.FillGuard
 
   setup do
     Cache.bust_published()
@@ -122,6 +123,161 @@ defmodule KilnCMS.Cache.ClusterBustTest do
 
       assert_receive {:bust_keys, keys}, 2_000
       assert Enum.all?(keys, &is_binary/1)
+    end
+  end
+
+  # #3695: the node's own message used to come back to its own subscriber, which
+  # busted a second time and left a second, later `FillGuard` mark. A fill begun
+  # after the write's bust and before the subscriber's turn was then answered
+  # but not stored. The subscriber is suspended here, so its turn comes when the
+  # test says so.
+  describe "the writing node's own message" do
+    setup do
+      subscriber = Process.whereis(ClusterBust)
+      :sys.suspend(subscriber)
+      on_exit(fn -> if Process.alive?(subscriber), do: :sys.resume(subscriber) end)
+      %{subscriber: subscriber}
+    end
+
+    defp turn(subscriber) do
+      :sys.resume(subscriber)
+      _ = :sys.get_state(subscriber)
+      :ok
+    end
+
+    # The mark store gone for as long as `fun` runs, as while it restarts.
+    defp without_mark_store(fun) do
+      marks = Cache.generation_cache_name()
+      :ok = Supervisor.terminate_child(KilnCMS.Supervisor, marks)
+
+      try do
+        fun.()
+      after
+        {:ok, _pid} = Supervisor.restart_child(KilnCMS.Supervisor, marks)
+      end
+    end
+
+    defp store(cache, key) do
+      began = FillGuard.begin()
+      FillGuard.put(cache, key, :fresh, [expire: 60_000], began)
+    end
+
+    test "does not discard a fill begun before the subscriber's turn", %{
+      org: org,
+      subscriber: subscriber
+    } do
+      key = Cache.branding_key(org)
+      began = FillGuard.begin()
+      Cache.bust_branding(org)
+      # The bust itself still marks: a fill from before it stays out.
+      assert :discarded = FillGuard.put(Cache.cache_name(), key, :old, [], began)
+
+      began = FillGuard.begin()
+      turn(subscriber)
+
+      assert :stored = FillGuard.put(Cache.cache_name(), key, :fresh, [], began)
+      assert {:ok, :fresh} = Cachex.get(Cache.cache_name(), key)
+    end
+
+    test "does not remove what was stored after a key, cache or prefix bust", %{
+      org: org,
+      subscriber: subscriber
+    } do
+      branding = Cache.branding_key(org)
+      feed = Cache.feed_key(org, "post", :atom)
+      host = "own-bust-#{org}.example.com"
+
+      Cache.bust_branding(org)
+      Cache.bust_all_feeds(org)
+      ClusterBust.broadcast_in(Cache.Hosts.cache_name(), [host])
+
+      assert :stored = store(Cache.cache_name(), branding)
+      assert :stored = store(Cache.cache_name(), feed)
+      assert :stored = store(Cache.Hosts.cache_name(), host)
+
+      turn(subscriber)
+
+      assert {:ok, :fresh} = Cachex.get(Cache.cache_name(), branding)
+      assert {:ok, :fresh} = Cachex.get(Cache.cache_name(), feed)
+      assert {:ok, :fresh} = Cachex.get(Cache.Hosts.cache_name(), host)
+    end
+
+    # The same message from another node, which the pid of this node's
+    # subscriber cannot match, so nothing about the writer's skip reaches it.
+    test "from another node still discards a fill it straddles", %{
+      org: org,
+      subscriber: subscriber
+    } do
+      key = Cache.branding_key(org)
+      began = FillGuard.begin()
+      Phoenix.PubSub.broadcast(KilnCMS.PubSub, ClusterBust.topic(), {:bust_keys, [key]})
+      turn(subscriber)
+
+      assert :discarded = FillGuard.put(Cache.cache_name(), key, :old, [], began)
+    end
+
+    # A bust sent before its write has committed: a fill in between reads the
+    # old row, and the second bust is the only thing that can drop it.
+    test "comes back when a transaction is open", %{org: org, subscriber: subscriber} do
+      branding = Cache.branding_key(org)
+      feed = Cache.feed_key(org, "post", :atom)
+      host = "own-bust-#{org}.example.com"
+
+      Ecto.Adapters.SQL.Sandbox.unboxed_run(KilnCMS.Repo, fn ->
+        KilnCMS.Repo.transaction(fn ->
+          Cache.bust_branding(org)
+          Cache.bust_all_feeds(org)
+          ClusterBust.broadcast_in(Cache.Hosts.cache_name(), [host])
+        end)
+      end)
+
+      assert :stored = store(Cache.cache_name(), branding)
+      assert :stored = store(Cache.cache_name(), feed)
+      assert :stored = store(Cache.Hosts.cache_name(), host)
+
+      turn(subscriber)
+
+      assert {:ok, nil} = Cachex.get(Cache.cache_name(), branding)
+      assert {:ok, nil} = Cachex.get(Cache.cache_name(), feed)
+      assert {:ok, nil} = Cachex.get(Cache.Hosts.cache_name(), host)
+    end
+
+    @tag :capture_log
+    test "comes back when the local bust could not leave its mark", %{
+      org: org,
+      subscriber: subscriber
+    } do
+      key = Cache.branding_key(org)
+      feed = Cache.feed_key(org, "post", :atom)
+      began = FillGuard.begin()
+
+      without_mark_store(fn ->
+        Cache.bust_branding(org)
+        Cache.bust_all_feeds(org)
+      end)
+
+      turn(subscriber)
+
+      assert :discarded = FillGuard.put(Cache.cache_name(), key, :old, [], began)
+      assert :discarded = FillGuard.put(Cache.cache_name(), feed, :old, [], began)
+    end
+
+    # As while the Repo restarts just after a save's commit: `in_transaction?/0`
+    # raises then, and the other nodes must still hear of the bust.
+    test "is still sent, to this node too, when the Repo is not running", %{
+      org: org,
+      subscriber: subscriber
+    } do
+      key = Cache.branding_key(org)
+      Phoenix.PubSub.subscribe(KilnCMS.PubSub, ClusterBust.topic())
+      KilnCMS.Repo.put_dynamic_repo(:no_such_repo)
+
+      assert :ok = Cache.bust_branding(org)
+      assert_receive {:bust_keys, [^key]}, 2_000
+
+      assert :stored = store(Cache.cache_name(), key)
+      turn(subscriber)
+      assert {:ok, nil} = Cachex.get(Cache.cache_name(), key)
     end
   end
 

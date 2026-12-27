@@ -39,8 +39,8 @@ data or capability:
 | What | Where it lives | How it's backed up |
 |---|---|---|
 | **Database** | Postgres (`DATABASE_URL`) — all content, versions, the event log, fired artifacts, Oban jobs, orgs/users, form submissions, webhook config, mail settings incl. the **encrypted DKIM private key** | `backup.sh db` → verified `pg_dump -Fc` |
-| **Media** | Local adapter: the uploads root (originals + variants). S3 adapter (`S3_BUCKET` set): the bucket | Local: `backup.sh media` and the in-app **Back up now** both → one `tar.gz`, or several independent `tar.gz` parts for a library bigger than 400 MB ([below](#media-backups-in-parts-2218)). S3/R2: provider-side (below) |
-| **Secrets/env** | Coolify environment variables — above all **`SECRET_KEY_BASE`**, plus `DATABASE_URL`, S3 creds, OIDC/SMTP config, rclone's configuration, and where each [backup destination](#send-backups-to-several-destinations) writes with its credentials | Manual: keep a copy in your password manager, refreshed whenever an env var or a destination changes |
+| **Media** | Local adapter: the uploads root (originals + variants). S3 adapter (`S3_BUCKET` set): the bucket. Files attached to form entries (#2263) are in the **private** directory or bucket: a `KILN_MEDIA_ROOT` archive holds both directories, a `MEDIA_DIR` that names only the public one doesn't, and on S3 the private bucket needs its own provider-side backup | Local: `backup.sh media` and the in-app **Back up now** both → one `tar.gz`, or several independent `tar.gz` parts for a library bigger than 400 MB ([below](#media-backups-in-parts-2218)). S3/R2: provider-side (below) |
+| **Secrets/env** | Coolify environment variables — above all **`SECRET_KEY_BASE`**, plus `DATABASE_URL`, S3 creds, OIDC/SMTP config, rclone's configuration, the [backup encryption key](#encrypting-backups) when one is set (a key file, or a key kept offline, isn't in the environment: copy it separately), and where each [backup destination](#send-backups-to-several-destinations) writes with its credentials | Manual: keep a copy in your password manager, refreshed whenever an env var or a destination changes |
 
 > **`SECRET_KEY_BASE` is part of the backup.** `KilnCMS.Keys.Vault` encrypts
 > database-stored key material (e.g. the DKIM private key) with a key **derived
@@ -55,6 +55,12 @@ data or capability:
 > and the held accounts need approving before you reopen. Replacing
 > it deliberately is its own procedure, with its own losses — the
 > `SECRET_KEY_BASE` section of [`secrets-rotation.md`](secrets-rotation.md).
+
+> **So is the backup encryption key, once you set one.** An
+> [encrypted backup](#encrypting-backups) opens only with a key it was
+> encrypted to, and the backup doesn't contain it. A key kept only on the
+> server is lost with the server, and every backup encrypted to it alone
+> goes too.
 
 Not needed in backups: fired artifacts and search indexes are *derived* state —
 they restore with the DB anyway, and can always be rebuilt (`mix kiln.refire_all`,
@@ -1030,7 +1036,13 @@ headline (part of #2231):
   can run here; "Next backup in 3 hours; media isn't scheduled here" when
   only some have; "The in-app schedule isn't running here" when a schedule
   is enabled but the scheduler is off or backups can't run on this server;
-  "No in-app schedule (host cron, if set up)" when there is none;
+  "No in-app schedule (host cron, if set up)" when there is none; "The backup
+  schedules couldn't be read" when this server couldn't read them from the
+  database. Until it can, the alarm uses `BACKUP_STALE_AFTER_HOURS` instead of
+  a schedule's threshold. Check that this server reaches its database, and look
+  in its log for "Backup status ignores the in-app schedules: they could not be
+  read (…)", which names the kind of error and is written at most every 15
+  minutes on each server;
 - **the last verified backup**: "Last verified backup 2 days ago", taken
   from the part backed up longest ago, so it never looks fresher than the
   weaker of the two; or "No verified backup yet" / "No verified media backup
@@ -1054,10 +1066,11 @@ While the setup page wouldn't yet say the backups are protected (a part of
 this server isn't on a schedule, there is no off-site destination, or the
 one there is hasn't passed its Test), the quiet line also links to it:
 **Finish setting up backups →** (see [Set up backups](#set-up-backups)).
-**Not now** on the off-site step isn't remembered, so a server that keeps
-its backups on this machine only keeps the link. If the check takes more
-than 5 seconds (it reads the backup directory again, as the setup page
-does) or fails, the line shows without the link (#3847).
+Encryption being off doesn't bring the link back: it is recommended, not
+part of being protected. **Not now** on the off-site step isn't remembered,
+so a server that keeps its backups on this machine only keeps the link. If
+the check takes more than 5 seconds (it reads the backup directory again, as
+the setup page does) or fails, the line shows without the link (#3847).
 
 Like the strips, the facts and the quiet line are for platform admins only.
 They give counts and times, never a destination's name, its rclone remote or
@@ -1069,11 +1082,13 @@ shares an origin with the sites
 
 The setup page (`/editor/backups/setup`, part of #2231) takes a new
 deployment from "nothing is backed up" to a scheduled, off-site, verified
-backup in four steps: **Schedule**, **Off-site copy**, **Test** and **First
-backup**. Each step is a shortcut to what the Backups tabs already do, so
-everything it sets up can be changed there afterwards. Like the rest of the
-Backups pages it is for platform admins only; anyone else is sent to the
-access-denied page.
+backup in five steps: **Schedule**, **Off-site copy**, **Test**,
+**Encryption** and **First backup**. All but **Encryption** are shortcuts to
+what the Backups tabs already do, so everything they set up can be changed
+there afterwards. **Encryption** (#3824) is recommended, not required: it
+helps you make a key and says which environment variable to set. Like the
+rest of the Backups pages it is for platform admins only; anyone else is
+sent to the access-denied page.
 
 **Where to find it.** The page is not a tab. Three places link to it:
 
@@ -1095,23 +1110,24 @@ after setup is done.
 **Nothing about setup is stored.** Each time the page opens, and after each
 thing you do on it, it works out every step's state from the server: the
 schedules, the destinations and their last Test, whether
-`BACKUP_RCLONE_REMOTE` is set, and the backups on record (the same status
-the Backups tab reads). A reload, a restart or another admin sees the same
-steps. The only choices it keeps are in the address: `?step=<step>` (which
-step's panel is open) and `?offsite=later` (**Not now** on the off-site
+`BACKUP_RCLONE_REMOTE` is set, whether this node encrypts its backups, and
+the backups on record (the same status the Backups tab reads). A reload, a
+restart or another admin sees the same steps. The only choices it keeps are
+in the address: `?step=<step>` (which step's panel is open) and `?offsite=later` (**Not now** on the off-site
 step). **Skip setup** goes to the Backups tab, which keeps its banner until
 there is a schedule or a recent backup.
 
 **Before you start:** a platform admin account, and `KILN_CONSOLE_HOST` set or
 a single organization (otherwise the presets, adding and testing
-destinations and **Back up now** are off; see
+destinations, generating a backup key and **Back up now** are off; see
 [While the console shares an origin](#while-the-console-shares-an-origin)).
 
 1. On **Backups**, click **Set up backups**. The page is headed **Set up
-   backups**. Under the heading, a row of the four steps shows each one as
-   **Done**, **Next**, **To do** or **Skipped**, and a line above it reads
-   "Step 1 of 4: Schedule" (the first step not done). The panel below is the
-   current step's; click any step to look at its panel instead.
+   backups**. Under the heading, a row of the five steps shows each one as
+   **Done**, **Next**, **To do**, **Skipped** or, for Encryption while it is
+   off, **Recommended**. A line above it reads "Step 1 of 5: Schedule" (the
+   first step not done; Encryption is never that step). The panel below is
+   the current step's; click any step to look at its panel instead.
 2. **Schedule.** The panel reads "Nothing backs this server up on a
    schedule yet. Pick one:" and offers two presets, both in the deployment's
    default time zone (`Etc/UTC` unless
@@ -1172,7 +1188,17 @@ destinations and **Back up now** are off; see
    counts as tested without one ("BACKUP_RCLONE_REMOTE needs no test here:
    every backup is copied to it. You can test it on the Destinations
    tab.").
-5. **First backup.** Click **Back up now**. It is the Backups tab's
+5. **Encryption** (recommended). The page goes from Test straight to First
+   backup, so click **Encryption** in the row of steps to open it. Do it
+   before the first backup if you want that one encrypted: nothing
+   re-encrypts a backup later. The step makes a key and says what to set;
+   you set it on the server and restart
+   ([Make a backup key on the setup page](#make-a-backup-key-on-the-setup-page)).
+   It reads **Done** once the node serving the page runs with a key or a
+   recipient, and shows the mode and each key's short id. It can't see your
+   other nodes, and every node needs the same setting. You can leave it at
+   **Recommended**: it holds nothing up.
+6. **First backup.** Click **Back up now**. It is the Backups tab's
    **Back up now**: the same lock and queue, recorded the same way. The page
    flashes "Backup started — this page updates when it finishes." and shows
    "A backup is running. This page updates when it finishes." You can leave
@@ -1184,7 +1210,9 @@ When every step is done and the **Backups** tab shows no alarm, the page
 says "Backups are set up: on a schedule, with an off-site destination and a
 verified backup." With the off-site steps skipped it says "Backups are set
 up on this server only: scheduled and verified, but not copied off-site."
-The page never says either while the Backups tab's status is red (a
+While encryption is off, either one adds "They aren't encrypted: encrypting
+them is recommended." with a link to the **Encryption** step. The page never
+says either while the Backups tab's status is red (a
 component stale or failed, an off-site copy that failed, a destination no
 backup has reached lately, or retention skipped or stopped): it says
 "Every step is done, but the Backups tab reports a problem." with **See
@@ -1192,11 +1220,13 @@ what's wrong** instead.
 
 **While the console shares an origin** (`KILN_CONSOLE_HOST` unset and more
 than one organization), the page shows the shared-origin notice ("On this
-page, the schedule presets, adding and testing destinations, and Back up now
-are off. What is already set up keeps running."). The preset, **Test** and
-**Back up now** buttons are disabled, the off-site step has no add buttons,
+page, the schedule presets, adding and testing destinations, generating a
+backup key, and Back up now are off. What is already set up keeps
+running."). The preset, **Test**, **Generate a key here** and **Back up
+now** buttons are disabled, the off-site step has no add buttons,
 and a click that gets through is refused with the same flash as the other
-Backups pages. The check is made again at each click.
+Backups pages. The check is made again at each click. **Check a
+recipient** still works: a recipient is public, and nothing is stored.
 
 **With the in-app scheduler off** (`KILN_BACKUP_SCHEDULER_CRON=false`,
 [The scheduler job](#the-scheduler-job)), a schedule can't run on this server,
@@ -1471,8 +1501,8 @@ elements are `#backup-headline-freshness-<id>` on the Backups page and
 ### The app path and the shell path share one format
 
 The in-app backup (`KilnCMS.Backups.Steps`) runs the same `pg_dump --format=custom --no-owner
---no-privileges`, writes to the same `db/kiln-db-<stamp>.dump` under the same
-`$BACKUP_DIR`, uses the same `.partial`-then-rename discipline (the app's
+--no-privileges`, writes to the same `db/kiln-db-<stamp>.dump` (`.dump.age` when
+[backups are encrypted](#encrypting-backups)) under the same `$BACKUP_DIR`, uses the same `.partial`-then-rename discipline (the app's
 temporary names also carry its step's job and attempt,
 [below](#temporary-files-and-the-trash-directories)), and verifies with
 the same `pg_restore --list` / `tar -tzf`. `backup.sh verify` and `restore.sh`
@@ -3300,9 +3330,10 @@ the form instead. The scheduler's own writes on the schedule, such as
 claiming a window, don't count as a change.
 
 **If your platform admin role ends while the tab is open** (you were demoted,
-or a time-limited grant expired), your next click on either Backups tab, or
-the Schedule tab's minute refresh, takes you to the access-denied page;
-nothing is read or changed first.
+or a time-limited grant expired), the page goes to the access-denied page by
+itself, without waiting for a click. Nothing more is read or changed first, and
+a schedule you were editing is not saved. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 **What can go wrong:**
 
@@ -3953,7 +3984,8 @@ optional, see [environment-variables.md](environment-variables.md)):
 
 **Names.** A set of two or more parts is `kiln-media-<stamp>.part01.tar.gz`,
 `.part02.tar.gz`, and so on: two digits, widening to three past 99. A set that
-needs only one part keeps the legacy `kiln-media-<stamp>.tar.gz`.
+needs only one part keeps the legacy `kiln-media-<stamp>.tar.gz`. With
+[backup encryption](#encrypting-backups) on, each name ends in `.age`.
 
 **What is and is not in the set**
 
@@ -4056,6 +4088,10 @@ What can go wrong when you click **Resume**:
 | "That backup can't be resumed: the files it had written are gone." | Its `.work/<stamp>/` is not on this server (swept, deleted, or on another host). |
 | "That backup can't be resumed." | Anything else, for example a malformed stamp. |
 
+A resume is also refused, on the row rather than at the click, when backup
+encryption is set differently from when the backup started
+([When encryption stops a backup](#when-encryption-stops-a-backup)).
+
 A resume reuses a part only if its recorded SHA-256 still matches the file on
 disk; anything else is rebuilt. The file list is the one frozen by the first
 attempt. A resumed set can therefore mix times (some parts from the first
@@ -4081,7 +4117,10 @@ the free space where they are about to write (`df -Pk` on `BACKUP_DIR/db` or
 `BACKUP_DIR/media`; the app also checks `.work/`, where its lists are)
 against an estimate plus 10% plus a 256 MB margin. The dump's estimate is the
 size of the newest earlier dump (0 for a first backup); the media's is the
-uncompressed input size of the parts still to archive. Too little room fails
+uncompressed input size of the parts still to archive. With
+[backup encryption](#encrypting-backups) on, the dump's estimate is doubled
+and the media's grows by its largest part, since a file and its encrypted
+copy are on disk together for a while. Too little room fails
 the run at once, with no retries, naming the free space and what was needed:
 free up space, or point `BACKUP_DIR` at a larger disk. If `df` can't be read,
 the run warns and goes ahead.
@@ -4648,6 +4687,14 @@ condition: `HeadBucket`, and the listing Kiln makes to explain a refused
 policy document. On R2 and B2, give the key read and write access to this
 bucket only (below).
 
+That policy is for a bucket without versioning. For a bucket that keeps
+versions there are two other policies, and they pull in opposite directions:
+
+| Policy | Adds or removes | Use it when |
+|---|---|---|
+| [Kiln prunes versions](#let-kiln-remove-old-versions) | adds `s3:ListBucketVersions` and `s3:DeleteObjectVersion` | the bucket keeps versions and you want Kiln's retention to free the space. |
+| [No delete](#a-ransomware-resistant-setup) | removes `s3:DeleteObject`, and adds neither of the two | the off-site copy must survive a server that has been taken over. Retention is then a lifecycle rule's job, not Kiln's. |
+
 <a id="settings-for-each-provider"></a>
 
 #### Settings for each provider
@@ -4857,13 +4904,328 @@ limits:
   doesn't clear it, since the files are still there. Delete one of the two;
   to keep the one with a bucket in its endpoint, move it
   ([Move a destination off an endpoint that names its bucket](#move-a-destination-off-an-endpoint-that-names-its-bucket)).
-- **A versioned bucket keeps what retention deletes.** A delete there adds a
-  delete marker and keeps the old version, which still costs storage. Add a
-  lifecycle rule that expires noncurrent versions, or use a bucket without
-  versioning.
-- **Object Lock keeps locked versions** until their retention date,
-  whatever Kiln deletes. If you lock backups, size the lock to your
-  retention, or untick retention here.
+- **In a bucket that keeps versions, Kiln deletes the versions too**, when
+  the key lets it ([below](#let-kiln-remove-old-versions)).
+- **Object Lock keeps locked versions** until their retention date. Kiln
+  leaves a locked backup whole and says so
+  ([below](#when-the-store-keeps-a-backup)).
+
+<a id="let-kiln-remove-old-versions"></a>
+
+##### Let Kiln remove old versions
+
+In a bucket with versioning on, deleting a file deletes nothing. The store
+adds a delete marker, the file leaves the listing, and every version of it
+stays and is billed. That used to be all Kiln's retention did there
+(#3918).
+
+Now, when retention deletes a backup from an S3 destination, it removes
+that backup's own versions:
+
+1. It lists the versions of each file of the backup (`ListObjectVersions`),
+   and takes only the entries whose key is exactly that file.
+2. It deletes the older versions and any delete markers, each by its
+   version id.
+3. Only when all of those are gone, it deletes the current version, by its
+   version id. It never sends a delete without a version id, so it adds no
+   delete marker.
+4. It lists the file's versions once more. If any are left, the run's log
+   says so.
+
+It only ever touches the files of a backup retention chose. It never
+deletes by prefix.
+
+For this the key needs two more permissions:
+
+| Permission | On | Used for |
+|---|---|---|
+| `s3:ListBucketVersions` | the bucket | Listing a file's versions. |
+| `s3:DeleteObjectVersion` | the objects | Deleting one version by its id. |
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KilnBackupsBucket",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::kiln-backups"
+    },
+    {
+      "Sid": "KilnBackupsObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::kiln-backups/kiln/site/*"
+    }
+  ]
+}
+```
+
+> **Warning:** with `s3:DeleteObjectVersion`, on a bucket without Object
+> Lock, whoever steals this key can destroy every version of every backup
+> under the prefix. Versioning then protects against a mistake, not against
+> a server that has been taken over. If the off-site copy must survive
+> that, use the [no-delete policy](#a-ransomware-resistant-setup) instead.
+
+Grant both permissions or neither:
+
+- **Neither** (the six-permission policy above): Kiln deletes as before, one
+  `DeleteObject` per file. In a bucket that keeps versions, the run's log
+  then says "Retention on Offsite S3 took 6 file(s) of 3 backup(s) out of
+  the listing, but the bucket still holds versions of them …", and those
+  backups are not counted in the run's pruned count. Add the lifecycle rule
+  below. In a bucket without versioning nothing changes.
+- **Only `s3:ListBucketVersions`**: Kiln sees the versions and is refused
+  when it deletes them, so it keeps every backup
+  ([below](#when-the-store-keeps-a-backup)). It does not fall back to a
+  plain delete, which would add a marker over a version that may be locked.
+
+A store with no versions call (it answers `NotImplemented` or
+`MethodNotAllowed`) is asked once per retention pass, not retried, and
+pruned as before.
+
+Kiln removes the versions of what it prunes from now on. It does not go
+back for versions an earlier release left behind a delete marker, or for
+the versions each **Test** leaves under `<prefix>/.kiln-test/`. A lifecycle
+rule removes those. Add it to the bucket's rules
+([how](#set-a-lifecycle-rule-for-unfinished-uploads)):
+
+```json
+{
+  "ID": "expire-noncurrent-backup-versions",
+  "Status": "Enabled",
+  "Filter": { "Prefix": "kiln/site/" },
+  "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+  "Expiration": { "ExpiredObjectDeleteMarker": true }
+}
+```
+
+It deletes a version 30 days after a newer one replaced it, and a delete
+marker once no version is left under it.
+
+<a id="when-the-store-keeps-a-backup"></a>
+
+##### When the store keeps a backup
+
+A store can refuse to delete a backup that retention chose. Kiln then
+leaves that backup whole, does not record it as pruned, goes on with the
+next one, and tries again after the next backup. The pass is not a failure:
+no retention warning appears on the Backups page, and the destination's
+chip stays "ok". The run's log names what stayed and why:
+
+| Log line (after "Retention on Offsite S3 left 2 old backup(s) the store would not delete: db 20261101-031700, …") | Meaning |
+|---|---|
+| "A version of each is locked (Object Lock), or the key may not delete versions (s3:DeleteObjectVersion). …" | The store refused to delete a version. Under Object Lock this is expected until the lock ends; then the next pass removes the backup, or the bucket's lifecycle rule does. Without Object Lock, the key has `s3:ListBucketVersions` but not `s3:DeleteObjectVersion`: grant both or neither. |
+| "The key may not delete there (s3:DeleteObject). …" | The key has no delete permission, as in the [no-delete policy](#a-ransomware-resistant-setup). Let a lifecycle rule expire old backups and untick **Delete its old backups (retention)**, or let the key delete. |
+| "The store's list of versions doesn't show them, though they are there, …" | The store listed no version of a file that exists. Kiln can't tell what a delete would leave behind, so it leaves the file. A lifecycle rule removes it. |
+
+When a backup has several files and the store keeps one of them, the files
+deleted before it are recorded as pruned and the rest are left. The log
+then counts that backup "in part": "removed 3 file(s): 1 backup(s) in full,
+1 in part".
+
+Kiln never asks the store to override a lock: it sends no
+governance-bypass header, and the key should not hold
+`s3:BypassGovernanceRetention`.
+
+Each backup the store keeps is counted in
+`kiln_cms_backups_retention_store_kept_count`
+([observability.md](observability.md)).
+
+<a id="a-ransomware-resistant-setup"></a>
+
+#### A ransomware-resistant setup
+
+> **Not yet tested on real buckets.** This section follows AWS's
+> documentation and Kiln's code, and Kiln's tests run it against a
+> simulated store. Nobody has yet run the Test button and a retention pass
+> on a real bucket with versioning and Object Lock
+> ([#3089](https://github.com/The-Verscienta/kiln_cms/issues/3089)), and
+> the policy and lifecycle documents below have not been applied to one.
+> Try it on a scratch bucket before you rely on it.
+
+The key in a destination lives on the server. With the policies above,
+whoever takes over the server (ransomware, a stolen key) can delete the
+off-site backups as well as the local ones. This setup gives the server a
+key that can add backups and can't remove any. It has five parts.
+
+It protects the backups you already have. It doesn't stop a server that
+was taken over from writing bad backups from then on, so keep backups for
+longer than it would take you to notice, and run the restore drill.
+
+**1. Turn on versioning, and Object Lock if your store has it.**
+
+Without versioning a no-delete key protects nothing: `s3:PutObject` alone
+can overwrite a backup with an empty file. With versioning, an overwrite
+adds a version and the old one stays.
+
+Object Lock goes further. It works only on a bucket with versioning, and
+a locked version can't be deleted until its retention date, by this key or
+any other:
+
+- in **governance** mode, an account with `s3:BypassGovernanceRetention`
+  can still delete it;
+- in **compliance** mode nobody can, the account's root user included, and
+  the period can't be shortened. You pay for the storage until then.
+
+Set a default retention on the bucket, so every file Kiln uploads is locked
+without Kiln asking for it. Start with governance mode and a short period,
+on a scratch bucket: Object Lock can't be turned off once a bucket has it.
+
+A locked copy also outlives an erasure. A backup holds the personal data
+the site held when it was made
+([What erasure does not reach](data-flows.md#what-erasure-does-not-reach)), and under compliance mode
+nobody can remove it before the lock ends. Keep the lock no longer than
+your backup retention.
+
+**2. Give the server a key that can't delete.** Five permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "KilnBackupsBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::kiln-backups"
+    },
+    {
+      "Sid": "KilnBackupsObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::kiln-backups/kiln/site/*"
+    }
+  ]
+}
+```
+
+It has no `s3:DeleteObject`, no `s3:DeleteObjectVersion` and no
+`s3:ListBucketVersions`. It must also hold nothing that changes the
+bucket's own rules: not `s3:PutLifecycleConfiguration`,
+`s3:PutBucketVersioning`, `s3:PutBucketObjectLockConfiguration`,
+`s3:PutObjectRetention`, `s3:PutObjectLegalHold` or
+`s3:BypassGovernanceRetention`. A key that can rewrite the lifecycle rule
+can expire every backup tomorrow.
+
+**3. Keep the credentials that manage the bucket off the server.** Create
+the bucket, its lifecycle rule and its lock with another identity, protected
+by multi-factor sign-in, that is never stored on the Kiln host or in its
+environment. Use the server's key for nothing else.
+
+To restore, use a third, read-only key, also kept off the server:
+`s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket` and
+`s3:ListBucketVersions`.
+
+If you also send backups with `BACKUP_RCLONE_REMOTE`, rclone has a key of
+its own in its configuration. Give that key the same limits, or the
+server still holds a key that deletes.
+
+**4. Let the bucket do the retention.** Untick **Delete its old backups
+(retention)** on the destination and add a lifecycle rule
+([how](#set-a-lifecycle-rule-for-unfinished-uploads)):
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "expire-old-backups",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "kiln/site/" },
+      "Expiration": { "Days": 35 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    },
+    {
+      "ID": "remove-expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "kiln/site/" },
+      "Expiration": { "ExpiredObjectDeleteMarker": true }
+    }
+  ]
+}
+```
+
+This is the bucket's whole lifecycle configuration, with the rule for
+unfinished uploads in it: `put-bucket-lifecycle-configuration` replaces
+every rule the bucket had.
+
+A file leaves the listing 35 days after it was uploaded and is deleted 30
+days after that. The marker rule is a rule of its own because AWS doesn't
+allow `Days` and `ExpiredObjectDeleteMarker` in one rule. A lifecycle rule
+can't delete a version that is still locked; it goes once the lock has
+ended.
+
+**5. Keep one copy the server can't reach at all, and restore from it.**
+Replicate the bucket to another account, or pull it from another machine
+with a read-only key, or keep an offline disk. Then run the
+[restore drill](#restore-drill-quarterly) from that copy, on a machine
+that is not the Kiln server. If backups are
+[encrypted to a public recipient](#encrypting-backups), the drill also
+shows you still hold the key.
+
+**After a mass delete.** With a no-delete key, a delete only adds delete
+markers and an overwrite only adds versions; the backups are still there
+as older versions. With the read-only key, list the versions
+(`aws s3api list-object-versions --bucket kiln-backups --prefix kiln/site/db/`),
+download the version you want by its id
+(`aws s3api get-object --version-id <id> …`) together with its `.sha256`
+file, and restore from those. Do this before the lifecycle rule's
+`NoncurrentDays` runs out.
+
+**What you give up.** A lifecycle rule goes by age alone. It knows nothing
+of what Kiln's own retention keeps:
+
+- **The newest good backup.** Kiln never prunes the newest verified backup
+  of each component. A lifecycle rule does: if backups stop for longer than
+  its `Days`, it deletes the last one you have. Choose a period well beyond
+  the longest gap you would notice, and
+  [alert on a missed backup](#check-that-each-destination-is-still-reached).
+- **Recovery points, schedule keep rules and holds.** A `.keep` marker, a
+  schedule's keep setting and a hold before an editor operation keep a
+  backup in `BACKUP_DIR` and on destinations Kiln prunes. The lifecycle rule
+  deletes it at its age all the same.
+- **History.** Kiln isn't told what the rule deleted. The History row still
+  shows the destination's chip as "ok" for a backup that has left the
+  bucket.
+
+What to expect from Kiln with this key:
+
+- **Backups and re-sends** work as before.
+- **Test** passes, and can't delete its probe: each Test leaves one
+  `kiln-test-<random>.txt` under `<prefix>/.kiln-test/` until the lifecycle
+  rule removes it.
+- **Retention left ticked** fails nothing. Each pass logs "left N old
+  backup(s) the store would not delete … The key may not delete there
+  (s3:DeleteObject)" and deletes nothing
+  ([When the store keeps a backup](#when-the-store-keeps-a-backup)).
+- **Object Lock with a key that may delete** (the
+  [version-pruning policy](#let-kiln-remove-old-versions) on a locked
+  bucket) is the middle way: Kiln's keep rules decide, and the lock sets
+  the earliest moment a backup can go. Until then each pass logs the locked
+  backups as kept.
+
+**Other providers.** The steps above are AWS's. The table is from each
+provider's documentation, and none of it has been tried with Kiln:
+
+| Store | What its documentation says |
+|---|---|
+| Backblaze B2 | Has Object Lock, in governance and compliance mode; it can't be turned off. Deleting a file by name needs only the `writeFiles` capability, and deleting a version needs `deleteFiles`. Make an application key without `deleteFiles`; check the capabilities of a key made in the console, which may include it. |
+| Cloudflare R2 | Has no versioning and no S3 Object Lock, so steps 1 and 4 don't apply. Use R2's own bucket locks instead: they refuse deletes and overwrites, and take precedence over lifecycle rules. Anyone who can edit the bucket's settings can remove a lock, so give Kiln a token with **Object Read & Write** only. Keep the lock no longer than Kiln's retention, or untick retention. How Kiln's retention reads R2's refusal has not been checked. |
+| Wasabi, MinIO, Garage | Not checked. Read their documentation for versioning, object lock, lifecycle rules, and which permission deletes a version. |
 
 <a id="what-can-go-wrong-with-an-s3-destination"></a>
 
@@ -4980,7 +5342,9 @@ the password in the clear.
 - the server's host key fingerprint, to compare with what Kiln reads. On
   the server, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (or
   the `.pub` of the key type the server uses). It prints
-  `256 SHA256:… root@host (ED25519)`.
+  `256 SHA256:… root@host (ED25519)`. The server needs an Ed25519, ECDSA or RSA
+  key. Kiln can't use OpenSSH's post-quantum host keys (`ssh-mldsa44-ed25519`)
+  yet, so if you add one, keep the older key beside it.
 
 **Steps:**
 
@@ -5045,9 +5409,15 @@ Every refused connection, not only the hourly one, is also recorded on the
 destination (#3427). That is what stops two SFTP destinations proven to be
 different servers from pruning
 ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)).
-If that write fails, the log says "Backups: an SFTP host key refusal was
-not stamped (…)", and the pair may keep pruning until either row is tested
-or trusted again.
+If that write fails (the database didn't answer), the log says "Backups: an
+SFTP host key refusal was not stamped (…)", and the server that met the
+refusal remembers it (#3767). Before it next prunes an SFTP destination, it
+records the refusal with the time it happened; while it can't, it prunes no
+SFTP destination and says "couldn't record that an SFTP server was refused
+for another host key". Only that one server remembers it, and only until it
+restarts: on a cluster another node may still prune the pair, and after a
+restart so may this one, until that destination is contacted or tested
+again, or a key is trusted on either row.
 
 Find out why before trusting the new one: a reinstalled server or a
 regenerated key is routine, an unexplained change is not. When you know it
@@ -5115,9 +5485,16 @@ that has a letter outside ASCII:
   them". Rename or remove one on the server;
 - if it holds none, Kiln creates the folder as stored.
 
-If the account can't list the parent folder (a NAS volume root often
-can't be), Kiln can't see another spelling and creates the folder as
-stored.
+If the server doesn't have it as stored and the account can't list the
+parent folder (a NAS volume root often can't be), Kiln can't see whether
+another spelling is there. It then creates nothing, and every call fails with
+"the server has no folder … spelled as Kiln stores it, and the account can't
+list the folder it belongs in, …" (#3766). Let the account list the parent
+folder. If you are sure no folder of that name is there in either form,
+you can create it instead, from a system that keeps the name in NFC (a
+folder made on a Mac may be in NFD, and Kiln still won't find it). A folder
+the server has exactly as stored needs no listing, and neither does a path
+of plain ASCII letters.
 
 An S3 destination's **Prefix** is not widened: it still takes only ASCII
 letters, digits, dots, hyphens and underscores.
@@ -5174,6 +5551,14 @@ with these limits:
   any SFTP destination exists, enabled or not: with
   `BACKUP_RCLONE_REMOTE_PRUNE` on, its row says "… nothing is pruned here:
   an SFTP destination can't be compared with it".
+- **A path with accented or other non-ASCII folder names is looked up once
+  per pass** (#3765). Kiln asks the server how it spells each such folder
+  ([Unicode letters in the path](#back-up-to-an-sftp-server)) when the pass
+  lists the destination, and deletes under that spelling. If a folder is
+  renamed while a pass runs, the next delete finds the base gone, looks the
+  path up once more and carries on there. A file whose folder is gone is
+  never counted as deleted: the pass stops with "the db folder is no longer
+  on the server …".
 - **Two SFTP destinations overlap** when they have the same host, port and
   username and one path is inside the other. Such a destination can't be
   saved.
@@ -5254,7 +5639,9 @@ From then on the pair is blocked again, and both rows show **Press Test on
 both destinations to let them prune.** Find out why the key changed, trust
 the new key if it is expected, then press **Test** on both rows. A
 refusal recorded before the row's key was trusted again doesn't count
-against the new key.
+against the new key. A refusal that couldn't be recorded still blocks the
+pair on the server that met it
+([When the server's host key changes](#when-the-servers-host-key-changes)).
 
 **What it doesn't see:**
 
@@ -5311,12 +5698,13 @@ On **Check host key**, a Test or a backup:
 | "the server's host key changed (offered …, trusted …); …" | See [When the server's host key changes](#when-the-servers-host-key-changes). |
 | "the server no longer offers its trusted … host key, or no algorithm Kiln accepts (Kiln refuses SHA-1); …" | Check and trust its key again. If that fails too, update the server's SSH configuration. |
 | "the server refused the username and credentials" | Check the username and re-enter the password or key on **Edit**. The server's own message is never shown. |
-| "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)" (on **Check host key**) | A very old server, or a host key type Kiln doesn't trust (DSA). Update its SSH configuration. |
+| "the server offers no host key or algorithm Kiln accepts (Kiln refuses SHA-1)" (on **Check host key**) | A very old server, or a server with only host key types Kiln doesn't trust (DSA, or a post-quantum one such as `ssh-mldsa44-ed25519`). Update its SSH configuration, or give it an Ed25519 host key as well. |
 | "couldn't connect to the server (connection refused)", "(timed out)", "(unreachable)" | Retried three times within the step; check the host, the port and the firewall. |
 | "the server didn't open an SFTP session (is the SFTP subsystem on?)" | Enable the `sftp` subsystem in the server's `sshd_config`. |
 | "…: permission denied on the server", "…: the server is out of space or over its quota", "creating the path: the server refused (SFTP failure)" | The account can't write there, or the disk is full. These fail the destination at once. |
 | "db on the server is a symbolic link; Kiln doesn't follow links there" | Replace the link with a real folder, or point **Path** at the folder the link names. |
 | "two folders on the server named … differ only in Unicode composition; rename one of them" | The server has two spellings of a folder in **Path** and neither is the one Kiln stores, so it can't tell which you mean. Rename or remove one on the server ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …" | A folder in **Path** with a letter outside ASCII may be there in another Unicode form, unseen. Let the account list its parent folder; create the folder only if there is none ([What a path may hold](#what-an-sftp-path-may-hold)). |
 
 ### Back up to a WebDAV server
 
@@ -5560,6 +5948,8 @@ On a Test or a backup:
 | "the server doesn't support WebDAV MOVE (HTTP 501)", or the same for another method | The server's WebDAV support is incomplete. |
 | "the file is locked on the server (HTTP 423)", "the server failed the request (HTTP 503)", "couldn't reach the server (…)", "the server didn't answer in time" | Retried within the step; check the server and the network if they persist. |
 | "two folders on the server named … differ only in Unicode composition; rename one of them" | As for SFTP ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server has no folder … spelled as Kiln stores it, and the account can't list the folder it belongs in, …" | A folder on the URL's path has a letter outside ASCII, isn't there as Kiln stores it, and the server won't list its parent, so Kiln can't see whether it is there in another spelling. It makes nothing (#4040). Let the account list the parent folder; create the folder yourself only if you are sure there is none of that name ([What a path may hold](#what-an-sftp-path-may-hold)). |
+| "the server's listing names other paths than the folder's" | The same check got a listing that isn't of the parent folder, often from a proxy that rewrites paths. Have the proxy pass WebDAV answers through with the paths Kiln asked for. |
 
 ### Manage destinations from a release console
 
@@ -6007,8 +6397,11 @@ is on the run's log:
 | "Retention on NAS skipped: it overlaps another backup destination; nothing was deleted" | Two destinations share a place. Delete one. |
 | "Retention on Bucket skipped: another S3 backup destination uses a bucket of the same name; the app can't tell whether it is the same store; nothing was deleted" | Another S3 destination names a bucket of the same name on another endpoint host or port, with a prefix inside or around this one ([Retention on an S3 bucket](#retention-on-an-s3-bucket)). Give the two separate prefixes, or untick retention on both. |
 | "Retention on NAS skipped: another SFTP backup destination uses a folder inside or around this one's; the app can't tell whether it is the same server until both trust host keys of the same type that differ, and each has passed a Test of its trusted key since the later of the two was trusted, and since either last refused a contact; nothing was deleted" | Another SFTP destination's path is inside or around this one's, on any host, port or login ([Retention on an SFTP server](#retention-on-an-sftp-server)). If they are different servers, press **Test** on both ([Let two SFTP destinations on different servers both prune](#let-two-sftp-destinations-on-different-servers-both-prune)); otherwise give the two folders side by side, or untick retention on both. |
+| "Retention on NAS skipped: couldn't record that an SFTP server was refused for another host key (…); no SFTP destination is pruned until it is; nothing was deleted" | The database didn't answer when a changed host key was met, nor when retention tried again. Nothing was deleted. Fix the database; the next backup records the refusal and goes on ([When the server's host key changes](#when-the-servers-host-key-changes)). |
 | "Retention on Cloud skipped: another WebDAV backup destination uses a folder inside or around this one's on another host, port or account; the app can't tell whether it is the same server; nothing was deleted" | Another WebDAV destination's folder is inside or around this one's, on any host, port or username ([Retention on a WebDAV server](#retention-on-a-webdav-server)). Give the two folders side by side, or untick retention on both. No Test lifts it. |
 | "Retention on Store skipped: another plugin's backup destination, or one of this kind whose location can't be told, may write to the same place; the app can't compare them; nothing was deleted" | A plugin's destination whose plugin tells where it writes, while a destination of another plugin's kind (enabled or not, its plugin installed or not) or one of its own kind that can't tell is stored ([A plugin's destination](#retention-on-a-plugins-destination)). Delete the other destination if it is no longer used, or untick retention on this one. |
+| "Retention on Store skipped: its plugin didn't say in time where it writes; the next backup asks again; nothing was deleted" | The destination's plugin was asked where the destination writes and didn't answer within a second, so Kiln can't tell whether another one overlaps it. Nothing to do if it clears on the next backup. If it stays, the plugin blocks: update it or tell its author, or untick retention on this destination. |
+| "Retention on Store skipped: a plugin didn't say in time, or failed, when asked whether this destination can be pruned (the server log names it); …; nothing was deleted" | A plugin was asked what its destinations can do and didn't say within a second, or crashed, so Kiln can't tell whether files there may be deleted. The Destinations tab names the plugin module. Nothing to do if it clears on the next backup. If it stays, update the plugin or tell its author. |
 | "Retention on NAS skipped: can't confirm it doesn't overlap BACKUP_RCLONE_REMOTE; nothing was deleted" | A plugin's destination, whose location Kiln can't compare, or an S3, SFTP or WebDAV destination, which can't be compared with an rclone remote, while `BACKUP_RCLONE_REMOTE` is set ([Retention on an S3 bucket](#retention-on-an-s3-bucket), [Retention on an SFTP server](#retention-on-an-sftp-server), [Retention on a WebDAV server](#retention-on-a-webdav-server)). Untick retention on it and prune it yourself, or unset the env remote. |
 | "Retention on NAS skipped: couldn't list the destination (…); nothing was deleted" | The listing failed, or took longer than 10 minutes ("… timed out after 10 min"). Nothing is deleted on a guess. |
 | "Retention on NAS removed … , then stopped: couldn't delete … (…)" | A delete failed, or took longer than 60 seconds; the pass stopped there. The next backup tries again. A delete stopped at its time limit may still have removed that file at the store: the next pass no longer lists it, so nothing is lost. |
@@ -6136,6 +6529,9 @@ When saving (the form shows the message under the field, or above the form):
 | "this is, contains or is inside another destination; choose a place of its own" | It overlaps `BACKUP_RCLONE_REMOTE` or a stored destination. |
 | "at most 8 destinations can be enabled" | Disable or delete one first, or save this one unticked. |
 | "where a destination writes can't be changed; add a new destination instead" | A change to the location sent from outside the form. |
+| "with these settings the plugin can't tell where the destination writes, so Kiln can't check that it stays in the same place; add a new destination instead" | Your edit to a plugin's destination took away what its plugin needs to say where it writes ([A plugin's destination](#retention-on-a-plugins-destination)). Undo that change, or add a new destination. |
+| "a plugin didn't answer in time, or failed, when asked about this kind of destination; nothing was saved, try again" | A plugin was asked what kinds of destination it adds, or what their settings are, and didn't say within a second. The Destinations tab names the plugin module and what it was asked. Save again. If it stays, update the plugin or tell its author. Renaming, disabling and turning retention off work meanwhile. |
+| "the plugin didn't say in time where its destinations write; nothing was saved, try again" | The plugin didn't answer within a second, so Kiln couldn't check that the destination stays where it is and overlaps no other. Save again. If it stays, the plugin blocks: update it or tell its author. |
 | "the stored credentials can't be decrypted (was SECRET_KEY_BASE changed?); enter them again" | Enter every secret field again ([above](#keep-destination-credentials-outside-kiln)). |
 | "the other backup destinations couldn't be read; try again" | The checks for the cap and overlaps couldn't read the list. Nothing was saved. |
 | "This destination was changed since you opened it, so nothing was saved. …" | Someone saved it after you clicked **Edit** ([above](#send-backups-to-several-destinations)). Cancel, edit it again, and redo your change. |
@@ -6155,6 +6551,7 @@ On a backup's run, as a destination's error (the chip's tooltip, and the
 | "not attempted: its off-site step never ran" | A node of an older release ran the off-site step during an upgrade. |
 | "rclone is not installed in this image" | The node that ran the backup has no `rclone`. No retry fixes it, so it fails at once. |
 | "credentials can't be decrypted (was SECRET_KEY_BASE changed?); re-enter them" | [Above](#keep-destination-credentials-outside-kiln). |
+| "a plugin didn't answer in time, or failed, when asked about this kind of destination (the server log names it)" | The plugin is installed but didn't say within a second which kinds of destination it adds, or crashed, so nothing was sent there. Kiln tries again within the backup. If it stays, update the plugin or tell its author. Your other destinations are sent to; when the plugin was too slow, except those of plugins registered after it. |
 | "the adapter for this destination is not installed (was its plugin removed?)" | A plugin's destination whose plugin is gone. Reinstall it, or disable or delete the destination. |
 | (in the brackets) "stopped before the step's time ran out; it resumes when the backup is resumed or runs again" | A resumable adapter stopped at the step's deadline on the step's last attempt (or with the destination failed for another reason), having recorded how far it got. The upload stays recorded: a Resume of the backup, or the next backup, continues it. |
 | (in the brackets) "stopped before the step's time ran out; it is sent again when the backup is resumed or runs again" | The same, from a destination whose uploads aren't recorded (`BACKUP_RCLONE_REMOTE`, or an adapter that can't resume): a Resume of the backup, or the next backup, sends the whole file again. |
@@ -6359,9 +6756,10 @@ A plugin's destination prunes as any other does, with these limits:
     kind can't be saved;
   - an edit can't move a destination: the Save says "where a destination
     writes can't be changed; add a new destination instead". A destination
-    saved before the plugin was upgraded is held from its first edit. Only
-    an edit to settings from which the plugin can't tell where it writes
-    gets through;
+    saved before the plugin was upgraded is held from its first edit. An
+    edit to settings from which the plugin can't tell where it writes is
+    refused too. Only a destination whose saved settings already don't tell
+    can be edited freely;
   - retention is skipped while another destination of the kind overlaps
     it, and also while a destination of **another plugin's** kind is
     stored, enabled or not, and whether or not its plugin is still
@@ -7052,7 +7450,9 @@ server's `BACKUP_DIR`.
    **Incomplete set**.
 3. Click a file. The page says "Your download is starting. The link works for
    one minute.", and the browser saves the file under its own name, for
-   example `kiln-db-20261107-031700.dump`. The Backups page stays open.
+   example `kiln-db-20261107-031700.dump`. The Backups page stays open. An
+   [encrypted backup](#encrypted-backup-files)'s files download still
+   encrypted, with `.age` at the end of the name: opening one needs its key.
 4. Repeat for each file you need. **Take the checksum file with the parts of a
    media set**: `restore.sh` stops on a `.partNN` set without its sidecar, and
    checks that the sidecar lists exactly the parts present
@@ -7174,7 +7574,7 @@ is refused by the server then:
 * on the Schedule tab: adding, editing, pausing, resuming and deleting a
   schedule (the schedules already set keep running);
 * on the setup page: the schedule presets, adding and testing destinations,
-  and **Back up now** ([Set up backups](#set-up-backups));
+  generating a backup key, and **Back up now** ([Set up backups](#set-up-backups));
 * the [instance security log](security-events.md#the-instance-log) page and its CSV download.
 
 These are part of a wider rule: under a shared origin a platform admin's
@@ -7373,13 +7773,55 @@ There are two modes:
   `bin/backup preflight` blocks. Give them the key for one run with
   `--identity-file` ([below](#check-an-encrypted-backup-before-you-restore-it)).
 
-The recommended setup combines them: a key on the server, plus a recipient
-whose key you keep offline. Every backup goes to both, and either key
-restores it.
+Which to choose depends on what matters most:
+
+| Priority | Set on the server | What you give up |
+|---|---|---|
+| **Maximum security (recommended)** | Only the public recipient of a key you keep offline (recipient mode) | The server can't check what is inside its own backups, or restore them, without the offline key. |
+| **Operational simplicity** | A key, plus the public recipient of a second, offline key (key mode). Every backup goes to both, and either key restores it. | Whoever takes over the server can read every backup encrypted to its key, old ones included. |
+
+Kiln recommends the first, and the setup page leads with it. That is Kiln's
+own design decision, security before convenience
+([ADR 0112](decisions/0112-backups-are-encrypted-as-age-files-to-post-quantum-recipients-and-only-the-ml-kem-key-expansion-is-kilns-own-code.md),
+decision 3).
+
+**What it costs is verification.** With only the public recipient, the server
+still checks a dump with `pg_restore --list` before it encrypts it, and
+`bin/backup verify` still checks the encrypted files' checksums. Neither
+shows that a finished backup decrypts, or that you hold the right key. Only
+a check with the offline key does, and nothing on the server reminds you to
+run one. If you won't do that regularly, a key on the server may suit you
+better.
+
+With the public recipient only, also:
+
+- **Keep a second copy of the offline key,** in another secure place. It is
+  the only key that opens these backups.
+- **Keep an off-site copy the server can't delete.** Encryption hides a
+  backup's contents; it doesn't stop a compromised server deleting the
+  copies it can reach. Use storage with versioning or a retention lock, and
+  control who can delete there separately from the server
+  ([A ransomware-resistant setup](#a-ransomware-resistant-setup)).
+- **Check backups on a separate machine** that has the offline key, not on
+  the server: `scripts/restore.sh` with `RESTORE_IDENTITY_FILE` restores one
+  there ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
+  Do it regularly, as the [restore drill](#restore-drill-quarterly).
+
+Neither choice protects live data on a compromised server, or the backups it
+makes from then on: it could write them wrongly, or not at all.
 
 A backup goes to at most 16 keys: the recipients given, each counted once,
 plus the server key's own in key mode. More stops the boot (and
 `scripts/backup.sh`), since a backup records at most 16 key ids.
+
+To start, a platform admin can open the **Encryption** step of the setup page
+(`/editor/backups/setup?step=encryption`), which makes or checks a key and
+shows the lines to set
+([below](#make-a-backup-key-on-the-setup-page)). Encryption itself is set
+only through the environment variables: the page stores nothing. Without the
+page, follow [Turn encryption on](#turn-encryption-on).
+
+<a id="before-you-turn-encryption-on"></a>
 
 #### Before you turn encryption on
 
@@ -7390,6 +7832,9 @@ plus the server key's own in key mode. More stops the boot (and
   end cancels them, writing nothing), so an encrypted backup is never
   finished in plaintext. Upgrade every node, then set the variables, and
   don't resume an encrypted backup from an older node.
+  If you may have to go back, read
+  [Roll back to a release that writes plaintext backups](#roll-back-to-a-release-that-writes-plaintext-backups)
+  first.
 - **Every host that runs `scripts/backup.sh` has `age` 1.3 or later and
   `age-keygen` on `PATH`**, installed as in step 1 of
   [Restoring an encrypted backup](#restoring-an-encrypted-backup). With a
@@ -7411,6 +7856,73 @@ plus the server key's own in key mode. More stops the boot (and
   with a **Back up now**. Before migrations, encrypting counts against the
   same `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` as the dump.
 
+<a id="make-a-backup-key-on-the-setup-page"></a>
+
+#### Make a backup key on the setup page
+
+Starting point: you are a platform admin, you can set environment variables
+on every node, and you have read
+[Before you turn encryption on](#before-you-turn-encryption-on).
+
+1. Open `/editor/backups/setup?step=encryption`. The **Set up backups**
+   button on the Backups tab leads to the same page, but shows only while
+   nothing is backed up; there, click the **Encryption** step.
+2. Make a key, in one of two ways:
+   - **Generate the key offline (recommended).** On a machine that never
+     touches the server, with `age` 1.3 or later:
+
+     ```sh
+     age-keygen -pq -o backup.key
+     ```
+
+     It prints `Public key: age1pq1…`. Keep `backup.key` there, and paste
+     only the `age1pq1…` part, the recipient, into **Check a recipient**.
+     The secret never reaches the server.
+   - **Generate a key here.** The key goes through the server's memory and
+     your browser, so a server already compromised at that moment could
+     keep a copy. Click **Download the key file** (it saves
+     `kiln-backup-<short id>.key`, the file `age-keygen -pq` would write) or
+     **Copy**. Kiln doesn't keep the key and can't show it again: reloading,
+     leaving the page or losing the connection before you continue loses it.
+     Move the file somewhere safe, away from this server, and clear what is
+     left in your Downloads folder and clipboard. Tick **I saved the key
+     somewhere other than this server** and click **Continue**. The key
+     leaves the page; its recipient stays.
+3. **Next: set it on every node** appears, with the key's short id, the
+   recipient and the lines to set. For recipient mode, save the recipient in
+   a file on every node and set:
+
+   ```sh
+   BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient
+   ```
+
+   A recipient is about 1,950 characters, so a file is easier than
+   `BACKUP_ENCRYPTION_RECIPIENT`. Set one of the two, never both: with both,
+   the server doesn't start. For key mode, or both modes together, follow
+   steps 2 and 3 of [Turn encryption on](#turn-encryption-on).
+4. Set the same variable on cron's line if cron runs `scripts/backup.sh`.
+   Those backups stay plaintext without it, whatever the app does.
+5. Restart every node and open the step again. It reads **Done**, with the
+   key's short id. Then check a backup, as in steps 6 and 7 of
+   [Turn encryption on](#turn-encryption-on).
+
+With encryption already on, the same step makes the new key for a rotation
+(**Generate a new key (rotation)**), and its instructions follow the mode the
+node is in
+([Change a backup encryption key](#change-a-backup-encryption-key)).
+
+| Message | Meaning |
+|---|---|
+| "This server's OpenSSL has no ML-KEM-768, so it can't encrypt backups: …" | A key or recipient set here would stop the node booting, so the page offers no **Generate a key here**. **Check a recipient** still checks one, and says not to set it yet. Run a release built against OpenSSL 3.5 or later. |
+| "Tick the box once the key is saved somewhere other than this server." | **Continue** was clicked without the tick. The key is still shown. Generating again shows a different key, with its own box to tick. |
+| "That is a secret key, not a recipient. …" | An `AGE-SECRET-KEY-…` was pasted into **Check a recipient**. The page doesn't show or keep it, but it has reached the server: make a new key and don't use that one. |
+| "That isn't a post-quantum recipient: it should start with age1pq1." | A classical `age1…` recipient, made without `-pq`. |
+| "That recipient has the wrong length: it may be cut short.", or "That isn't a recipient: check it was copied whole, from age1pq1 to the end." | Part of it is missing or mistyped. Copy it again. |
+| "Paste one recipient at a time." | The box checks one. The variable itself takes several. |
+| "Your browser did not allow copying. The text is selected: …" | The browser refused the clipboard. Press Ctrl+C (⌘C on a Mac), or download the file. |
+
+<a id="turn-encryption-on"></a>
+
 #### Turn encryption on
 
 Starting point: every node runs this release, and you are a platform admin
@@ -7425,15 +7937,17 @@ with shell access to each server.
    ```
 
    Store `offline-backup-key.txt` the way you store other recovery secrets.
-2. For key mode, make the server's key the same way, put the file on the
-   server readable only by the user Kiln runs as, and point
-   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node. Prefer the `_FILE`
-   form to `BACKUP_ENCRYPTION_KEY`, so the key stays out of the process
-   environment.
-3. Set `BACKUP_ENCRYPTION_RECIPIENT` to the offline key's `age1pq1…`
-   recipient, on every node: in recipient mode alone, or beside the key.
+   Keep a second copy in another secure place.
+2. Save its `age1pq1…` recipient in a file on every node, and point
+   `BACKUP_ENCRYPTION_RECIPIENT_FILE` at it. For recipient mode, the
+   recommended choice, that is all the server needs.
+3. Only for key mode: make a second key the same way for the server, put the
+   file on the server readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it, on every node, beside the recipient.
+   Prefer the `_FILE` form to `BACKUP_ENCRYPTION_KEY`, so the key stays out
+   of the process environment.
 4. If cron runs `scripts/backup.sh`, set the same variables on its line,
-   and check that the user it runs as can read the key file. Cron's
+   and check that the user it runs as can read the files. Cron's
    backups stay plaintext without them, while the app's are encrypted:
 
    ```cron
@@ -7441,31 +7955,132 @@ with shell access to each server.
      MEDIA_DIR=/data/kiln/uploads \
      BACKUP_DIR=/var/backups/kiln \
      BACKUP_RCLONE_REMOTE=r2:kiln-backups \
-     BACKUP_ENCRYPTION_KEY_FILE=/etc/kiln/backup-key.txt \
-     BACKUP_ENCRYPTION_RECIPIENT=age1pq1… \
+     BACKUP_ENCRYPTION_RECIPIENT_FILE=/etc/kiln/backup.recipient \
      /opt/kiln_cms/scripts/backup.sh all >> /var/log/kiln-backup.log 2>&1
    ```
 
-   Its next run logs `==> Encrypting this backup with age to 2 recipient(s)`
-   before the dump.
-5. Restart every node, then open **Backups → Settings**. **Encryption key
-   (can restore)** and **Encryption recipients (encrypt only)** read
-   **Set**, with each key's short id (a public fingerprint) and the note
-   **Applied to new backups**. The page never shows a key.
+   For key mode, add `BACKUP_ENCRYPTION_KEY_FILE=…` too. Its next run logs
+   `==> Encrypting this backup with age to 1 recipient(s)` before the dump
+   (2 in key mode with an offline recipient).
+5. Restart every node, then open **Backups → Settings**. **Encryption
+   recipients (encrypt only)** reads **Set**, and in key mode **Encryption
+   key (can restore)** does too, with each key's short id (a public
+   fingerprint) and the note **Applied to new backups**. The page never
+   shows a key.
 6. On **Backups**, click **Back up now**, then **View log** on its row. The
    log's first lines include
-   `Encrypting this backup's files to 2 key(s): 3f1c0a9e5b7d2c44, 9a0b…`,
-   the short ids **Settings** shows. When it has finished, `BACKUP_DIR/db`
+   `Encrypting this backup's files to 1 key(s): 3f1c0a9e5b7d2c44`, the
+   short id **Settings** shows (two in key mode with an offline recipient). When it has finished, `BACKUP_DIR/db`
    holds `kiln-db-<stamp>.dump.age` beside `kiln-db-<stamp>.sha256`.
-7. Check that the backup decrypts:
-   `bin/backup verify <stamp>` in key mode, or with
-   `--identity-file` and the offline key
+7. Check that the backup decrypts. In recipient mode, copy it to a separate
+   machine that has the offline key and restore it there, so the key never
+   reaches the server
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)). In key
+   mode, run `bin/backup verify <stamp>`
    ([Check an encrypted backup before you restore it](#check-an-encrypted-backup-before-you-restore-it)).
-   Each encrypted file gets an `ok decrypt` line.
+   Each encrypted file gets an `ok decrypt` line there.
 
 A backup that is already running when you change the setting keeps what it
 started with. One that stopped part way and is resumed after the change is
 refused (below): start a fresh backup instead.
+
+<a id="change-a-backup-encryption-key"></a>
+
+#### Change a backup encryption key
+
+Change the server's key when someone who could read it leaves, when it may
+have leaked, or on whatever schedule your policy sets. Kiln never re-encrypts
+a backup, so **each old backup still needs the key it was encrypted to**.
+
+Starting point: encryption is on, no backup is running, and none is waiting
+to be resumed (a resume after the change is refused).
+
+1. On a machine you trust, make the new key:
+
+   ```bash
+   age-keygen -pq -o backup-key-2027.txt
+   ```
+
+   The setup page's **Encryption** step can make one too
+   ([Make a backup key on the setup page](#make-a-backup-key-on-the-setup-page)).
+
+2. Store the old key with your recovery secrets if it isn't there already,
+   labeled with the dates it was in use. Keep it until the last backup
+   encrypted to it is gone, off-site copies included.
+3. Put the new key on every node **as a new file** beside the old one,
+   readable only by the user Kiln runs as, and point
+   `BACKUP_ENCRYPTION_KEY_FILE` at it. Don't overwrite the old file: the app
+   reads its key at boot, so until the restart it would go on encrypting to
+   the old key while the file already held the new one. Adding a new recipient
+   beside the old key rotates nothing: every new backup still goes to the old
+   key as well.
+4. Change cron's line the same way. `scripts/backup.sh` reads the variable on
+   every run, so its next backup uses the new key.
+5. Restart every node, then open **Backups → Settings**. **Encryption key
+   (can restore)** shows a new short id.
+6. Click **Back up now**, then check the new backup:
+
+   ```bash
+   bin/backup verify <new stamp>
+   ```
+
+   Its `decrypt` line names the new short id. An older backup now fails with
+   `wrong_key` unless you name the key it needs:
+
+   ```bash
+   bin/backup verify <old stamp> --identity-file /root/backup-key-2026.txt
+   ```
+
+7. Remove the old key file from the server. To restore an older backup, give
+   the old key in `RESTORE_IDENTITY_FILE`
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)).
+
+**To change an offline key,** make a new one the same way, put its
+`age1pq1…` recipient in `BACKUP_ENCRYPTION_RECIPIENT` in place of the old one
+on every node and in cron's line, and restart. In a routine change the old
+recipient may stay listed beside the new one for a while; if the old key may
+have leaked, remove it at once.
+The old offline key still opens the backups made while it was listed.
+
+**If a key leaked,** changing it protects new backups only. Whoever has the
+old key can read every copy they can reach of a backup encrypted to it. Take
+a new backup, check it, then delete the old backups everywhere they were
+sent, and change the credentials of the places that held them
+([Backup destination keys](secrets-rotation.md#backup-destination-keys)).
+
+**To turn encryption off,** unset the variables on every node and on cron's
+line, and restart. New backups are plaintext; keep the keys while any
+encrypted backup is left.
+
+<a id="roll-back-to-a-release-that-writes-plaintext-backups"></a>
+
+#### Roll back to a release that writes plaintext backups
+
+No migration is involved, but 1.17 and earlier **ignore the setting**: with
+the variables still set, the older app writes plaintext backups and sends
+them to your destinations. No warning or email says so; on 1.17, only
+**Backups → Settings** does ("Not applied to backups yet").
+
+1. Before you roll back, let a running backup finish, or
+   [cancel it](#cancel-a-running-backup). The older release refuses to run
+   the rest of one left running: other backups wait about an hour for it, and
+   its History row then reads `Failed` in the end. Nothing is written in
+   plaintext for it.
+2. If a plaintext copy must not leave the server, pause the
+   [in-app schedules](#schedule-backups-in-the-app) and back up with cron
+   until you are on this release again. The host's `scripts/backup.sh` is its
+   own copy: this release's keeps encrypting whichever release the app runs,
+   as long as its line has the variables.
+3. Don't click **Resume** on an encrypted backup from the older release: it
+   would rebuild the dump and media in plaintext beside the `.age` files.
+   Start a fresh backup, or resume after you upgrade again.
+
+The encrypted backups you have stay restorable: `scripts/restore.sh` and
+`bin/backup verify` of 1.17 decrypt them as this release's do. 1.16 only
+recognises them, so there use this release's `restore.sh`, or
+[decrypt by hand](#restoring-an-encrypted-backup).
+
+<a id="when-encryption-stops-a-backup"></a>
 
 #### When encryption stops a backup
 
@@ -8439,7 +9054,7 @@ change anything
 and `scripts/restore.sh`, which restores it. Neither can be started from the
 page.
 
-**Secrets.** `SECRET_KEY_BASE` and friends are not in these files and never
+**Secrets.** `SECRET_KEY_BASE`, the backup encryption key and friends are not in these files and never
 will be — see the table above. Rotating them is
 [`secrets-rotation.md`](secrets-rotation.md), which is the companion to this
 document: this one keeps the data, that one keeps the keys that make some of
@@ -8511,7 +9126,9 @@ application's own database, in order:
    `db/kiln-db-<stamp>.dump`, `pg_restore --list` checks it, and a
    `db/kiln-db-<stamp>.sha256` sidecar and `manifest.json` (trigger
    `pre-migrate`) are written beside it. The dump is `0600`, and a directory
-   this step creates is `0700`.
+   this step creates is `0700`. With [backup encryption](#encrypting-backups)
+   on, the checked dump is then encrypted, and only
+   `db/kiln-db-<stamp>.dump.age` is kept.
 7. **Pin it** with `db/kiln-<stamp>.keep`, so no prune deletes it while the
    migrations run
    ([whose marker it is](#the-recovery-point-marker-and-the-status-file)),
@@ -8555,7 +9172,7 @@ not on a console):
 |---|---|---|
 | `BACKUP_BEFORE_MIGRATE` | `true` | `false` (also `0`, `no`, `off`) takes no backup before the migrations. An unrecognized value keeps it on and warns. |
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | `10` | A verified dump that finished at most this many minutes ago is used instead of a new one. `0` to `1440`; `0` always takes a new one. |
-| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump and its `pg_restore --list` check may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | `60` | How long the dump, its `pg_restore --list` check and, with [backup encryption](#encrypting-backups) on, its encryption may take together, and, separately, how long a boot waits for another server's backup. `1` to `1440`. A dump still running at the limit is stopped, and that is a failure. |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | unset | Comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form`, or `all`. |
 | `BACKUP_BEFORE_EMPTY_TRASH` | `true` | `false` empties the trash at once, with no backup ([below](#backups-before-an-editor-operation)). |
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | `10` | A verified in-app backup this recent is held instead of a new one. `0` to `1440`. |
@@ -8580,8 +9197,10 @@ to its dump as to any other.
 **failure**: no `pg_dump`, `pg_restore` or (with `BACKUP_DATABASE_URL`)
 `psql` in the image, no database URL to dump, a `BACKUP_DIR` it can't write,
 too little free space, `pg_dump` or `pg_restore --list` failing, the time
-limit or the lock wait passed, a `.keep` that can't be made or read back, or
-`BACKUP_DATABASE_URL` reaching another database. A failure prints one line naming the cause, and the tool's own
+limit or the lock wait passed, a `.keep` that can't be made or read back,
+a dump that [backup encryption](#when-encryption-stops-a-backup) is on for
+and that can't be encrypted, or `BACKUP_DATABASE_URL` reaching another
+database. A failure prints one line naming the cause, and the tool's own
 output on the next line when there is any, then exits with status 1:
 
 ```text
@@ -8656,6 +9275,9 @@ It is reused only when `BACKUP_DIR/manifest.json`, which names the newest
 backup, says that backup succeeded and holds one verified dump, and that
 dump and its `.sha256` sidecar are on disk at the size recorded. So a backup
 written after yours (a media-only one, a cron run) means a new dump at boot.
+The backup must also match the new release's encryption setting: plaintext
+with encryption off, or encrypted to exactly the keys it names. So the
+deploy that turns encryption on, or changes a key, always takes a new dump.
 Nothing is re-hashed at boot.
 
 ### Reuse instead of a second dump
@@ -8942,6 +9564,9 @@ prints first: until you do, a prune can delete the backup.
    its **Backup** section: the command exits `1` whenever it couldn't read
    the database, even for a good dump
    ([Without the database](backup-cli.md#without-the-database)).
+   For an [encrypted backup](#encrypted-backup-files) (the `Migrations
+   FAILED.` line names a `.dump.age` file) a server in recipient mode holds
+   no key: add `--identity-file <absolute path to the offline key>`.
 3. **Choose a direction.** A release that fixes the migration rolls forward
    from where the database is, and its boot reuses the backup (case (a)) if
    it comes within the timeout. To go back instead, restore the dump and
@@ -8955,6 +9580,12 @@ prints first: until you do, a prune can delete the backup.
    RESTORE_KEEP_ACCOUNTS=1 \
      ./scripts/restore.sh db /var/backups/kiln/db/kiln-db-20261128-091500.dump
    ```
+
+   For an encrypted dump, name the `.dump.age` file and add
+   `RESTORE_IDENTITY_FILE=<your key file>`
+   ([Restoring an encrypted backup](#restoring-an-encrypted-backup)). In
+   recipient mode that is the offline key, so have it within reach before
+   you deploy a release with migrations.
 
    Like every database restore, it ends the sessions, sign-in links, API
    keys and invitations stored in the target, so everyone signs in again
@@ -8985,6 +9616,7 @@ prints first: until you do, a prune can delete the backup.
 | `Could not write db/ in BACKUP_DIR (read-only file system).` | `BACKUP_DIR` can't be written: a read-only root file system (Kubernetes `readOnlyRootFilesystem: true`) with no volume at `BACKUP_DIR`. Mount a writable volume there, or set `BACKUP_BEFORE_MIGRATE=false`. `permission denied` instead: the directory isn't writable by `nobody`. |
 | `Not enough free space in BACKUP_DIR for the database dump: … free, about … needed.` | Free space, point `BACKUP_DIR` at a larger disk, or set `BACKUP_FREE_SPACE_CHECK=false` (the estimate overstates a first dump, [above](#when-backup_dir-does-not-survive-a-restart)). |
 | `pg_dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min) and was stopped.` | Raise the limit, or [take the backup before the deploy](#take-the-backup-yourself-right-before-a-deploy). |
+| `Encrypting the dump did not finish within BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES …`, `Could not encrypt kiln-db-<stamp>.dump …`, or a sentence that names a `BACKUP_ENCRYPTION_…` variable | Backup encryption is on and the dump could not be encrypted, so none was kept ([When encryption stops a backup](#when-encryption-stops-a-backup)). |
 | `Another server's pre-migrate backup held the lock for longer than BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES (60 min).` | Another booting server is still taking its backup. Once it has finished, restart or deploy again: this boot then finds the migrations applied, or reuses that backup. |
 | `pg_dump waited longer than BACKUP_LOCK_WAIT_SECONDS for a table lock and gave up: another session held a conflicting lock.` | A long transaction or `VACUUM FULL` held a table ([lock waits](#when-pg_dump-waits-for-a-table-lock-2844)). |
 | `pg_dump is not installed here (or not on PATH).` (or `pg_restore`, `psql`) | A custom image without the client tools. The `psql` line appears only with `BACKUP_DATABASE_URL` set. |
@@ -9587,7 +10219,7 @@ backups are. Work from the copy you kept outside Kiln
 
    ```text
    ==> Checking that none is left
-       checked: tokens=0 api_keys=0 invitations=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1
+       checked: tokens=0 api_keys=0 invitations=0 updater_credentials=0 upgrade_requests=0 migration=1 unheld_staff=0 held_passkeys=0 keeper=1
        held: 4 accounts
    ```
 
@@ -9666,8 +10298,10 @@ Partial-loss variants: single-table mishaps can restore selectively
 (`pg_restore --table=…` from the same `-Fc` dump into a scratch DB, then copy
 rows over); content-level mistakes usually don't need backups at all — prefer
 in-app version restore / trash first. Never copy rows of `tokens`,
-`api_keys` or `invitations` from a dump into a live database: they are the
-sessions, sign-in links, API keys and invitations of the moment the backup
+`api_keys`, `invitations`, `updater_credentials` or `upgrade_requests` from
+a dump into a live database: they are the
+sessions, sign-in links, API keys, invitations, updater credentials and
+upgrade requests of the moment the backup
 was taken. If any were copied, stop every Kiln server and run
 [`restore.sh end-access`](#end-the-access-in-a-database-restored-another-way)
 on that database.
@@ -9713,16 +10347,29 @@ accounts in a transaction of its own:
 | `tokens` | Every row whose purpose is not already `revocation` is marked `revocation`: browser sessions, API bearer tokens, remember-me cookies, password-reset, magic-link, confirmation and unlock links, the short-lived sign-in token, held two-factor sign-ins, and any purpose a plugin uses | Every row. Earlier revocations and the records of spent two-factor sign-ins are unchanged |
 | `api_keys` | Every key not yet revoked is revoked, at the time of the restore (UTC) | Every row, its hash, scope, expiry and rotation history; earlier revocations keep their time |
 | `invitations` | Every invitation still open, or expired less than an hour ago, gets an expiry a day in the past | Every row. Inviting the same address again sends a new link |
+| `updater_credentials` | Every credential of the updater ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)) not yet revoked is revoked, at the time of the restore (UTC), expired or not | Every row, its hash, networks and expiry; earlier revocations keep their time |
+| `upgrade_requests` | Every upgrade request that has not ended (pending or claimed, whether or not its time has run out) is marked `expired` | Every row, with its target version, claim and times; a request already cancelled, closed or expired stays as it ended. Upgrade reports are not touched |
 | `users` | Each staff account except the admin `RESTORE_KEEP_ADMIN` names is **held**: its password hash is replaced with `!kiln-restore-held:<UTC time>`, which no password matches | Every row. Role, temporary grants, audiences, authenticator app, recovery codes and every other column. An account already held in the backup keeps its hold and its time |
 | `passkeys` | Every passkey of a held account is deleted | Every other account's passkeys |
 
-The three access tables lose no row; the held accounts' passkeys are the
+The five access tables lose no row; the held accounts' passkeys are the
 only rows deleted. Only these tables in the `public` schema are touched; a
 table of the same name in another schema is not Kiln's and is left alone. A
-dump from before API keys, invitations or passkeys existed has no such
-table, and the script reports it as absent. If `public.tokens` is missing,
-the target is not a Kiln database: the other two are still ended, and the
-run fails. No table, column or extension is created.
+dump from before API keys, invitations, passkeys or one-button upgrades
+existed has no such table, and the script reports it as absent. If
+`public.tokens` is missing, the target is not a Kiln database: the other
+four are still ended, and the run fails. No table, column or extension is
+created.
+
+A restore ends every upgrade request that is not already cancelled, expired
+or closed.
+
+**Why the upgrade tables.** A credential revoked since the backup would work
+again, and a request cancelled since would be open again for the updater to
+claim, so both are ended like a key. After a restore, create a new
+credential for the updater and ask for the upgrade again if it is still
+wanted. No security event is written for these: the restored database's
+log is the backup's.
 
 **Who is held.** An account is staff, and so held, when any of these is
 true of it in the restored database:
@@ -9758,7 +10405,7 @@ What that means in the console is in
 
 A separate check then connects again and confirms that every table Kiln
 needs is there, that its first authentication migration is recorded, that
-nothing in the three access tables is still live, that no staff account but
+nothing in the five access tables is still live, that no staff account but
 the kept admin is unheld, that no held account has a passkey left, and that
 the kept admin is still exactly one usable admin. It prints only counts,
 never a row: not even the kept admin's email.
@@ -9770,6 +10417,9 @@ subscribers whose audiences come from a membership tier, keep their
 passwords and passkeys. Plugin and overlay tables are not touched
 either: review any credentials they store
 ([Approve the held accounts before reopening](#approve-the-held-accounts-before-reopening)).
+The keys that sign published content come back as they were too. If you rotated the
+ML-DSA-65 one since the backup, the old key is active again and the new one is gone:
+follow [After you restore an older database](provenance.md#after-you-restore-an-older-database).
 
 Every connection the script makes uses `--no-password`: a password that the
 URL, `PGPASSWORD` or `~/.pgpass` doesn't supply is an error before anything
@@ -9970,7 +10620,9 @@ still closed:
    once it is approved.
 6. **API keys and invitations:** all of them are now revoked or expired.
    Issue new keys only after checking their owner and scope, and resend only
-   the invitations still wanted.
+   the invitations still wanted. The updater's credentials are revoked and
+   any open upgrade request is expired too: the updater needs a new
+   credential before it can be used again.
 7. **Plugins and overlays:** their own users, tokens, keys and jobs. The
    hold covers Kiln's own sign-in only.
 
@@ -10104,6 +10756,10 @@ directory (for example `rclone copy r2:kiln-backups/media/ . --include
 2. Expect, in order: `==> Verifying checksums from kiln-media-<stamp>.sha256`
    and an `OK` line per part; then `==> [1/2] Extracting …part01.tar.gz →
    /data/kiln/uploads`, `[2/2] …`, and `done.`
+
+A restored database without its media refuses uploads if its volumes were marked:
+[Volume markers](media-pipeline.md#volume-markers) says what to run when the
+files are gone for good.
 
 What the script checks **before it extracts anything** (a failure stops with
 "nothing was extracted"):
@@ -10275,7 +10931,7 @@ The app reads them in production only.
 | `BACKUP_DATABASE_URL` | app | connection string the in-app backup dumps, for a connection the app cannot derive from `DATABASE_URL` or the Repo config (a unix-socket repo). Unset, it uses `DATABASE_URL` when that names the connected database, else a URL rebuilt from the Repo. Any of them may be `ecto://`; `ssl=false` becomes `sslmode=disable` and Ecto's pool options are dropped ([connection URLs](#which-database-url-the-backup-tools-accept-2719)). The tools' TLS follows the app's unless this URL sets `sslmode` ([TLS](#how-the-backup-tools-choose-tls-2830)). The [pre-migrate backup](#which-database-the-pre-migrate-backup-dumps) dumps through it only after checking, with `psql`, that it reaches the database being migrated |
 | `BACKUP_BEFORE_MIGRATE` | app | `false` takes no database backup before the release migrations at boot (default true) ([details](#backups-before-risky-operations-2228)) |
 | `BACKUP_BEFORE_MIGRATE_REUSE_MINUTES` | app | a verified dump that finished at most this many minutes ago is reused instead of a new pre-migrate dump, 0 to 1440 (default 10; 0 never reuses) ([details](#take-the-backup-yourself-right-before-a-deploy)) |
-| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump and its check may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
+| `BACKUP_BEFORE_MIGRATE_TIMEOUT_MINUTES` | app | how long the pre-migrate dump, its check and its encryption may take, and how long a boot waits for another server's, 1 to 1440 (default 60) |
 | `BACKUP_BEFORE_ALLOW_FAILURE` | app | comma-separated operations whose failed backup does not stop them: `migrate`, `empty_trash`, `delete_form` or `all` (default unset: a failed backup blocks). One unknown name refuses the whole value ([details](#skipped-failed-or-let-through)) |
 | `BACKUP_BEFORE_EMPTY_TRASH` | app | `false` (also `0`, `no`, `off`) lets **Empty trash** delete at once, with no backup first (default true) ([details](#backups-before-an-editor-operation)) |
 | `BACKUP_BEFORE_EMPTY_TRASH_REUSE_MINUTES` | app | a verified in-app backup this recent is held for Empty trash instead of a new one, 0 to 1440 (default 10) |

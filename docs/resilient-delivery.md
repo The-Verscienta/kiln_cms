@@ -51,7 +51,7 @@ therefore *does* need the database; it is not covered by this guarantee.
 ## Verification
 
 The guarantee is tested by dispatching real delivery requests from a **bare
-spawned process** that, in the async test sandbox, has no database allowance — so
+spawned process** that, in a private test sandbox, has no database allowance — so
 any query raises exactly as an outage would:
 
 - `KilnCMSWeb.ArtifactControllerResilienceTest` — warm content (all surfaces) is

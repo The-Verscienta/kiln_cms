@@ -3,7 +3,7 @@
 // The `:json` fired-artifact shape served by
 // `GET /api/content/:type/:slug?surface=json`.
 //
-// Artifact format version: 4
+// Artifact format version: 5
 
 
 // -- Shared ------------------------------------------------------
@@ -340,6 +340,7 @@ export interface PageDocument {
   social?: { description?: string; image?: string; title: string | null };
   title: string | null;
   type: "page";
+  updated_at?: string;
 }
 
 /** A published `Post` as fired to the `:json` surface. */
@@ -355,6 +356,7 @@ export interface PostDocument {
   social?: { description?: string; image?: string; title: string | null };
   title: string | null;
   type: "post";
+  updated_at?: string;
 }
 
 /** A published `Review` as fired to the `:json` surface. */
@@ -369,6 +371,7 @@ export interface ReviewDocument {
   social?: { description?: string; image?: string; title: string | null };
   title: string | null;
   type: "review";
+  updated_at?: string;
 }
 
 

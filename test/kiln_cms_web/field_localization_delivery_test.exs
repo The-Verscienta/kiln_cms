@@ -293,7 +293,8 @@ defmodule KilnCMSWeb.FieldLocalizationDeliveryTest do
   # localization existed. A document whose type opts nothing in must come back
   # with exactly these keys — `inherited_fields` appears nowhere unless asked
   # for, and only on a type that can inherit. `social` (#2258) is on every
-  # artifact since format_version 4, so it belongs to the golden set.
+  # artifact since format_version 4 and `updated_at` (#3951) since 5, so both
+  # belong to the golden set.
   # #2905: the mode is a definition change, not a content save, so nothing
   # else re-fires the variants that leave the field empty.
   describe "changing a field's localization" do
@@ -383,7 +384,7 @@ defmodule KilnCMSWeb.FieldLocalizationDeliveryTest do
   end
 
   describe "a document that opts nothing in" do
-    @artifact_keys ~w(blocks custom_fields id locale slug social title type)
+    @artifact_keys ~w(blocks custom_fields id locale slug social title type updated_at)
 
     setup %{actor: actor} do
       {en, fr} =

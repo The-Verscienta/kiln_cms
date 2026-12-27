@@ -32,7 +32,7 @@ summary, and the README carries the same table word for word.
 | **Covered** | A rename, a removal or a change of meaning needs a major release and goes through the deprecation path. Additions are not breaking | The overlay contract: the `KilnCMS.CMS.Content` options and the two `*_pattern` token vocabularies; the `__kiln_*__/0` functions; the workflow action names on a content resource; the merge-argument convention; `Kiln.Plugin` callbacks; `Kiln.Block` and its DSL, the `_type` and `_version` attributes, `Kiln.Block.Renderer` and `Kiln.Block.Info`; `Kiln.FieldType`; `Kiln.Advisory` and `Kiln.Forms.SpamCheck`; `Kiln.SafeFetch`; `Kiln.Plugins`, `Kiln.Version`, `Kiln.Updates` and `Kiln.Tokens`; `KilnCMS.Blocks`, `KilnCMS.Blocks.Upcaster` and `KilnCMS.CMS.ContentTypes`; `KilnCMS.Firing.refire/3` and `refire!/3`; `KilnCMS.Migrations`; `KilnCMS.SchemaExport` and `KilnCMS.Branding`; `KilnCMSWeb.PluginRouter` and `KilnCMSWeb.AshJsonApiRouter`; the config keys; the build conventions; the `public-*` CSS hook classes; the documented environment variables; `mix kiln.update` with its documented flags, `mix kiln.plugins.doctor` and `mix kiln.search.check`. Over HTTP, under the [API guide](api.md)'s own, stricter policy: `/api/json` and `/gql`, reads and documented writes; `/api/auth/sign_in` and `/api/auth/recovery`; `/api/keys/rotate`; `/api/security/posture`, `/api/security/plugin-health` and `/api/security/plugin-health/check` (each additive only, under its own `version`); `/api/content/:type/:slug` and `/api/content/:type/:id/revisions`; `/api/sync` and `/api/feed` (its event names, `data` fields and `busy` / `reset` reasons; ids are opaque); `/api/search` (the request and the response, not the order); `/api/resolve`; `/api/menus` and `/api/menus/:key`; `/api/ask`; `/api/locales`; `/api/site` (its three keys, each always present); `/api/schema`; `/api/provenance/verify/:type/:slug`, `/api/provenance/:type/:slug` and `/api/provenance/public-key` (provenance is on by default since 1.7); `/api/media`, `/api/media/import-url` and `/api/media/uploads[/complete]`; `/api/forms/:slug` and `embed.js`; `/mcp`; `bridge.js`; `/sitemap.xml`, `/news-sitemap.xml`, `/feed.xml` and `/feed.json`; `/preview/:token`; image transform URLs, `/media/:id/t/:ops`; and webhook deliveries: event names, payloads, and the `x-kilncms-webhook-signature` scheme |
 | **Covered, off by default** | Not a fourth label. These ship switched off and are **supported when enabled**: bugs in them are fixed like any other, and "off" is a default, not a stability rating. Each one's switch is a covered environment variable or config key, its console screens are internal like every other admin path, and its HTTP surface, where it has one, is covered | AI block assist; the SEO generator; content experiments; oEmbed cards; demo mode; the compliance gates; referrer analytics; SSO (OIDC) and two-factor authentication, both compile-gated; the per-site integrations for AI, search, storage, push, SSO and mail |
 | **Internal** | May change in any release, including a patch, without a deprecation | Everything under `KilnCMSWeb.*` except the two routers above: LiveViews, components, the component kit's class names, and the `/editor/...` admin paths, including the per-site integration screens; AshAdmin at `/admin`; `KilnCMS.*` internals not named above (changes, calculations, workers, and anything `@doc false`); the internal write actions a content resource carries for its own bookkeeping; the console's `side-*` classes and admin design tokens; core Oban queue names; search ranking behaviour and its tuning defaults; the generated GraphQL schema module itself, as distinct from the schema it produces; seeds, fixtures, `projects/example/` and `test/support/`; `to_markdown/1` on a block module; a hand-rolled `@behaviour` when a callback is added; every other `mix kiln.*` task, and the code `mix kiln.gen.content` and `mix kiln.gen.plugin` write |
-| **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta) |
+| **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta); the updater's endpoints, `/api/updater/request`, `/api/updater/request/claim` and `/api/updater/reports` (built additive only under a version of their own, but no shipped updater calls them yet) |
 <!-- surface-labels:end -->
 
 ## Covered surfaces
@@ -142,6 +142,21 @@ that counting as a major.
     a `staging_scrub/0` entry on its plugin and has none: any table but a
     content type's, and a content type's whose columns look personal.
     Declare each one ([Staging scrub](plugin-extensibility.md#staging-scrub)).
+  - Since 1.18, `:update` (`CMS.update_page` and the like, your own types
+    included) writes only a record still in the `state` it was read in. After
+    `publish_page`, `unpublish_page`, `archive_page` or `unarchive_page`, use
+    the record that call returned, or read it again: an update from the older
+    struct fails with a `StaleRecord` and changes nothing. In an
+    `Ash.bulk_update` such a row is left out of the result instead, with no
+    error.
+  - Since 1.18, `:publish_scheduled`, `:unpublish_scheduled`,
+    `:archive_scheduled`, `:reindex_search_text`, `:set_embedding` and
+    `:set_next_occurrence` accept no content field, and the last three refuse an
+    editor (`Forbidden`). Write content through `:update`.
+  - Since 1.18, a read by an actor below editor returns `custom_fields` with
+    only the fields the type defines as public, and refuses a filter or sort on
+    the whole map. Code that needs the stored map reads as an editor, or with
+    `authorize?: false` where no person's rights apply.
 - **Which image the built-in logo and the home page screenshots are served
   as.** Core renders the stock logo through `KilnCMSWeb.Layouts.brand_mark/1`
   as a right-sized WebP/PNG pair, and the home page screenshots as WebP
@@ -382,6 +397,21 @@ Stated rather than discovered later.
   ([ADR 0052](decisions/0052-a-trashed-content-row-refuses-every-update-by-default-through-a-row-filter.md)).
   The last two mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot`
   also write your content types' trashed records (#2533).
+
+  If your action is routed over JSON:API or GraphQL and filters on the row (a
+  state, `optimistic_lock`), a request that loses a race to another write
+  answers not-found, though the record is still there. Declare
+  `change KilnCMS.CMS.Changes.ReportWriteConflict` first in the action, right
+  after `KilnCMS.CMS.Changes.CheckExpectedVersion` if it has that, and the
+  answer is a `409` / `conflict`, as on core's own actions (#4030). A trashed
+  record stays not-found, and other callers still get the `StaleRecord`.
+
+  If your action manages a relationship from an argument, also give it
+  `change optimistic_lock(:lock_version)`, as core's do, or
+  `KilnCMS.CMS.Changes.TouchOnManagedArguments`. Without one of them, a
+  JSON:API or GraphQL write that changes only the relationship changes no
+  column, Ash skips the `UPDATE` and the trash check with it, and the
+  relationship of a record trashed mid-request is still written (#3900).
 
   An action of your own that must write trashed rows on purpose, such as a
   maintenance pass that has to reach the trash or a restored record would

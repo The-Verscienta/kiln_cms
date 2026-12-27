@@ -349,6 +349,125 @@ defmodule KilnCMS.CMS.FieldDefinition do
 
   def unknown_type?(_definition), do: false
 
+  @widths [:full, :half, :third]
+  @formats [:rich, :plain]
+  @target_delete_rules [:keep, :clear, :restrict]
+  @schema_org_properties [:author, :contributor]
+  @localizations [:localized, :shared, :fallback]
+  @default_sources [:today, :now, :current_user, :site_locale, :copy_of]
+
+  # The columns that load a value of a newer release as an `UnknownAtom`
+  # (#3890) and stay visible, unlike `field_type`.
+  @known_settings [
+    :width,
+    :format,
+    :on_target_delete,
+    :schema_org_property,
+    :localization,
+    :default_source
+  ]
+
+  @doc """
+  The settings of `definition` whose stored value this release does not know
+  (#3890): a newer release's, read after a rollback or during a rolling
+  deploy. Each loads as a `KilnCMS.Types.UnknownAtom` and acts as a documented
+  fallback, which the functions below answer:
+
+  | setting               | an unknown value acts as                                        |
+  |-----------------------|-----------------------------------------------------------------|
+  | `width`               | `:full` (`width_of/1`)                                          |
+  | `format`              | sanitized on write, never read as HTML (`sanitized_text?/1`, `rich_text?/1`) |
+  | `on_target_delete`    | `:restrict` (`target_delete_of/1`)                              |
+  | `schema_org_property` | none (`schema_org_property_of/1`)                               |
+  | `localization`        | `:localized` (`localization_of/1`)                              |
+  | `default_source`      | none (`default_source_of/1`)                                    |
+
+  Read the six through those, never by comparing the attribute with the one
+  value a branch leaves out: `!= :plain` is true of a value nobody here knows.
+  The stored value itself is kept until someone chooses another
+  (`keeps_unknown?/2`).
+
+      iex> KilnCMS.CMS.FieldDefinition.unknown_settings(%{width: %KilnCMS.Types.UnknownAtom{value: "x"}, format: :rich})
+      [:width]
+  """
+  @spec unknown_settings(t() | map()) :: [atom()]
+  def unknown_settings(definition),
+    do:
+      Enum.filter(@known_settings, &match?(%KilnCMS.Types.UnknownAtom{}, Map.get(definition, &1)))
+
+  @doc """
+  Whether this write leaves the stored value of `attribute` as a newer release
+  wrote it (#3890): it is one this release does not know, the write names no
+  other, and it does not change the field's type.
+
+  A change that clears a setting asks this first, so editing a label never
+  erases a value only the newer release understands. A retype still clears
+  one: the setting spoke about the old type.
+  """
+  @spec keeps_unknown?(Ash.Changeset.t(), atom()) :: boolean()
+  def keeps_unknown?(changeset, attribute) do
+    match?(%KilnCMS.Types.UnknownAtom{}, Ash.Changeset.get_attribute(changeset, attribute)) and
+      not Ash.Changeset.changing_attribute?(changeset, :field_type)
+  end
+
+  @doc "How wide the editor draws the field: `:full` for a value this release does not know."
+  @spec width_of(t() | map()) :: :full | :half | :third
+  def width_of(%{width: width}) when width in @widths, do: width
+  def width_of(_definition), do: :full
+
+  @doc """
+  Whether the field's text may be **read** as HTML: `format: :rich`, or a
+  definition map that names no format. An unknown format is not, so its text
+  is shown escaped, tags and all.
+
+      iex> KilnCMS.CMS.FieldDefinition.rich_text?(%{format: %KilnCMS.Types.UnknownAtom{value: "x"}})
+      false
+  """
+  @spec rich_text?(t() | map()) :: boolean()
+  def rich_text?(definition), do: Map.get(definition, :format, :rich) == :rich
+
+  @doc """
+  Whether the field's text is sanitized when **written**, as rich text is:
+  every format but `:plain`. An unknown format is, since the release that
+  knows it may read the stored text as HTML.
+
+      iex> KilnCMS.CMS.FieldDefinition.sanitized_text?(%{format: %KilnCMS.Types.UnknownAtom{value: "x"}})
+      true
+  """
+  @spec sanitized_text?(t() | map()) :: boolean()
+  def sanitized_text?(definition), do: Map.get(definition, :format, :rich) != :plain
+
+  @doc """
+  What purging a target does to the field's connections: `:restrict` for a
+  value this release does not know, so nothing is deleted under a rule nobody
+  here can apply.
+
+      iex> KilnCMS.CMS.FieldDefinition.target_delete_of(%{on_target_delete: %KilnCMS.Types.UnknownAtom{value: "x"}})
+      :restrict
+  """
+  @spec target_delete_of(t() | map()) :: :keep | :clear | :restrict
+  def target_delete_of(%{on_target_delete: rule}) when rule in @target_delete_rules, do: rule
+  def target_delete_of(%{on_target_delete: %KilnCMS.Types.UnknownAtom{}}), do: :restrict
+  def target_delete_of(_definition), do: :keep
+
+  @doc "The schema.org meaning of the field's targets: none for a value this release does not know."
+  @spec schema_org_property_of(t() | map()) :: :author | :contributor | nil
+  def schema_org_property_of(%{schema_org_property: property})
+      when property in @schema_org_properties,
+      do: property
+
+  def schema_org_property_of(_definition), do: nil
+
+  @doc "The field's localization mode: `:localized` for a value this release does not know."
+  @spec localization_of(t() | map()) :: :localized | :shared | :fallback
+  def localization_of(%{localization: mode}) when mode in @localizations, do: mode
+  def localization_of(_definition), do: :localized
+
+  @doc "Where the field's dynamic default comes from: nowhere for a value this release does not know."
+  @spec default_source_of(t() | map()) :: atom() | nil
+  def default_source_of(%{default_source: source}) when source in @default_sources, do: source
+  def default_source_of(_definition), do: nil
+
   @doc """
   Whether `definition` is a **held list** (#2680): a top-level `multiple`
   field of a registered type that can no longer hold a list — a plugin type
@@ -560,6 +679,14 @@ defmodule KilnCMS.CMS.FieldDefinition do
       # it after warning that only each record's first item is kept
       # (`Changes.ClearMultiple`).
       argument :narrow_held_list?, :boolean, default: false, allow_nil?: false
+
+      # Changing a field's type converts its stored values (#3881,
+      # `FieldRetype`). One that would lose any is refused with exact numbers
+      # (`Errors.FieldValuesWouldBeLost`) unless these allow as many: values
+      # the new type cannot hold, and values that cannot be converted back.
+      # Left out, they allow none.
+      argument :remove_at_most, :integer, constraints: [min: 0]
+      argument :rewrite_at_most, :integer, constraints: [min: 0]
     end
 
     # Moves computed fields whose formula calls `today()` to the site's new
@@ -705,6 +832,10 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # they drop on any type but `:integer` and `:float`.
     change KilnCMS.CMS.Changes.ClearNumberOptions
 
+    # A text format this release does not know (#3890) goes with a retype.
+    # Before the changes that read `format`.
+    change KilnCMS.CMS.Changes.ResetUnknownFormat, on: [:update]
+
     # `deliver_portable` converts a rich `:text` field's HTML, so it drops on
     # any other type, on a `:plain` one, and on a link or group sub-field.
     change KilnCMS.CMS.Changes.ClearDeliverPortable
@@ -729,6 +860,13 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # (#2044): it is private whatever was submitted.
     change KilnCMS.CMS.Changes.PrivateUserField
 
+    # A rename moves these in other fields, and starts from the name it read,
+    # so a write from a struct read before one is refused as stale (#4027).
+    # After every change above that sets one of them.
+    change {KilnCMS.CMS.Changes.AttributesUnchangedSinceRead,
+            attributes: [:name, :compute, :default_field, :selection]},
+           on: [:update]
+
     # Versions are hash-chained and keep the key a field had when they were
     # saved, so a rename is written down here (`former_names`, #3371) for a
     # restore to translate the old key back to the field's current name.
@@ -740,10 +878,11 @@ defmodule KilnCMS.CMS.FieldDefinition do
     change KilnCMS.CMS.Changes.KeepSectionLayouts, on: [:update, :destroy]
 
     # The per-field grants of the site's roles and memberships (and the
-    # default site's user-column grants) and its saved views name a field by
-    # its key, so a rename moves them to the new one (#3374), in this write's
-    # transaction. A system write: who may edit roles is not who may rename a
-    # field. A destroy leaves them as they are.
+    # default site's user-column grants), its saved views, its type's
+    # patterns and other fields (a formula, a copied default, a selection) name
+    # a field by its key, so a rename moves them to the new one (#3374, #3902,
+    # #4027), in this write's transaction. A system write: who may edit roles
+    # is not who may rename a field. A destroy leaves them as they are.
     #
     # Before `SyncFieldValues`: it can refuse, and is far cheaper than the
     # value rewrite that locks every record carrying the key (see below).
@@ -972,10 +1111,14 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # keeps the bare textarea and stores the text as typed, for a field that
     # must stay plain (a short note, a code). Either way the value is a
     # string, so delivery is unchanged. Ignored on every other type.
-    attribute :format, :atom do
+    #
+    # `KnownAtom` (#3890): a format this release does not know is sanitized on
+    # write (`sanitized_text?/1`) and shown as text, never as HTML
+    # (`rich_text?/1`).
+    attribute :format, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :rich
-      constraints one_of: [:rich, :plain]
+      constraints one_of: @formats
       public? true
     end
 
@@ -1042,10 +1185,13 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # trash keeps edges, so a restore needs nothing
     # (`Changes.ApplyTargetDeleteRules`). Always `:keep` on any type but
     # `:reference`.
-    attribute :on_target_delete, :atom do
+    #
+    # `KnownAtom` (#3890): a rule this release does not know refuses the
+    # purge, as `:restrict` does. Read it through `target_delete_of/1`.
+    attribute :on_target_delete, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :keep
-      constraints one_of: [:keep, :clear, :restrict]
+      constraints one_of: @target_delete_rules
       public? true
     end
 
@@ -1082,8 +1228,11 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # default, and cleared on anything but a top-level `:reference`
     # (`Changes.ClearReferenceOptions`). Setting or clearing it re-fires the
     # type's published documents (`Changes.BustTypeRegistry`).
-    attribute :schema_org_property, :atom do
-      constraints one_of: [:author, :contributor]
+    #
+    # `KnownAtom` (#3890): a property this release does not know is none. Read
+    # it through `schema_org_property_of/1`.
+    attribute :schema_org_property, KilnCMS.Types.KnownAtom do
+      constraints one_of: @schema_org_properties
       public? true
     end
 
@@ -1162,10 +1311,13 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # Not `public?`, as `localization`: the JSON:API and GraphQL field schemas
     # stay what they were, and `KilnCMS.SchemaExport` reports a non-default
     # width as `x-kiln-width` instead.
-    attribute :width, :atom do
+    #
+    # `KnownAtom` (#3890): a width this release does not know is `:full`. Read
+    # it through `width_of/1`.
+    attribute :width, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :full
-      constraints one_of: [:full, :half, :third]
+      constraints one_of: @widths
       public? false
     end
 
@@ -1256,10 +1408,13 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # Not `public?`: the JSON:API and GraphQL field schemas stay exactly what
     # they were for every site, and `KilnCMS.SchemaExport` reports a
     # non-default mode as `x-kiln-localization` instead.
-    attribute :localization, :atom do
+    #
+    # `KnownAtom` (#3890): a mode this release does not know is `:localized`,
+    # so each variant keeps its own value. Read it through `localization_of/1`.
+    attribute :localization, KilnCMS.Types.KnownAtom do
       allow_nil? false
       default :localized
-      constraints one_of: [:localized, :shared, :fallback]
+      constraints one_of: @localizations
       public? false
     end
 
@@ -1275,9 +1430,12 @@ defmodule KilnCMS.CMS.FieldDefinition do
     # the static `default`, if any — is what every field had before.
     # `Changes.ClearDefaultSource` keeps it consistent with the type and with
     # `default`; `Validations.DefaultSource` judges `default_field`.
-    attribute :default_source, :atom,
+    #
+    # `KnownAtom` (#3890): a source this release does not know fills nothing
+    # in. Read it through `default_source_of/1`.
+    attribute :default_source, KilnCMS.Types.KnownAtom,
       public?: true,
-      constraints: [one_of: [:today, :now, :current_user, :site_locale, :copy_of]]
+      constraints: [one_of: @default_sources]
 
     attribute :default_field, :string,
       public?: true,

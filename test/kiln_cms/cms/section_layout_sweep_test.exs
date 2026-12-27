@@ -166,7 +166,7 @@ defmodule KilnCMS.CMS.SectionLayoutSweepTest do
        %{admin: admin, site: site} do
     # :page's fields hold a row this release cannot load; :post's do not.
     orphan!(site, %{name: "Sweep Broken"})
-    NewerReleaseRows.field_width!(field!(admin, site, %{section: "Sweep Page"}).id)
+    NewerReleaseRows.unloadable_field!(field!(admin, site, %{section: "Sweep Page"}).id)
 
     orphan!(site, %{name: "Sweep Page Gone"})
     orphan!(site, %{content_type: :post, name: "Sweep Post Gone"})
@@ -345,7 +345,7 @@ defmodule KilnCMS.CMS.SectionLayoutSweepTest do
 
     test "fails when an owner failed, so Oban retries it", %{admin: admin, site: site} do
       orphan!(site, %{name: "Sweep Broken"})
-      NewerReleaseRows.field_width!(field!(admin, site, %{section: "Sweep Page"}).id)
+      NewerReleaseRows.unloadable_field!(field!(admin, site, %{section: "Sweep Page"}).id)
 
       capture_log(fn ->
         assert {:error, message} = perform_job(SectionLayoutSweep, %{})

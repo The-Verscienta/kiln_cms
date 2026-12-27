@@ -747,7 +747,7 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       refute Enum.any?(CMS.field_definitions_for!(:post, actor: admin), &(&1.name == "rating"))
     end
 
-    test "a type change over stored values is blocked; an empty field retypes freely", %{
+    test "a type change that loses stored values is blocked; an empty field retypes freely", %{
       admin: admin
     } do
       model!(admin)
@@ -758,7 +758,7 @@ defmodule KilnCMS.CMS.FieldSyncTest do
         update_in(doc, ["owners", Access.all(), "fields", Access.all()], fn f ->
           cond do
             f["name"] == "rating" ->
-              %{f | "field_type" => "string", "validation" => %{}}
+              %{f | "field_type" => "date", "validation" => %{}}
 
             f["name"] == "fs_secret" ->
               %{f | "field_type" => "text", "private" => false, "localization" => "localized"}

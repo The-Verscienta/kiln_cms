@@ -106,7 +106,7 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
             class="inline-flex items-center gap-1 text-xs text-base-content/60"
           >
             <.icon name="hero-clock" class="size-3.5" />
-            {gettext("Unpublishes")}
+            {expiry_verb(@record.expiry_action)}
             <time
               id="scheduled-unpublish-badge"
               phx-hook="LocalTime"

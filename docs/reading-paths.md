@@ -41,7 +41,8 @@ You read Kiln's content from your own site or app, or extend Kiln itself.
    managing redirects.
 3. [GraphQL](headless-graphql-api.md): the same content as a GraphQL schema.
 4. [Webhooks](webhooks.md): hearing about a change as soon as it is
-   published, including retractions.
+   published, including retractions, and marking your pages so Kiln can check
+   that they show it.
 5. [Extending the content model](extending-content.md): adding content types
    and fields, including reference fields that limit which records can be
    picked and let editors create a missing one from the field, and flexible

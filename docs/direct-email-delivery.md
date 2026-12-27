@@ -239,7 +239,8 @@ delivered — the app logs a warning about this at boot.
   the (address-redacted) SMTP reason. A mail job skipped because its address
   is suppressed logs `Mail job <id> not sent: suppressed`.
 - **The `oban_jobs` table** — the source of truth for delivery state. `state`
-  is `completed`, `retryable` (will try again), `cancelled` (a hard 5xx — the
+  is `completed`, `retryable` (will try again), `cancelled` (a hard 5xx, or a job
+  queued by a release before 1.11 whose arguments are no longer read — the
   message won't be retried), or `discarded` (retries exhausted).
 - **Telemetry** — hard bounces emit `[:kiln_cms, :mail, :bounced]` with the
   recipient domain(s) and a redacted reason; wire it into your metrics if you
@@ -326,9 +327,12 @@ links, password resets, confirmations, sign-in alerts) carries no site and
 never reads a site's list, and no site reads another's. The same rule decides what suppresses: only a reject naming
 the recipient.
 
-The site's admins see its list, and its recent bounces by recipient domain,
+The site's admins see its list, and its recent failures by recipient domain,
 under **Delivery health** on `/editor/site-mail`, and **Remove** clears an
-entry there.
+entry there. Each failure is badged **hard bounce**, **gave up** (retries
+exhausted) or **not sent** (a job queued by a release before 1.11, which this
+release cancels without trying to deliver it, #3888); `/editor/mail` uses the
+same badges.
 
 ## Operational notes
 

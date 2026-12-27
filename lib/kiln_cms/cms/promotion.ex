@@ -16,9 +16,12 @@ defmodule KilnCMS.CMS.Promotion do
        (#704 — anchors key on the document's type);
     4. deletes their fired `:entry` artifacts and stale reference edges (the
        artifact API backfills on demand under the new storage type);
-    5. re-scopes the type's `FieldDefinition` rows to the compiled type, so
+    5. re-files their block events (`KilnCMS.History.DocumentEvent`) under the
+       compiled type, so the log still replays to each document and is still
+       deleted with it;
+    6. re-scopes the type's `FieldDefinition` rows to the compiled type, so
        every custom field keeps rendering and validating exactly as before;
-    6. archives the `TypeDefinition` (restorable, but its name now belongs to
+    7. archives the `TypeDefinition` (restorable, but its name now belongs to
        the compiled type).
 
   Fields deliberately stay **data-driven** after promotion: the editor renders
@@ -98,6 +101,7 @@ defmodule KilnCMS.CMS.Promotion do
           version_count = move_versions(target_table)
           reattested = reattest_anchors(target_table, target, definition.org_id)
           purge_artifacts_and_edges()
+          move_block_events(target_table, target, definition.org_id)
           rescope_field_definitions(definition, target)
           notifications = archive_definition(definition)
 
@@ -323,6 +327,37 @@ defmodule KilnCMS.CMS.Promotion do
          OR (to_type = 'entry' AND to_id NOT IN (SELECT id FROM entries))
       """,
       []
+    )
+
+    :ok
+  end
+
+  # The block event log (D14) names a document by type and id, and a save or
+  # a purge of a moved document asks for it under the compiled type. Left
+  # under `entry`, its events would be found by neither: the next save would
+  # start a second log from a snapshot, and a purge would leave the first, and
+  # the block bodies in it, behind for good. Sequence numbers and `head`
+  # digests carry over as they are, since the rows moved with their blocks.
+  #
+  # No moved id can already have events under the target type: a document
+  # lives in `entries` or in the target table, never both, so the `doc_seq`
+  # identity cannot collide. If it ever did, the unique violation rolls the
+  # whole promotion back.
+  #
+  # The definition's own site only, like `reattest_anchors`. Same identifier
+  # interpolation as `move_rows`: the table comes from the compiled resource's
+  # config, and the type is a compiled content type's atom, bound.
+  # sobelow_skip ["SQL.Query"]
+  defp move_block_events(target_table, target, org_id) do
+    Repo.query!(
+      """
+      UPDATE document_events
+      SET document_type = $1
+      WHERE document_type = 'entry'
+        AND org_id = $2
+        AND document_id IN (SELECT id FROM #{target_table})
+      """,
+      [to_string(target.type), Ecto.UUID.dump!(org_id)]
     )
 
     :ok

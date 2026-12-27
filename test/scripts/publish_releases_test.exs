@@ -243,15 +243,54 @@ defmodule KilnCMS.Scripts.PublishReleasesTest do
              }
     end
 
-    test "every custom field it writes is one the type check requires" do
-      written =
-        %{title: "", html: "", version: "", date: "", release_url: "", highlights: ""}
-        |> PublishReleases.entry_attrs()
+    test "every custom field it writes is one the type check knows" do
+      release = %{title: "", html: "", version: "", date: "", release_url: "", highlights: ""}
+
+      written = fn optional ->
+        release
+        |> PublishReleases.entry_attrs(optional)
         |> Map.fetch!("custom_fields")
         |> Map.keys()
         |> Enum.sort()
+      end
 
-      assert written == PublishReleases.fields() |> Enum.map(& &1.name) |> Enum.sort()
+      {optional, required} = Enum.split_with(PublishReleases.fields(), &Map.get(&1, :optional?))
+      names = &(&1 |> Enum.map(fn field -> field.name end) |> Enum.sort())
+
+      # Without the optional fields, exactly the required ones; with them, all.
+      assert written.([]) == names.(required)
+      assert written.(names.(optional)) == names.(PublishReleases.fields())
+    end
+  end
+
+  describe "security_fix" do
+    test "is read from the release's Security heading" do
+      assert PublishReleases.security_fix?("### Fixed\n\n- x\n\n### Security\n\n- y\n")
+      refute PublishReleases.security_fix?("### Fixed\n\n- **Security** of a thing.\n")
+      refute PublishReleases.security_fix?("#### Security\n")
+      refute PublishReleases.security_fix?(nil)
+    end
+
+    test "is written only when the site's type has the field" do
+      release = %{
+        title: "KilnCMS 1.0.1",
+        html: "<p>x</p>",
+        version: "1.0.1",
+        date: "2026-10-09",
+        release_url: "https://example.test/v1.0.1",
+        highlights: "",
+        security_fix: true
+      }
+
+      refute Map.has_key?(PublishReleases.entry_attrs(release)["custom_fields"], "security_fix")
+
+      assert PublishReleases.entry_attrs(release, ["security_fix"])["custom_fields"][
+               "security_fix"
+             ] == true
+
+      assert PublishReleases.entry_attrs(%{release | security_fix: false}, ["security_fix"])[
+               "custom_fields"
+             ]["security_fix"] == false
     end
   end
 
@@ -280,7 +319,27 @@ defmodule KilnCMS.Scripts.PublishReleasesTest do
         )
 
       assert PublishReleases.check_type(body, "release") ==
-               {:ok, %{id: "type-id", path_segment: "releases"}}
+               {:ok, %{id: "type-id", path_segment: "releases", optional: []}}
+    end
+
+    # ADR 0121: `security_fix` is optional, so a site that has not added the
+    # field keeps publishing.
+    test "reports an optional field only where the type defines it" do
+      fields = [version: "string", released_on: "date", release_url: "url", highlights: "text"]
+
+      assert {:ok, %{optional: ["security_fix"]}} =
+               PublishReleases.check_type(
+                 type_body(fields ++ [security_fix: "boolean"]),
+                 "release"
+               )
+
+      assert {:error, message} =
+               PublishReleases.check_type(
+                 type_body(fields ++ [security_fix: "string"]),
+                 "release"
+               )
+
+      assert message =~ "`security_fix` is a string field; make it boolean"
     end
 
     test "names every missing or mistyped field" do

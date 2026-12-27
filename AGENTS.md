@@ -13,6 +13,10 @@ This is a web application written using the Phoenix web framework.
 - **Every domain action gets a code interface.** Add `define :name, action: :name` on the domain (`CMS`/`Accounts`) and call `Domain.name!(...)` — never `Ash.create!/read!` in app code, seeds, or tests. Use the generated `can_*?/2` helpers for authorization-driven UI.
 - **Authorization is mandatory on every resource.** Domain/content resources use `Ash.Policy.Authorizer` with the `:admin`/`:editor`/`:viewer` role model: published content is world-readable, unpublished is editor-only, hard-deletes are admin-only, admins bypass. A new resource without policies is a bug.
 - **No DaisyUI** — build custom Tailwind/HEEx components. DaisyUI itself is gone; what survives is its class *naming* (`btn`, `badge`, …) in a small self-owned kit in `assets/css/app.css` — see `docs/design-language.md`. The sign-in screens use Kiln's own `KilnCMSWeb.AuthOverrides`.
+- **When a choice is open, default to the most complete and most secure option.**
+  - Complete: every surface the change touches (console, JSON:API, GraphQL, MCP, docs), its edge cases, tests and upgrade path. If that is too big for one PR, split it and file the rest; don't drop it.
+  - Secure: fail closed, grant the least access, reveal the least, and keep data rather than delete it. If the two pull apart, security wins.
+  - This covers the task at hand. It isn't permission for unrelated features or for infrastructure the project plan rules out, and decisions that belong to the owner still go to the owner. If you choose less, say so and why.
 
 ### Environment / toolchain
 

@@ -17,6 +17,12 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
   deliberately does *not* copy the never-raise `rescue` used by
   `KilnCMS.Governance.Chain.anchor/2` for tamper-evidence anchors.
 
+  One thing it leaves for after the commit: the recompute drops the open sockets
+  of a reader whose membership it changed, and they join again at once, so that
+  must find the new row. It is held (`KilnCMS.AfterCommit.capture/1`) and
+  replayed from the action's `after_transaction`; a rolled-back transition drops
+  nobody.
+
   Doing the recompute here rather than at each call site means every path that
   changes a membership — webhook, comp, reconcile — cannot forget it.
 
@@ -40,12 +46,17 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
 
   import Ash.Expr, only: [expr: 1]
 
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Changes.GuardProviderEvent
   alias KilnCMS.Billing.Changes.SettleErasedAccount
   alias KilnCMS.Billing.Entitlements
   alias KilnCMS.Billing.Membership
   alias KilnCMS.Billing.MembershipWebhooks
+
+  # The metadata key the held effects ride on, from `after_action` to
+  # `after_transaction`.
+  @effects :membership_transition_effects
 
   @impl true
   def change(changeset, _opts, context) do
@@ -60,9 +71,27 @@ defmodule KilnCMS.Billing.Changes.RecordTransition do
       if SettleErasedAccount.erased?(changeset_now) or
            GuardProviderEvent.ignored?(changeset_now),
          do: {:ok, membership},
-         else: transition(changeset_now, membership, context)
+         else: transition_held(changeset_now, membership, context)
     end)
+    |> Ash.Changeset.after_transaction(&replay/2)
   end
+
+  defp transition_held(changeset, membership, context) do
+    case AfterCommit.capture(fn -> transition(changeset, membership, context) end) do
+      {{:ok, membership}, effects} ->
+        {:ok, Ash.Resource.put_metadata(membership, @effects, effects)}
+
+      {error, _dropped} ->
+        error
+    end
+  end
+
+  defp replay(_changeset, {:ok, membership}) do
+    membership.__metadata__ |> Map.get(@effects, []) |> AfterCommit.replay()
+    {:ok, %{membership | __metadata__: Map.delete(membership.__metadata__, @effects)}}
+  end
+
+  defp replay(_changeset, result), do: result
 
   defp transition(changeset, membership, context) do
     with {:ok, from_status} <- from_status(changeset, membership) do

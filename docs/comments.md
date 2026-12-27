@@ -52,6 +52,14 @@ on the content types their read scope covers (see *Who can see a discussion*
 below). Comments are never delivered to the public or headless API — they're
 editorial-only.
 
+**Comments on the whole document** (an automation's, for example) are not on a
+block. They are listed in the editor's Settings under **Document notes**, one
+thread after another, oldest first.
+
+A comment you have not sent yet is lost if your connection drops, and the page
+says so when it is back
+([working copy](working-copy.md#when-your-connection-drops-while-you-are-editing)).
+
 ## Who else is here
 
 The pin shows stacked initials for any teammate currently focused on that

@@ -43,12 +43,30 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   for retired definitions. A restore therefore lands in a shape an ordinary save
   could also produce.
 
+  A value its field can no longer hold does not stop the restore (#3995):
+  `KilnCMS.CMS.RestoredValues` brings back what it can of it, leaves the rest
+  blank, a required field included, and the restore says so (`left_out/1`).
+  Only here: publishing a working copy refuses the same value. The one a
+  restored version itself holds back (`working_fields`) comes back as it was
+  stored, and is judged when it is published.
+
+  A key is a name, and names are reused. A value the entry had under another type
+  comes back only if a change of type would have kept it
+  (`Changes.LeaveOldTypeFields`). One saved before the field that
+  has the name now was created belonged to a field deleted since, and whether that
+  one was private is recorded nowhere: into a public field it comes back only on an
+  admin's restore. So does a value saved before a rename beside another name of the
+  same field: one of the two was another field's. A value saved under a deleted
+  field's name alone does come back into a public field **renamed** to that name
+  since, for anyone who may restore: refusing it would lose a renamed field's own
+  values too, and only an admin can give a field that name.
+
   ## References
 
   `category_id` and `featured_image_id` restore as raw ids, and the record they
-  named may be gone. Rather than write a dangling reference (or half-restore the
-  document and say nothing), a restore whose reference this org can no longer
-  read fails with a field error naming the relationship.
+  named may be gone. Rather than write a dangling reference, the restore leaves
+  the attribute blank and lists it with the custom fields it left out (#3995).
+  Gone is "no such row": one the caller may not read refuses the restore.
 
   Every non-nil restored reference is checked, including one the record already
   carries. Skipping the unchanged ones would read the id off `changeset.data` —
@@ -76,8 +94,8 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   and `preview/3` run the very same code. A `%Plan{}` carries the planned
   changeset, the value each restorable attribute will be set to, the final
   `custom_fields` map, the stored custom keys the restore will DROP (no
-  definition declares them any more) and the errors the restore would fail
-  with. `preview/3` builds the changeset without running the action: it reads
+  definition declares them any more, or the value is an earlier field's), what
+  else it leaves out and why, and the errors the restore would fail with. `preview/3` builds the changeset without running the action: it reads
   history and references as the caller and writes nothing, fires no
   notification and records no severity, because none of those hooks run.
 
@@ -92,10 +110,18 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   predating `Validations.SeoUrls`).
   """
   use Ash.Resource.Change
+  use Gettext, backend: KilnCMSWeb.Gettext
+
   require Ash.Query
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.Changes.LeaveOldTypeFields
+  alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.FormerNames
+  alias KilnCMS.CMS.PrivateFields
+  alias KilnCMS.CMS.RestoredValues
   alias KilnCMS.CMS.Validations
   alias KilnCMS.CMS.VersionFields
   alias KilnCMS.CMS.VersionSnapshot
@@ -109,6 +135,8 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     Validations.SeoUrls
   ]
 
+  @not_a_version "is not a version of this record"
+
   @impl true
   def change(changeset, _opts, context) do
     version_id = Ash.Changeset.get_argument(changeset, :version_id)
@@ -116,7 +144,44 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     # binding (#954), keyed on the action name `:restore_version` rather than
     # any flag we set — the action is `accept []` with only a `version_id`, so
     # the tree it writes is wholly our own vetted history. Nothing to mark here.
-    Ash.Changeset.before_action(changeset, &plan(&1, version_id, context).changeset)
+    #
+    # The guard (#3875) is here and not in `plan/3`: a preview writes nothing.
+    # It only tries the field locks, as this runs after hooks that may have
+    # locked the row.
+    changeset
+    |> Ash.Changeset.before_action(fn changeset ->
+      plan = plan(changeset, version_id, context)
+
+      plan.changeset
+      |> Ash.Changeset.set_context(%{kiln_restore_report: report(plan)})
+      |> FieldValueLock.guard(:try)
+    end)
+    |> Ash.Changeset.after_action(fn changeset, record ->
+      report = changeset.context[:kiln_restore_report] || []
+      {:ok, Ash.Resource.put_metadata(record, :kiln_left_out, report)}
+    end)
+  end
+
+  @doc """
+  What the restore that returned `record` did not bring back, sorted by field:
+  the plan's `left_out`, and its `dropped` keys as `:undeclared`. `[]` when
+  everything came back.
+  """
+  @spec left_out(struct()) :: [RestoredValues.entry()]
+  def left_out(record), do: Ash.Resource.get_metadata(record, :kiln_left_out) || []
+
+  @doc """
+  Whether `plan` failed because the record has no such version: one of another
+  record, or an autosave a newer one has replaced
+  (`KilnCMS.CMS.Changes.CoalesceAutosaveVersions`).
+  """
+  @spec version_gone?(__MODULE__.Plan.t()) :: boolean()
+  def version_gone?(plan),
+    do: Enum.any?(plan.errors, &match?(%{field: :version_id, message: @not_a_version}, &1))
+
+  defp report(plan) do
+    (plan.left_out ++ Enum.map(plan.dropped, &RestoredValues.undeclared/1))
+    |> Enum.sort_by(& &1.field)
   end
 
   defmodule Plan do
@@ -128,16 +193,20 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
       * `:custom_fields` - the final `custom_fields` map, after the registry
         pass (`nil` when the resource has no restorable `custom_fields`);
       * `:dropped` - stored custom-field keys with a non-blank value that no
-        definition declares any more, so the restore discards them (sorted);
+        definition declares any more, or that is not a value of the field that
+        has the name now, so the restore discards them (sorted);
+      * `:left_out` - what else the restore leaves blank, one entry per field
+        with the reason (`KilnCMS.CMS.RestoredValues`), sorted by field;
       * `:errors` - what the restore would fail with (empty when it would land).
     """
-    defstruct [:changeset, values: %{}, custom_fields: nil, dropped: [], errors: []]
+    defstruct [:changeset, values: %{}, custom_fields: nil, dropped: [], left_out: [], errors: []]
 
     @type t :: %__MODULE__{
             changeset: Ash.Changeset.t(),
             values: %{atom() => term()},
             custom_fields: map() | nil,
             dropped: [String.t()],
+            left_out: [KilnCMS.CMS.RestoredValues.entry()],
             errors: [term()]
           }
   end
@@ -160,6 +229,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
           do: Ash.Changeset.get_attribute(planned, :custom_fields)
         ),
       dropped: planned.context[:kiln_restore_dropped] || [],
+      left_out: planned.context[:kiln_restore_left_out] || [],
       errors: planned.errors
     }
   end
@@ -188,8 +258,10 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # Module.concat on a module Kiln already defines (a registered resource or its AshPaperTrail
   # Version twin): no new atom from input.
   # sobelow_skip ["DOS.ModuleConcat"]
+  defp version_module(resource), do: Module.concat(resource, Version)
+
   defp apply_version(changeset, version_id, context) do
-    version_module = Module.concat(changeset.resource, Version)
+    version_module = version_module(changeset.resource)
     source_id = changeset.data.id
     restorable = VersionFields.restorable_fields(changeset.resource)
 
@@ -201,20 +273,28 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
       |> Keyword.merge(tenant: changeset.data.org_id, authorize_with: :error)
 
     with {:ok, target} <- fetch_target(version_module, version_id, source_id, read_opts),
-         {:ok, state} <- VersionSnapshot.at(version_module, source_id, target, read_opts) do
+         history =
+           VersionSnapshot.history(
+             version_module,
+             source_id,
+             target.version_inserted_at,
+             read_opts
+           ),
+         {:ok, state} <- VersionSnapshot.fold_through(history, target) do
       changeset
       |> restore_fields(state, restorable)
-      |> translate_former_names(restorable)
+      |> to_current_fields(history, restorable, context, read_opts)
+      # Before the registry pass, whose formulas read the document.
+      |> leave_out_gone_references(restorable, read_opts)
       |> apply_custom_field_registry(restorable, context)
       |> revalidate(context)
       |> revalidate_alt_text(context)
       |> revalidate_claims(context)
-      |> validate_references(restorable, read_opts)
     else
       :error ->
         Ash.Changeset.add_error(changeset,
           field: :version_id,
-          message: "is not a version of this record"
+          message: @not_a_version
         )
 
       {:error, error} ->
@@ -233,43 +313,113 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
     end
   end
 
-  # A version keeps the key each custom field had when it was saved, and
-  # versions are never rewritten (#671): a value saved before a rename sits
-  # under the old name, which the registry pass below would drop as
-  # undeclared (#3371). Move it to the field's current name first, in the
-  # restored map and in a published record's held copy, by the definitions'
-  # rename ledger (`KilnCMS.CMS.FormerNames`).
-  defp translate_former_names(changeset, restorable) do
+  # A stored key means what it meant when it was saved, so the restored maps are
+  # brought to today's fields before the registry pass below judges them by
+  # name: the live one, and a published record's held copy (`working_fields`),
+  # which restores raw too and replaces the live map when it is published. Its
+  # lost-update base moves with both (`WorkingCopy.rebase/5`), as for a rename's
+  # own rewrite (`Changes.SyncFieldValues`): the move is never what makes a
+  # later publish report a conflict.
+  defp to_current_fields(changeset, history, restorable, context, read_opts) do
     if :custom_fields in restorable do
-      defs =
-        ApplyCustomFields.definitions(
-          changeset.resource,
-          Ash.Changeset.get_attribute(changeset, :type_definition_id),
-          changeset.to_tenant
-        )
+      type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
+      defs = ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
+      judged = {current_type(changeset, history, read_opts), defs, context.actor}
+      convert = &convert(&1, &2, changeset, judged, history)
 
       live_before = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
-      live_after = FormerNames.translate(live_before, defs)
+      {live_after, left} = convert.(live_before, "custom_fields")
 
       changeset
       |> Ash.Changeset.force_change_attribute(:custom_fields, live_after)
-      |> translate_held(defs, restorable, {live_before, live_after})
+      |> Ash.Changeset.set_context(%{kiln_restore_dropped: left})
+      |> convert_held(convert, restorable, {live_before, live_after})
     else
       changeset
     end
   end
 
-  # The held copy (`working_fields`) restores raw too, and publishing it
-  # replaces the live map, so its keys move the same way. Its lost-update base
-  # moves with them (`WorkingCopy.rebase/5`), as for a rename's own rewrite
-  # (`Changes.SyncFieldValues`): the move is never what makes a later publish
-  # report a conflict.
-  defp translate_held(changeset, defs, restorable, {live_before, live_after}) do
+  # The map under today's names, and the keys whose value is not a value of the
+  # field that has the name now, and so is left out:
+  #
+  #   * saved while the entry was of another type: what an entry leaves behind
+  #     when it changes type (`Changes.LeaveOldTypeFields`);
+  #   * saved before the field was created (`younger/3`), or before it was
+  #     renamed, beside another of its names (`PrivateFields.ambiguous_names/3`).
+  #
+  # Nothing records whether a field deleted since was private, and in a public
+  # one its value would be published. An admin's restore brings it back: they
+  # decide which fields the type has, and one deleted and created again is theirs
+  # to call the same.
+  defp convert(map, attribute, changeset, {type_id, defs, actor}, history) do
+    stored_at = VersionSnapshot.changed_at(history, attribute)
+    type_then = stored_at && VersionSnapshot.value_at(history, "type_definition_id", stored_at)
+    trusted? = is_nil(stored_at) or Scoping.effective_tier(actor, changeset) == :admin
+
+    if is_nil(stored_at) or type_then == type_id do
+      {map, ambiguous} =
+        split_out(
+          map,
+          if(trusted?, do: [], else: PrivateFields.ambiguous_names(defs, map, stored_at))
+        )
+
+      # Versions are never rewritten (#671), so a value saved before a rename
+      # sits under the old name, which the registry pass would drop as
+      # undeclared (#3371): moved by the definitions' rename ledger.
+      {map, younger} =
+        map
+        |> FormerNames.translate(Enum.reject(defs, &FieldDefinition.unknown_type?/1))
+        |> split_out(if(trusted?, do: [], else: younger(defs, map, stored_at)))
+
+      {map, ambiguous ++ younger}
+    else
+      public =
+        if trusted?,
+          do: &PrivateFields.public_names/1,
+          else: &PrivateFields.snapshot_names(&1, map, stored_at)
+
+      travelling = LeaveOldTypeFields.travelling(changeset, type_then, defs, actor, public)
+      split_out(map, Map.keys(map) -- travelling)
+    end
+  end
+
+  # The dynamic type whose fields the record has now: its own, or for a promoted
+  # document the one that was promoted (`KilnCMS.CMS.Promotion`), which only its
+  # history names. No other document's history names a type.
+  defp current_type(changeset, history, read_opts) do
+    cond do
+      function_exported?(changeset.resource, :__kiln_dynamic_entry__, 0) ->
+        Ash.Changeset.get_attribute(changeset, :type_definition_id)
+
+      VersionSnapshot.merge(history)["type_definition_id"] ->
+        changeset.resource
+        |> version_module()
+        |> VersionSnapshot.last_type(changeset.data.id, read_opts)
+
+      true ->
+        nil
+    end
+  end
+
+  # The public fields created since `stored_at`: another field had the name then.
+  # Unless that is a public field renamed since.
+  defp younger(defs, map, stored_at) do
+    since = Enum.filter(defs, &(DateTime.compare(&1.inserted_at, stored_at) == :gt))
+    PrivateFields.public_names(since) -- PrivateFields.snapshot_names(defs, map, stored_at)
+  end
+
+  defp split_out(map, names) do
+    {left, kept} = Map.split(map, names)
+    {kept, for({name, value} <- left, not blank?(value), do: name)}
+  end
+
+  defp convert_held(changeset, convert, restorable, {live_before, live_after}) do
     fields =
       :working_fields in restorable && Ash.Changeset.get_attribute(changeset, :working_fields)
 
     with %{"custom_fields" => %{} = held_before} <- fields,
-         held_after when held_after != held_before <- FormerNames.translate(held_before, defs) do
+         {held_after, _left} when held_after != held_before <-
+           convert.(held_before, "working_fields") do
       base = Ash.Changeset.get_attribute(changeset, :working_base) || %{}
 
       rebased =
@@ -296,20 +446,28 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   # by design), which never passes through `Changes.ApplyCustomFields` on its own
   # (#710). Run the registry pass by hand once the fold has landed — the same
   # shape the `@revalidate` set uses for the "validates a stored value but runs
-  # too early" problem — so a `:select` outside a since-narrowed list is caught,
+  # too early" problem — so a `:select` outside a since-narrowed list is left out,
   # computed fields refresh from the just-restored document, `:media`/`:reference`
-  # ids resolve under the tenant (a trashed one fails the restore, like
+  # ids resolve under the tenant (a trashed one is left out, like
   # `featured_image_id`), and a key whose definition was retired is dropped
   # rather than made publicly readable again. Only when `custom_fields` is
   # actually restorable for this resource.
   defp apply_custom_field_registry(changeset, restorable, context) do
     if :custom_fields in restorable do
       stored = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
-      restored = ApplyCustomFields.apply_restored(changeset, context)
-      note_dropped_keys(restored, stored)
+
+      changeset
+      |> ApplyCustomFields.apply_restored(context, refusals: :leave_out)
+      |> rebase_held(:custom_fields, stored)
+      |> note_dropped_keys(stored)
+      |> note_left_out_fields()
     else
       changeset
     end
+  rescue
+    # A record a value names that this person may not read: refused, and not
+    # reported as gone (`KilnCMS.CMS.RestoredValues`).
+    error in Ash.Error.Forbidden -> Ash.Changeset.add_error(changeset, error)
   end
 
   # Robots flags (#2256) added after most history was written. A version from
@@ -347,7 +505,54 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
         []
       end
 
-    Ash.Changeset.set_context(changeset, %{kiln_restore_dropped: dropped})
+    left = changeset.context[:kiln_restore_dropped] || []
+
+    Ash.Changeset.set_context(changeset, %{
+      kiln_restore_dropped: Enum.sort(Enum.uniq(left ++ dropped))
+    })
+  end
+
+  # A key listed as dropped has its reason there: that its field is now empty
+  # is the same news.
+  defp note_left_out_fields(changeset) do
+    dropped = changeset.context[:kiln_restore_dropped] || []
+
+    changeset
+    |> ApplyCustomFields.left_out()
+    |> Enum.reject(&(&1.reason == :missing and &1.field in dropped))
+    |> Enum.reduce(changeset, &note_left_out(&2, &1))
+  end
+
+  defp note_left_out(changeset, entry) do
+    left_out = [entry | changeset.context[:kiln_restore_left_out] || []]
+
+    Ash.Changeset.set_context(changeset, %{
+      kiln_restore_left_out: Enum.sort_by(left_out, & &1.field)
+    })
+  end
+
+  # A live value that did not come back as the version has it moves the base its
+  # held copy was taken from (`WorkingCopy.rebase/5`): what the restore left out
+  # is no edit on the live page, and must not make a later publish of the copy
+  # report a conflict.
+  defp rebase_held(changeset, name, before) do
+    key = to_string(name)
+    held = Ash.Changeset.get_attribute(changeset, :working_fields)
+
+    case held do
+      %{^key => value} ->
+        base = Ash.Changeset.get_attribute(changeset, :working_base) || %{}
+        live = Ash.Changeset.get_attribute(changeset, name)
+
+        Ash.Changeset.force_change_attribute(
+          changeset,
+          :working_base,
+          WorkingCopy.rebase(changeset.resource, base, key, {before, value}, {live, value})
+        )
+
+      _not_held ->
+        changeset
+    end
   end
 
   defp blank?(nil), do: true
@@ -478,29 +683,44 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
 
   # ── References ────────────────────────────────────────────────────────────
 
-  defp validate_references(changeset, restorable, read_opts) do
+  defp leave_out_gone_references(changeset, restorable, read_opts) do
     changeset.resource
     |> Ash.Resource.Info.relationships()
     |> Enum.filter(&(&1.type == :belongs_to and &1.source_attribute in restorable))
     |> Enum.reduce(changeset, &check_reference(&2, &1, read_opts))
   end
 
-  defp check_reference(changeset, relationship, read_opts) do
-    id = Ash.Changeset.get_attribute(changeset, relationship.source_attribute)
+  defp check_reference(changeset, %{source_attribute: name} = relationship, read_opts) do
+    id = Ash.Changeset.get_attribute(changeset, name)
 
     cond do
-      is_nil(id) ->
+      is_nil(id) or reference_exists?(relationship, id, read_opts) ->
         changeset
 
-      reference_exists?(relationship, id, read_opts) ->
+      Ash.Resource.Info.attribute(changeset.resource, name).allow_nil? ->
         changeset
+        |> Ash.Changeset.force_change_attribute(name, nil)
+        |> rebase_held(name, id)
+        |> note_left_out(%{field: to_string(name), reason: :gone, message: gone(name)})
 
       true ->
         Ash.Changeset.add_error(changeset,
-          field: relationship.source_attribute,
+          field: name,
           message: "from that version no longer exists"
         )
     end
+  end
+
+  defp gone(:category_id),
+    do: dgettext("errors", "The category from that version no longer exists")
+
+  defp gone(:featured_image_id),
+    do: dgettext("errors", "The featured image from that version no longer exists")
+
+  defp gone(name) do
+    dgettext("errors", "%{field} names something that no longer exists",
+      field: name |> to_string() |> String.replace_suffix("_id", "")
+    )
   end
 
   # Through the destination's primary read, so a soft-deleted record reads as

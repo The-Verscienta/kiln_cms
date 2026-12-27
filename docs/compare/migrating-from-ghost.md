@@ -104,9 +104,10 @@ each old address, which you can see under **Redirects** at
 
 If you changed Ghost's URL structure with a custom `routes.yaml` (for example
 `/blog/{slug}/` or dated URLs), the importer cannot know that. Add those
-redirects yourself, on that page or, for many at once,
-[over the API](../json-api.md#managing-redirects), and use the **404s** tab under **Redirects** to catch any
-you missed after switching your domain over.
+redirects yourself: one at a time on that page, many at once
+[from a CSV file](../seo.md#export-and-import-redirects-as-csv), or
+[over the API](../json-api.md#managing-redirects). Use the **404s** tab under
+**Redirects** to catch any you missed after switching your domain over.
 
 ## Decisions the importer makes
 

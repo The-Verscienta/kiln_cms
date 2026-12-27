@@ -33,6 +33,8 @@ per-org exported contract types the names.**
   the schema cannot check. `CustomFieldValue` has one member per kind
   (`FloatValue`, `MediaValue`, `GroupValue`, `GeolocationValue`, …), so a field
   with no scalar accessor is read through `fields`.
+  (Since #3346 the export below reads each such field in a `fields` call of its
+  own, under its own alias; ADR 0065 says why.)
 - `GET /api/schema?format=typescript-graphql` is the contract that types the
   names. For one organization's definitions, as of now, it emits per content
   type a `<Type>CustomFields` interface and a `<Type>CustomFieldsFragment` that

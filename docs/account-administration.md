@@ -40,10 +40,11 @@ is set:
   resending an invitation, and the custom roles.
 - **Still on:** on the team page, removing a member, revoking an invitation
   and ending a member's temporary tier on this site; signing everyone out on
-  every site. Removing a member is refused when it is the account's last
-  membership, or one that is pending or rejected: with no membership left, an
-  account holds its account-wide role on the default site (lowered to viewer
-  by the removal, unless it is a platform admin).
+  every site. Removing a member is refused when the membership is pending or
+  rejected, or when it is the account's last one and the account itself is
+  more than a plain viewer: with no membership left, an account holds its
+  account-wide role on the default site. Someone who only signed up to read
+  can be removed.
 - **Not affected:** a standing admin of a site inviting, resending and
   revoking on that site's **Registrations** page
   ([Invite someone as a site admin](#invite-someone-as-a-site-admin)). That
@@ -131,7 +132,9 @@ You need the platform admin role.
    An account with no memberships at all (one made by `/setup`, or before
    per-site memberships existed) shows **On the default site:** instead, with
    the tier it holds there, and "No memberships: on the default site this
-   account uses its platform role." It has no tier on any other site.
+   account uses its platform role." It has no tier on any other site. For an
+   erased account it says "No memberships. This account was erased, so it has
+   no access to any site."
 
 ### Check a team member's role on this site
 
@@ -147,6 +150,12 @@ admin of one site is sent to the access-denied page.
    **On this site:** *Admin* and a line saying they are admin on every site
    through their account role. Neither carries a separate *Site admin* badge:
    the summary already says it.
+3. Viewers with no custom role are in their own list, **Readers**, below the
+   members. It shows the newest 50 and the total; **Load more** adds 50, and
+   **Search readers by email** finds anyone in it (not offered
+   [while the console shares an origin](#while-the-console-shares-an-origin), when addresses are hidden). Rows have the same **Edit**
+   and remove buttons. Someone given a higher tier (a temporary one included)
+   or a custom role moves to the members.
 
 ### Check your own access
 
@@ -158,13 +167,16 @@ Anyone who can reach the console (editor or admin on the site) can do this.
    its grant line.
 3. If your tier will drop to viewer or no access, which ends your use of the
    console, the box also says "Your access to this console ends at
-   2026-11-14 17:00 UTC."
+   2026-11-14 17:00 UTC." Save your work before then: pages you have open
+   [close at that moment](#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 ### When the badge looks wrong
 
-- **The badge still shows a tier whose grant has expired.** The page worked it
-  out when it loaded. Reload it. The policies stopped honoring the grant the
-  moment it expired, whatever the page still says.
+- **Someone else's badge still shows a tier whose grant has expired.** The page
+  worked it out when it loaded. Reload it. The policies stopped honoring the
+  grant the moment it expired, whatever the page still says. (When your own
+  temporary role ends, the page
+  [reloads or closes by itself](#what-happens-to-an-open-page-when-a-temporary-role-ends).)
 - **A standing viewer with an admin grant doesn't appear under the *Admin*
   filter.** The **Standing role** filter matches the stored role, not the
   badge, and says so under the select: "Matches the stored role; a temporary
@@ -179,7 +191,8 @@ Anyone who can reach the console (editor or admin on the site) can do this.
 A console page someone lacks the role for sends them to `/access-denied`, a
 page answered with `403`, rather than to the home page with a passing message.
 It says which role the page needs, what their own role on this site is, and
-whom to ask:
+whom to ask. Someone whose temporary role ended while the page was open also
+sees "Your temporary access has ended.":
 
 - The heading reads "This page needs editor access", "This page needs admin
   access" or "This page needs platform admin access". Platform admin pages are
@@ -202,8 +215,12 @@ whom to ask:
   them)** choice, which covers every custom type. A link to this page for a
   type the editor can already create shows the generic copy instead.
 
-To let them in, raise their tier on **Team** or their platform role on
-**Accounts** ([See which role applies now](#see-which-role-applies-now)); for a
+To let them in, raise their tier on that site's **Team** page
+([See which role applies now](#see-which-role-applies-now)). For a page that
+needs platform admin access, give them the *Admin* platform role on
+**Accounts**. *Editor* there does nothing for someone who belongs to a site,
+and everyone who signs up does
+([Change the platform role of an account](#change-the-platform-role-of-an-account)). For a
 missing content type, tick it under **Content types they may edit** on
 **Team**. They reload the page they wanted; nothing else needs clearing.
 
@@ -220,7 +237,7 @@ Paging is `limit`/`offset` with one extra row read to decide whether "Next"
 exists — the authentication resource's primary read carries no `pagination`, and
 an account register is not worth teaching it to count.
 
-## Change an account's platform role
+## Change the platform role of an account
 
 You need the platform admin role as your **standing** role: a temporary
 platform admin is refused here, for the reason in
@@ -231,7 +248,8 @@ platform admin is refused here, for the reason in
 2. To change the standing role: under **Platform access**, pick **Admin**,
    **Editor** or **Viewer** in **Platform role** and click **Save access**.
    The page says "Access updated." and the header's **Platform:** badge
-   shows the new role.
+   shows the new role. For an account that belongs to a site, only **Admin**
+   changes what it can do: see below.
 3. To grant a higher role for a while instead: under **Temporary role**, pick
    the **Grant role** and a duration in **For** (6 hours to 30 days), or a
    time in **Or until (UTC)**, and click **Grant**. The page says, for
@@ -241,13 +259,37 @@ platform admin is refused here, for the reason in
    platform role above ends on its own. To extend it or change the role, end
    it now and grant a new one." **End it now** ends it early.
 
-**An erased account can't be given a platform role** (#3010). On an erased
-account's page, **Save access** and **Grant** fail with "belongs to an
-account that was erased", and nothing changes: a tier or audiences on a
-tombstone would put it back on the rosters erasure took it off. Ending a
-temporary role is refused the same way. Erasure clears the temporary role
-itself, so **End it now** normally isn't shown, and one left on the row
-another way still expires on its own.
+**Editor and Viewer do nothing for an account that belongs to a site.** Such
+an account takes its tier on each site from its membership there, and only
+the *Admin* platform role overrides that. Everyone who signs up belongs to the
+site they signed up on
+([Which site a sign-up belongs to](#which-site-a-sign-up-belongs-to)), so this
+is the usual case. The page says so under **Platform role**: "This account
+belongs to a site, so only Admin changes what it can do here. To make it an
+editor or a viewer, change its tier on that site's Team page." Under
+**Temporary role** it says the same of a temporary editor. To make someone an
+editor:
+
+1. Open **Team** (`/editor/team`) on the host of the site they should edit.
+2. Find them under **Readers** (**Search readers by email** finds anyone),
+   click **Edit**, pick *Editor* and click **Save**. They move up to the
+   members, and **On this site:** reads *Editor*.
+
+If they aren't on that site's Team page, add them with **Add or invite**
+([Invite someone to a site](#invite-someone-to-a-site)). *Editor* as a platform
+role still applies to an account with no membership at all, on the default site
+only.
+
+**An erased account can't be given a platform role** (#3010). An erased
+account's page shows "This account was erased. It can't be given a platform
+role, a temporary role or audiences." in place of the **Platform access**,
+**Audiences** and **Temporary role** panels: a tier or audiences on a
+tombstone would put it back on the rosters erasure took it off. If the account
+was erased while you had its page open, the first change you try fails with
+"This account was erased after this page loaded, so nothing was changed." and
+the page reloads to show the note. Ending a temporary role is refused too.
+Erasure clears the temporary role itself, and one left on the row another way
+still expires on its own.
 
 A platform admin is an administrator on every site. So when the change makes
 the account a platform admin and it has no second factor, the confirmation
@@ -265,6 +307,12 @@ to add an authenticator app or a passkey first
 ## Temporary roles
 
 A grant is "admin until Friday": a higher role that expires on its own.
+
+For a temporary **editor**, use the site's **Team** page. A temporary platform
+role of *Editor* on **Accounts** does nothing for an account that belongs to a
+site, for the reason in
+[Change the platform role of an account](#change-the-platform-role-of-an-account); a
+temporary *Admin* there works for anyone.
 
 ```elixir
 KilnCMS.Accounts.grant_user_temporary_role(
@@ -329,8 +377,9 @@ disagree. `Scoping.tier_changes/2` lists the changes ahead as live grants
 expire, as `[{expires_at, tier_after}]`, and `[]` when nothing is due to
 change. The `*_for_membership/3` twins take a membership the page has just
 read (`nil` for none on that org), so a re-read after a write shows what the
-write left rather than the policy checks' memo. They are for display only; no
-policy calls them. `KilnCMSWeb.RoleDisplay` renders all of this (`role_summary/1`,
+write left rather than the policy checks' memo. No policy calls any of these.
+An open console page uses `tier_changes/2` to know when to check its reader
+again (`KilnCMSWeb.RoleExpiry`). `KilnCMSWeb.RoleDisplay` renders all of this (`role_summary/1`,
 `role_label/1`, `platform_access/1`, `site_access/2`); use it rather than
 re-deriving a tier in a template.
 
@@ -361,6 +410,62 @@ not depend on it — see above. Both resources grant
 `AshOban.Checks.AshObanInteraction` as an **unconditional** bypass, like
 `KilnCMS.Accounts.Token`: the scheduler *reads* the rows before any worker writes,
 and a grant scoped to the write action leaves that read filtered to nothing.
+
+### What happens to an open page when a temporary role ends
+
+A console page that was opened with a temporary role is checked again at the
+moment the role ends, whether or not anyone touches it. It doesn't wait for the
+hourly sweep.
+
+| The person's own role | What the open page does |
+| --- | --- |
+| May not open the page | Goes to the access-denied page with "Your temporary access has ended." It doesn't ask about unsaved changes, and they are lost. |
+| May still open it | Reloads itself within a second or two and shows what the remaining role may see. |
+| May still open it, and the page is one that holds unsaved work (below) | Stays open with the unsaved work the remaining role may still save. If that role may not edit what is open, it goes to the access-denied page. |
+
+A page that needs a platform admin (Team, Accounts, Billing, Mail, API keys,
+Backups, System and the instance security log) closes when a temporary platform
+role ends, also for someone who is still an admin of the site.
+
+These pages stay open with unsaved work:
+
+- **The content editor.** The text stays. A value typed into a field that only
+  the ended role could change is dropped, and an open picker, version
+  comparison or restore preview closes. A related record's card keeps its edits
+  if the person may still edit that record.
+- **The SEO bulk editor.** Rows with unsaved edits stay, with the edits the
+  person may still save. With none left, the page reloads.
+- **The form builder, the in-context editor and the Presentation console.** The
+  unsaved edits stay.
+
+Work that matters should be saved before the role ends. The person finds the
+time under [Check your own access](#check-your-own-access). To give them longer,
+a standing admin ends the temporary role and grants a new one; their open pages
+then reconnect under the new role.
+
+**When Kiln can't tell whether the person may stay**, for example because the
+database is not answering, the page stays as it is and says "We can't check
+your access right now. Nothing is being saved until we can, so keep this page
+open." It asks again every few seconds. Nothing is saved or loaded meanwhile,
+and no upload starts.
+
+- In the content editor, what is typed during the wait is kept and saved once
+  access is confirmed
+  ([When the editor cannot check your access](working-copy.md#when-the-editor-cannot-check-your-access)).
+- On any other page, what is typed during the wait isn't taken in, and it may
+  disappear from the screen. Wait until the notice has gone, then check your
+  latest edits and make them again where needed.
+- With no answer after one minute in the content editor, or ten minutes on any
+  other page, the page reconnects. Unsaved work on those other pages can be
+  lost then.
+
+The server log has a line for each time a page that holds unsaved work could
+not be checked: "KilnCMSWeb.ContentEditorLive could not be judged again after a
+role ended", with the page's own module name. If it repeats, look at the
+database.
+
+For a plugin's own console pages, see *Plugin console pages when a temporary
+role ends* in [plugin-extensibility.md](plugin-extensibility.md).
 
 ## Audiences
 
@@ -411,7 +516,8 @@ a script on another site's pages can't use your session to invite people to
 yours. Site admins invite from [Registrations](#invite-someone-as-a-site-admin);
 the steps below are the platform admin's, on Team.
 
-Invitations work on an invite-only site (`:registration_enabled` false) too:
+Invitations work on an invite-only site (`:registration_enabled` false) too,
+and on a site that [closed registration](#close-registration-on-a-site):
 that is what they are for there.
 
 Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0050-a-site-invitation-is-its-own-row-not-an-account-written-up-front.md).
@@ -432,7 +538,7 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
      clock; the old link stops working. Expired invitations stay listed for
      30 days, and inviting the address again resends it."
    - "Member added to this site." The address already had a confirmed account,
-     so it is in the member list now. Its owner is mailed "You were added to
+     so it is on **Team** now (a viewer under **Readers**). Its owner is mailed "You were added to
      (site)" with a sign-in link. There is nothing more to do.
    - "Their registration on this site is approved, and they are now a
      member." The address has a confirmed account whose registration was
@@ -496,7 +602,7 @@ Why an invitation is not an account until it is accepted: [ADR 0050](decisions/0
    verification, passkeys or API keys set up on this address before were
    removed; set them up again." They sign in as usual; a second factor still
    applies (a confirmed account keeps its own). On
-   **Team** they are in the member list, and their invitation is gone from
+   **Team** they are listed (a viewer under **Readers**), and their invitation is gone from
    **Pending invitations**.
 
 The link opens on the invited site, whichever host you were on when you sent it.
@@ -513,7 +619,8 @@ but never confirmed (step 5) treats everything on that account as set up by a
 stranger, because it may have been: whoever registered the address first could
 sign in with their own password, and an admin may since have raised the
 account's role or minted it a key. A password reset finished on such an
-account, and a magic-link sign-in to one, do the same
+account, and a sign-in to one with a magic link or through the deployment's
+single sign-on, do the same
 ([Confirming an address](#confirming-an-address)). In the same write as the
 new password, the takeover:
 
@@ -544,8 +651,8 @@ admin who minted an API key for the account mints a new one under **API keys**
 if it is still wanted; the old key stays listed as revoked.
 
 The security log of the site the page was opened on records *Second factor
-removed* and *Passkey removed* (with `via` `invitation`, `password_reset` or
-`magic_link`) and *API key revoked*, each with no person
+removed* and *Passkey removed* (with `via` `invitation`, `password_reset`,
+`magic_link` or `sso`) and *API key revoked*, each with no person
 ([The security log](security-events.md)). Identity links and push devices are
 removed without an entry.
 
@@ -593,9 +700,11 @@ Three things differ from a platform admin's **Add or invite**:
   whatever the address holds, so it can't be used to find out who has an
   account. Approving a waiting registration is done in the list above, with
   **Approve**.
-- **It never raises anyone.** If the invitee is already a member here at a
-  lower tier, accepting leaves their tier as it is and the page says "You're
-  already a member of (site) as (tier); nothing changed."
+- **It raises only someone who joined by themselves.** If the invitee signed
+  up here, or came in through the site's own single sign-on, and no admin has
+  changed their tier since, accepting raises them to the tier you picked. Any
+  other member keeps their tier and the page says "You're already a member of
+  (site) as (tier); nothing changed."
   ([If the invitee is already a member](#if-the-invitee-is-already-a-member)).
 - **A suppressed address is not named as one.** You see "Couldn't send an
   invitation to that address.": the suppression list is instance-wide and
@@ -608,7 +717,7 @@ temporary site admin sees no **Invite someone** at all.
 
 If you stop being an admin of the site, the invitations you sent stay pending
 until someone revokes them or they expire (7 days), as a platform admin's do.
-They are at most *Editor*, they never raise anyone who is already a member,
+They are at most *Editor*, they raise nobody whose tier an admin has decided,
 and Team lists them with you as the sender. On Registrations another site
 admin sees the row without the "Invited by" line, since they can't read your
 account, and can still resend or revoke it.
@@ -656,18 +765,31 @@ single sign-on, or by registering and being approved. Accepting then compares
 the invited tier with the one they hold:
 
 - **Lower than the invited tier, and a standing platform admin sent it:** the
-  membership is raised to it. If the
+  membership is raised to it. So is it when anyone else sent the invitation
+  and the member is still an **untouched self-registration** (below). If the
   invitation names a custom role, the membership takes that too; if not, it
   keeps its own. Everything else on the row stays: audiences, content type
   scopes, field grants. The member's sessions are signed out once the accept
   commits, so their next request runs with the new tier. The security log
   records *Role granted*, with the previous role and no person.
-- **The invited tier or higher, or anyone else sent it:** nothing changes,
-  and the invitation is used up. An invitation never lowers anyone, and one a
-  site admin sent never raises anyone (#2451): membership tiers are a platform
-  admin's to change, so a site admin's link can't undo a platform admin's
-  demotion. The same holds for an invitation whose sender's account was
-  deleted. Before this, such an invitation raised the member.
+- **The invited tier or higher, or anyone else sent it to a member an admin
+  has decided about:** nothing changes, and the invitation is used up. An
+  invitation never lowers anyone, and a site admin's link can't undo a
+  platform admin's demotion (#2451): membership tiers are a platform admin's to
+  change. The same holds for an invitation whose sender's account was deleted.
+
+**An untouched self-registration** is a member who signed up on a site that
+needs no approval, or came in through its own single sign-on, and whom no admin
+has decided anything about
+([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)).
+Had they not signed up first, the same invitation would have created their
+membership at the invited tier, so it raises them to it. This ends for good
+once an admin changes their tier, custom role, content type scopes or field
+grants on **Team**, or gives them a temporary tier there, and once an
+invitation has raised them. Changing only their audiences, or their paying for
+a membership, doesn't end it. Someone let in from the approval queue was
+decided about already, so only a platform admin's invitation raises them.
+Memberships made before the release that added this count as decided.
 
 An account that has **no membership at all** but still carries a legacy
 editor or admin role (the account was created before site memberships and
@@ -679,21 +801,34 @@ audiences and a live temporary role come along, the temporary role with its
 original expiry), and the accept then reports "You're already a member of
 (site) as (tier); nothing changed." and uses the invitation up. Before this, such
 an accept joined the account at the lower tier. An invitation at the **same
-or a higher** tier is an ordinary join at the invited tier, with no carry. A
-custom role on a lower-tier invitation is not applied in this case; edit the
-member's row on Team afterwards if you want it. Invitations to a site other
-than the default one already carried the legacy tier first. An admin's own
+or a higher** tier is an ordinary join at the invited tier, with no carry.
+Invitations to a site other than the default one already carried the legacy tier first. An admin's own
 **Add or invite** follows the same rule (#3178): picking a lower tier for such
 an account keeps its legacy tier and says so (step 3 of
 [Invite someone](#invite-someone-to-a-site)); use **Edit** on Team afterwards
 to lower it on purpose. Approving a registration never lowers such an account
-either (#3179): only a brand-new account is ever queued for approval, as a
-viewer. An existing account that signs in through the default site's own
-single sign-on is let in at its standing tier with nothing queued, even with
-**New accounts from this site's single sign-on wait for approval too** on, and another site's single
-sign-on refuses it, because its legacy tier is access on the default site. The
-custom role dropped from a lower-tier invitation is
-[#3180](https://github.com/The-Verscienta/kiln_cms/issues/3180).
+either (#3179): such an account is never queued for approval. When it signs in
+through the default site's own single sign-on it is let in at its standing
+tier, which is written to a membership, even with
+**People who join through this site's single sign-on wait for approval too** on.
+Another site's single sign-on refuses it, because its legacy tier is access on
+the default site.
+
+**An invitation that changes nothing doesn't apply its custom role either**
+(#3180). A custom role can narrow what someone may do, and an invitation never
+lowers anyone. So when an accept changes nothing (the person already holds the
+invited tier or a higher one, or the invitation may not raise them), and it
+named a custom role they don't have:
+
+- the page they accept on says a custom role was not applied, and to ask the
+  administrator who invited them;
+- the *Invitation accepted* entry in the site's [security log](security-events.md)
+  shows **Custom role: not applied**. That entry is where you find out: nothing
+  is sent to you.
+
+To give them the role, edit their row on Team. If the custom role was deleted
+before they accepted, nothing is reported. **Add or invite** says "The custom
+role you picked was not applied." when it keeps an account's higher legacy tier.
 
 The comparison is with the member's **standing** tier. A
 [temporary role](#temporary-roles) above it is not counted, because it
@@ -716,7 +851,8 @@ revoked* with you as the person.
 
 Every accept is recorded as *Invitation accepted*, with the invitee as the
 person and whether they joined, were raised, or already held the tier
-(`outcome` `joined`, `raised` or `already_member`), so an invitation that drops
+(`outcome` `joined`, `raised` or `already_member`), and `custom_role`
+`not_applied` when a custom role was dropped, so an invitation that drops
 off **Pending invitations** without changing anything is still on the record
 ([security-events.md](security-events.md)).
 
@@ -726,6 +862,49 @@ account, in the same write. An account with no memberships at all holds its
 account-wide role on the default site, so without this a removed editor
 would be an editor there again. The security log records each as *Role
 revoked* at the platform level. A platform admin keeps the platform role.
+
+### Remove someone and keep them out
+
+Removing a member on **Team** ends their access to that site. What they hold
+afterwards, and whether they can come back by themselves, depends on two
+settings.
+
+**If it was their last membership**, a rejected registration can stay behind;
+the confirmation on **Team** mentions it for everyone, because it can't tell
+you who belongs to another site. An account with none is a viewer on the
+default site. When the default site
+[requires approval](#approving-registrations), that would let them in there
+unreviewed. So then, whichever site you removed them from, a **rejected**
+registration is left on that site: they hold nothing anywhere, and they are
+listed under **Rejected** on its **Registrations** page. The same happens when
+the default site's setting can't be read at that moment. No rejected
+registration is left for a platform admin or an erased account, or when the
+default site doesn't require approval.
+
+To let someone back in who was left rejected:
+
+1. On the site you removed them from, open **Registrations** and click the
+   **Rejected** tab.
+2. Click **Approve** on their row. They are a *Viewer* there again. An
+   invitation sent after the removal, or **Add or invite** on Team, lets them
+   in too.
+
+**Approve** isn't offered while their email address is unconfirmed. Ask them to
+[reset their password](#password-resets), which confirms it. Until they are
+approved they can't buy a paid membership on that site, and `/account` tells
+them "Your registration on (site) wasn't approved."
+
+**They can come back through the site's own single sign-on.** If the site has
+its own provider, a person you removed who signs in through it is a *Viewer*
+there again, unless a rejected registration was left. Only a waiting
+registration can be rejected, not a member. So to keep someone out:
+
+1. Best, take them off at the provider, so it no longer signs them in.
+2. Otherwise, on **Registrations**, tick **People who join through this site's
+   single sign-on wait for approval too** and click **Save**, then remove them on
+   **Team**. If they sign in through the provider again they appear under
+   **Waiting for approval** and can read nothing gated. Click **Reject**: a
+   rejected registration stays rejected however often they sign in.
 
 ### Invite from code
 
@@ -750,7 +929,8 @@ Accounts.add_or_invite_member(
 registration on the site approved with the chosen tier, with `membership:`),
 `:kept_legacy_tier` (an account with no membership whose legacy tier is
 above the one picked for the default site, kept rather than lowered, with
-`membership:`, the carried row at the legacy tier, #3178),
+`membership:`, the carried row at the legacy tier, #3178, and
+`custom_role_dropped?:`, whether you passed a `role_id` that was not applied),
 `:invited` or `:reinvited` (an expired invitation sent again, with
 `invitation:`). A refusal is
 `{:error, %Ash.Error.Invalid{}}` carrying a
@@ -950,8 +1130,8 @@ an account here.
    and submits the form.
 2. Whatever address they used, they are sent to `/sign-in` with "Check your
    email - we have sent instructions for what to do next."
-3. **A new address** gets its account and a confirmation email. The person
-   signs in at `/sign-in` with their password (confirming first is not
+3. **A new address** gets its account, a *Viewer* membership on the site it
+   signed up on, and a confirmation email. The person signs in at `/sign-in` with their password (confirming first is not
    required to sign in), or waits for approval on a site that
    [holds sign-ups](#approving-registrations).
 4. **An address that already has an account** gets no new account and no
@@ -965,6 +1145,10 @@ two passwords that don't match, is still shown on the page, the same way for
 every address. If [human verification](human-verification.md) is on, the form
 may ask for a check first.
 
+None of this happens on a site that
+[closed registration](#close-registration-on-a-site): there the sign-up is
+refused, nothing is created and nobody is mailed.
+
 ## Approving registrations
 
 While open registration is on (`:registration_enabled`, the default), anyone
@@ -973,6 +1157,8 @@ sign-ups wait for an administrator: the account is still created, but it gets
 no access on the site until an admin approves it on the **Registrations** page.
 Rejecting keeps the account and keeps it out, unless the site
 [erases unconfirmed applicants it rejects](#erase-unconfirmed-applicants-you-reject).
+A site that wants no sign-ups at all closes registration instead
+([Close registration on a site](#close-registration-on-a-site)).
 
 The site's admins are told when someone who has confirmed their address is
 waiting ([Get told when someone is waiting](#get-told-when-someone-is-waiting)),
@@ -998,14 +1184,16 @@ recorded in the [security log](security-events.md) as *Site setting changed*
 (`setting` `site_registration`).
 
 This setting holds password sign-ups at `/register` on this site's host.
-New accounts from the site's own single sign-on have a switch of their own
+People who join through the site's own single sign-on have a switch of their own
 ([below](#hold-new-single-sign-on-accounts-too)). These are never queued:
 
 - an accepted [invitation](#invite-someone-to-a-site), which an admin chose
   (accepting one approves a waiting registration instead:
   [Invitations and registrations](#invitations-and-registrations));
 - a sign-in through the deployment's single sign-on (`OIDC_*`);
-- an account that already exists, and the first admin created in `/setup`.
+- an account that already exists (the single sign-on switch below can hold
+  one that has no membership on the site), and the first admin created in
+  `/setup`.
 
 Turning approval off again approves nobody: everyone already waiting keeps
 waiting until an admin decides. If the deployment has switched open
@@ -1017,15 +1205,15 @@ through invitations."
 
 If the site has its own single sign-on provider
 ([Per-site providers](sso.md#per-site-providers)), the first sign-in through
-it creates an account and, by default, makes it a *Viewer* on the site
-straight away. A second switch makes those new accounts wait for approval
+it makes the person a *Viewer* on the site straight away by default, creating
+their account if they had none. A second switch makes them wait for approval
 like a password sign-up. It is independent of the first: either can be on
 without the other.
 
 You need the admin tier on the site: a site admin, or a platform admin.
 
 1. Open **Registrations** (`/editor/registrations`).
-2. Under **Settings**, tick **New accounts from this site's single sign-on
+2. Under **Settings**, tick **People who join through this site's single sign-on
    wait for approval too**.
 3. Click **Save**. You see "Registration settings saved."
 
@@ -1036,8 +1224,8 @@ sign-on** link to `/editor/site-sso`. A switch stored as on stays on, and
 shows ticked, while the provider is off: saving the other settings doesn't
 clear it.
 
-The next person who signs in through the site's provider for the first time
-gets an account and a session, but no access on any site, and appears under
+The next person who signs in through the site's provider and has no membership
+here gets a session (and an account, if they had none), but no access on any site, and appears under
 **Waiting for approval** on **Registrations**. The provider has already
 verified their address, so they are approvable at once, and the site's
 admins are told straight away
@@ -1045,8 +1233,13 @@ admins are told straight away
 Approve or reject them as for any other registration. The security log
 records *Registration awaiting approval* with `method` `site_sso`.
 
-- **Only new accounts.** Someone who already has an account signs in through
-  the provider as before, whatever this switch says.
+- **Existing accounts wait too, if they don't belong to this site.** The
+  switch covers anyone the provider signs in who has no
+  membership here. With it on, a person with an account from elsewhere waits;
+  with it off, they become a *Viewer* here. Someone who already belongs to the
+  site signs in as before, whatever the switch says. An account from before
+  site memberships that is an editor on the default site, or has account-wide
+  audiences, never waits.
 - **Someone still waiting** who signs in through the provider again is
   signed in and is still waiting.
 - **Someone invited to the site** is not held (#2450). An address with no
@@ -1056,14 +1249,224 @@ records *Registration awaiting approval* with `method` `site_sso`.
 - **Open registration off** (`:registration_enabled` false): the provider
   creates no accounts except for invited addresses, so this switch has
   nothing to act on.
-- **The setting can't be read**: a first sign-in through the provider is
-  refused with "Single sign-on isn't available on this site right now. Sign
-  in another way." and no account is created. Sign-ins of existing accounts
-  and of invited addresses don't read the setting and are unaffected.
+- **Registration closed on this site**
+  ([Close registration on a site](#close-registration-on-a-site)): the
+  provider gives nobody a first membership here, so this switch has nothing
+  to act on either.
+- **The setting can't be read**: a sign-in through the provider by someone with
+  no membership here is refused with "Single sign-on isn't available on this
+  site right now. Sign in another way." and nothing is created. Members of
+  the site, and invited addresses with no account, sign in without the setting
+  being read.
 
 Operators: turn this on only once every node runs the release that has it.
 An older node ignores the switch and makes new single sign-on accounts
 *Viewers* straight away.
+
+### Close registration on a site
+
+A site that wants no new sign-ups at all can close registration for itself,
+without the operator rebuilding anything and without touching any other site.
+Closing is stricter than approval: nobody is queued, because nobody gets as
+far as an account.
+
+You need the admin tier on the site: a site admin, or a platform admin.
+
+1. Open the console on the site's host, then **Registrations** under
+   **Sign-in & access** in the sidebar (`/editor/registrations`).
+2. Scroll to **Settings** at the foot of the page and tick **Close
+   registration on this site**.
+3. Click **Save**. You see "Registration settings saved.", and a line under
+   the switch: "Registration is closed, so the two approval switches below
+   have nothing to act on."
+4. Check it: open the site's `/sign-in` page signed out. The register form
+   and the "Need an account?" link are gone, and `/register` sends you to
+   `/sign-in` with "Registration is closed on this site."
+
+It is off by default, set per site, and has no environment variable. Saving
+it is recorded in the [security log](security-events.md) as *Site setting
+changed* (`setting` `site_registration`). Untick it and save to open the site
+again; the approval switches kept their values and apply again.
+
+If you script it: a `KilnCMS.CMS.save_site_registration/2` call that leaves
+`registration_closed` out keeps the stored value, so only a save that names
+it opens a closed site
+([Decide registrations from code](#decide-registrations-from-code)).
+
+**What closing stops**, on this site only:
+
+- **Password sign-ups.** A sign-up on the site's host is refused before
+  anything is created: no account, no membership, no mail. An address that
+  already has an account gets the same answer as one that has none, and its
+  owner is not sent the "Someone tried to create an account" notice. Someone
+  who still had the form open sees "registration is closed on this site" on
+  it, and a sign-up posted without the page goes to `/sign-in` with
+  "Registration is closed on this site."
+- **A first membership through the site's own single sign-on.** The site's
+  provider ([Per-site providers](sso.md#per-site-providers)) creates no
+  account for an address it has not seen, and gives an existing account that
+  has no membership or registration here none. Both are sent to `/sign-in`
+  with "Registration is closed on this site, so its single sign-on admits
+  only people who already belong to it. If you were invited, use the link in
+  your invitation email." The provider has vouched for the address by then,
+  and the sentence is the same whether or not the address has an account.
+  The server log says: `the site has closed registration and the account
+  does not belong to it`.
+- **A first membership by paying.** A paid membership
+  ([Paying is not a way in](#paying-is-not-a-way-in)) gives nobody their
+  first access here: checkout is refused for an account that holds no tier
+  on the site. An account that already has access here can still pay.
+- **Going back on the waiting list.** An applicant the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) turned away
+  can't use **Ask to be considered again** on **Your account**: they see
+  "Registration is closed on that site, so nobody is being added to its
+  waiting list." and the registration stays rejected.
+- **Confirming an address that signed up here earlier**
+  ([below](#accounts-that-signed-up-before-the-site-closed)).
+
+**What it leaves alone:**
+
+- **Invitations.** An invitation is your decision about one address, so it
+  works on a closed site as on an invite-only deployment: by its link, and
+  for an address with no account through the site's own single sign-on too.
+  This is how you let someone in anyway
+  ([Invite someone as a site admin](#invite-someone-as-a-site-admin)). An
+  existing account you invited accepts with the link first: until it has a
+  membership here, the site's provider turns it away like anyone else, and
+  the message points it to the invitation email.
+- **People who already belong.** Anyone with a membership here signs in as
+  before, with a password, a link, a passkey or the site's provider. Someone
+  whose registration here is waiting or was rejected also signs in through
+  the provider as before, and is still waiting or rejected.
+- **The queue.** Registrations already waiting stay under **Waiting for
+  approval**, and you approve or reject them as usual. Closing decides nobody.
+- **The deployment's own single sign-on** (`OIDC_*`). It signs in to the whole
+  installation, not to this site, so it is not this site's to close. An
+  account it creates has no membership here.
+- **Confirmed accounts**, the first admin made in `/setup`, and every other
+  site, the default site included.
+
+### Accounts that signed up before the site closed
+
+An account that signed up on this site and never confirmed its address is
+still a registration in progress, so closing stops it from finishing. While
+the site is closed, each of the ways such an account confirms itself
+([Confirming an address](#confirming-an-address)) is refused:
+
+- **The confirmation link.** After the token and the sign-up password check
+  out, the person goes to `/sign-in` with "Registration is closed on the site
+  this account signed up on, so its email address can't be confirmed. Ask an
+  administrator of the site for an invitation." The link is not used up. A
+  wrong password is still answered as on any site, so only the registrant
+  learns the site is closed.
+- **A magic link.** Same message. The link signs nobody in, and the account
+  keeps its password.
+- **A password reset.** Finishing the reset gets the same message, and the
+  password is not changed.
+- **A new confirmation email.** **Send a new confirmation email** on **Your
+  account** sends nothing and says "Registration is closed on the site you
+  signed up on, so your email address can't be confirmed. Ask an
+  administrator of the site for an invitation." It does not count against
+  the address's hourly budget.
+
+A **confirmed** account is never affected: its resets and magic links work
+as before.
+
+Which site decides is the one the account signed up on, not the host the link
+is opened on. A confirmation link works on any host of the installation, so
+the host says nothing about where the person registered.
+
+What counts as "signed up on" is a membership the account's own sign-up
+wrote and no admin has let in since:
+
+| The unconfirmed account | Refused while this site is closed |
+|---|---|
+| signed up on site A and is a *Viewer* there that no admin has touched | A |
+| signed up on A and is waiting for approval there, or was rejected or turned away by the expiry | A |
+| signed up on A, and an admin has since edited its tier, scopes or temporary tier there | none: the edit is that admin's decision about the person |
+| holds only memberships an admin gave it | none |
+| has no membership at all (for example, it signed up before sign-ups wrote one) | the default site |
+
+So closing the default site also stops unconfirmed accounts that have no
+membership anywhere from confirming, wherever they signed up.
+
+**Known limits.** Closing does none of these to such an account:
+
+- **It does not remove them or sign them out.** On a site that did not hold
+  sign-ups for approval, the sign-up already made the account a *Viewer*, and
+  signing in with a password does not need a confirmed address. The person
+  can still sign in and read what a *Viewer* reads. To take that away, remove
+  them on **Team**
+  ([Remove someone and keep them out](#remove-someone-and-keep-them-out)).
+  One who is waiting for approval stays waiting, with no access; reject them
+  if you don't want them
+  ([Approve or reject someone](#approve-or-reject-someone)).
+- **It does not hide the prompts.** **Your account** still shows a waiting,
+  unconfirmed applicant the **Send a new confirmation email** button and the
+  reset link
+  ([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
+  Both answer with the closed message.
+- **It does not decide them for good.** Open the site again and the same link confirms the
+  account, if it has not expired.
+
+To let one of them in while the site stays closed, invite their address.
+Accepting the invitation sets a new password, confirms the account and
+approves a registration waiting here
+([Invitations and registrations](#invitations-and-registrations)).
+
+### Closing a site and closing the deployment
+
+| | **Close registration on this site** | `config :kiln_cms, :registration_enabled, false` |
+|---|---|---|
+| Who sets it | a site admin, on **Registrations** | the operator, at build time |
+| Takes effect | on **Save** | after a rebuild and deploy |
+| Covers | one site | every site |
+| `/register` | redirects to `/sign-in` with a message | the route does not exist |
+| The site's own single sign-on | no first membership for anyone uninvited | no new accounts for the uninvited; an existing account still joins the site |
+| The deployment's single sign-on | unchanged | existing accounts and invited addresses only |
+| Unconfirmed accounts from before | can't confirm | can confirm |
+| Invitations | work | work |
+
+The deployment's switch is the ceiling. With open registration off for the
+deployment, nobody can sign up on any site and a site cannot open what the
+operator closed; the page says "Open registration is switched off for this
+deployment, so nobody can sign up and this setting has no effect. People join
+through invitations." The site's switch then still does two things the
+deployment's does not: it stops the site's provider giving an existing
+account a first membership here, and it stops earlier unconfirmed sign-ups
+from confirming.
+
+### When the closed switch cannot be read
+
+If the site's settings can't be read from the database, Kiln refuses rather
+than guess the site is open:
+
+- a sign-up is refused with "registration is unavailable for a moment — try
+  again shortly", as for the approval switch ([When the setting cannot be read](#when-the-setting-cannot-be-read));
+- a first sign-in through the site's provider by someone with no membership
+  here gets "Single sign-on isn't available on this site right now. Sign in
+  another way.";
+- a confirmation by an unconfirmed account is refused, since the site it
+  signed up on can't be known to be open. The link is not used
+  up, so it works once the settings can be read again;
+- checkout sends the member back to `/membership` with "We couldn't check
+  your registration on this site just now. Please try again.";
+- **Ask to be considered again** is refused, and the registration stays
+  rejected.
+
+**Send a new confirmation email** is the exception: it sends, and the
+confirmation itself decides when the link is followed.
+
+The sign-in page is the one place that does not: it hides the register form
+only when the setting was read as closed, so during such a failure the form
+shows and answers with the "unavailable" message.
+
+Operators: have site admins close registration only once every node runs the
+release that has the switch. An older node ignores it and keeps taking
+sign-ups on the site, and rolling back to one reopens every closed site.
+
+The reasoning is in
+[ADR 0122](decisions/0122-a-site-that-closes-registration-also-refuses-to-finish-registrations-in-progress-and-the-site-signed-up-on-decides.md).
 
 ### What an applicant can do while they wait
 
@@ -1075,7 +1478,10 @@ account is waiting. While their registration waits:
   registration, you can only read what's public on that site." It names the
   site rather than saying "here", because `/account` may be read on another
   site's host. A rejected registration reads "Your registration on (site)
-  wasn't approved.", with no reason.
+  wasn't approved.", with no reason. One the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) turned away
+  reads differently, and tells them how to be considered again
+  ([When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later)).
 - **An applicant who hasn't confirmed their address is told to do that
   first.** An administrator can't approve them until they do
   ([Unconfirmed addresses cannot be approved](#unconfirmed-addresses-cannot-be-approved)),
@@ -1096,7 +1502,11 @@ account is waiting. While their registration waits:
     confirmation email. Try again later, or reset your password to confirm
     your address."; that attempt still counts against the hourly budget. If
     the registration was decided, or the account erased or held, since the
-    page loaded, the button goes away and nothing is sent.
+    page loaded, the button goes away and nothing is sent. The prompt and the
+    button also show for a registration the site's expiry turned away, since
+    confirming through the link puts it back in the queue; never for one an
+    admin rejected. A reset offered beside it confirms the address without
+    re-queueing that row; the applicant then asks from the same page.
   - **A password reset** is the way for someone who no longer knows the
     password they signed up with: every unconfirmed account signed up with a
     password, and finishing the reset confirms the address.
@@ -1111,7 +1521,7 @@ account is waiting. While their registration waits:
   whatever audiences the waiting row holds.
 - **They have no access on any other site either**, the default site
   included. An account that registered on site A and waits there is not a
-  viewer anywhere.
+  viewer anywhere, unless it is a member of another site too.
 - **The console turns them away**, as it does any reader.
   `POST /api/auth/sign_in` succeeds and reports `"role": "none"`.
 - **They cannot comment** where viewers may.
@@ -1150,7 +1560,7 @@ admins whose tier does too.
    Opening the page marks your registration notice for this site read.
 2. To let someone in, click **Approve** on their row. You see "Approved
    (address). They can now read this site as a viewer. We'll email them."
-   They leave the list and appear in Team's member list as a *Viewer*, with
+   They leave the list and appear on Team, under **Readers**, as a *Viewer*, with
    the audiences a platform admin set on their account page while they waited,
    if any: approving grants those too. A row with such audiences says so
    under the address, for example "Approving also grants: member", and the
@@ -1176,8 +1586,8 @@ remove the account itself, a platform admin uses
 
 Approving gives exactly the *Viewer* tier on this site, plus any audiences
 set on the registration while it waited, and nothing on other sites. Without
-approval, a password sign-up is a viewer on the **default site** only,
-whichever host it signed up on.
+approval, a password sign-up is a *Viewer* on the site it signed up on, at
+once, and nothing on other sites.
 
 **Erased applicants.** If a platform admin erased an applicant's account
 while it waited, its row shows an **Account erased** badge and has no
@@ -1199,17 +1609,30 @@ You need the admin tier on the site: a site admin, or a platform admin.
    account**.)
 3. Click **Save**. You see "Registration settings saved."
 4. Under **Email not confirmed yet**, click **Reject** on a row. The
-   confirmation now reads "Reject (address)? This address was never
-   confirmed, so the account is erased if it's used for nothing besides this
-   registration, and kept otherwise; you'll see which. Erasing can't be
-   undone, and an erased address can register again." It promises no
-   erasure: whether one happens is decided when you confirm (#2515).
+   confirmation says what happens to that account (#2515):
+   - "Reject (address)? The account is erased: its address was never
+     confirmed and it's used for nothing besides this registration. Erasing
+     can't be undone, and an erased address can register again."
+   - "Reject (address)? The account is kept, since it's used for more than
+     this registration, but gets no access to this site, and they can't
+     register here again with this address."
+
+   The page works this out for each row when it loads the list. It never
+   says why an account is kept: the reason may be a membership or content on
+   another site, which isn't yours to see.
 5. Confirm. You see one of:
    - "Rejected (address) and erased the account." The row moves to the
      **Rejected** tab with an **Account erased** badge.
    - "Rejected (address). The account was kept, because it's more than this
      registration or it can't be erased right now." The rejection stands and
-     the account is kept, as with **Keep the account**.
+     the account is kept, as with **Keep the account**. You can see this
+     after a dialog that said "erased": the check runs again when you
+     confirm, and something may have changed since the list loaded (the
+     applicant confirmed their address, for example).
+
+A row the dialog said is kept is never erased, even if it has become
+erasable by the time you confirm. Reload the page to see the current
+answer.
 
 No email goes out either way: an applicant who never confirmed their address
 is never mailed. Rows under **Waiting for approval** have confirmed their
@@ -1277,8 +1700,11 @@ checkboxes and no bulk controls.
 3. Click **Reject selected** and confirm "Reject (n) selected registrations?
    Those who confirmed their address are emailed that they weren't approved."
    If the site [erases unconfirmed applicants](#erase-unconfirmed-applicants-you-reject),
-   the dialog adds that an unconfirmed account is erased if nothing else uses
-   it.
+   the dialog adds how many of the selected accounts are erased and how many
+   kept, for example "1 account is erased and 2 kept. Erasing can't be
+   undone.", or "No account is erased; every one is kept." Only the rows it
+   counts as erased can be erased (#2515); the others are kept even if they
+   have become erasable since the list loaded.
 
 **Every unconfirmed row older than N days.**
 
@@ -1296,7 +1722,7 @@ While it runs the bar says "Rejecting…". When it is done you see
 their account; when some were erased, "(n) rejected ((e) accounts erased, (k)
 kept), (s) skipped." A row is skipped when someone decided it first, it
 isn't waiting on this site, or (the older-than run) its applicant confirmed
-meanwhile. A row whose erasure was refused is skipped and stays waiting
+meanwhile. A row whose erasure was refused or failed is skipped and stays waiting
 ("(r) couldn't be erased, so they're still waiting."). One run rejects at
 most 100 rows, oldest first; with more left you also see "More are waiting:
 at most 100 are rejected at a time." Run it again.
@@ -1306,8 +1732,8 @@ transaction, its decision email when the address was confirmed, its erasure
 when the site erases and the account qualifies, and its own *Registration
 rejected* entry in the security log, with `bulk` `true`.
 
-Waiting rows don't expire on their own yet; a scheduled clean-up needs a
-per-site setting of its own and is planned separately.
+To have unconfirmed rows cleared every day without anyone clicking, set the
+site's expiry ([Turn away unconfirmed registrations automatically](#turn-away-unconfirmed-registrations-automatically)).
 
 What can go wrong:
 
@@ -1324,14 +1750,149 @@ What can go wrong:
   transaction, so nothing is half-rejected. Check the lists and run it
   again for what is left.
 
+### Turn away unconfirmed registrations automatically
+
+A wave of bot sign-ups leaves rows under **Email not confirmed yet** that
+nobody will ever confirm. Instead of rejecting them by hand, a site can have
+them rejected once a day after they have waited a number of days (#2515).
+It is off until someone sets it.
+
+You need the **standing** admin tier on the site, or to be a standing
+platform admin. The rejections it makes run every day with nobody watching,
+long after a temporary grant would have ended, so a temporary admin (on the
+site or the platform) sees the field greyed out, with "Only a standing admin
+of this site, or a standing platform admin, can change this. A temporary
+admin role doesn't include it." A temporary admin can still save the other
+settings; the stored number is kept.
+
+1. Open **Registrations** (`/editor/registrations`).
+2. Under **Settings**, enter a number of days in **Turn away unconfirmed
+   registrations after (days)**, from 1 to 365. Leave it blank (it shows
+   *Never*) to keep it off.
+3. Click **Save**. You see "Registration settings saved." Under the page's
+   heading, a new line reads, for 14 days, "Registrations whose email address
+   is still unconfirmed after 14 days are turned away automatically. Their
+   accounts are kept."
+
+To turn it off again, clear the field and click **Save**. Rows it has
+already rejected stay rejected. Like the other settings on this page, saving
+it is recorded in the security log as *Site setting changed* (`setting`
+`site_registration`).
+
+**What the daily run does.** Once a day (04:20 UTC unless your host changed
+it), it rejects every row on this site whose applicant has not confirmed
+their address and registered more than that many days ago, oldest first:
+
+- **Rows already waiting count too.** Turning it on rejects everyone already
+  waiting longer than the number of days, at the next run.
+- **The account is always kept**, whatever **When you reject someone** says.
+  An erasure can't be undone, so it needs a standing admin who saw it
+  announced in a dialog
+  ([Erase unconfirmed applicants you reject](#erase-unconfirmed-applicants-you-reject)),
+  and here there is none. Reject the row yourself if you want the account
+  erased.
+- **Nobody is emailed.** An applicant who never confirmed their address is
+  never mailed, and the admins get no notice of the run.
+- **Confirmed applicants are never touched.** **Waiting for approval** is
+  left alone, and an applicant who confirms while the run is going is
+  skipped: each row is checked again, under a lock, as it is rejected.
+- **The row moves to the Rejected tab**, with a **Turned away
+  automatically** badge. As with any kept rejection, the address can't
+  register on this site again; the badge tells it from a rejection one of
+  you made.
+- **Confirming later puts it back in the queue.** The expiry turned the
+  person away for not confirming in time, not on anyone's judgement, so once
+  they confirm, the row goes back to **Waiting for approval** and you are
+  told as for any newly confirmed applicant
+  ([Get told when someone is waiting](#get-told-when-someone-is-waiting)).
+  See [When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later).
+- **Each row is logged.** The security log gets one *Registration rejected*
+  per row, with no person (the system rejected it), the applicant as the
+  target, `outcome` `kept` and `expired` `true`.
+- **At most 1,000 rows per site per run.** A larger wave clears over the
+  next few days.
+
+Since the job runs once a day, a row can wait up to a day longer than the
+number you set.
+
+### When an applicant turned away confirms later
+
+A row the expiry rejected goes back to waiting in one of two ways. Neither
+touches a row one of you rejected: only an admin approving it undoes that
+([Undo a rejection](#undo-a-rejection)).
+
+- **They confirm through the confirmation link.** The row goes back to
+  **Waiting for approval** at once, and the site's standing admins get the
+  usual notice and email. That link asks for the password they signed up
+  with, so it shows the person confirming is the one who registered.
+- **They confirm some other way and then ask.** A password reset, a magic
+  link, a single sign-on sign-in or accepting an invitation with a password
+  also confirms the address, but whoever holds the mailbox may not be the
+  person who registered, so the row stays rejected. Their **Your account**
+  page (`/account`) then reads "Your registration on (site) expired before
+  your address was confirmed." with an **Ask to be considered again**
+  button. Clicking it shows "You're back on the waiting list. An
+  administrator will decide your registration.", and the admins are told as
+  above. If the row can't go back (an admin approved it in the meantime,
+  for one), they see "That registration can't go back on the waiting list."
+  instead.
+
+An applicant who is still unconfirmed reads "Your registration on (site)
+expired because your email address wasn't confirmed. Confirm it to be
+considered again.", with the **Send a new confirmation email** button
+([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
+
+Accepting an invitation to the site lets the person in over an expiry,
+whenever the invitation was sent, since the expiry decided nothing about
+them ([Invitations and registrations](#invitations-and-registrations)).
+
+Each re-queue is logged as *Registration awaiting approval* with `requeued`
+`true`: with no person after the link, or the applicant when they asked.
+Asking also logs *Registration waiting: address confirmed*, as a
+confirmation does.
+
+For developers: the row's `expired_at` (private, on no API) is what marks
+it. `Accounts.requeue_expired_registration/2` admits only the
+`:registration_expiry` system actor (`Registrations.requeue_expired/1`, run
+after the link confirms) and the applicant on their own row
+(`Registrations.requeue_own/3`, behind the button); a platform admin is
+refused. A refusal carries `RegistrationRefused` reason `:not_expired` (not
+rejected by the expiry), `:unconfirmed` or `:erased`.
+
+What can go wrong:
+
+- **The field is greyed out**, with the standing-admin note above. You hold
+  the admin tier only by a temporary grant. Ask a standing admin of the site
+  or a standing platform admin.
+- **"The expiry job is turned off on this server, so nobody is turned away
+  automatically until your host turns it back on."** The operator has set
+  `KILN_REGISTRATION_EXPIRY_CRON` to `false`
+  ([environment variables](environment-variables.md)). The setting is kept,
+  but nothing is rejected, and the line under the heading is not shown.
+- **A number outside 1 to 365.** The browser won't send it. If one reaches
+  the server anyway, the save is refused with an error and the stored number
+  is kept.
+- **Old unconfirmed rows are still there the day after.** Check that the
+  job is on (the warning above), and that the row registered more than the
+  number of days before the last run. If the server log says
+  "registration expiry: org_id=(site) rejected none of the oldest 100
+  waiting rows; the rows behind them are not reached", the oldest rows keep
+  failing and block the rest: reject them by hand, or with
+  [Reject many registrations at once](#reject-many-registrations-at-once).
+
+Operators: the job is scheduled by default and does nothing on a site with
+no number set. A node on an older release neither runs it nor shows the
+field.
+
 ### Get told when someone is waiting
 
 You hear about a registration once the applicant has confirmed their address,
 because that is when it can be approved. Registering alone tells nobody.
 
 1. The applicant confirms their address: by the confirmation link, by
-   resetting their password, or by accepting an invitation with a password.
-   A magic-link sign-in does not confirm an address, so it does not count.
+   resetting their password, by signing in with a magic link or through the
+   deployment's single sign-on, or by accepting an invitation with a password
+   ([Confirming an address](#confirming-an-address)).
    A new account from the site's own single sign-on arrives confirmed, so on
    a site that [holds those](#hold-new-single-sign-on-accounts-too) the
    admins are told as soon as it is created.
@@ -1366,6 +1927,8 @@ read."
 **The bell opens the right site.** The notice's link goes to the queue on
 the site's own console host, like the email's, so an admin who reads the bell
 on another site's console lands on the right **Registrations** page (#2515).
+That is a full page load. When you are already on that site's console, the
+bell and the inbox open the queue in place, like any other notice.
 Notices written before this release keep their old link, to the current
 host.
 
@@ -1433,8 +1996,10 @@ A rejection is not final.
    read this site as a viewer. We'll email them." The approval email goes out
    as for any other approval.
 
-A rejected registration cannot be put back to waiting or rejected again; the
-**Rejected** tab only offers **Approve**.
+A rejected registration cannot be put back to waiting or rejected again
+from here; the **Rejected** tab only offers **Approve**. The one way back to
+waiting is the applicant's, for a row marked **Turned away automatically**
+([When an applicant turned away confirms later](#when-an-applicant-turned-away-confirms-later)).
 
 ### Long queues
 
@@ -1468,7 +2033,10 @@ has on the same site:
   then says "This invitation is no longer valid", the registration stays
   rejected, and nothing about the account changes. To let them in after all,
   **Resend** the invitation (a resend counts as newer) or approve them from
-  the **Rejected** tab.
+  the **Rejected** tab. A rejection by the site's
+  [expiry](#turn-away-unconfirmed-registrations-automatically) is the
+  exception: no admin decided it, so any invitation, older or newer,
+  approves the registration.
 - **Add or invite** on Team, for an address with a confirmed account and a
   registration here, approves the registration at once with the tier you
   picked. A rejected one is approved too, whenever it was rejected, because
@@ -1494,23 +2062,36 @@ Each of these records *Registration approved* in the security log, with
 honors it) or `added` (Add or invite; the person is the platform admin).
 Neither writes a separate *Role granted*.
 
-### Sign-ups on another site's host
+### Which site a sign-up belongs to
 
-Every site's setting applies to sign-ups on its own host, with one exception
-for the **default site**. An account with no membership anywhere is a viewer on
-the default site. So a sign-up on site B, where approval is off, would
-otherwise be a default-site viewer that no one reviewed:
+A password sign-up belongs to the site it was made on, and only that site's
+setting decides whether it waits:
 
-| Site signed up on requires approval | Default site requires approval | The registration |
-|---|---|---|
-| yes | either | waits on the site signed up on |
-| no (a site other than the default) | yes | waits on the **default site**, in its admins' queue |
-| no | no | is not queued: a viewer on the default site, as before |
+| Site signed up on requires approval | The person is |
+|---|---|
+| no | a *Viewer* on that site at once, listed under **Readers** on its **Team** page |
+| yes | waiting on that site, in its admins' queue |
 
-While it waits on the default site, the account has no access on site B either
-(it never had any there). `/account` lists every site where the account waits
-or was rejected, on any host, so the applicant sees "Waiting for approval on
-(default site name)" on B's host too.
+Either way they hold nothing on any other site, the default site included. The
+default site's setting does not cover the others: **turn approval on for each
+site that wants it.** The site's security log records *Signed up on this site*
+or *Registration awaiting approval*.
+
+An address has one account for the whole deployment, so someone who signed up
+on site B can't register again on the default site. If the default site
+requires approval they can't apply there with that account: an admin
+[invites them](#invite-someone-to-a-site) instead.
+
+Two kinds of account still have no membership. One made by the deployment's
+own single sign-on (`OIDC_*`) signs in to the whole installation, not to a
+site. One from before the release that made this change keeps what it had. Both
+are viewers on the default site until something gives them a membership.
+Registrations already waiting on the default site when you upgraded stay there
+until an admin decides them.
+
+`/account` lists every site where the account waits or was rejected, on any
+host. The reasoning is in
+[ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md).
 
 ### Paying is not a way in
 
@@ -1524,21 +2105,30 @@ queue, so there:
   sees "Your registration on this site hasn't been approved, so you can't join
   yet.";
 - "let in" means any access on the site: a membership an admin approved or
-  made, or, on the default site, the membership-less viewer every account was
-  before approval existed. Turning approval on does not stop existing readers
-  paying;
+  made, one a sign-up got while approval was off, or, on the default site, the
+  viewer access an account with no membership has there. Turning approval on
+  does not stop existing readers paying;
 - a paid membership reached another way (an admin's comp, one that predates
   the setting) creates no membership for such an account. Once an admin
   approves or adds it, the next billing update puts its audiences on that
   membership.
 
-On a site that does not require approval, nothing changes: an account waiting
+A site that [closed registration](#close-registration-on-a-site) is treated
+the same way, whatever its approval switch says: only an account that already
+has access there can pay, and a paid membership reached another way creates
+no membership for anyone else. Checkout for an account with no access there
+is refused; it goes back to `/membership` with "Couldn't reach the payment
+provider. Please try again.", and nobody is charged.
+
+On a site that neither requires approval nor is closed, nothing changes: an account waiting
 on another site can pay here, and becomes a viewer member of this site only.
+One with a waiting or rejected registration on this very site can't pay here
+even then, until an admin approves it.
 
 ### When the setting cannot be read
 
-If the site's setting (or the default site's, when it applies) cannot be read
-from the database, the sign-up is refused rather than let in unreviewed, even
+If the setting of the site signed up on cannot be read from the database, the
+sign-up is refused rather than let in unreviewed, even
 on a site with approval off, since it can't be known to be off. The person sees
 "registration is unavailable for a moment — try again shortly" on the form, and
 nothing is created, so trying again is safe.
@@ -1563,13 +2153,25 @@ On **Registrations**:
   site admin.
 - **"The account couldn't be erased, so nothing was changed and the
   registration is still waiting. Try again, or set When you reject someone to
-  Keep the account."** The erasure was refused at the last check, and the
-  rejection was undone with it. It shouldn't happen; if it repeats, keep the
-  account.
+  Keep the account."** The erasure was refused at the last check, or one of
+  its steps failed, and the rejection was undone with it. It shouldn't happen;
+  if it repeats, keep the account. A failed step is in the server log, not on
+  this page: ask the operator to look for `account erasure failed at step`
+  ([When an erasure fails](data-flows.md#when-an-erasure-fails)).
 - **"You don't have permission to change this site's registration."** On
   **Save**: you are not an admin of this site.
 
-On the public site, the applicant can hit "registration is unavailable for a
+On the public site, a visitor to a site that closed registration can hit
+"Registration is closed on this site." (on `/register`), or, through its
+single sign-on, "Registration is closed on this site, so its single sign-on
+admits only people who already belong to it. If you were invited, use the
+link in your invitation email." An applicant who
+signed up before it closed can hit "Registration is closed on the site this account
+signed up on, so its email address can't be confirmed. Ask an administrator
+of the site for an invitation.", and on **Your account** "That registration
+can't go back on the waiting list."
+([Close registration on a site](#close-registration-on-a-site)). The
+applicant can hit "registration is unavailable for a
 moment — try again shortly" (above), and at checkout "Your registration on
 this site hasn't been approved, so you can't join yet." If the site's
 registration settings can't be read at checkout, the applicant goes back to
@@ -1592,13 +2194,16 @@ alias KilnCMS.Accounts.Registrations
 admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
 site = Accounts.default_org_id()
 
-# Turn approval on for the site.
+# Turn approval on for the site. The other approval switches go back to
+# their defaults if you leave them out (see `save_site_registration/2`
+# below); `registration_closed` and the expiry stay as stored.
 {:ok, _row} = KilnCMS.CMS.save_site_registration(%{approval_required: true}, actor: admin, tenant: site)
 
 # The first page of the queue: 50 rows, oldest first.
 {:ok, %{entries: entries, more?: more?}} = Registrations.page(site, actor: admin)
 #=> entries: [%{membership: %OrgMembership{status: :pending}, email: "new@example.com",
-#              name: nil, confirmed?: true, erased?: false, registered_at: ~U[...]}, ...]
+#              name: nil, confirmed?: true, erased?: false, erases?: false, expired?: false,
+#              registered_at: ~U[...]}, ...]
 
 [entry | _] = entries
 Accounts.approve_registration(entry.membership, %{}, actor: admin)
@@ -1607,8 +2212,12 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
 
 - `Registrations.page/2` takes `:status` (`:pending`, the default, or
   `:rejected`), `:confirmed` (`true` or `false` for only confirmed or only
-  unconfirmed applicants; both when omitted), `:limit` (default 50) and
-  `:after` (the last entry of the previous page). `Registrations.queue/2` returns the first page as a list,
+  unconfirmed applicants; both when omitted), `:limit` (default 50),
+  `:after` (the last entry of the previous page) and `predict_erasure: true`,
+  which sets each entry's `erases?` to whether rejecting it would erase the
+  account now (`false` without the option). An entry's `expired?` is true for
+  a registration the site's expiry rejected.
+  `Registrations.queue/2` returns the first page as a list,
   and `Registrations.pending_count/2` counts waiting rows up to 100 (it takes `:confirmed` too). A caller
   who is not an admin of the site gets `{:error, %Ash.Error.Forbidden{}}`
   from `page/2`, never an empty queue.
@@ -1626,7 +2235,11 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   row.__metadata__[:registration_outcome] #=> :erased (or :kept)
   ```
 
-  A failed erasure returns its error and nothing is rejected.
+  A failed erasure returns its error and nothing is rejected: a
+  `KilnCMS.Accounts.Errors.ErasureFailed` names the step
+  ([When an erasure fails](data-flows.md#when-an-erasure-fails)).
+  `Registrations.erasure_refused?/1` is true for it and for the erasure
+  guard's refusal.
 - A refused decision is `{:error, %Ash.Error.Invalid{}}` carrying a
   `KilnCMS.Accounts.Errors.RegistrationRefused`. `RegistrationRefused.reason/1`
   returns `:not_pending` (already decided), `:unconfirmed` or `:erased`
@@ -1634,20 +2247,80 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   `:invitation_mismatch` from `approve_registration_by_invitation` (below),
   and `:confirmed` from a bulk run's unconfirmed-only rejection when the
   applicant confirmed after the run picked the row (counted as skipped, not
-  returned). The same error
+  returned), and `:not_expired`, `:unconfirmed` or `:erased` from
+  `requeue_expired_registration` ([a re-queue](#when-an-applicant-turned-away-confirms-later)). The same error
   carries `:settings_unavailable` on a refused sign-up and `:not_approved` on
-  a refused paid-membership start.
-- `save_site_registration/2` also takes `approval_for_site_sso`, the
-  [single sign-on switch](#hold-new-single-sign-on-accounts-too), and
-  `rejected_accounts` (`:keep`, the default, or `:erase_unconfirmed`).
-  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all three as
-  the system, `{:ok, %{approval_required: boolean, approval_for_site_sso:
-  boolean, rejected_accounts: :keep | :erase_unconfirmed}}` (`false`, `false`
-  and `:keep` for a site with no row) or `{:error, :unavailable}`. Rejecting
+  a refused paid-membership start. On a site that
+  [closed registration](#close-registration-on-a-site) it carries `:closed`:
+  on `:register_with_password` (field `email`), and for an unconfirmed
+  account that signed up there on `:confirm_new_user` (field `confirm`),
+  `:reset_password_with_token` (field `password`) and a magic-link sign-in.
+  Those three carry `:settings_unavailable` instead when the site's settings
+  could not be read. A paid-membership start by an account with no access
+  on a closed site carries `:closed` too (field `user_id`), and so does
+  `requeue_expired_registration` for a row on a closed site
+  (`:settings_unavailable` when its setting can't be read).
+  `KilnCMS.Accounts.ConfirmationResend.request/2` returns `{:error, :closed}`
+  and mails nothing for an account whose sign-up site is closed. `reason/1` finds it inside the
+  `AshAuthentication.Errors.AuthenticationFailed` a strategy returns.
+- `save_site_registration/2` also takes `registration_closed` (boolean,
+  default `false`;
+  [Close registration on a site](#close-registration-on-a-site)),
+  `approval_for_site_sso`, the
+  [single sign-on switch](#hold-new-single-sign-on-accounts-too),
+  `rejected_accounts` (`:keep`, the default, or `:erase_unconfirmed`) and
+  `expire_unconfirmed_after_days` (1 to 365, or `nil`, the default, for never;
+  [the expiry](#turn-away-unconfirmed-registrations-automatically)).
+  Leave `approval_required`, `approval_for_site_sso` or `rejected_accounts`
+  out and it goes back to its default. `registration_closed` and the expiry
+  stay as they were unless you name them, so a call that leaves
+  `registration_closed` out never opens a closed site; if the stored value
+  cannot be read, such a save is refused. To change one setting and keep
+  the rest, read the row with
+  `KilnCMS.CMS.list_site_registration/1` and call
+  `KilnCMS.CMS.update_site_registration/3` on it:
+
+  ```elixir
+  # Close the site and keep its other switches.
+  case KilnCMS.CMS.list_site_registration(actor: admin, tenant: site) do
+    {:ok, [row]} ->
+      KilnCMS.CMS.update_site_registration(row, %{registration_closed: true}, actor: admin, tenant: site)
+
+    # No row yet, so every other switch is at its default anyway.
+    {:ok, []} ->
+      KilnCMS.CMS.save_site_registration(%{registration_closed: true}, actor: admin, tenant: site)
+  end
+  ```
+
+  The page sends the switch's current state on every **Save**, so saving
+  another setting there never opens a closed site. A temporary admin can't
+  change the expiry with either call ("can only be changed by a standing admin — a
+  temporary admin cannot turn registrations away automatically"), and with
+  `save_site_registration/2` must pass the stored number to change anything
+  else.
+  `KilnCMS.Accounts.RegistrationPolicy.settings/1` reads all five as
+  the system, `{:ok, %{registration_closed: boolean, approval_required:
+  boolean, approval_for_site_sso: boolean, rejected_accounts: :keep |
+  :erase_unconfirmed, expire_unconfirmed_after_days: pos_integer | nil}}`
+  (`false`, `false`, `false`, `:keep` and `nil` for a site with no row) or
+  `{:error, :unavailable}`. Rejecting
   reads it too, and there an unreadable row means keep.
+  `RegistrationPolicy.closed/1` answers the first alone: `{:ok, true}` for a
+  closed site, `{:ok, false}` for an open one or one with no row, `{:error,
+  :unavailable}` otherwise. A caller that refuses on `true` must refuse on
+  the error too.
+  `KilnCMS.Accounts.Changes.RefuseClosedConfirmation.verdict/1` takes an
+  unconfirmed account's id and returns `:open`, `:closed` or
+  `:settings_unavailable`: whether a site it signed up on is closed. A
+  site counts when the account holds a membership there that is
+  `self_registered`, or one with `created_account` whose `status` is not
+  `:active`. An account with memberships and no such row is `:open`; one
+  with no memberships at all gets the default site's answer.
 - A write that would attach something to an erased account (a membership, a
-  paid membership `:start` or `:comp`, an API key, or one of the three
-  updates that confirm an account) is refused with
+  paid membership `:start` or `:comp`, an API key, or one of the five
+  updates that confirm an account: `:confirm_new_user`,
+  `:reset_password_with_token`, `:accept_invitation_with_password`,
+  `:take_over_by_magic_link` and `:take_over_by_sso`) is refused with
   `KilnCMS.Accounts.Errors.AccountErased`, "belongs to an account that was
   erased". Each takes the account's row first
   (`KilnCMS.Accounts.AccountLock`), so it can't land on an account erased
@@ -1658,6 +2331,13 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   the `registration_queued` event, and `new_account?` (default `false`) is
   stored on the row as `created_account`: whether this registration created
   the account. Rows written before the column existed read `false`.
+- `Accounts.register_member/2` is the same write on a site that needs no
+  approval, and is system-only too. It takes `organization_id`, `user_id`,
+  `method` (`:password` or `:site_sso`, required) and `new_account?`, creates
+  an `:active` `:viewer` row with no audiences, and records `member_registered`.
+- `Accounts.keep_removed_membership/2` (`:keep_removed`), system-only, writes
+  the rejected row a last removal can leave
+  ([Remove someone and keep them out](#remove-someone-and-keep-them-out)).
 - `Accounts.approve_registration_by_invitation/3` is how an invitation
   decides a registration ([Invitations and registrations](#invitations-and-registrations)).
   It takes `role` (default `:viewer`), `role_id` (a custom role of the row's
@@ -1678,11 +2358,15 @@ Accounts.approve_registration(entry.membership, %{}, actor: admin)
   ([Reject many registrations at once](#reject-many-registrations-at-once)):
   `mode` is `{:ids, membership_ids}` or `{:unconfirmed_older_than, days}`
   (1 to 365; any other mode raises `ArgumentError`). Options: `:context`,
-  and `erase?: true` to ask for the erasure of unconfirmed accounts. It
+  `erase?: true` to ask for the erasure of unconfirmed accounts, and
+  `:erase_ids`, a list of membership ids: when given, only those rows may be
+  erased, whatever `erase?` allows. It
   returns `{:ok, %{rejected: n, erased: e, kept:
   k, skipped: s, erasure_refused: r, more?: boolean}}`, or `{:error,
   %Ash.Error.Forbidden{}}` with nothing rejected for anyone but a standing
-  admin of the site. `Registrations.bulk_cap/0` (100) rows at most per call.
+  admin of the site. `erasure_refused` counts the rows left waiting because
+  the erasure was refused or one of its steps failed; they are in `skipped`
+  too. `Registrations.bulk_cap/0` (100) rows at most per call.
   Each row's rejection is authorized again; a policy refusal part-way stops
   the run and returns `{:ok, result}` with the rows not reached counted in
   `skipped` (an error only when nothing was rejected yet):
@@ -1733,17 +2417,28 @@ different (#2594):
   link before confirming therefore loses the password they chose; the
   confirmation link is the way to confirm and keep it. A magic link to a
   **confirmed** account signs in and changes nothing.
+- **A single sign-on sign-in** through the deployment's provider (`OIDC_*`)
+  takes an unconfirmed account over as a magic link does: the provider vouches
+  for the address, not for whoever registered it. A site's own provider
+  refuses the account instead
+  ([Per-site providers](sso.md#per-site-providers)).
 - **Accepting an invitation** with a password over an unconfirmed account
   takes it over as well ([Invite someone to a site](#invite-someone-to-a-site)).
 
 Every takeover is recorded in the security log, with `via` saying which of
 these it was ([The security log](security-events.md)).
 
+The first three are refused while a site the account signed up on has
+[closed registration](#accounts-that-signed-up-before-the-site-closed). The
+deployment's single sign-on and an invitation still confirm it.
+
 ### Confirmation emails sent again
 
 The confirmation email goes out once, when the account is registered, and its
-link lasts 3 days. A signed-in applicant whose registration is waiting can ask
-for another from **Your account**
+link lasts 3 days. A signed-in applicant whose registration is waiting, or was
+turned away by the site's
+[expiry](#turn-away-unconfirmed-registrations-automatically), can ask for
+another from **Your account**
 ([What an applicant can do while they wait](#what-an-applicant-can-do-while-they-wait)).
 The new mail is the same as the first, branded for the site the page was
 opened on, and ends "If you didn't create this account, you can ignore this
@@ -2457,9 +3152,10 @@ the event goes to the log of the site whose address they used instead.
   a new account accepts an invitation to edit or view, it says "may be
   flagged", because those passwords are never refused. On the reset link's
   form, on an invitation to administer, and when an invitation takes over an
-  unconfirmed account, it says "may be flagged or refused". The reset form shows that
-  wording to everyone, so it doesn't reveal which accounts are
-  administrators. The hint never reflects a lookup. It is hidden while the
+  unconfirmed account, it says "may be flagged or refused". So do the
+  change-password form in account settings and first-run setup. The reset and
+  change-password forms show that wording to everyone, so it doesn't reveal
+  which accounts are administrators. The hint never reflects a lookup. It is hidden while the
   operator has switched the check off.
 - **Blocked:** an error under the password field; they pick another.
 - **After changing a password, or first-run setup:** the notice appears
@@ -2583,7 +3279,7 @@ minutes without activity."
 |---|---|
 | Loading any page of this site while signed in, public pages included | A tab left open with nobody using it |
 | Clicking, typing or submitting on a console page, including inside a part of the page that handles its own clicks (the notification bell, and the content editor's reference pickers and reference fields) | A page reconnecting after a network drop or a deploy (but see below) |
-| Moving within a console page (a LiveView patch, such as a tab or filter change) | Replies a page sends on its own (`body_flushed`, `push_state`, `push_unsupported`) |
+| Moving within a console page (a LiveView patch, such as a tab or filter change) | Replies a page sends on its own (`body_flushed`, `push_state`, `push_unsupported`), and the content editor sending unsaved text again after a reconnect |
 | | Requests with an API key or a bearer token, and image transforms (`/media/:id/t/…`) |
 | | Activity on another site |
 
@@ -2596,7 +3292,8 @@ One gap: when a page reconnects, the browser re-sends the contents of its open
 forms, and that counts as activity. A tab left idle that reconnects after a
 deploy just before its deadline can therefore stay signed in for another full
 timeout. This is tracked in
-[#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474).
+[#3474](https://github.com/The-Verscienta/kiln_cms/issues/3474). The content
+editor's own form is the exception: re-sending it does not count.
 
 The timeout wins over "remember me". A browser that goes idle loses its
 remember-me cookie with its session, and a remember-me cookie that sat unused
@@ -2842,7 +3539,8 @@ The page says why, and in each case nothing has changed:
   sessions being used at that moment rather than failing, and each of those
   two steps may take up to two minutes; past that the whole sign-out is undone.
 - "You don't have permission to sign everyone out on every site." Your platform
-  admin role, or its temporary grant, ended after you opened the page.
+  admin role ended just as you confirmed. Normally the page closes by itself
+  when the role ends.
 - "Nobody was signed out. Try again." Anything else.
 
 ### From code
@@ -2880,8 +3578,11 @@ It is not on JSON:API, GraphQL or MCP.
 A site admin can limit the console and every sign-in page on the site to a
 list of IP addresses and ranges, such as an office or a VPN, at **Configure →
 Sign-in & access → Admin allowlist** (`/editor/admin-allowlist`). Members and
-apps that sign people in are restricted too while the list is on. The full
-guide, including how an operator gets admins back in after a lock-out, is
+apps that sign people in are restricted too while the list is on, unless the
+admin turns **Also restrict sign-in** off. A change that turns the list on or
+narrows it applies only once an admin confirms it from an address on the new
+list. The full guide, including how an operator gets admins back in after a
+lock-out, is
 [Restricting sign-in to your networks](admin-allowlist.md).
 
 ## Human verification at sign-in
@@ -2893,6 +3594,82 @@ attempts. It is set for the whole installation with environment variables, not
 per site, so there is no console page for it. Passkeys, sign-in links,
 password reset, two-factor codes, single sign-on and invitations never ask for
 one. See [Human verification](human-verification.md).
+
+## Give an app or service an API key
+
+An app, a build or a monitor signs in with an API key instead of a person's
+password. A key acts as the account you pick and never asks for a second
+factor, so keep it to what the app needs, including where it may be used from
+(#2494).
+
+You need the platform admin role. While the
+[console shares an origin](#while-the-console-shares-an-origin), creating keys
+is off.
+
+1. Open **API keys** under **Operations** in the sidebar (`/editor/api-keys`).
+2. Under **Create a key**, enter a **Name** you will recognize later, such as
+   `marketing-site`.
+3. In **Acts as**, pick the account whose access the key gets. It starts on
+   you; for an app that only reads public content, pick a viewer account.
+4. Pick **Expires in** (30 days, 90 days or 1 year) and **Access**:
+   *Read-only (delivery)*, *Read + write (MCP authoring)* or *Drafts only
+   (headless service)*. What each may do is in
+   [API keys](api.md#api-keys-third-party-access).
+5. In **Allowed networks (optional)**, enter the addresses the app calls from,
+   one IPv4 or IPv6 address or range per line, for example `203.0.113.7` or
+   `198.51.100.0/24`. If the server has both IPv4 and IPv6, list both. Leave
+   the box empty and the key works from anywhere.
+6. Click **Create key** and copy the key from the box at the top: "Copy this
+   key now — it won't be shown again."
+
+The key is in the table under **Keys**. One bound to networks shows how many,
+for example "1 network"; hover over it to read them. **Last used** says
+*Never* until the app calls, then the date, recorded at most once an hour.
+
+**The networks can't be changed later.** If the app moves, create a new key
+with the new networks, give it to the app, and click **Revoke** on the old
+one. A drafts-only key that rotates itself keeps its networks.
+
+**Behind a proxy, check the address first.** Kiln compares the networks with
+the address it resolves for the request. If neither `TRUSTED_PROXIES` nor
+`CLIENT_IP_HEADER` is set, every request seems to come from the proxy, and a
+bound key is refused everywhere
+([Client addresses and rate limiting](deploy-platforms.md#client-addresses-and-rate-limiting)).
+
+**What a refused caller sees.** From any other address the key gets the answer
+a made-up key gets, so nobody who stole it learns why it fails:
+
+```console
+$ curl -i https://cms.example.com/api/locales \
+    -H "accept: application/json" -H "authorization: Bearer $KILN_API_KEY"
+HTTP/1.1 401 Unauthorized
+content-type: application/json; charset=utf-8
+
+{"error":"Unauthorized"}
+```
+
+A client that doesn't ask for JSON gets the plain text `Unauthorized`.
+
+If a key that should work gets this, look for **API key refused outside its
+networks** in the [security log](security-events.md) of the one site the key's
+owner is a member of, or of the default site if they belong to none or
+several. It names the key and gives the address the request came from, at most
+once per key in 15 minutes. No such entry in that time means the key is wrong,
+revoked or expired instead.
+
+What can go wrong when you create one:
+
+| Message | Meaning |
+|---|---|
+| "`<entry>` is not an IP address or range." | A typo, or a host name. Only addresses and ranges work. |
+| "`<entry>` is too broad: use at least /8 for IPv4 or /16 for IPv6." | The range takes in a large part of the internet. |
+| "`<entry>` includes loopback (127.0.0.0/8 or ::1), which can't be listed." | Behind an undeclared proxy on the same machine every request comes from loopback, so it would let everyone in. |
+| "A key can be limited to at most 100 networks." | Use ranges. |
+| "Couldn't create that key. A drafts-only key needs a name and an owner who is not an editor or admin." | Pick a viewer account in **Acts as**. |
+
+**Operators, before rolling back** to a release without this feature: that
+release ignores the networks, and a bound key works from anywhere again.
+Revoke such keys first if the limit matters.
 
 ## Removing an account
 
@@ -2951,6 +3728,25 @@ is touched, so a refused removal changes nothing. After that the content goes
 first, so a failure part-way through leaves an account that is still an account,
 with its content in a state the admin is told about.
 
+**If the deletion fails** at a step of the erasure, `/editor/accounts/<id>`
+says so, for example "The account wasn't erased: step cancel_memberships
+failed (rolled back (Ash.Error.Unknown.UnknownError)). The server log shows
+where. You can run the deletion again." (#4018). Nothing about the account was
+changed. The content is not put back, so after **Delete, archive content** the
+message adds "Any of its content already archived stays archived.", and after
+**Delete, trash content** "Any of its content already moved to the trash stays
+there."
+
+1. Click **Delete account…** and run the deletion again. A passing cause, such
+   as a deadlock, may be gone by then.
+2. If it fails at the same step, look up the step in
+   [When an erasure fails](data-flows.md#when-an-erasure-fails), and have the operator find
+   `account erasure failed at step` in the server log. Neither the page nor
+   that log line quotes the account's data.
+
+A refusal, such as the last-admin guard's, is shown in its own words instead,
+and running the deletion again won't change it.
+
 A content type whose documents **could not be read** is reported by name — on the
 confirmation screen ("could not be counted") and in the result — never folded into
 a success count. Erasure also clears the account's temporary grant, demotes
@@ -2987,7 +3783,8 @@ An erased account's membership stays on each site's **Team** page until you
 remove it. You need the platform admin role.
 
 1. On the site, open **Team** (`/editor/team`).
-2. Find the member's row. Its address is the tombstone
+2. Find the member's row, under **Readers** unless it still has a custom role
+   (searching for `anonymized` finds them). Its address is the tombstone
    (`anonymized-<id>@deleted.invalid`), it reads **On this site:** *No access*,
    and under that an **Erased** badge and the note "This account was erased.
    It holds no tier here and cannot be given one; the row is kept as a record
@@ -3010,24 +3807,30 @@ is "belongs to an account that was erased":
   **Edit** for it;
 - granting its membership a temporary tier
   (`Accounts.grant_membership_temporary_role/3`);
-- saving **Audiences** on its `/editor/accounts/:id` page, which shows that
-  message as the error. The panel is still on the page;
-- changing its platform role (**Save access**, `Accounts.manage_user_access/3`,
-  role or audiences), or granting or ending a temporary platform role
-  (**Grant**, **End it now**, `Accounts.grant_user_temporary_role/3`), #3010.
+- setting its audiences on a site (`Accounts.SiteAudiences.change/5`);
+- changing its platform role (`Accounts.manage_user_access/3`, role or
+  audiences), or granting or ending a temporary platform role
+  (`Accounts.grant_user_temporary_role/3`,
+  `Accounts.revoke_user_temporary_role/2`), #3010.
   Demoting an admin takes the bootstrap lock and then the account's row, the
   order erasing an admin takes them in, so a demotion racing that admin's
   erasure waits rather than deadlocking;
 - adding it to a site, as before.
+
+Its `/editor/accounts/:id` page has no **Platform access**, **Audiences** or
+**Temporary role** panel, only a note that says so (#3023, #3034).
 
 Removing the membership is not refused.
 
 **A `:user` custom field that names an erased person.** The field must name
 someone on the site's roster, and an erased account is on none. So a document
 whose `:user` field names them keeps the stored value, but its next save that
-changes its custom fields is refused with "must be a person on this site", the
-same as for a member removed from the site. Pick someone else in the field, or
-clear it, and save again.
+changes its custom fields is refused with "must be a person on this site (they
+may have been removed from it, or their account erased)". A member removed from
+the site gets the same message: it never says which happened. Pick someone else
+in the field, or clear it, and save again. A field that holds several people is
+not refused: the person stays in the list as *Unavailable* until an editor
+removes them.
 
 ## The last admin
 

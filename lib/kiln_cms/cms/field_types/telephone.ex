@@ -64,5 +64,9 @@ defmodule KilnCMS.CMS.FieldTypes.Telephone do
   def cast(_value, _definition), do: {:error, message()}
 
   defp message,
-    do: "must be an international phone number including the country code (e.g. +44 20 7946 0958)"
+    do:
+      dgettext(
+        "errors",
+        "must be an international phone number including the country code (e.g. +44 20 7946 0958)"
+      )
 end

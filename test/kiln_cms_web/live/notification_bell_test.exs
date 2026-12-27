@@ -88,6 +88,10 @@ defmodule KilnCMSWeb.NotificationBellTest do
     render(lv)
   end
 
+  # The scheme, host and port the LiveView was joined with: its
+  # `socket.host_uri`, which is what the bell compares a row's URL against.
+  defp socket_origin(lv), do: :sys.get_state(lv.pid).socket.host_uri
+
   defp badge(html) do
     html
     |> Floki.parse_fragment!()
@@ -186,6 +190,50 @@ defmodule KilnCMSWeb.NotificationBellTest do
 
       assert [read] = Notifications.notifications_for_user!(me.id, actor: me)
       assert read.read_at
+    end
+
+    # #2515: a registration notice carries its site's console URL. Read on
+    # that console it is followed live like any row; on another host, or this
+    # host on another port, with a full page load. "This console" is the URI
+    # the LiveView itself was joined with, which is what the bell compares.
+    test "a registration notice opens live on its own console, else with a page load",
+         %{conn: conn} do
+      me = authed_user()
+      conn = log_in(conn, me)
+
+      registration_notice = fn url ->
+        notify(me, %{
+          event: :registration_pending,
+          content_type: "registration_queue",
+          actor_name: nil,
+          details: %{"console_url" => url}
+        })
+      end
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/tasks")
+      here = socket_origin(lv)
+
+      same_url = URI.to_string(%{here | path: "/editor/registrations", query: "page=2"})
+      same = registration_notice.(same_url)
+      elsewhere_url = "https://other-site.example.test/editor/registrations"
+      elsewhere = registration_notice.(elsewhere_url)
+      other_port_url = URI.to_string(%{here | port: here.port + 1, path: "/editor/registrations"})
+      other_port = registration_notice.(other_port_url)
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/tasks")
+
+      assert {:error, {:live_redirect, %{to: "/editor/registrations?page=2"}}} =
+               lv |> element(".bell-item[phx-value-id='#{same.id}']") |> render_click()
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/tasks")
+
+      assert {:error, {:redirect, %{to: ^elsewhere_url}}} =
+               lv |> element(".bell-item[phx-value-id='#{elsewhere.id}']") |> render_click()
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/tasks")
+
+      assert {:error, {:redirect, %{to: ^other_port_url}}} =
+               lv |> element(".bell-item[phx-value-id='#{other_port.id}']") |> render_click()
     end
 
     # The regression the click test above cannot see: LiveViewTest delivers a

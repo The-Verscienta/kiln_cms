@@ -1354,6 +1354,16 @@
   }
 }
 
+/* Messages go to the bottom of the window while the editor shows a banner that
+   has to be answered (#3979). At the top right they lay over its buttons, and
+   the message that comes with a conflict stays until it is closed. Unlayered:
+   `top-3` is a utility. */
+body:has(#edit-conflict, #card-notice, #in-context-conflict)
+  :is(#flash-info, #flash-error, #undecided-notice, .connection-notice) {
+  top: auto;
+  bottom: 0.75rem;
+}
+
 /* A rich `:text` custom field: a compact toolbar joined to the editor, in the
    shape of the panel's other inputs (`field-input`). */
 .rt-field {

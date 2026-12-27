@@ -105,8 +105,12 @@ defmodule KilnCMS.CMS.SiteIndexNow do
 
     attribute :last_url_count, :integer, allow_nil?: true, public?: true
 
-    # Pending URLs dropped at the last flush because they waited longer than
-    # `KilnCMS.IndexNow.stale_after/0` (an engine refusing for a week).
+    # Pending URLs dropped at the last flush, for either of two reasons: they
+    # waited longer than `KilnCMS.IndexNow.stale_after_seconds/0` (an engine
+    # refusing for a week), or their host is no longer the site's. A batch the
+    # engine refused for good is dropped too, but not counted here: that is a
+    # `:failed` `last_outcome` whose `last_http_status` `KilnCMS.IndexNow.keeps_batch?/1`
+    # says no to, and `last_url_count` is how many went.
     attribute :last_dropped_count, :integer, allow_nil?: true, public?: true
 
     attribute :consecutive_failures, :integer do

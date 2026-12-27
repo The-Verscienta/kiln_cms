@@ -91,6 +91,14 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
   end
 
   @doc """
+  Whether `event` carries what a visitor typed into a public form:
+  `form.submitted`. The security log names it when an endpoint starts
+  receiving it (#4042).
+  """
+  @spec carries_submissions?(String.t()) :: boolean()
+  def carries_submissions?(event) when is_binary(event), do: event in @form_events
+
+  @doc """
   The lifecycle verbs whose events withdraw a document from a consumer:
   `unpublished`, `archived` and `deleted` (#1926).
   """
@@ -284,6 +292,10 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # Only an endpoint of the request's org (#2385).
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
+
+      # The durable record (#3800), in this transaction: who and
+      # which endpoint, never its URL.
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     create :create do
@@ -319,6 +331,10 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
       validate KilnCMS.CMS.Validations.WebhookUrl
       validate KilnCMS.CMS.Validations.WebhookFormatEvents
+
+      # The durable record (#3800), in this transaction: who and
+      # which endpoint, never its URL.
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     update :update do
@@ -345,6 +361,11 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
 
       # Re-pointed, switched off or unsubscribed from security alerts (#2245).
       change KilnCMS.Security.Changes.NoticeWebhookSilenced
+
+      # The durable record (#3800, #4031), in this transaction: another URL,
+      # switched on or off, or other events, each of which can send drafts
+      # somewhere they did not go. Never the URL, old or new.
+      change KilnCMS.Security.Changes.RecordWebhookEndpointChange
     end
 
     # Replace the signing secret (#2347). The old one stops working at once: no
@@ -361,6 +382,13 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # Only an endpoint of the request's org (#2385): the admin check judges
       # that org, not the endpoint's.
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
+
+      # Slack checks no signature, so there is nobody to give a new secret to:
+      # the URL is the credential (#3807). Only `:slack`: a format this release
+      # does not know may well verify one.
+      validate attribute_does_not_equal(:format, :slack) do
+        message "Slack endpoints have no signing secret to rotate: regenerate the URL in Slack, then set it on this endpoint"
+      end
 
       change set_attribute(:secret_encrypted, &__MODULE__.generate_encrypted_secret/0)
 

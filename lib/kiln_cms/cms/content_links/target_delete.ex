@@ -20,6 +20,10 @@ defmodule KilnCMS.CMS.ContentLinks.TargetDelete do
       version, and re-fires a published referrer, so its artifact and its
       re-fire edges (R0) stop naming the purged record.
 
+  A rule a newer release wrote, which this one does not know, acts as
+  `:restrict` (#3890, `KilnCMS.CMS.FieldDefinition.target_delete_of/1`): the
+  purge waits for a release that knows it, or for an admin to pick a rule.
+
   Purge only. Trash keeps both the record and the edges pointing at it, so
   a restore brings everything back and needs nothing from here.
 
@@ -33,6 +37,7 @@ defmodule KilnCMS.CMS.ContentLinks.TargetDelete do
   alias KilnCMS.CMS.Bookkeeping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.TargetStillConnected
+  alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.JoinGraduation
   alias KilnCMS.CMS.ReferenceSnapshots
 
@@ -140,11 +145,8 @@ defmodule KilnCMS.CMS.ContentLinks.TargetDelete do
     |> Enum.flat_map(fn {{source_type, field} = key, field_links} ->
       definitions
       |> Map.get(source_type, [])
-      |> Enum.find(&(&1.name == field))
-      |> case do
-        %{on_target_delete: ^rule} = definition -> [{key, {definition, field_links}}]
-        _other_rule_or_gone -> []
-      end
+      |> Enum.filter(&(&1.name == field and FieldDefinition.target_delete_of(&1) == rule))
+      |> Enum.map(&{key, {&1, field_links}})
     end)
   end
 

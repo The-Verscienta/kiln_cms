@@ -115,7 +115,12 @@ three things are different about a form:
 
 ## Follow-ups
 
-1. Per-site keys and a settings page (sign-in stays deployment-wide),
-   reCAPTCHA v2, and a plugin SDK callback for providers once the shape is
-   proven: the third part of #2249.
+1. reCAPTCHA v2 and a plugin SDK callback for providers: shipped, see
+   [ADR 0022](0022-a-challenge-provider-is-a-plugin-contract-and-the-core-enforces-its-claims.md).
+   Per-site keys and a settings page (sign-in stays deployment-wide): shipped
+   with [#2505](https://github.com/The-Verscienta/kiln_cms/issues/2505), see
+   [ADR 0020](0020-human-verification-is-deployment-wide-and-fails-open-only-within-the-sign-in-budget.md),
+   "Amendment (2026-12-23)". With its own keys, a site's forms accept that
+   site's hosts and `CHALLENGE_HOSTNAMES` rather than every host the deployment
+   serves, and entries are held when the site's settings can't be used.
 2. The CSV export does not carry the outcome; the Entries tab does.

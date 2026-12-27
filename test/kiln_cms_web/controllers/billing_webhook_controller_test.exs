@@ -15,10 +15,14 @@ defmodule KilnCMSWeb.BillingWebhookControllerTest do
 
   @moduletag :capture_log
 
+  import ExUnit.CaptureLog
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.User
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Providers.Stripe.Signature
+  alias KilnCMS.Billing.ReconcileWorker
+  alias KilnCMS.Billing.UnreadableKeys
   alias KilnCMS.CMS.Audiences
 
   @gated hd(Audiences.gated())
@@ -883,9 +887,120 @@ defmodule KilnCMSWeb.BillingWebhookControllerTest do
 
       # 404 rather than 503: an unconfigured instance shouldn't confirm the route
       # exists at all.
-      assert post_event(conn, checkout_event(m)).status == 404
+      assert refused_log(conn, checkout_event(m)) == []
       assert event_rows() == []
     end
+  end
+
+  # Set up but unreadable is logged; the answer is the same 404 (#4035).
+  describe "secrets that can't be read" do
+    setup do
+      rearm = fn -> Enum.each([:webhook, :reconcile], &UnreadableKeys.rearm/1) end
+      rearm.()
+      on_exit(rearm)
+      %{event: checkout_event(membership(member(), tier()))}
+    end
+
+    test "answer an empty 404 and one warning, without the keys", %{conn: conn, event: event} do
+      orphan(:secret_key, "sk_test_abc")
+
+      assert [line] = refused_log(conn, event)
+      assert line =~ "[warning]"
+      assert line =~ "refused with 404, provider events are not received until this is fixed"
+      assert line =~ "the API key can't be read"
+      assert line =~ "SECRET_KEY_BASE"
+      refute line =~ "webhook signing secret"
+      assert event_rows() == []
+
+      assert refused_log(build_conn(), event) == []
+    end
+
+    test "warn again when the reason changes, and after a day", %{conn: conn, event: event} do
+      orphan(:secret_key, "sk_test_abc")
+      assert [_line] = refused_log(conn, event)
+
+      orphan(:webhook_secret, @secret)
+      assert [line] = refused_log(build_conn(), event)
+      assert line =~ "the API key can't be read"
+      assert line =~ "the webhook signing secret can't be read"
+
+      later = System.monotonic_time(:millisecond) + :timer.hours(24)
+      warn = fn -> webhook_lines(fn -> UnreadableKeys.warn(:webhook, later) end) end
+      assert [_line] = warn.()
+      assert warn.() == []
+    end
+
+    test "warn again for the same reason after a delivery got through", %{event: event} do
+      orphan(:secret_key, "sk_test_abc")
+      assert [_line] = refused_log(build_conn(), event)
+
+      store(:secret_key, "sk_test_abc")
+      assert post_event(build_conn(), event).status == 200
+
+      orphan(:secret_key, "sk_test_abc")
+      assert [_line] = refused_log(build_conn(), event)
+    end
+
+    test "a burst of deliveries logs one line" do
+      orphan(:secret_key, "sk_test_abc")
+
+      lines =
+        webhook_lines(fn ->
+          1..20
+          |> Task.async_stream(fn _n -> UnreadableKeys.warn(:webhook) end, max_concurrency: 20)
+          |> Stream.run()
+        end)
+
+      assert length(lines) == 1
+    end
+
+    # The route is public: a request must not use up the sweep's warning.
+    test "the webhook's warning and the sweep's don't silence each other", %{event: event} do
+      orphan(:secret_key, "sk_test_abc")
+      sweep = fn -> capture_log(fn -> ReconcileWorker.warn_unreadable() end) end
+
+      assert [_line] = refused_log(build_conn(), event)
+      assert sweep.() =~ "billing reconcile: skipped"
+
+      UnreadableKeys.rearm(:webhook)
+      assert [_line] = refused_log(build_conn(), event)
+      refute sweep.() =~ "billing reconcile: skipped"
+    end
+
+    test "are not reported when the other secret is merely missing", %{conn: conn, event: event} do
+      Billing.clear_billing_credentials!(Billing.ensure_settings!(), authorize?: false)
+      store(:secret_key, "sk_test_abc")
+
+      assert refused_log(conn, event) == []
+    end
+  end
+
+  # Posts `event`, asserts the empty 404, and returns the endpoint's log lines.
+  defp refused_log(conn, event) do
+    webhook_lines(fn ->
+      conn = post_event(conn, event)
+      assert {conn.status, conn.resp_body} == {404, ""}
+    end)
+  end
+
+  # The endpoint's own lines: other processes may log meanwhile.
+  defp webhook_lines(fun) do
+    log = capture_log(fun)
+    refute log =~ "sk_test_abc"
+    refute log =~ @secret
+
+    log |> String.split("\n") |> Enum.filter(&(&1 =~ "billing webhook"))
+  end
+
+  defp store(secret, value) do
+    Billing.store_billing_secret!(Billing.ensure_settings!(), secret, value, authorize?: false)
+  end
+
+  # As after a SECRET_KEY_BASE change without the re-encryption step.
+  defp orphan(secret, value) do
+    {_provider, _config, encrypted} = Billing.Settings.fields(secret)
+    ciphertext = KilnCMS.Keys.Vault.encrypt(value, String.duplicate("another base", 8))
+    Ash.Seed.update!(store(secret, value), %{encrypted => ciphertext})
   end
 
   describe "atomic record + enqueue (#2748)" do

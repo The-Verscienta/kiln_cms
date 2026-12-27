@@ -37,12 +37,21 @@ defmodule KilnCMSWeb.SecurityLogExportController do
   object, filtered by `KilnCMSWeb.SecurityLog.metadata/2` like the page's
   lines (only the keys its type allows today, values cut at the stored cap),
   or `{}`. It is last so the columns before it keep their places.
+
+  Every download leaves a `security_log_exported` entry in the log it came
+  from (#4042), the site's or the instance's: who, from where, the event type it
+  was filtered by, how many events were written and how it ended; never whom it
+  was filtered by. Written when the download ends, so a file does not hold its
+  own entry, and best-effort: a failed audit write is logged and counted
+  (`[:kiln_cms, :security, :event_failed]`), never turned into a failed
+  download. A refusal and a HEAD record nothing.
   """
   use KilnCMSWeb, :controller
 
   require Logger
 
   alias KilnCMS.Security
+  alias KilnCMS.Security.Recorder
   alias KilnCMSWeb.CSV
   alias KilnCMSWeb.EditorLive.ListScope
   alias KilnCMSWeb.Plugs.RateLimit, as: RateLimitPlug
@@ -166,6 +175,9 @@ defmodule KilnCMSWeb.SecurityLogExportController do
     if count > cap, do: :over_cap, else: :ok
   end
 
+  # Rows are counted in a `:counters` ref, so a read that raises mid-download
+  # is still recorded with the rows that left; it is then re-raised unchanged,
+  # which leaves the download visibly unfinished.
   defp stream(conn, args, scope) do
     conn =
       conn
@@ -177,13 +189,58 @@ defmodule KilnCMSWeb.SecurityLogExportController do
       |> put_resp_header("cache-control", "no-store")
       |> send_chunked(200)
 
-    {conn, rows} =
-      case chunk(conn, CSV.bom() <> CSV.line(@header)) do
-        {:ok, conn} when args != :none -> write_pages(conn, args, scope)
-        {:ok, conn} -> {conn, 0}
-        {:error, _closed} -> {conn, 0}
+    rows = :counters.new(1, [])
+
+    {conn, outcome} =
+      try do
+        write(conn, args, scope, rows)
+      catch
+        kind, reason ->
+          record(conn, args, scope, rows, :failed)
+          :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
+    record(conn, args, scope, rows, outcome)
+    conn
+  end
+
+  defp write(conn, args, scope, rows) do
+    case chunk(conn, CSV.bom() <> CSV.line(@header)) do
+      {:ok, conn} when args != :none -> write_pages(conn, args, scope, rows)
+      {:ok, conn} -> {conn, :complete}
+      {:error, _closed} -> {conn, :disconnected}
+    end
+  end
+
+  # `Plug.Head` has turned a HEAD into a GET by now; the endpoint kept the
+  # fact. Its answer has no body, so no event left the server.
+  defp record(%{private: %{kiln_head?: true}}, _args, _scope, _rows, _outcome), do: :ok
+
+  defp record(conn, args, scope, rows, outcome) do
+    rows = :counters.get(rows, 1)
+    log_export(conn, scope, rows)
+
+    Recorder.record_after_commit(
+      :security_log_exported,
+      log_of(conn, scope) ++
+        [
+          user: conn.assigns.current_user,
+          request: Recorder.request_context(conn),
+          metadata: %{
+            "format" => "csv",
+            "type" => if(args != :none, do: args[:type]),
+            "rows" => rows,
+            "outcome" => outcome
+          }
+        ]
+    )
+  end
+
+  # The log the entry goes to: the one that was downloaded.
+  defp log_of(conn, :site), do: [tenant: KilnCMSWeb.Tenant.current_org_id(conn)]
+  defp log_of(_conn, :instance), do: [scope: :instance]
+
+  defp log_export(conn, scope, rows) do
     user_id = conn.assigns.current_user.id
 
     case scope do
@@ -194,14 +251,12 @@ defmodule KilnCMSWeb.SecurityLogExportController do
       :instance ->
         Logger.info("instance security log export user_id=#{user_id} rows=#{rows}")
     end
-
-    conn
   end
 
   defp filename(:site), do: "security-log"
   defp filename(:instance), do: "instance-security-log"
 
-  defp write_pages(conn, args, scope) do
+  defp write_pages(conn, args, scope, rows) do
     opts = opts(conn, scope) ++ [page: [limit: @page_size, count: false], authorize_with: :error]
 
     first =
@@ -210,7 +265,7 @@ defmodule KilnCMSWeb.SecurityLogExportController do
         :instance -> Security.list_instance_events!(args, opts)
       end
 
-    write_page(conn, first, 0, scope)
+    write_page(conn, first, rows, scope)
   end
 
   defp write_page(conn, page, rows, scope) do
@@ -218,17 +273,18 @@ defmodule KilnCMSWeb.SecurityLogExportController do
 
     case chunk(conn, body) do
       {:ok, conn} ->
-        rows = rows + length(page.results)
+        :counters.add(rows, 1, length(page.results))
 
-        if page.more? and rows < ListScope.export_cap() do
-          write_page(conn, Ash.page!(page, :next), rows, scope)
-        else
-          {conn, rows}
+        cond do
+          not page.more? -> {conn, :complete}
+          # More events arrived since they were counted.
+          :counters.get(rows, 1) >= ListScope.export_cap() -> {conn, :row_limit}
+          true -> write_page(conn, Ash.page!(page, :next), rows, scope)
         end
 
       # The client went away mid-download; there is nobody to finish for.
       {:error, _closed} ->
-        {conn, rows}
+        {conn, :disconnected}
     end
   end
 

@@ -28,6 +28,7 @@ defmodule KilnCMSWeb.EditorLive do
   alias KilnCMSWeb.EditorLive.FieldCells
   alias KilnCMSWeb.EditorLive.Filters
   alias KilnCMSWeb.EditorLive.ListScope
+  alias KilnCMSWeb.EditorLive.PersonFilter
 
   import KilnCMSWeb.ComplianceComponents, only: [compliance_grade_badge: 1]
 
@@ -106,7 +107,11 @@ defmodule KilnCMSWeb.EditorLive do
      |> assign(:url_params, %{})
      # The add-a-condition form's draft: the field and op picked and the value
      # typed so far. Held server-side so the value control can follow the field.
-     |> assign(:ff_draft, %{field: nil, op: nil, value: ""})
+     # A `:user` field's value is a person picked from `:filter_people`
+     # (`PersonFilter`, #3937): the site's people, read with the columns and
+     # only when one of them is a `:user` field.
+     |> assign(:ff_draft, blank_draft(0))
+     |> assign(:filter_people, nil)
      |> assign(:field_preload, nil)
      |> load_saved_views()}
   end
@@ -607,8 +612,13 @@ defmodule KilnCMSWeb.EditorLive do
     # A half-typed condition belongs to the type it was typed for.
     if previous == current,
       do: socket,
-      else: assign(socket, :ff_draft, %{field: nil, op: nil, value: ""})
+      else: assign(socket, :ff_draft, blank_draft(socket.assigns.ff_draft.sync + 1))
   end
+
+  # `sync` counts the times the server replaced the person picker's search
+  # text, which the browser must then take even while the input has focus.
+  defp blank_draft(sync),
+    do: %{field: nil, op: nil, value: "", query: "", open?: false, sync: sync}
 
   defp pick_columns(socket) do
     %{current_user: user, current_org: org} = socket.assigns
@@ -618,6 +628,7 @@ defmodule KilnCMSWeb.EditorLive do
         socket
         |> assign(:column_type, nil)
         |> assign(:column_options, [])
+        |> assign(:filter_people, nil)
         |> assign(:column_names, [])
         |> assign(:columns, [])
 
@@ -635,6 +646,9 @@ defmodule KilnCMSWeb.EditorLive do
         socket
         |> assign(:column_type, descriptor)
         |> assign(:column_options, options)
+        # Read again with the columns, so a person who joined or left the
+        # site is offered, or not, on the next list load.
+        |> assign(:filter_people, PersonFilter.roster(org, options))
         |> assign(:column_names, names)
         |> assign(:columns, ListFields.resolve_columns(names, options))
     end
@@ -737,17 +751,22 @@ defmodule KilnCMSWeb.EditorLive do
   # (or one that would not fit a saved view) is refused out loud.
   def handle_event("add_field_filter", %{"field" => field, "op" => op, "value" => value}, socket)
       when is_binary(field) and is_binary(op) and is_binary(value) do
-    %{filters: filters, column_options: options} = socket.assigns
+    %{filters: filters, column_options: options, ff_draft: draft} = socket.assigns
 
-    case Filters.add_condition(filters, options, field, op, value) do
-      {:ok, filters} ->
+    with :ok <- person_on_roster(socket, field, op, value),
+         {:ok, filters} <- Filters.add_condition(filters, options, field, op, value) do
+      {:noreply,
+       socket
+       |> assign(:ff_draft, %{blank_draft(draft.sync + 1) | field: field, op: op})
+       |> patch_filters(%{"cf" => filters["cf"]})}
+    else
+      {:error, reason} ->
+        # A refused person may have left the site since the list loaded: the
+        # picker is read again, so it stops offering them.
         {:noreply,
          socket
-         |> assign(:ff_draft, %{field: field, op: op, value: ""})
-         |> patch_filters(%{"cf" => filters["cf"]})}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, field_filter_error(reason))}
+         |> assign(:filter_people, PersonFilter.roster(socket.assigns.current_org, options))
+         |> put_flash(:error, field_filter_error(reason))}
     end
   end
 
@@ -767,10 +786,87 @@ defmodule KilnCMSWeb.EditorLive do
     previous = socket.assigns.ff_draft
     field = draft_field(options, params["field"])
     op = draft_op(field, params["op"])
-    value = if is_binary(params["value"]), do: params["value"], else: ""
-    value = if field.name == previous.field, do: value, else: ""
+    picker? = PersonFilter.picker?(field, op)
+    same_control? = field.name == previous.field and picker? == person_draft?(options, previous)
 
-    {:noreply, assign(socket, :ff_draft, %{field: field.name, op: op, value: value})}
+    draft =
+      cond do
+        # A person is set by a pick alone (`person_filter_pick`): the form's
+        # own `value` and search text are not read here.
+        picker? and same_control? ->
+          %{previous | op: op}
+
+        # Another field, or a control of another kind (the picker and the
+        # item count or emptiness test): the value meant something else.
+        not same_control? ->
+          %{blank_draft(previous.sync + 1) | field: field.name, op: op}
+
+        true ->
+          value = if is_binary(params["value"]), do: params["value"], else: ""
+          %{previous | op: op, value: value}
+      end
+
+    {:noreply, assign(socket, :ff_draft, draft)}
+  end
+
+  # The person picker (#3937). Each event is re-checked: nothing happens
+  # unless the list is one type with fields, there are people to pick from,
+  # and the draft, clamped as the form draws it, is a condition that takes a
+  # person. The clamped field and op are written back, so a pick made before
+  # any change event (the draft starts with no field) belongs to the field
+  # on screen.
+  #
+  # Typing: a query equal to the pick's own label keeps the pick (the hook
+  # writes the label into the input as it picks, so a late debounced change
+  # carries it); any other text drops the pick and opens the list.
+  def handle_event("person_filter_search", %{"person_q" => query}, socket)
+      when is_binary(query) do
+    with {:ok, draft} <- person_draft(socket) do
+      max = KilnCMS.CMS.ListFieldQuery.max_value_length()
+      query = String.slice(query, 0, max)
+      people = socket.assigns.filter_people
+
+      # The label is cut as the query is, so a pick of someone whose name is
+      # longer than a query may be is still recognised.
+      draft =
+        if draft.value != "" and PersonFilter.member?(people, draft.value) and
+             query == people |> PersonFilter.label(draft.value) |> String.slice(0, max),
+           do: %{draft | query: query, open?: false},
+           else: %{draft | query: query, value: "", open?: true}
+
+      {:noreply, assign(socket, :ff_draft, draft)}
+    end
+  end
+
+  # Only a person on the roster can be picked: an id that is not there, for
+  # whatever reason, changes nothing.
+  def handle_event("person_filter_pick", %{"id" => id}, socket) when is_binary(id) do
+    with {:ok, draft} <- person_draft(socket),
+         people = socket.assigns.filter_people,
+         true <- PersonFilter.member?(people, id) do
+      {:noreply,
+       assign(socket, :ff_draft, %{
+         draft
+         | value: id,
+           query: PersonFilter.label(people, id),
+           open?: false,
+           sync: draft.sync + 1
+       })}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("person_filter_open", _params, socket) do
+    with {:ok, draft} <- person_draft(socket) do
+      {:noreply, assign(socket, :ff_draft, %{draft | open?: true})}
+    end
+  end
+
+  def handle_event("person_filter_close", _params, socket) do
+    with {:ok, draft} <- person_draft(socket) do
+      {:noreply, assign(socket, :ff_draft, %{draft | open?: false})}
+    end
   end
 
   def handle_event("remove_field_filter", %{"field" => field, "op" => op}, socket)
@@ -1302,18 +1398,82 @@ defmodule KilnCMSWeb.EditorLive do
   # (nil when the list is not one type with fields), with its value control.
   defp field_filter_form(%{column_options: []}), do: nil
 
-  defp field_filter_form(%{column_options: options, ff_draft: draft}) do
+  defp field_filter_form(%{column_options: options, ff_draft: draft, filter_people: people}) do
     field = draft_field(options, draft.field)
     op = draft_op(field, draft.op)
-    value = if field.name == draft.field, do: draft.value, else: ""
+    current? = field.name == draft.field
+    value = if current?, do: draft.value, else: ""
 
     %{
       field: field,
       op: op,
       value: value,
       ops: KilnCMS.CMS.ListFieldQuery.ops(field),
-      control: value_control(field, op)
+      control: value_control(field, op),
+      person:
+        if(people && PersonFilter.picker?(field, op),
+          do: person_control(people, if(current?, do: draft, else: blank_draft(draft.sync)))
+        )
     }
+  end
+
+  # The picker as drawn. A pick that has since left the roster is not kept:
+  # the hidden value is blank, and the browser asks for a pick.
+  defp person_control(people, draft) do
+    picked? = draft.value != "" and PersonFilter.member?(people, draft.value)
+    {matches, more} = if draft.open?, do: PersonFilter.search(people, draft.query), else: {[], 0}
+
+    %{
+      query: draft.query,
+      value: if(picked?, do: draft.value, else: ""),
+      picked: if(picked?, do: PersonFilter.label(people, draft.value), else: ""),
+      open?: draft.open?,
+      sync: draft.sync,
+      matches: matches,
+      more: more
+    }
+  end
+
+  # The draft with its field and op clamped to what the form draws, when that
+  # is a condition whose value is a person; `{:noreply, socket}` otherwise, so
+  # a stale or forged picker event falls through a `with` as a no-op.
+  defp person_draft(%{assigns: %{column_options: options, filter_people: people}} = socket)
+       when options != [] and not is_nil(people) do
+    draft = socket.assigns.ff_draft
+    field = draft_field(options, draft.field)
+    op = draft_op(field, draft.op)
+
+    cond do
+      not PersonFilter.picker?(field, op) -> {:noreply, socket}
+      field.name == draft.field -> {:ok, %{draft | op: op}}
+      true -> {:ok, %{blank_draft(draft.sync) | field: field.name, op: op}}
+    end
+  end
+
+  defp person_draft(socket), do: {:noreply, socket}
+
+  # Whether `draft`, clamped, is drawn as the person picker.
+  defp person_draft?(options, draft) do
+    field = draft_field(options, draft.field)
+    PersonFilter.picker?(field, draft_op(field, draft.op))
+  end
+
+  # A person chosen through the form must be on the site's roster now, read
+  # afresh: the picker offers nobody else, so any other id is a forged or
+  # stale submit, refused like any other invalid condition and in the same
+  # words whether the account is gone, on another site or was never there.
+  # The field is resolved from `column_options`, never taken from the post.
+  # (A URL or a saved view still takes any id: it names nobody the list can
+  # show, and its chip reads "Unknown person".)
+  defp person_on_roster(socket, field, op, value) do
+    %{column_options: options, current_org: org} = socket.assigns
+    definition = Enum.find(options, &(&1.name == field))
+
+    cond do
+      not PersonFilter.picker?(definition, op) -> :ok
+      PersonFilter.member?(PersonFilter.roster(org, [definition]), value) -> :ok
+      true -> {:error, :invalid}
+    end
   end
 
   defp draft_field([first | _] = options, name),
@@ -2407,7 +2567,22 @@ defmodule KilnCMSWeb.EditorLive do
                       />
                     </div>
                     <% {control_type, control_attrs, control_options} = @ff.control %>
-                    <div class="min-w-40">
+                    <%!-- A person is picked, not typed (#3937). The picker has
+                          its own ids, so the plain control is replaced, never
+                          patched into. --%>
+                    <PersonFilter.picker
+                      :if={@ff.person}
+                      id="field-filter-person"
+                      form="field-filter-form"
+                      query={@ff.person.query}
+                      value={@ff.person.value}
+                      picked={@ff.person.picked}
+                      open?={@ff.person.open?}
+                      sync={@ff.person.sync}
+                      matches={@ff.person.matches}
+                      more={@ff.person.more}
+                    />
+                    <div :if={!@ff.person} class="min-w-40">
                       <.input
                         :if={control_options}
                         type="select"
@@ -3299,7 +3474,7 @@ defmodule KilnCMSWeb.EditorLive do
         definition = Enum.find(assigns.column_options, &(&1.name == name)),
         do: %{
           id: "field-filter-chip-#{n}",
-          label: condition_label(definition, op, value),
+          label: condition_label(definition, op, value, assigns.filter_people),
           attrs: %{
             "phx-click" => "remove_field_filter",
             "phx-value-field" => name,
@@ -3310,7 +3485,7 @@ defmodule KilnCMSWeb.EditorLive do
 
   @chip_value_chars 40
 
-  defp condition_label(definition, "null", value) do
+  defp condition_label(definition, "null", value, _people) do
     field = field_name(definition)
 
     if value == "true",
@@ -3318,12 +3493,21 @@ defmodule KilnCMSWeb.EditorLive do
       else: gettext("%{field} has a value", field: field)
   end
 
-  defp condition_label(definition, op, value) do
+  defp condition_label(definition, op, value, people) do
     gettext("%{field} %{op} %{value}",
       field: field_name(definition),
       op: op_symbol(list_type(definition), op),
-      value: value |> value_label(definition) |> String.slice(0, @chip_value_chars)
+      value: chip_value(definition, op, value, people)
     )
+  end
+
+  # A person shows by the picker's label, never by id: "Unknown person" for
+  # anyone not on the roster. The name is cut to fit; the suffix that tells
+  # two people of one name apart is kept whole.
+  defp chip_value(definition, op, value, people) do
+    if PersonFilter.picker?(definition, op),
+      do: PersonFilter.chip_label(people, value, @chip_value_chars),
+      else: value |> value_label(definition) |> String.slice(0, @chip_value_chars)
   end
 
   defp field_name(definition), do: definition.label || definition.name
@@ -3423,7 +3607,9 @@ defmodule KilnCMSWeb.EditorLive do
   defp value_control_for(type, _definition) when type in [:date, :datetime],
     do: {"date", [], nil}
 
-  defp value_control_for(type, _definition) when type in [:reference, :user, :media],
+  # A `:user` field never gets here with a roster: `PersonFilter.picker/1` is
+  # drawn in this control's place.
+  defp value_control_for(type, _definition) when type in [:reference, :media],
     do: {"text", [placeholder: gettext("An id (UUID)"), autocomplete: "off"], nil}
 
   defp value_control_for(_type, _definition), do: {"text", [autocomplete: "off"], nil}

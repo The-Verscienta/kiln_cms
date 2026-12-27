@@ -172,8 +172,12 @@ Four things about the build worth knowing before you size a build host:
   SFTP) falls back to classical key exchange with no error. The runner stage
   checks the shipped release and fails the build when ML-KEM, the TLS group
   `x25519mlkem768` or the SSH key exchange `mlkem768x25519-sha256` is
-  missing; the step prints `post-quantum key exchange verified on <OpenSSL
-  version>` when it passes. If you move `DEBIAN_VERSION` or build from your
+  missing. It also fails without ML-DSA-65, which signs
+  [published content](provenance.md#manifests-with-two-signatures) beside RSA and
+  which operator single sign-on needs
+  for [`OIDC_ID_TOKEN_ALG=ML-DSA-65`](sso.md#accept-id-tokens-signed-with-ml-dsa-65).
+  The step prints `post-quantum key exchange verified on <OpenSSL version>;
+  ML-DSA-65 available` when it passes. If you move `DEBIAN_VERSION` or build from your
   own base image, keep it on trixie or later. The runner was trixie before
   the builder was, because bookworm's `qpdf` predates the options PDF
   stripping needs. What the release then offers, and how to check the other
@@ -318,6 +322,10 @@ What it means for a deploy:
   finish reuses it instead of dumping again
   ([how](backups.md#take-the-backup-yourself-right-before-a-deploy)). That
   needs the new container to see the same `BACKUP_DIR`.
+- **With backup encryption on, the dump is encrypted too.** It then needs
+  about twice the room in `BACKUP_DIR` and some extra boot time, and a dump
+  that can't be encrypted stops the boot rather than being kept in plaintext
+  ([When encryption stops a backup](backups.md#when-encryption-stops-a-backup)).
 - **A "can't be pinned" warning doesn't stop the boot.** The backup the boot
   reuses has a `.keep` that the boot can't rely on, such as a backup hold's.
   The migrations run, and no new dump replaces that backup. The warning
@@ -446,7 +454,11 @@ registered user with authorization bypassed — once, and only for the first one
    repo started, so don't use it for this. Use straight ASCII quotes.
 
 3. Sign in; promote everyone else through the editor UI as that admin — no
-   `authorize?: false` needed again.
+   `authorize?: false` needed again. Make editors on the site's **Team** page
+   (`/editor/team`), not by a platform role: everyone who signs up belongs to
+   the site they signed up on, so `role: :editor` on the account does nothing
+   for them, here or on **Accounts**. Only `:admin` works that way
+   ([Change the platform role of an account](account-administration.md#change-the-platform-role-of-an-account)).
 
 The same section in the
 [README](https://github.com/The-Verscienta/kiln_cms/blob/main/README.md#creating-an-admin-user)
@@ -489,7 +501,7 @@ Do this before the first real content, not after the first incident.
 deployment's state (the database, media if on the Local adapter, and the
 environment including `SECRET_KEY_BASE`), the nightly cron using
 [`scripts/backup.sh`](../scripts/backup.sh), retention, off-site copy, and the
-**restore runbook** from total loss to serving. Two things it insists on that
+**restore runbook** from total loss to serving. Three things in it
 are worth repeating here:
 
 - **`SECRET_KEY_BASE` is part of the backup.** A database restored under a
@@ -500,6 +512,12 @@ are worth repeating here:
   independently of it and are not ended, so don't use it to secure a restored
   database: `restore.sh db` ends the access stored in it and holds its staff accounts, which need approving before you
   reopen (see *Restore runbook* in [backups.md](backups.md)).
+- **Backups are plaintext until you set a key.** Set `BACKUP_ENCRYPTION_KEY_FILE`
+  or `BACKUP_ENCRYPTION_RECIPIENT` and every new one is encrypted when it is
+  written, in the app and by `scripts/backup.sh`. The app runs as `nobody`
+  (uid 65534), which must be able to read a mounted key file. Keep a copy of the
+  key off the server: without it the backups can't be opened
+  ([Turn encryption on](backups.md#turn-encryption-on)).
 - **The client tools must be at least the server's major version.** `pg_dump`
   refuses a server newer than itself but dumps any older one. The image ships
   `postgresql-client-18`, so it dumps every server up to Postgres 18; the
@@ -564,7 +582,10 @@ Five more things the two paths need from a deployment:
   Since v1.11.0 an in-app backup names its temporary files
   `<name>.<job>-<attempt>.partial`, which an older copy's `prune` neither
   counts nor removes, and the script reads `BACKUP_LOCK_WAIT_SECONDS` and
-  `BACKUP_FREE_SPACE_CHECK` as the app does. Copy `scripts/restore.sh` in the
+  `BACKUP_FREE_SPACE_CHECK` as the app does. Since v1.18.0 the script encrypts
+  its backups when a `BACKUP_ENCRYPTION_*` variable is on its cron line, and
+  needs `age` 1.3 or later on the host for it; an older copy ignores
+  the variables and writes plaintext. Copy `scripts/restore.sh` in the
   same rollout. The script needs
   GNU tar or bsdtar on the host, not busybox tar
   ([system-requirements.md](system-requirements.md#running-the-backup-scripts-on-the-host)).
@@ -630,6 +651,7 @@ behind a profile so you can enable exactly what you turned on:
 |---------|----------------------|-----------------|-------|
 | **Object storage** (S3, R2, B2, Wasabi, MinIO) | `S3_BUCKET` + `S3_PUBLIC_BASE_URL` + `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`; `S3_ENDPOINT_HOST` for anything non-AWS | `storage` (MinIO) | **Recommended for any Docker deployment.** The Local adapter writes under the release's own `priv/uploads` (`/app/lib/kiln_cms-<version>/priv/uploads` in the image), a path that changes with every version bump, so persisting it across image upgrades means re-mounting a volume per release. Object storage sidesteps that and lets a CDN serve the bytes. [`media-pipeline.md`](media-pipeline.md#production-storage-and-cdn) is the guide; the CDN hostname goes in `CSP_IMG_SRC`. |
 | **Meilisearch** (typo-tolerant, faceted search) | `MEILI_URL` (+ `MEILI_MASTER_KEY`, `MEILI_INDEX`) — then backfill the index once from the running release: `bin/kiln_cms rpc 'KilnCMS.Search.Meilisearch.reindex_all()'` (`mix kiln.meili.reindex` is the same thing from a checkout) | `search` | Postgres full-text search is the default and stays available. Run Meilisearch with `MEILI_ENV=production` and a real master key (16+ bytes) — it refuses to start otherwise. [`meilisearch.md`](meilisearch.md). |
+| **ClamAV** (malware scanner) | `CLAMAV_HOST=clamav` (or `CLAMAV_SOCKET`) | `antivirus` | Needed for file uploads on public forms ([Take a file on a form](forms.md#take-a-file-on-a-form)): without it no form takes a file, and a form with a required file field is closed. Nothing else uses it. File uploads also need a human-verification provider, since a form takes a file only after a passed check: `CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret ([Turn on human verification](human-verification.md#turn-on-human-verification)), or a site's own keys. It needs 3 to 4 GB of memory, so the profile is not part of `all`. `clamd` has no password and no encryption, so keep it on a private network and never publish its port. The settings it needs, and why, are in [environment-variables.md](environment-variables.md#malware-scanner-clamav-2263); once it is up, **Malware scanner** on the [Security posture](security-posture.md#malware-scanner) page says so. |
 | **Dragonfly / Redis** (shared cache) | Nothing yet — see note | `cache` | Kiln's caches are in-process by decision (D2: minimal ops). **Nothing in the app reads a Redis/Dragonfly URL** — a shared tier-2 cache is a documented intention (`KilnCMS.Firing.Cache`), not a setting you can point at this service. Cross-node cache busts travel over native PubSub: settings, code injection, branding, and since 1.15.0 every content write that changes what is published. They are best effort, and the TTL is the backstop. The profile is kept for parity with the dev compose file; on a single node it does nothing for you. Don't run it expecting a speedup. |
 
 Multi-node itself needs no broker: Phoenix PubSub is native, Oban is
@@ -813,8 +835,13 @@ is the canonical list; in deploy order:
   to be open — `config :kiln_cms, :registration_enabled, false` is compile-time
   config, so this is a rebuild, not an env change. Bring people in afterwards
   by [inviting them from Team](account-administration.md#invite-someone-to-a-site);
-  invitations are mailed, so outgoing mail must work first.
-- Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)).
+  invitations are mailed, so outgoing mail must work first. A site admin can
+  also close one site without a rebuild, on **Registrations**
+  ([Close registration on a site](account-administration.md#close-registration-on-a-site));
+  that covers their site only and is not a substitute for this.
+- Backups scheduled and a restore rehearsed ([`backups.md`](backups.md#restore-drill-quarterly)),
+  and encrypted if they leave the server
+  ([Encrypting backups](backups.md#encrypting-backups)).
 - Error tracking / tracing (`SENTRY_DSN`, OpenTelemetry) — env-gated no-ops
   until set ([`observability.md`](observability.md)).
 - Sensitive files kept out of public storage — see the warning below.
@@ -897,6 +924,63 @@ of work:
   `publishing` or `rolling_back` is freed with the admin-only **abandon**
   action in the release console.
 
+## Verifying the published image
+
+Each image published to `ghcr.io/the-verscienta/kiln_cms` from the first
+release after v1.18.1 carries a signed statement of where it was built
+([#3909](https://github.com/The-Verscienta/kiln_cms/issues/3909)). Earlier
+images have none, and the command below fails for them.
+
+With the [GitHub CLI](https://cli.github.com/), for version `X.Y.Z`:
+
+```bash
+gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
+  --repo The-Verscienta/kiln_cms \
+  --signer-workflow The-Verscienta/kiln_cms/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --deny-self-hosted-runners
+```
+
+Exit 0 means the image's digest was built by this repository's release
+workflow, from the tag `vX.Y.Z`, on a GitHub-hosted runner. Each flag
+matters:
+
+- `--signer-workflow` refuses a statement made by any other workflow in the
+  repository.
+- `--source-ref` refuses an image built from another tag or from a branch,
+  so a registry tag `X.Y.Z` that was moved to another release's image fails.
+- Without `--deny-self-hosted-runners` a runner someone else controls would
+  pass.
+
+The command resolves the tag to a digest and verifies the digest. To run
+exactly what you verified, deploy by that digest
+(`ghcr.io/the-verscienta/kiln_cms@sha256:…`), which the release run prints
+in its summary, and not by the tag.
+
+What this does not tell you:
+
+- **That the release was approved.** The publishing job runs in a `release`
+  environment that needs a maintainer's approval, and the signing certificate
+  records the environment's name, but `gh attestation verify` has no flag
+  that requires it.
+- **What is in the image.** There is no signed list of its packages and no
+  vulnerability scan yet; both are the rest of #3909.
+- **Anything about an image you built yourself**, including one built from
+  this repository with a `PROJECT` overlay or `KILN_ML=1`.
+
+A fork verifies against its own repository and workflow path.
+
+From the release after 1.18.1 the image carries a second statement, the
+release manifest, which says whether the release is a security fix and
+what an updater may do with it. Add `--predicate-type
+https://kilncms.dev/attestations/release-manifest/v1` to the command to
+verify and read it ([The release manifest](releasing.md#the-release-manifest)).
+A release the maintainers withdrew carries a third, with the predicate type
+`https://kilncms.dev/attestations/release-withdrawal/v1`
+([Withdrawing a release](releasing.md#withdrawing-a-release)).
+
+Why this exists, and what will read it: [ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md).
+
 ## Upgrading a deployment
 
 For a running instance an upgrade is: read the release's `### Upgrade notes`,
@@ -936,7 +1020,7 @@ holds nobody
 
 **Your own Oban `queues:` list.** A deployment that builds Oban's `queues:`
 itself rather than keeping `config/config.exs`'s must add each queue a
-release introduces, or that queue's jobs are accepted and never run. Four
+release introduces, or that queue's jobs are accepted and never run. Seven
 are easy to miss because nothing visible waits on them:
 
 - `backup_steps: 1` (1.9): every in-app backup step. Without it a backup
@@ -952,20 +1036,45 @@ are easy to miss because nothing visible waits on them:
   recorded provider webhook events and the hourly membership reconcile
   ([Memberships](memberships.md#reconciling-memberships-with-the-provider)).
   Without it recorded events, with customer emails and names, are kept forever
-  and a membership whose cancellation was lost keeps granting access.
+  and a membership whose cancellation was lost keeps granting access, or one
+  whose payment event was lost keeps granting none.
 - `backup_operations: 3`: the editor operations that back up first, **Empty
   trash** and deleting a form that has submissions
   ([Backups before risky operations](backups.md#backups-before-risky-operations-2228)).
   Without it those operations are accepted and never run. Each job holds its slot while it waits for its backup,
   up to 2 hours (its timeout is 150 minutes), so the queue stays narrow.
+- `readback: 3` (1.18): the read-back checks (**Webhooks → Page checks**), which
+  look at a consumer's page after its webhook is acknowledged, and the sweep
+  that picks up lost ones. Without it no page is ever looked at. Add it even if no read-back target is approved:
+  the sweep is queued every ten minutes on every install, and those jobs would
+  pile up.
+- `media_maintenance: 1`: the hourly sweep that asks again for the poster,
+  duration or variants of media whose processing met a storage outage
+  ([Media pipeline](media-pipeline.md#after-a-storage-outage)), and the hourly
+  reaper that removes [held uploads that can't be
+  stripped](media-pipeline.md#a-held-upload-whose-strip-ran-out-of-attempts).
+  Also the job that deletes the files of deleted form entries: without the
+  queue those files are never deleted.
+  Without it their jobs wait for ever, and such an item stays without them until
+  you [ask by hand](media-pipeline.md#process-media-again-by-hand).
 
-The first three are concurrency 1 and `backup_operations` is 3; if you size
+`backup_operations` and `readback` are concurrency 3 and the rest 1; if you size
 `POOL_SIZE` as the sum of queue limits plus web traffic, add that many. The per-directory backup queues,
 `backup_dir_<id>`, are started at runtime and need no entry (add one more
 connection for the one each node runs;
 [Which node runs a step](backups.md#which-node-runs-a-step)). A plugin that already declares a queue of the
 same name turns `mix kiln.plugins.doctor` red
 ([overlay-contract.md](overlay-contract.md)).
+
+**Media processed during a storage outage before the upgrade.** The upgrade
+that adds the `media_maintenance` queue (#3295) starts recording which media
+items still need their poster, duration or variants. Items from before it have
+no such record, so the hourly sweep skips them. If storage was ever
+unavailable while files were being uploaded, run
+`mix kiln.media.reprocess_av` (audio and video) and
+`mix kiln.media.regenerate_variants` (images) once every node runs the new
+release. The commands for a release, and for several sites, are in
+[Process media again by hand](media-pipeline.md#process-media-again-by-hand).
 
 **Reporting access.** BI tools read published content through the
 `kiln_reporting_v1` views with a read-only role that

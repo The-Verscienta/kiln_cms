@@ -208,7 +208,8 @@ defmodule KilnCMSWeb.SessionPolicyLive do
       true ->
         ash_error_message(error,
           forbidden: gettext("You don't have permission to sign everyone out of this site."),
-          fallback: gettext("Nobody was signed out. Try again.")
+          fallback: gettext("Nobody was signed out. Try again."),
+          labels: %{except_session_jti: gettext("Keep me signed in on this browser")}
         )
     end
   end
@@ -322,7 +323,11 @@ defmodule KilnCMSWeb.SessionPolicyLive do
   defp generic_save_error(error) do
     ash_error_message(error,
       forbidden: gettext("You don't have permission to change this site's session settings."),
-      fallback: gettext("The session settings could not be saved.")
+      fallback: gettext("The session settings could not be saved."),
+      labels: %{
+        idle_timeout_minutes: gettext("Everyone"),
+        admin_idle_timeout_minutes: gettext("Administrators")
+      }
     )
   end
 

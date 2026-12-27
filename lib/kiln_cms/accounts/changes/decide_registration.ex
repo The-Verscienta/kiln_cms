@@ -2,9 +2,10 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
   @moduledoc """
   Approves or rejects a registration awaiting a decision (#2251):
   `OrgMembership.:approve_registration` (`outcome: :approve`),
-  `:reject_registration` (`outcome: :reject`) and
+  `:reject_registration` (`outcome: :reject`),
   `:approve_registration_by_invitation` (`outcome: :approve_by_invitation`,
-  #2514).
+  #2514) and `:expire_registration` (`outcome: :reject, expired?: true`,
+  #2515).
 
   Everything happens in a `before_action` hook, declared **after**
   `get_and_lock_for_update()` on both actions, so it runs on the row as it is
@@ -29,9 +30,15 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
       direct add (`via: :added`) is a decision of its own and skips that
       comparison. The row then takes the
       invitation's `role` and `role_id` arguments;
-    * then `status` and `decided_at` are written onto the locked row. Forced,
-      not set in the change body: the body runs against the caller's struct,
-      and Ash drops a change equal to the data it was built on.
+    * a row the site's expiry turned away (`expired_at` set, #2515) is never
+      `:rejected_after_invitation`: no admin decided it, so an invitation
+      sent before the expiry still lets its invitee in;
+    * then `status` and `decided_at` are written onto the locked row, and
+      `expired_at`: set to the same instant by `expired?: true` (on
+      `OrgMembership.:expire_registration`), cleared by an approval, so a row
+      let in no longer reads as turned away by the expiry. Forced, not set in
+      the change body: the body runs against the caller's struct, and Ash
+      drops a change equal to the data it was built on.
 
   The applicant's account is read `authorize?: false`: the deciding admin may
   not read other accounts, and the read only decides whether to refuse.
@@ -46,7 +53,11 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
   def init(opts) do
     case Keyword.fetch(opts, :outcome) do
       {:ok, outcome} when outcome in [:approve, :reject, :approve_by_invitation] ->
-        {:ok, opts}
+        case Keyword.get(opts, :expired?, false) do
+          false -> {:ok, opts}
+          true when outcome == :reject -> {:ok, opts}
+          _other -> {:error, "expired?: true goes with outcome: :reject only"}
+        end
 
       _other ->
         {:error, "outcome: must be :approve, :reject or :approve_by_invitation"}
@@ -55,13 +66,17 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
 
   @impl true
   def change(changeset, opts, _context) do
-    outcome = Keyword.fetch!(opts, :outcome)
+    outcome =
+      if Keyword.get(opts, :expired?, false),
+        do: :expire,
+        else: Keyword.fetch!(opts, :outcome)
+
     Ash.Changeset.before_action(changeset, &decide(&1, outcome))
   end
 
   defp decide(%{data: %{status: status}} = changeset, outcome)
-       when status == :pending or (status == :rejected and outcome != :reject) do
-    case outcome != :reject && applicant_state(changeset.data.user_id) do
+       when status == :pending or (status == :rejected and outcome not in [:reject, :expire]) do
+    case outcome not in [:reject, :expire] && applicant_state(changeset.data.user_id) do
       :unconfirmed ->
         refuse(changeset, :unconfirmed)
 
@@ -85,6 +100,13 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
   # A platform admin's direct add (`via: :added`) is a decision made now, by
   # the only actor who may make it: it is not an invitation that could be older
   # news, and comparing two nodes' clocks would only let skew refuse it.
+  #
+  # Unless the expiry made it (#2515): an applicant turned away for not
+  # confirming in time was not judged by anyone, so the invitation, sent
+  # before or after, is the only decision there is.
+  defp superseded_invitation?(%{data: %{status: :rejected, expired_at: %DateTime{}}}, _outcome),
+    do: false
+
   defp superseded_invitation?(
          %{data: %{status: :rejected} = row} = changeset,
          :approve_by_invitation
@@ -103,14 +125,21 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
   end
 
   defp write(changeset, outcome) do
+    now = DateTime.utc_now()
+
     Ash.Changeset.force_change_attributes(
       changeset,
       Map.merge(
-        %{status: status(outcome), decided_at: DateTime.utc_now()},
+        %{status: status(outcome), decided_at: now, expired_at: expired_at(outcome, now)},
         invited_tier(changeset, outcome)
       )
     )
   end
+
+  # Set by the expiry; cleared by an approval. A rejection starts from a
+  # `:pending` row, whose `expired_at` is already nil.
+  defp expired_at(:expire, now), do: now
+  defp expired_at(_outcome, _now), do: nil
 
   defp invited_tier(changeset, :approve_by_invitation),
     do: %{
@@ -120,7 +149,7 @@ defmodule KilnCMS.Accounts.Changes.DecideRegistration do
 
   defp invited_tier(_changeset, _outcome), do: %{}
 
-  defp status(:reject), do: :rejected
+  defp status(rejected) when rejected in [:reject, :expire], do: :rejected
   defp status(_approve), do: :active
 
   defp applicant_state(user_id) do

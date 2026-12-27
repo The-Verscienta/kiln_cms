@@ -1208,7 +1208,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {},
           "type": "object"
         },
@@ -1280,6 +1280,11 @@
         },
         "type": {
           "const": "page"
+        },
+        "updated_at": {
+          "description": "When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with \"at or after\", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5.",
+          "format": "date-time",
+          "type": "string"
         }
       },
       "required": [
@@ -1311,7 +1316,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {
             "accent": {
               "pattern": "^#[0-9a-f]{6}$",
@@ -1347,6 +1352,7 @@
                 "null"
               ],
               "uniqueItems": true,
+              "x-kiln-graphql-item-kind": "string",
               "x-kiln-graphql-kind": "list"
             },
             "dosages": {
@@ -1379,7 +1385,12 @@
                 "array",
                 "null"
               ],
+              "x-kiln-graphql-item-kind": "group",
               "x-kiln-graphql-kind": "list",
+              "x-kiln-graphql-sub-kinds": [
+                "float",
+                "string"
+              ],
               "x-kiln-sub-fields": [
                 "amount",
                 "form",
@@ -1397,6 +1408,7 @@
                 "null"
               ],
               "uniqueItems": true,
+              "x-kiln-graphql-item-kind": "date",
               "x-kiln-graphql-kind": "list",
               "x-kiln-max-items": 10
             },
@@ -1424,6 +1436,7 @@
                 "array",
                 "null"
               ],
+              "x-kiln-graphql-item-kind": "media",
               "x-kiln-graphql-kind": "list"
             },
             "handle": {
@@ -1609,6 +1622,7 @@
                 "null"
               ],
               "uniqueItems": true,
+              "x-kiln-graphql-item-kind": "string",
               "x-kiln-graphql-kind": "list",
               "x-kiln-max-items": 5
             },
@@ -1678,6 +1692,7 @@
                 "null"
               ],
               "x-kiln-edit-inline": true,
+              "x-kiln-graphql-item-kind": "reference",
               "x-kiln-graphql-kind": "list",
               "x-kiln-target-types": [
                 "post"
@@ -1692,6 +1707,7 @@
                 "array",
                 "null"
               ],
+              "x-kiln-graphql-item-kind": "int",
               "x-kiln-graphql-kind": "list",
               "x-kiln-min-items": 1
             },
@@ -1706,6 +1722,16 @@
               ],
               "x-kiln-graphql-item-kind": "flexible_item",
               "x-kiln-graphql-kind": "list",
+              "x-kiln-graphql-setting-kinds": [
+                "string"
+              ],
+              "x-kiln-graphql-sub-kinds": [
+                "int",
+                "list",
+                "media",
+                "reference",
+                "string"
+              ],
               "x-kiln-max-items": 12,
               "x-kiln-min-items": 1
             },
@@ -1730,6 +1756,10 @@
                 "null"
               ],
               "x-kiln-graphql-kind": "group",
+              "x-kiln-graphql-sub-kinds": [
+                "boolean",
+                "string"
+              ],
               "x-kiln-sub-fields": [
                 "no_index",
                 "title"
@@ -1820,6 +1850,7 @@
                 "null"
               ],
               "uniqueItems": true,
+              "x-kiln-graphql-item-kind": "string",
               "x-kiln-graphql-kind": "list"
             },
             "tier": {
@@ -1934,6 +1965,11 @@
         },
         "type": {
           "const": "post"
+        },
+        "updated_at": {
+          "description": "When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with \"at or after\", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5.",
+          "format": "date-time",
+          "type": "string"
         }
       },
       "required": [
@@ -1965,7 +2001,7 @@
         },
         "custom_fields": {
           "additionalProperties": true,
-          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant, which may include fields since removed from the registry.",
+          "description": "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a point-in-time read (`?as_of=`) serves the values stored at that instant under the names their fields had then. A field removed since is left out.",
           "properties": {
             "score": {
               "maximum": 5,
@@ -1987,6 +2023,7 @@
                 "array",
                 "null"
               ],
+              "x-kiln-graphql-item-kind": "json",
               "x-kiln-graphql-kind": "list"
             },
             "verdict": {
@@ -2067,6 +2104,11 @@
         },
         "type": {
           "const": "review"
+        },
+        "updated_at": {
+          "description": "When the document was last written, in the webhook payload's `updated_at` format. It can be later than the last webhook's value, so compare with \"at or after\", never equality. Not a content revision: it can move without the content changing, and the body can change without it moving (an embedded fragment, a computed field, a setting); use the ETag to detect a changed body. Absent on a point-in-time read (`?as_of=`) and on an artifact fired before format version 5.",
+          "format": "date-time",
+          "type": "string"
         }
       },
       "required": [
@@ -2478,7 +2520,7 @@
   ],
   "title": "KilnCMS delivery schema",
   "x-kiln": {
-    "artifact_format_version": 4,
+    "artifact_format_version": 5,
     "blocks": [
       "accordion",
       "audio",

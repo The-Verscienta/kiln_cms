@@ -27,6 +27,7 @@ defmodule KilnCMS.CMS.Validations.FieldConstraints do
 
   alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.CMS.FieldConstraints
+  alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldSchema
   alias KilnCMS.CMS.FieldTypes.Color
 
@@ -107,7 +108,9 @@ defmodule KilnCMS.CMS.Validations.FieldConstraints do
   defp applicable(changeset, validation) do
     type = Ash.Changeset.get_attribute(changeset, :field_type)
     format = Ash.Changeset.get_attribute(changeset, :format)
-    allowed = FieldConstraints.allowed_keys(type, format)
+
+    allowed =
+      FieldConstraints.allowed_keys(type, format) ++ kept_keys(changeset)
 
     case validation |> Map.keys() |> Enum.reject(&(&1 in allowed)) |> Enum.sort() do
       [] ->
@@ -119,6 +122,15 @@ defmodule KilnCMS.CMS.Validations.FieldConstraints do
           type: type
         )
     end
+  end
+
+  # The constraints stored beside a text format a newer release wrote (#3890):
+  # which ones it takes is not known here, so an edit of something else is not
+  # refused over them. One this write adds still is.
+  defp kept_keys(changeset) do
+    if FieldDefinition.keeps_unknown?(changeset, :format),
+      do: changeset.data.validation |> FieldConstraints.normalize() |> Map.keys(),
+      else: []
   end
 
   defp integer_bounds(:integer, validation) do
@@ -199,7 +211,7 @@ defmodule KilnCMS.CMS.Validations.FieldConstraints do
 
   defp unique(_changeset, _validation), do: :ok
 
-  defp nested?(changeset), do: not KilnCMS.CMS.FieldDefinition.top_level?(changeset)
+  defp nested?(changeset), do: not FieldDefinition.top_level?(changeset)
 
   # The default is stored unchecked when a field is left blank, so it has to
   # satisfy what everything else must.

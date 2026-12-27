@@ -34,7 +34,7 @@ defmodule KilnCMS.Security.Alerts do
   | `blocked_ip` | site | a request from an address on the site's block list refused, unless a temporary rule the scanner guard added matched (#2810) |
   | `registration_pending` | site | an applicant waiting on the site confirmed their address, or the site's own single sign-on queued an account (#2515). Webhooks only: the site's standing admins already get the registration notice by bell and email (`KilnCMS.Notifications.Registrations`), so the alert adds no bell row or email of its own (`KilnCMS.Security.Changes.DeliverAlert`) |
   | `backup_host_key_changed` | platform | an SFTP backup server offered a host key other than the one trusted (#2222); raised from the instance log, not by `classify/2`, with one alert window per destination (#3201) |
-  | `form_held_wrong_host` | site | a form's first entry held because its human-verification check was completed on a host this deployment does not serve (#2503): once per form, not per entry |
+  | `form_held_wrong_host` | site | a form's first entry held because its human-verification check was completed on a host the form does not accept (#2503): once per form, not per entry |
   | `sign_in_velocity` | platform | failed password sign-ins on many different addresses across the installation in one window (`KilnCMS.Accounts.SignInVelocity`); raised from the instance log by `KilnCMS.Security.SignInVelocityAlert`, at most hourly, not by `classify/2` |
 
   `api_key_rate_limited` is its own kind, not part of `api_key_abuse`: an
@@ -87,6 +87,10 @@ defmodule KilnCMS.Security.Alerts do
     :form_held_wrong_host,
     :registration_pending
   ]
+
+  # Site kinds that go by webhook only: their bell row and email are another
+  # notifier's (`webhook_only_kinds/0`).
+  @webhook_only_kinds [:registration_pending]
 
   @platform_kinds [
     :new_admin,
@@ -181,6 +185,16 @@ defmodule KilnCMS.Security.Alerts do
   @doc "The kinds a site raises and its admins can turn off, in display order."
   @spec site_kinds() :: [kind()]
   def site_kinds, do: @site_kinds
+
+  @doc """
+  The site kinds that go by webhook only, never by the alert's own bell row or
+  email: `registration_pending`, whose news the site's standing admins already
+  get from the registration notice (`KilnCMS.Notifications.Registrations`).
+  `KilnCMS.Security.Changes.DeliverAlert` sends them to no admin, and the
+  posture check counts them as reaching admins only when that notice does.
+  """
+  @spec webhook_only_kinds() :: [kind()]
+  def webhook_only_kinds, do: @webhook_only_kinds
 
   @doc """
   The kinds the platform raises, to every platform admin. Only

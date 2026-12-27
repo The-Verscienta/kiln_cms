@@ -101,7 +101,8 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
     test "every platform-admin page shows the notice", %{conn: conn} do
       # /editor/mail last, for the reason above (#3146).
       for path <-
-            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/system /editor/team
+            ~w(/editor/accounts /editor/api-keys /editor/billing /editor/content-signing
+               /editor/system /editor/team
                /editor/backups/schedules /editor/backups/settings /editor/backups/setup
                /editor/security-alerts /editor/mail) do
         {:ok, view, _html} = live(conn, path)
@@ -223,6 +224,13 @@ defmodule KilnCMSWeb.ConsoleOriginLiveTest do
 
       assert html =~ @refused
       refute html =~ "Delivery cache flushed"
+    end
+
+    # The API's trigger is allowed here (#3863): it takes a bearer token only.
+    # This one runs on the session a script could ride.
+    test "checking the plugins now is refused", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/editor/system")
+      assert render_click(view, "check-plugins-now", %{}) =~ @refused
     end
 
     test "the refusal is asked again at the click", %{conn: conn} do

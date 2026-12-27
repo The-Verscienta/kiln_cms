@@ -42,15 +42,17 @@ minors: webhooks that name the other pages a change touched (1.3), retractions t
 withdrawal timed to endpoint acknowledgement (1.5; first number p95 0.58 s, unpublish to last
 endpoint, on [benchmarks](docs/benchmarks.md#live-delivery-unpublish-to-last-endpoint)),
 a "what readers saw" trail per document (1.6), every published page
-signed by default (1.7), and a public change feed over Server-Sent Events,
+signed by default (1.7), a public change feed over Server-Sent Events,
 `GET /api/feed`, that resumes from a `/api/sync` cursor (1.9;
-[live updates](docs/headless-consumer-guide.md#live-updates-follow-the-change-feed)).
+[live updates](docs/headless-consumer-guide.md#live-updates-follow-the-change-feed)),
+and checks that a consumer's page really shows a change (1.18;
+[page checks](docs/webhooks.md#check-that-the-page-really-changed)).
 The Phoenix Channels transport and the client subscribe helpers are not
 shipped yet; the
 [guide](docs/right-everywhere-provably.md#what-is-not-built-yet) lists what
 is still to come.
 
-**Stable (`v1.17.0`), single maintainer, and consumed as a source overlay
+**Stable (`v1.18.1`), single maintainer, and consumed as a source overlay
 rather than a package.** If you are evaluating KilnCMS for a team, read this
 section before the feature list.
 
@@ -83,7 +85,7 @@ docker pull ghcr.io/the-verscienta/kiln_cms:latest   # linux/amd64
 ```
 
 `latest` is for trying it out. For a site you keep, pin the exact version
-(`:1.17.0`), or the floating major (`:1`) if you want patches and
+(`:1.18.1`), or the floating major (`:1`) if you want patches and
 minor releases without editing the tag;
 [which tag to pin](docs/deploy-platforms.md#which-tag-to-pin) has the
 trade-offs.
@@ -113,7 +115,7 @@ table:
 | **Covered** | A rename, a removal or a change of meaning needs a major release and goes through the deprecation path. Additions are not breaking | The overlay contract: the `KilnCMS.CMS.Content` options and the two `*_pattern` token vocabularies; the `__kiln_*__/0` functions; the workflow action names on a content resource; the merge-argument convention; `Kiln.Plugin` callbacks; `Kiln.Block` and its DSL, the `_type` and `_version` attributes, `Kiln.Block.Renderer` and `Kiln.Block.Info`; `Kiln.FieldType`; `Kiln.Advisory` and `Kiln.Forms.SpamCheck`; `Kiln.SafeFetch`; `Kiln.Plugins`, `Kiln.Version`, `Kiln.Updates` and `Kiln.Tokens`; `KilnCMS.Blocks`, `KilnCMS.Blocks.Upcaster` and `KilnCMS.CMS.ContentTypes`; `KilnCMS.Firing.refire/3` and `refire!/3`; `KilnCMS.Migrations`; `KilnCMS.SchemaExport` and `KilnCMS.Branding`; `KilnCMSWeb.PluginRouter` and `KilnCMSWeb.AshJsonApiRouter`; the config keys; the build conventions; the `public-*` CSS hook classes; the documented environment variables; `mix kiln.update` with its documented flags, `mix kiln.plugins.doctor` and `mix kiln.search.check`. Over HTTP, under the [API guide](docs/api.md)'s own, stricter policy: `/api/json` and `/gql`, reads and documented writes; `/api/auth/sign_in` and `/api/auth/recovery`; `/api/keys/rotate`; `/api/security/posture`, `/api/security/plugin-health` and `/api/security/plugin-health/check` (each additive only, under its own `version`); `/api/content/:type/:slug` and `/api/content/:type/:id/revisions`; `/api/sync` and `/api/feed` (its event names, `data` fields and `busy` / `reset` reasons; ids are opaque); `/api/search` (the request and the response, not the order); `/api/resolve`; `/api/menus` and `/api/menus/:key`; `/api/ask`; `/api/locales`; `/api/site` (its three keys, each always present); `/api/schema`; `/api/provenance/verify/:type/:slug`, `/api/provenance/:type/:slug` and `/api/provenance/public-key` (provenance is on by default since 1.7); `/api/media`, `/api/media/import-url` and `/api/media/uploads[/complete]`; `/api/forms/:slug` and `embed.js`; `/mcp`; `bridge.js`; `/sitemap.xml`, `/news-sitemap.xml`, `/feed.xml` and `/feed.json`; `/preview/:token`; image transform URLs, `/media/:id/t/:ops`; and webhook deliveries: event names, payloads, and the `x-kilncms-webhook-signature` scheme |
 | **Covered, off by default** | Not a fourth label. These ship switched off and are **supported when enabled**: bugs in them are fixed like any other, and "off" is a default, not a stability rating. Each one's switch is a covered environment variable or config key, its console screens are internal like every other admin path, and its HTTP surface, where it has one, is covered | AI block assist; the SEO generator; content experiments; oEmbed cards; demo mode; the compliance gates; referrer analytics; SSO (OIDC) and two-factor authentication, both compile-gated; the per-site integrations for AI, search, storage, push, SSO and mail |
 | **Internal** | May change in any release, including a patch, without a deprecation | Everything under `KilnCMSWeb.*` except the two routers above: LiveViews, components, the component kit's class names, and the `/editor/...` admin paths, including the per-site integration screens; AshAdmin at `/admin`; `KilnCMS.*` internals not named above (changes, calculations, workers, and anything `@doc false`); the internal write actions a content resource carries for its own bookkeeping; the console's `side-*` classes and admin design tokens; core Oban queue names; search ranking behaviour and its tuning defaults; the generated GraphQL schema module itself, as distinct from the schema it produces; seeds, fixtures, `projects/example/` and `test/support/`; `to_markdown/1` on a block module; a hand-rolled `@behaviour` when a callback is added; every other `mix kiln.*` task, and the code `mix kiln.gen.content` and `mix kiln.gen.plugin` write |
-| **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta) |
+| **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta); the updater's endpoints, `/api/updater/request`, `/api/updater/request/claim` and `/api/updater/reports` (built additive only under a version of their own, but no shipped updater calls them yet) |
 <!-- surface-labels:end -->
 
 One exception, written down in [ADR 0084](docs/decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md): a minor release may refuse
@@ -277,6 +279,13 @@ ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-strong-password' \
   mix run priv/repo/seeds.exs
 ```
 
+On an instance that already has an admin, each account the script adds is
+recorded in the security log, and a new admin raises the `new_admin` alert. An
+account that already exists keeps its role: the script prints the role it has,
+and skips any missing demo content if `ADMIN_EMAIL` isn't an admin. Change its
+role under **Accounts** (`/editor/accounts`), or, if there is no admin yet,
+create one at `/setup` with another email address.
+
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ADMIN_EMAIL` | `admin@kiln.test` | Email for the seeded admin account. |
@@ -432,6 +441,9 @@ the front-end integration guide.
   open `/register` self-signup (the registration action is gated, not just the UI link).
   To keep sign-up open but decide who gets in, a site admin turns on registration
   approval instead ([Approving registrations](docs/account-administration.md#approving-registrations)).
+  To close sign-up on one site without a rebuild, a site admin ticks **Close registration on
+  this site** on **Registrations**
+  ([Close registration on a site](docs/account-administration.md#close-registration-on-a-site)).
 - **Check what is still off.** **Organization → Security posture** lists which security
   settings are on for a site and what to fix first; platform admins also see the
   installation's checks ([`docs/security-posture.md`](docs/security-posture.md)).

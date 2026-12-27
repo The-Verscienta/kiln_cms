@@ -4,9 +4,11 @@ defmodule KilnCMS.History.SystemActorAuthorizationTest do
   event log as `History.system/0` instead of `authorize?: false` (#1659), and
   that every call fails CLOSED when that grant is gone.
 
-  Every grant has a refusal next to it: the system appends, anonymizes and
-  reads one document's events, but may not list events across documents; no
-  person, admin included, may append or anonymize.
+  Every grant has a refusal next to it: the system appends, anonymizes, purges
+  and reads one document's events, but may not list events across documents;
+  no person, admin included, may append, anonymize or purge. An admin reads the
+  log; an editor does not, because its payloads are block bodies and an
+  editor's reach can stop at some content types.
 
   The fail-closed tests assert on what a filtered read could NOT produce: a
   raise, and the log left exactly as it was. `next_seq/2` is a uniqueness
@@ -112,15 +114,52 @@ defmodule KilnCMS.History.SystemActorAuthorizationTest do
       assert actor_id == event.actor_id
     end
 
-    test "an editor still reads the log; a viewer reads nothing" do
+    test "an admin reads the log; an editor, a viewer and a visitor read nothing" do
+      id = doc_id()
+      event = record!(id, :snapshot, %{"blocks" => [%{"id" => "a", "text" => "A draft"}]})
+      admin = user(:admin)
+
+      assert [%{id: read}] = History.events_for!(:page, id, actor: admin, tenant: org_id())
+      assert read == event.id
+      assert [%{id: ^read}] = History.list_events!(actor: admin, tenant: org_id())
+
+      for actor <- [user(:editor), user(:viewer), nil] do
+        assert [] == History.events_for!(:page, id, actor: actor, tenant: org_id())
+        assert [] == History.list_events!(actor: actor, tenant: org_id())
+
+        assert_raise Ash.Error.Forbidden, fn ->
+          History.events_for!(:page, id,
+            actor: actor,
+            tenant: org_id(),
+            authorize_with: :error
+          )
+        end
+      end
+    end
+
+    test "the system purges one document's events and leaves the others" do
+      gone = doc_id()
+      kept = doc_id()
+      record!(gone, :snapshot, %{"blocks" => []})
+      record!(gone, :block_added, %{"block" => %{"id" => "a"}, "index" => 0})
+      record!(kept, :snapshot, %{"blocks" => []})
+
+      assert :ok = History.purge_document(:page, gone, org_id: org_id())
+
+      assert [] == stored(gone)
+      assert [%{seq: 1}] = stored(kept)
+    end
+
+    test "no person, admin included, may delete an event" do
       id = doc_id()
       event = record!(id, :snapshot, %{"blocks" => []})
 
-      assert [%{id: read}] =
-               History.events_for!(:page, id, actor: user(:editor), tenant: org_id())
+      for actor <- [nil, user(:editor), user(:admin)] do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 History.purge_event(event, actor: actor, tenant: org_id())
+      end
 
-      assert read == event.id
-      assert [] == History.events_for!(:page, id, actor: user(:viewer), tenant: org_id())
+      assert [%{seq: 1}] = stored(id)
     end
 
     test "anonymize_actor/1 nulls the erased user's actor and keeps the event" do
@@ -152,6 +191,30 @@ defmodule KilnCMS.History.SystemActorAuthorizationTest do
       end
 
       assert [%{actor_id: ^erased}] = stored(id)
+    end
+
+    test "purge_document/3 raises and leaves the events" do
+      id = doc_id()
+      record!(id, :snapshot, %{"blocks" => []})
+
+      for actor <- [nil, user(:admin)] do
+        assert_raise Ash.Error.Forbidden, fn ->
+          History.with_actor(actor, fn -> History.purge_document(:page, id, org_id: org_id()) end)
+        end
+      end
+
+      assert [%{seq: 1}] = stored(id)
+    end
+
+    test "latest/3 raises instead of answering that the document has no events" do
+      id = doc_id()
+      record!(id, :snapshot, %{"blocks" => []})
+
+      assert %{seq: 1, head: nil} = History.latest(:page, id, org_id())
+
+      assert_raise Ash.Error.Forbidden, fn ->
+        History.with_actor(nil, fn -> History.latest(:page, id, org_id()) end)
+      end
     end
 
     test "next_seq raises instead of handing out a sequence number already taken" do

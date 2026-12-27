@@ -159,7 +159,12 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       admin = user(:admin)
       legacy = user(:editor)
 
-      assert {:ok, %{outcome: :kept_legacy_tier, membership: membership}} =
+      assert {:ok,
+              %{
+                outcome: :kept_legacy_tier,
+                membership: membership,
+                custom_role_dropped?: false
+              }} =
                add_or_invite(admin, default_org(), to_string(legacy.email), %{role: :viewer})
 
       assert membership.organization_id == default_org()
@@ -188,7 +193,8 @@ defmodule KilnCMS.Accounts.AddOrInviteTest do
       legacy = user(:editor)
       role = Accounts.create_role!(%{name: "Desk #{uniq()}", org_id: default_org()}, actor: admin)
 
-      assert {:ok, %{outcome: :kept_legacy_tier, membership: membership}} =
+      assert {:ok,
+              %{outcome: :kept_legacy_tier, membership: membership, custom_role_dropped?: true}} =
                add_or_invite(admin, default_org(), to_string(legacy.email), %{
                  role: :viewer,
                  role_id: role.id

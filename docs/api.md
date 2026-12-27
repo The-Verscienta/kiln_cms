@@ -97,7 +97,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Menus** | `GET /api/menus`, `GET /api/menus/:key` | Resolved navigation trees with live URLs. | [navigation-menus.md](navigation-menus.md) |
 | **Related content** | `GET /api/content/:type/:slug/related` | Published documents semantically closest to this one (empty when semantic search is off). | [rag.md](rag.md) |
 | **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated plain-text answer with `[n]` citations when a generator is configured. | [rag.md](rag.md) |
-| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered` or `unsigned`, and the signed manifests behind the answer. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
+| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered`, `unsigned` or `unverifiable`, what came of each signature, and the signed manifests behind the answer, each with an RSA and, where there is a key for it, an ML-DSA-65 signature. `public-key` lists the keys and, in `required_signatures`, what the instance asks of a manifest. A manifest signed on request differs each time, so don't hash or compare manifests. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
 | **Locales** | `GET /api/locales` | Configured content locales, the default, and each locale's fallback chain. | [§ Locale discovery](#locale-discovery), [§ Locale fallback](#locale-fallback) |
 | **Site defaults** | `GET /api/site` | The site's name, X (Twitter) handle and default share image, for the link-preview tags a front end renders when a document has none of its own. No credential needed; shared-cacheable. | [§ Site defaults](#site-defaults) |
 | **Schema** | `GET /api/schema` | JSON Schema for the fired `json` payloads — generate types, validate responses. | [§ Schema discovery](#schema-discovery-typed-clients) |
@@ -105,6 +105,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Key rotation** | `POST /api/keys/rotate` | A drafts-only key with a self-rotation window swaps itself for a fresh one; the old key is revoked. | [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation) |
 | **Security posture** | `GET /api/security/posture` | The console's Security posture checks as JSON, for monitoring. A site administrator's JWT or API key (never a `draft_write` key), behind the site's admin allowlist; no check's details. | [§ Security posture (monitoring)](#security-posture-monitoring) |
 | **Plugin health** | `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | Every installed plugin's health (integrity against hex.pm, security notices, abandonment) as JSON, for monitoring, from the server's cache; the `GET` never asks hex.pm. The `POST` starts a check on the server that answers, at most one forced check a minute per server, so a monitor can fill a cold cache. A platform administrator's JWT or API key (never a `draft_write` key, and for the `POST` not a `read` key; a site administrator is refused), behind the admin allowlist of the host's site. | [§ Plugin health (monitoring)](#plugin-health-monitoring), [§ Start a plugin health check](#start-a-plugin-health-check) |
+| **Updater** | `GET /api/updater/request`, `POST /api/updater/request/claim`, `POST /api/updater/reports` | For the program outside the app that carries out a one-button upgrade, not for API clients: the open upgrade request, a claim on it, and a report of what was done. The updater's own credential only. No shipped updater uses them yet. | [§ Updater endpoints](#updater-endpoints) |
 | **MCP** | `/mcp` | Model Context Protocol server for LLM authoring clients; **API key required**. | [mcp.md](mcp.md) |
 | **Forms** | `GET /api/forms/:slug`, `POST /api/forms/:slug`, `<script src="…/embed.js">` | A form's schema and JSON submission, or an auto-resizing iframe on any site. | [§ Embeddable forms](#embeddable-forms) |
 | **Visual editing** | `<script src="…/bridge.js">` | In-context edit overlay for an external front end (annotated preview + deep-link + live push). | [visual-editing-bridge.md](visual-editing-bridge.md) |
@@ -791,7 +792,7 @@ curl -s 'http://localhost:4000/api/json/posts' \
   renew itself: `POST /api/keys/rotate` with the key as the bearer returns a
   fresh key of the same account, scope and name and revokes the old one. See
   [headless-consumer-guide.md](headless-consumer-guide.md#keeping-the-key-alive-self-rotation).
-- A key can be **bound to its own networks** (#2494): the **Networks** box at
+- A key can be **bound to its own networks** (#2494): the **Allowed networks (optional)** box at
   `/editor/api-keys` takes the addresses or CIDR ranges of the server that
   will use it, one per line (`198.51.100.0/24`, `2001:db8::/48`), up to 100.
   Leave it empty and the key works from anywhere, as before. The ranges are
@@ -1151,18 +1152,23 @@ curl -s http://localhost:4000/api/media/uploads/complete \
   the same site.
 - Completion copies the staged object down and runs it through the same
   pipeline as `POST /api/media` — sniffed, stripped, stored under its own key —
-  then deletes the staged copy **whatever the outcome**. A token completes
+  then deletes the staged copy, whether the item was created or refused. A
+  token completes
   once; a staged upload never completed is deleted when its token expires.
-- **A token is spent once completion has found its staged object,** whether
+- **A token is spent once completion has read its staged object,** whether
   the item was then created or refused: completing it again answers
   `422 not_uploaded`, so after a failed completion start again from
   `POST /api/media/uploads`. A completion sent before the `PUT` finished
   finds nothing and does not spend the token; complete it again once the
   `PUT` has returned. Nor does one that answers `503 storage_unavailable`:
-  the object store couldn't be asked whether the upload is there, so retry
-  the same completion after `retry-after`. On an S3 store whose credentials
-  lack `s3:ListBucket`, a missing object reads as this retryable answer
-  rather than `not_uploaded`; the retries end when the token expires. Two
+  the object store couldn't be asked whether the upload is there, its bucket
+  doesn't exist, or it failed while the staged object was being copied. The
+  staged object is kept, so retry the same completion after `retry-after`; there
+  is no need to upload the file again. Retry the same completion after
+  `503 site_storage_unavailable` too: the token may not be spent, and if it is,
+  the retry answers `not_uploaded`. On an
+  S3 store whose credentials lack `s3:ListBucket`, a missing object reads as
+  this retryable answer rather than `not_uploaded`; the retries end when the token expires. Two
   completions of one token at the same time get one item: the second answers
   `422 not_uploaded`.
 - Needs the **S3 storage adapter with a private bucket** (`S3_PRIVATE_BUCKET`),
@@ -1194,7 +1200,7 @@ Refusals use the [error envelope](#error-responses); branch on `code`:
 | 503 | `insufficient_storage` | Out of temp disk to strip a video; retry after `retry-after`. |
 | 503 | `site_storage_unavailable` | The site's own object storage can't be used right now, so nothing was stored; a site admin checks it at `/editor/site-storage`. |
 | 503 | `temporarily_unavailable` | `import-url`: the server has no room to start another download; retry after `retry-after`. |
-| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there. The token is not spent; retry the same completion after `retry-after`. |
+| 503 | `storage_unavailable` | `…/uploads/complete`: the object store couldn't be asked whether the upload is there, its bucket doesn't exist, or it failed while the upload was being copied. The staged upload is kept and the token is not spent; retry the same completion after `retry-after`. |
 
 **Not over MCP.** `/mcp` has no upload tool on purpose: media has no draft
 state — an upload is live at its public URL the moment it lands — and `/mcp`'s
@@ -1267,9 +1273,37 @@ curl -s "http://localhost:4000/api/content/post/$POST_ID/revisions?limit=10" \
   moves content fields only, never workflow state — restoring a published
   document's old text does not unpublish it — and is itself recorded as a new
   revision, which the response carries:
-  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}}}`.
-  A restore that cannot land (a category or media item deleted since that
-  version) answers `422` `restore_failed`, naming the field.
+  `{"data": {"id", "type", "state", "restored_version_id", "revision": {…}, "left_out": []}}`.
+  A restore that cannot land (the version's content no longer passes a check a
+  save would run) answers `422` `restore_failed`, naming the field.
+  One that names a record the caller may not read answers `403`.
+- **A restore can leave values out** (#3995). A value its field can't hold any
+  more, or that names a record since deleted, does not stop the restore: the
+  rest lands and `left_out` lists what didn't, one entry per field, sorted by
+  field. It is `[]` when everything came back. The rules are in
+  [What a restore leaves out](working-copy.md#what-a-restore-leaves-out).
+
+  ```json
+  "left_out": [
+    {"field": "size", "reason": "invalid", "message": "…"}
+  ]
+  ```
+
+  `field` is the custom field's name, or `category_id` or `featured_image_id`.
+  `message` is for people, names the field and the part of it, and never holds
+  the value. `reason` is one of these; more can be added:
+
+  | `reason` | Meaning |
+  | --- | --- |
+  | `invalid` | The field can't hold the value, or part of it. That includes a record of a type the field no longer names |
+  | `gone` | The record it names no longer exists |
+  | `taken` | The field is unique and another record has the value |
+  | `missing` | The field is required and the version has no value for it |
+  | `undeclared` | No field declares the key any more, or the value is of an earlier field of that name |
+
+  Check it after a restore: a `200` alone no longer means every value came
+  back. A required field can be blank afterwards, and the next write that sends
+  `custom_fields` has to fill it.
 - **A restore that loses a race is refused whole.** The route reads the
   document and restores onto what it read, and the restore only lands while
   the row still has that read's `lock_version` and workflow `state` (#2532).
@@ -1413,6 +1447,10 @@ Every response is `{"items": […], "cursor": "…", "has_more": bool,
 ```
 
 `artifact` is exactly what `GET /api/content/:type/:slug?surface=…` serves.
+The `json` artifact carries an `updated_at` of its own, and it can differ from
+the one beside it: the outer value is the document's now, the inner one is the
+document's when that body was fired. To say which version you render, use the
+inner one ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)).
 `latest_edit_severity` (`critical` / `notable` / `routine`) and `latest_edit_at`
 say how much the document's latest edit to a safety-relevant field mattered and
 when it was made; both are `null` when it has none. They sit beside the
@@ -1865,7 +1903,9 @@ Notable properties:
 - `custom_fields` is **open**, and nothing in it is `required`: a definition
   added after a document was last saved has no stored value and publishing does
   not invent one, while a point-in-time read (`?as_of=`) serves the values
-  stored at that instant — which may include fields since removed;
+  stored at that instant under the names their fields had then, so a renamed
+  field appears under its old name. A field deleted since is left out
+  ([Custom fields in a historical read](point-in-time.md#custom-fields-in-a-historical-read));
 - a `range` custom field keeps one merged object (`min` / `max`, each a
   number or a `YYYY-MM-DD` date) for generators that read only `properties`,
   and adds an `anyOf` beside it: number bounds, date bounds (each object
@@ -1903,6 +1943,11 @@ Notable properties:
   is optional: an artifact fired before `format_version` 4 lacks it until it
   is re-fired. Inside it, `title` is required (a string or `null`) and
   `description` and `image` are present only when set;
+- `updated_at`, when the document was last written
+  ([Tell how recent an artifact is](headless-consumer-guide.md#tell-how-recent-an-artifact-is)),
+  is an optional `date-time` string, never `null`: an artifact fired before
+  `format_version` 5 lacks it until it is re-fired, and a point-in-time read
+  (`?as_of=`) never has it;
 - a `required: true` block field is listed in `required` (the key is always
   present) **and** is non-nullable — a container child now runs through the
   same Ash cast a top-level block does (#935), so a nested block cannot carry
@@ -2237,9 +2282,11 @@ search, semantic search and autocomplete stay published-only, and GraphQL and
 caching. A token is read on `GET`/`HEAD` only: a write ignores it and is
 authorized as before. On the artifact and visual-editing routes the URL must
 name the token's record: its type, its slug (the live one or the one its
-working copy holds) and, when `?locale=` is given, its locale. `?locale=` is
-validated as on the published read (`400 unsupported_locale`); the fallback
-options have no chain to walk, since the token names one variant.
+working copy holds) and, when `?locale=` is given, its locale. The artifact
+route validates `?locale=` as on the published read (`400 unsupported_locale`);
+the visual-editing route answers any locale that is not the document's with
+`404 invalid_preview`. The fallback options have no chain to walk, since the
+token names one variant.
 
 JSON:API includes of held **to-many** links (tags, curated related content)
 show the live set; the artifact body shows the working copy's.
@@ -2348,14 +2395,39 @@ Optional attributes:
 
 **Schema.** `GET /api/forms/:slug` returns each field as `name`, `label`,
 `type`, `required`, `options`, `help_text`, `placeholder`, `default_value`,
-`width`, `min`, `max`, `step` and `condition`. `type` is one of `string`, `text`, `email`,
-`integer`, `boolean`, `date`, `select`, `radio`, `checkboxes`, `phone`, `url`,
-`hidden`, `number`, `rating`; treat a type you do not know as `text`, since the
-list only grows. `options` is filled for `select`, `radio` and `checkboxes`
+`width`, `min`, `max`, `step`, `condition`, `supported`, `accept` and
+`max_bytes`. `type` is one of `string`, `text`, `email`,
+`integer`, `boolean`, `date`, `time`, `datetime`, `select`, `radio`,
+`checkboxes`, `phone`, `url`, `hidden`, `number`, `rating`, `file`; treat a
+type you do not know as `text`, since the list only grows. `options` is filled for `select`, `radio` and `checkboxes`
 (`[]` otherwise). `min`/`max`/`step` are `null` except on `number` (the bounds
 and step the admin set, each possibly `null`) and `rating` (`min` is `1`,
 `max` the star count, `5` when unset). The keys are additive: older clients
 ignore them. Each type's accepted input is in [forms.md](forms.md#field-types).
+
+**File fields** (#2263). A `file` field is a file upload, which this API
+does not take: files go through Kiln's own HTML form only. The schema lists
+the field so a front end can show that it exists:
+
+```json
+{
+  "name": "cv",
+  "label": "Your CV",
+  "type": "file",
+  "required": false,
+  "supported": false,
+  "accept": ".docx,.gif,.jpeg,.jpg,.pdf,.png,.pptx,.webp,.xlsx",
+  "max_bytes": 5000000
+}
+```
+
+`supported` is `false` for a `file` field and `true` for every other;
+`accept` (an `<input accept>` value) and `max_bytes` (the largest file, in
+bytes) are `null` except on a `file` field. All three are additive: an older
+server sends none of them. Leave an unsupported field out of what you
+submit. When one is `required`, the form can't be submitted through the API
+at all (below): link to the form's own page, `/forms/:slug`, or embed it.
+See [Take a file on a form](forms.md#take-a-file-on-a-form).
 
 **Whether the form takes submissions** (#2264). Four more top-level keys,
 additive like the rest:
@@ -2363,7 +2435,10 @@ additive like the rest:
 - `accepting`: `true` while the form takes submissions by its open/close
   schedule and its active flag. A form that holds its maximum number of
   entries still reads `true`: Kiln counts entries only when a submission
-  arrives, and refuses that one.
+  arrives, and refuses that one. A form with a required file field reads
+  `false` while it can't take files (#2263): its site can't, or the form
+  is not held to a human check
+  ([When the site cannot take files](forms.md#when-the-site-cannot-take-files)).
 - `closed_message`: the text to show in place of the fields while
   `accepting` is `false` (the form's own message, or Kiln's default), and
   `null` while it is `true`.
@@ -2453,6 +2528,27 @@ An email address that has already sent the form as often as its
 per-address limit allows is refused on its email field:
 `{"ok": false, "errors": {"email": "has already been used to send this form"}}`
 ([Limit how many entries a form takes](forms.md#limit-how-many-entries-a-form-takes)).
+
+**A form that needs a file** (#2263). `POST /api/forms/:slug` takes no file,
+whatever the body's content type. A form with a `required` file field that
+is open by its schedule answers `422`, whatever was sent:
+
+```json
+{
+  "ok": false,
+  "code": "file_upload_unsupported",
+  "errors": {"form": "has a required file upload, which can't be sent through the API"}
+}
+```
+
+A form whose file fields are all optional is taken without them. A value
+sent under such a field's name is refused on that field, so nobody believes
+a file arrived: `{"ok": false, "errors": {"cv": "can't be sent through the
+API"}}`, whether it was a file in a multipart body, text, a list or a map.
+While the form can't take files at all (its site can't, or the form is not
+held to a human check), the schema of a form with a required
+file field reads `"accepting": false`; a submission to it answers the same
+`file_upload_unsupported`.
 
 **A closed form** (#2264), one before its opening time, from its closing
 time, full, or inactive with a closed message, answers `422`:
@@ -2595,7 +2691,9 @@ outside its open/close schedule, render that message instead (HTTP 200).
 
 A site admin can make a form ask for a human-verification check, drawn by
 the operator's provider (#2249;
-[Public forms](human-verification.md#public-forms)). Nothing below changes
+[Public forms](human-verification.md#public-forms)) or by one the site set up
+itself (#2505; [A site's own keys](human-verification.md#a-sites-own-keys)), so
+read the provider and site key from each form's schema. Nothing below changes
 for a form that does not ask: its schema has `"challenge": null` and its
 answers carry no `challenge` key.
 
@@ -2620,8 +2718,11 @@ answers carry no `challenge` key.
 How to use them: [Draw the widget in your own front end](#draw-the-widget-in-your-own-front-end).
 
 `challenge` is `null` too while the operator has forms off
-(`CHALLENGE_FORMS=false`), the kill switch on, or no provider configured,
-whatever the form's own setting.
+(`CHALLENGE_FORMS=false`) or the kill switch on, while the site has the check
+off for all its forms, or while neither the operator nor the site has a
+provider set up, whatever the form's own setting. It is also `null` while the
+site's own settings can't be used and there is no widget to draw; submissions
+are then answered `"challenge": "held"`.
 
 **`POST /api/forms/:slug`** reads the token from `_kiln_challenge`. When
 that is absent or empty, it reads the field the provider's own markup posts
@@ -2632,16 +2733,17 @@ For a form that asks, the answer gains `challenge`:
 | Status | Body | Meaning |
 |---|---|---|
 | `200` | `{"ok": true, "message": "…", "challenge": "verified"}` | Passed; acted on as usual. |
-| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host this deployment does not serve, the provider could not be asked, or the server could not run the check. |
-| `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the operator's secret key is wrong. |
+| `200` | `{"ok": true, "message": "…", "challenge": "held"}` | Stored for review in Spam, and not acted on: no token, a token solved on a host the form doesn't accept, the provider could not be asked, the server could not run the check, or the site's own settings can't be used. |
+| `422` | `{"ok": false, "errors": {"_kiln_challenge": "did not pass the human-verification check"}, "challenge": "failed"}` | The provider refused the token (wrong, expired, already used, malformed, another action). Nothing stored. Draw a fresh widget and send again. With reCAPTCHA, a `422` on every submission usually means the secret key in use, the operator's or the site's, is wrong. |
 
 Field errors come first and do not spend the token: a `422` without
 `challenge` is the usual per-field map. A tripped honeypot answers `200` in
 the same shape as a real submission (`"verified"` when a token was sent,
 `"held"` when not), but nothing is stored and the provider is not asked.
 
-The page that draws the widget must be on a host the deployment serves, or
-one in `CHALLENGE_HOSTNAMES`, and in the provider's key (the Turnstile
+The page that draws the widget must be on a host the deployment serves (with
+the site's own keys, one of that site's hosts), or one in
+`CHALLENGE_HOSTNAMES`, and in the provider's key (the Turnstile
 widget's hostnames, or the reCAPTCHA key's domains). Otherwise every
 submission comes back `"held"`, and the server log names the host.
 
@@ -2963,14 +3065,18 @@ host's site allowlist is its only network gate:
       server that answers and replies `202` at once with a `state`.
    2. On `started` or `in_flight`, poll `GET /api/security/plugin-health` on
       the same server until `state` is no longer `not_checked`, or until 90
-      seconds have passed (a check's time limit is 75 seconds). Don't wait
-      for `checked_at` to change: it is the older of the hex.pm and
-      notices-feed fetch times, and the notices feed has a once-a-minute
-      floor of its own, so it may not move. A server that already had an
-      answer keeps serving it until the new check ends.
+      seconds have passed (a check's time limit is 75 seconds). A server
+      that already had an answer keeps serving it until the new check ends.
+      To see the new one there, note `checked_at` before the `POST` and
+      compare: a later `checked_at` is a new answer. An unchanged one proves
+      nothing, so stop after 90 seconds either way: `checked_at` is the older
+      of the hex.pm and notices-feed fetch times, and the notices feed has a
+      once-a-minute floor of its own, so it may not move.
    3. On `floored`, a forced check already ran on that server in the last
       minute, and the `GET` holds its answer now; nothing was started.
-   4. Behind a load balancer, repeat the `POST` (and the polling) until
+   4. On a `503` with `retry-after: 5`, the server had no room to start a
+      check and none is running. Wait that long and call the `POST` again.
+   5. Behind a load balancer, repeat the `POST` (and the polling) until
       every server has answered: each server fills only its own cache, and
       the response does not say which server it came from.
 
@@ -2979,9 +3085,7 @@ host's site allowlist is its only network gate:
    call [`GET /api/security/posture`](#security-posture-monitoring) instead:
    on a server with nothing cached, that call starts the same check in the
    background (not a forced one), and the plugin health call on that server
-   has the answer once the check ends. That is also the way to fill a cold
-   cache while the `POST` is refused under a shared console origin
-   ([status codes](#plugin-health-check-status-codes)).
+   has the answer once the check ends.
 5. **Call it on any site's host.** The answer is the same everywhere; the
    host only decides whose allowlist applies.
 
@@ -3173,8 +3277,12 @@ checks in the same order: `403` `network_not_allowed`, `503`
 |--------|--------|------|
 | `401` | `unauthenticated` | No credential at all, with `www-authenticate: Bearer`. |
 | `403` | `forbidden` | The credential is not a platform administrator's, or it is a `read` or `draft_write` key, whoever owns it. |
-| `403` | `forbidden` | A platform administrator, while the console shares an origin with several organizations' sites (`KILN_CONSOLE_HOST` unset on an installation with more than one organization, or whose count of organizations the server can't read; [ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)). Starting a check makes the server send requests, so it counts as a write there. The message names `KILN_CONSOLE_HOST`. Set it, or fill the cache with `GET /api/security/posture`, which still starts a check there. |
+| `503` | `temporarily_unavailable` | The server had no free background task to run a check in, and none is running (#3863), with `retry-after: 5`. Nothing was started and the once-a-minute floor isn't used up: call again. (The allowlist's `503` above has `retry-after: 30`.) |
 | `202` | | The check's `state`, as above. `disabled` and `nothing_to_check` are not errors. |
+
+The call works the same whether or not the console shares an origin with your
+sites (`KILN_CONSOLE_HOST`; since #3863,
+[ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduces-power-and-reads-no-personal-data-while-the-console-shares-an-origin.md)).
 
 An unexpected failure answers `500` `internal_server_error`, with the
 message "The plugin health check could not be started."; the server log
@@ -3413,6 +3521,177 @@ carries `Timing-Allow-Origin`, which Kiln does not send. The header carries
 no content, but it does say how long each part of a search took. An install
 that does not want that public can strip `server-timing` at its proxy.
 
+## Updater endpoints
+
+> **Not in use yet.** These three routes are the app's side of one-button
+> upgrades ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)).
+> No shipped updater calls them, and the console has no page that creates
+> the credential they need, so on a deployed site every call answers `401`.
+> They are documented so the contract is fixed before the updater ships.
+
+The updater is a program that runs on the host, outside the app. A platform
+admin asks for an upgrade in the console; the updater reads that request,
+claims it, verifies the signed release on its own, swaps the image, and
+reports what happened. The app never runs the upgrade.
+
+These are not part of the content API. They are not in the OpenAPI document,
+grant no cross-origin access, and accept no API key, JWT or session.
+
+### Authenticate as the updater
+
+Send the updater's credential as a bearer:
+
+```http
+Authorization: Bearer kilnup_…
+```
+
+The token starts with `kilnup_`, is shown once when a platform admin creates
+the credential, always has an expiry, and may be bound to addresses or
+ranges it can be used from. Anything else gets one answer, whatever was
+wrong (no token, an unknown, revoked or expired one, an address outside the
+credential's networks, or an API key, JWT or session cookie instead):
+
+```http
+HTTP/1.1 401 Unauthorized
+www-authenticate: Bearer error="invalid_token"
+
+{"errors":[{"code":"invalid_updater_token","detail":"A valid updater token is required.", …}]}
+```
+
+The body is the [error envelope](#error-responses) every API error uses.
+The routes are not behind the console's admin allowlist: the credential's
+own networks limit where it works. Every answer, refusals included, carries
+`cache-control: private, no-store`.
+
+### Read the open request
+
+`GET /api/updater/request` answers the request waiting for the updater, or
+`null` when there is none. It writes nothing and records nothing, so it is
+safe to poll, within the [rate limit](#rate-limits).
+
+```json
+{
+  "version": 1,
+  "request": {
+    "id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11",
+    "target_version": "1.19.0",
+    "state": "pending",
+    "expires_at": "2026-12-25T15:04:05Z",
+    "claimed_by_me": false
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | The request's id. Send it as `request_id` in a report. |
+| `target_version` | The version the admin asked for, a final `X.Y.Z`. |
+| `state` | `pending` (nobody has claimed it) or `claimed`. Treat any other value as "not mine to start". |
+| `expires_at` | When the request stops being open (UTC, to the second): an hour after it was asked for by default (the operator can set it from one minute to 24 hours), or two hours after its claim. |
+| `claimed_by_me` | `true` when this credential holds the claim. |
+
+A request that was cancelled, closed by a report, or ran out of time is not
+open, and the answer is `"request": null`. So is one whose claim was
+given up because the credential that claimed it was revoked.
+
+### Claim the request
+
+`POST /api/updater/request/claim` takes the open request, so that two
+updaters cannot both act on it.
+
+```json
+{"claim_id": "0f8f6a52-2f0e-4f5c-9f0b-6a1d0c9d3e77"}
+```
+
+`claim_id` is a random id the updater makes up: 16 to 64 letters, digits,
+`_` and `-`. A UUID will do. Keep it until the upgrade is over. The answer
+is `200` with the same body as the read, now `"state": "claimed"` and
+`"claimed_by_me": true`.
+
+Sending the same `claim_id` from the same credential again answers `200`
+with the same request, unchanged, so a lost answer does not strand the
+updater: repeat the call.
+
+### Report what happened
+
+`POST /api/updater/reports` stores what the updater did or refused.
+
+```json
+{
+  "outcome": "upgraded",
+  "reason": null,
+  "trigger": "button",
+  "from_version": "1.18.1",
+  "to_version": "1.19.0",
+  "request_id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11"
+}
+```
+
+| Field | Required | Meaning |
+|-------|----------|---------|
+| `outcome` | yes | A lowercase name: `upgraded`, `refused`, `failed` or `rolled_back`. A name this release does not know is stored as `unknown`, not refused. |
+| `trigger` | yes | A lowercase name: `button` or `automatic`. An unknown one is stored as `unknown`. |
+| `reason` | no | A lowercase name for why, when the outcome is not `upgraded`. An unknown one is stored as `other`. No free text. |
+| `from_version`, `to_version` | for `upgraded`, `failed` and `rolled_back` | Final `X.Y.Z` versions. Both are required when the outcome is `upgraded`, `failed` or `rolled_back`; a `refused` report, or one with an outcome this release does not know, may leave them out. |
+| `request_id` | no | The request this report is about. Leave it out for an upgrade no request asked for. |
+
+The answer is `201`:
+
+```json
+{
+  "version": 1,
+  "report": {
+    "id": "c1b6f3a2-8a43-4a0e-b9a6-1f1f8f3f1d20",
+    "outcome": "upgraded",
+    "reason": null,
+    "trigger": "button",
+    "from_version": "1.18.1",
+    "to_version": "1.19.0",
+    "request_id": "7b0c6a0e-5d0b-4c58-9d5e-0e3f1f0c2a11",
+    "reported_at": "2026-12-25T14:20:11Z"
+  },
+  "closed_request": true
+}
+```
+
+`closed_request` says whether this report ended the request it names. It
+does when the report's outcome is terminal and the request is one this
+credential may close: a pending one, or one this credential claimed. A
+report is stored either way, so `false` is not an error.
+
+### Updater status codes
+
+A request meets these in order, and the first that applies answers:
+
+| Status | `code` | When |
+|--------|--------|------|
+| `429` | `too_many_requests` | The `auth` bucket for the client's address is spent ([Rate limits](#rate-limits)), with `retry-after`. Checked before the credential. |
+| `401` | `invalid_updater_token` | No valid updater token, as above. A claim also answers this, with the same headers and body, when its credential was revoked or expired while the claim was being made, a repeat of an earlier claim included: the credential is checked again once the request is locked. |
+| `422` | `invalid_claim_id` | A claim whose `claim_id` is missing or not of that shape. |
+| `404` | `no_open_request` | A claim when no request is open: none was asked for, or it was cancelled, closed or ran out of time. |
+| `409` | `claimed_by_another` | A claim of a request already held under another `claim_id`, or by another credential. |
+| `422` | `invalid_report` | A report with no `outcome` or `trigger`, a value that is not a string or not a lowercase name, a version that is not a final `X.Y.Z`, no `from_version` or `to_version` when the outcome is `upgraded`, `failed` or `rolled_back`, or a `request_id` that is not a UUID. |
+| `503` | `temporarily_unavailable` | A well-formed report that could not be stored just now, with `retry-after: 5`: its security event could not be written, or the request it names ended while the report was closing it. Nothing was changed. Send the same report again. |
+| `200` / `201` | | The request (or `null`), the claimed request, or the stored report. |
+
+A body that is not JSON at all answers `400`, as on every route, and a
+request that does not accept JSON answers `406`. An unexpected failure
+answers `500` `internal_server_error`; nothing was changed, so call again.
+
+### What an updater can rely on
+
+- The endpoints are labelled **Experimental** in the
+  [stability table](overlay-contract.md) until an updater ships that uses
+  them. They are built to the rules below, and are meant to become covered
+  as they stand.
+- `version` is `1`. Fields are only ever added under it; none is removed,
+  renamed or retyped. Ignore fields you do not know.
+- `state`, `outcome`, `reason` and `trigger` are open sets: a later release
+  may add values. Do not fail on one you do not know.
+- Error `code` values listed above are stable.
+- The credential reaches these three routes and nothing else. Every other
+  API route refuses it like an unknown token.
+
 ## Rate limits
 
 API and auth endpoints are rate-limited per client IP (Hammer fixed window).
@@ -3423,12 +3702,25 @@ Over the limit returns **429** with a `retry-after` header.
 | `api`  | `/api/json/*`, `GET /api/content/:type/:slug` (fired artifacts), `GET /api/locales`, `GET /api/search`, `GET /api/site`, `GET /api/security/posture`, `GET /api/security/plugin-health`, `POST /api/security/plugin-health/check` | 120 requests / minute |
 | `feed_join` | `GET /api/feed` connects (and `HEAD`) — charged **first**, then `api` too. Over it, the answer is a `200` with `event: busy`, not a `429` ([§ Change feed](#change-feed-sse)) | 60 connects / minute |
 | `gql`  | `/gql`          | 60 requests / minute  |
-| `auth` | sign-in / auth, and `POST /api/keys/rotate` | 40 requests / minute  |
+| `auth` | sign-in / auth, `POST /api/keys/rotate`, and the three [updater endpoints](#updater-endpoints) | 40 requests / minute  |
 | `docs` | `/api/json/swaggerui` | 60 requests / minute |
 | `unlock` | `POST /api/content/:type/:slug/unlock` (and the built-in site's lock form) | 10 requests / minute |
 | `media_transform` | `GET /media/:id/t/:ops` (every request) | 1,200 requests / minute |
 | `media_render` | `GET /media/:id/t/:ops` that misses the derivative cache (each is a render) | 120 renders / minute |
 | `media_upload` | `/api/media/*` (uploads, URL imports, direct-upload begin/complete) — charged **on top of** `api` | 60 requests / minute |
+| `form` | `POST /forms/:slug` and `POST /api/forms/:slug` (form submissions); newsletter sign-up shares it | 20 requests / minute |
+
+Two more budgets count **bytes**, not requests, and answer no 429: the files
+sent with form submissions (#2263). Over one, the HTML form comes back with
+"Too many files were sent recently. Try again in a few minutes." Both are
+counted on each node, so a cluster admits that much per node.
+
+| Bucket | Counts | Limit |
+|--------|--------|-------|
+| `form_upload_bytes` | bytes of files sent with form submissions, per client IP, across all forms | 40 MB / minute |
+| `form_upload_form_bytes` | bytes of files sent to one form, whoever sends them | 2 GB / 10 minutes |
+
+See [File limits](forms.md#file-limits).
 
 ### Serving a public read-only API
 
@@ -3488,6 +3780,7 @@ workflow routes included, and on `POST /gql`.
 | The same key and the same request, after the first finished | The stored response, byte for byte, with `idempotency-replayed: true`. Nothing runs again |
 | The same key with a different request | `422 idempotency_key_reused` |
 | The same key while the first request is still running | `409 idempotency_request_in_progress`, with `retry-after: 1` |
+| The same key, when a newer release stored a result this one can't read (after a rollback, or during a rolling deploy) | `409 idempotency_request_in_progress`, with `retry-after: 60`. The request isn't run again; the answer stays the same until the key is pruned or the newer release is back |
 | A key that is empty, longer than 255 characters, or not printable ASCII | `400 idempotency_key_invalid` |
 
 - **"The same request"** means the same method, path, query string and body.
@@ -3495,12 +3788,14 @@ workflow routes included, and on `POST /gql`.
   with different key order or whitespace still matches.
 - **Keys are scoped to the authenticated user.** Two callers can't replay, or
   collide with, each other's keys. Anonymous requests ignore the header.
-- **Kept for 24 hours**, then pruned. A key reused after that runs as new.
+- **Kept for 24 hours**, then pruned. A key reused after that runs as new, and
+  is kept for another 24 hours from then.
 - **What is stored:** every 2xx, and the 4xx that describe the request itself
   (validation errors, 404, 412). A 401 or 403 is not stored, so fixing a
   credential and retrying with the same key works; neither are 409, 429, any
   5xx, or a response body over 1 MB. For those, retrying with the same key runs
-  the request again.
+  the request again. GraphQL reports an error of a mutation with a 200, so it is
+  stored: to retry after a `conflict` or `precondition_failed`, use a new key.
 - A request that crashes before it answers leaves its key in progress; after
   60 seconds a retry takes it over and runs.
 
@@ -3521,9 +3816,15 @@ string (`"422"`, never `"unprocessable_entity"`) — safe to `parseInt` — and
 widget details on a sign-in's `challenge_required`
 ([Human verification](#human-verification)); ignore members you do not use.
 
-You get it from the headless sign-in, fired-artifact (`not_found` /
+The JSON:API content writes answer a lost race the same way, with a `409`
+`conflict`, and a failed `If-Match` with a `412` `precondition_failed`
+([Concurrency](json-api.md#concurrency-etag-and-if-match)).
+
+You get this shape from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
-form-submission, visual-editing, media-upload ([§ Upload errors](#upload-errors)),
+form-submission, visual-editing (`not_found`, `ambiguous_locale`,
+`invalid_preview`, `temporarily_unavailable`;
+[which language you get](visual-editing-bridge.md#which-language-you-get)), media-upload ([§ Upload errors](#upload-errors)),
 version-history (`unauthenticated`, `invalid_id`, `invalid_cursor`,
 `forbidden`, `not_found`, `restore_failed`, `invalid_state_transition`), schema
 (`invalid_format`, `invalid_package`, `invalid_type`), key-rotation

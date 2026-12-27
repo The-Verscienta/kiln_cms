@@ -60,7 +60,7 @@ defmodule KilnCMS.SchemaExportTest do
       # locale fallback chain, and this suite registers a block with a
       # `localized: :fallback` field (the fixture plugin's `product_card`).
       assert page["properties"] |> Map.keys() |> Enum.sort() ==
-               ~w(blocks custom_fields id inherited_fields locale robots slug social title type)
+               ~w(blocks custom_fields id inherited_fields locale robots slug social title type updated_at)
 
       assert Enum.sort(page["required"]) == ~w(blocks custom_fields id locale slug title type)
 
@@ -115,7 +115,7 @@ defmodule KilnCMS.SchemaExportTest do
       refute Jason.encode!(fields) =~ "Shown under the title."
 
       # Open: a point-in-time read serves the values stored at that instant,
-      # which may include fields since removed from the registry.
+      # under the names their fields had then.
       assert fields["additionalProperties"] == true
     end
 

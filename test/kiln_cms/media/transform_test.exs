@@ -13,6 +13,9 @@ defmodule KilnCMS.Media.TransformTest do
   alias KilnCMS.CMS
   alias KilnCMS.Media.Transform
   alias KilnCMS.Storage
+  alias KilnCMS.Test.HookedStorage
+
+  import ExUnit.CaptureLog
 
   setup do
     root = Path.join(System.tmp_dir!(), "kiln_edit_#{System.unique_integer([:positive])}")
@@ -24,7 +27,7 @@ defmodule KilnCMS.Media.TransformTest do
       Application.delete_env(:kiln_cms, KilnCMS.Storage.Local)
     end)
 
-    :ok
+    %{root: root}
   end
 
   defp stored_png(width, height) do
@@ -128,6 +131,50 @@ defmodule KilnCMS.Media.TransformTest do
   test "a missing original is a graceful error" do
     item = media_item("does-not-exist.png")
     assert {:error, _} = Transform.apply(item, :rotate_left, authorize?: false)
+  end
+
+  # #3900: the edited copy is stored before the item is written, so a refused
+  # write used to leave a file no row names.
+  describe "an edit of an item someone trashed meanwhile" do
+    setup do
+      key = stored_png(120, 80)
+      held = media_item(key)
+      CMS.destroy_media_item!(held, authorize?: false)
+      %{held: held, key: key}
+    end
+
+    test "is refused and leaves only the original", %{held: held, key: key, root: root} do
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+               Transform.apply(held, :rotate_right, authorize?: false)
+
+      assert File.ls!(root) == [key]
+      refute_enqueued(worker: KilnCMS.Media.VariantWorker)
+    end
+
+    test "keeps the refusal, and logs the file, when the store won't delete it",
+         %{held: held, key: key, root: root} do
+      HookedStorage.install(%{delete: {:error, :store_down}})
+
+      log =
+        capture_log(fn ->
+          assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} =
+                   Transform.apply(held, :rotate_right, authorize?: false)
+        end)
+
+      assert [left] = File.ls!(root) -- [key]
+      assert log =~ left
+      assert log =~ held.id
+      assert log =~ "store_down"
+    end
+  end
+
+  test "an edit the policies refuse leaves only the original", %{root: root} do
+    key = stored_png(120, 80)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Transform.apply(media_item(key), :rotate_right, actor: nil)
+
+    assert File.ls!(root) == [key]
   end
 
   test "moving the focal point through :update_metadata re-derives under the item's org (#1658)" do

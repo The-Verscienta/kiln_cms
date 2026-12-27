@@ -128,8 +128,8 @@ Out of scope:
 - Missing hardening headers on routes that serve no authenticated content,
   absent a demonstrated impact.
 - Vulnerabilities in dependencies with no KilnCMS-specific exploit path — those
-  are handled by the `mix deps.audit` CI gate; open a normal issue or PR to bump
-  the dependency.
+  are handled by the dependency audit described below; open a normal issue or PR
+  to bump the dependency.
 - Automated scanner output pasted without a reproduction.
 
 ## Security controls in this repository
@@ -142,9 +142,14 @@ Contributions are expected to keep these green — see
   client, embed scripts), the workflows and the Python scripts, on every PR,
   push to `main` and weekly ([`codeql.yml`](workflows/codeql.yml)). CodeQL
   can't read Elixir; Sobelow covers that.
-- **`mix deps.audit`** — `mix.lock` against the Elixir advisory database, in
-  `mix precommit` and as its own CI job so a new advisory doesn't bury unrelated
-  results.
+- **Dependency audit** — every `mix.lock` against two advisory databases
+  (`mix deps.audit` and `mix hex.audit`), and every `package-lock.json` with
+  `npm audit` for high and critical advisories. It runs every night, and opens
+  an issue when it fails; on every PR and push to `main`, where a failure is
+  shown but doesn't block the merge, because a new advisory can land on a PR
+  that changed no dependency; and on each release tag, where a failure stops
+  the container image from being published unless a maintainer overrides it
+  with a stated reason. `mix precommit` runs the two Mix audits.
 - **Policy coverage guard** — an Ash resource with no authorizer fails the test
   suite. Authorization is mandatory; a new resource without policies is a bug.
 - **[`docs/threat-model.md`](../docs/threat-model.md)** — the network edge, its

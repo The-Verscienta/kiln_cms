@@ -421,6 +421,167 @@ defmodule KilnCMS.CMS.ContentTreeTest do
     end
   end
 
+  describe "restoring from the trash (#3891)" do
+    test "a restored parent's tree is still within the cap, whatever was placed meanwhile" do
+      admin = user(:admin)
+      max = ContentTree.max_depth()
+      [top | _rest] = levels = chain(admin, max - 1)
+      CMS.destroy_page!(top, actor: admin)
+
+      leaf = page(admin, %{parent_id: List.last(levels).id})
+      # Full: the trashed root still holds its level.
+      assert {:error, _} = CMS.move_page(page(admin), %{parent_id: leaf.id}, actor: admin)
+
+      [trashed] = CMS.list_trashed_pages!(actor: admin, query: [filter: [id: top.id]])
+      CMS.restore_page!(trashed, actor: admin)
+
+      depths =
+        ContentTree.depths(:page, CMS.list_pages!(actor: admin), actor: admin)
+
+      assert depths[leaf.id] == max
+    end
+
+    test "a tree already past the cap can be restored; the next move in it is checked" do
+      admin = user(:admin)
+      max = ContentTree.max_depth()
+      levels = [top | _rest] = chain(admin, max)
+      leaf = page(admin)
+      # Written past the check, as it could be before trashed rows counted.
+      force_parent!(leaf, List.last(levels))
+      CMS.destroy_page!(top, actor: admin)
+
+      [trashed] = CMS.list_trashed_pages!(actor: admin, query: [filter: [id: top.id]])
+      assert {:ok, _} = CMS.restore_page(trashed, %{}, actor: admin)
+
+      # Still editable, and can be moved out, but takes nothing beneath it.
+      leaf = CMS.get_page!(leaf.id, actor: admin)
+      assert {:ok, leaf} = CMS.update_page(leaf, %{title: "Renamed"}, actor: admin)
+      assert {:error, _} = CMS.move_page(page(admin), %{parent_id: leaf.id}, actor: admin)
+      assert {:ok, _} = CMS.move_page(leaf, %{parent_id: nil}, actor: admin)
+    end
+  end
+
+  describe "a dynamic entry's parent is of its own type (#3891)" do
+    # Every admin-defined type's entries share one table, so the foreign key
+    # accepts any of them; the type is the validation's to hold.
+    defp entry_type(admin) do
+      CMS.create_type_definition!(
+        %{name: "kind#{System.unique_integer([:positive])}", label: "Kind"},
+        actor: admin
+      )
+    end
+
+    defp entry(admin, type, attrs \\ %{}) do
+      n = System.unique_integer([:positive])
+
+      %{type_definition_id: type.id, title: "E#{n}", slug: "e-#{n}"}
+      |> Map.merge(attrs)
+      |> CMS.create_entry!(actor: admin)
+    end
+
+    defp force_entry_parent!(child, parent) do
+      KilnCMS.Repo.query!("UPDATE entries SET parent_id = $1 WHERE id = $2", [
+        Ecto.UUID.dump!(parent.id),
+        Ecto.UUID.dump!(child.id)
+      ])
+    end
+
+    # `create` does not accept `parent_id`, so only a change inside the action
+    # (a plugin's) can set one: the placement is judged on such a changeset.
+    defp placed_under(admin, attrs, parent) do
+      CMS.Entry
+      |> Ash.Changeset.for_create(:create, attrs, actor: admin, tenant: parent.org_id)
+      |> Ash.Changeset.force_change_attribute(:parent_id, parent.id)
+      |> CMS.Validations.ContentPlacement.validate([], %{actor: admin, authorize?: true})
+    end
+
+    test "a move under a readable entry of another type is refused, under its own allowed" do
+      admin = user(:admin)
+      [type, other] = [entry_type(admin), entry_type(admin)]
+      doc = entry(admin, type)
+      own = entry(admin, type)
+      foreign = entry(admin, other)
+
+      assert {:error, error} = CMS.move_entry(doc, %{parent_id: foreign.id}, actor: admin)
+      assert error_on(error, :parent_id) =~ "is not a #{type.name} in this site"
+
+      assert {:ok, moved} = CMS.move_entry(doc, %{parent_id: own.id}, actor: admin)
+      assert moved.parent_id == own.id
+    end
+
+    test "so is a create" do
+      admin = user(:admin)
+      [type, other] = [entry_type(admin), entry_type(admin)]
+      attrs = %{type_definition_id: type.id, title: "New", slug: "new-entry"}
+
+      assert {:error, %{field: :parent_id, message: message}} =
+               placed_under(admin, attrs, entry(admin, other))
+
+      assert message == "is not a #{type.name} in this site"
+      assert :ok = placed_under(admin, attrs, entry(admin, type))
+    end
+
+    test "a create that names no type finds no parent" do
+      admin = user(:admin)
+      parent = entry(admin, entry_type(admin))
+
+      assert {:error, %{field: :parent_id, message: message}} =
+               placed_under(admin, %{title: "New", slug: "new-entry"}, parent)
+
+      assert message =~ "in this site"
+    end
+
+    test "an unreadable parent is Forbidden within the type, and just not one outside it" do
+      admin = user(:admin)
+      restricted = user(:editor, %{readable_types: ["post"]})
+      [type, other] = [entry_type(admin), entry_type(admin)]
+      doc = CMS.publish_entry!(entry(admin, type), actor: admin)
+      hidden = entry(admin, type)
+      foreign = entry(admin, other)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               CMS.move_entry(doc, %{parent_id: hidden.id}, actor: restricted)
+
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               CMS.move_entry(doc, %{parent_id: foreign.id}, actor: restricted)
+
+      assert error_on(error, :parent_id) =~ "in this site"
+    end
+
+    test "an entry already filed under another type takes no children until it is moved out" do
+      admin = user(:admin)
+      [type, other] = [entry_type(admin), entry_type(admin)]
+      host = entry(admin, type)
+      force_entry_parent!(host, entry(admin, other))
+      host = CMS.get_entry!(host.id, actor: admin)
+      doc = entry(admin, type)
+
+      assert {:error, _} = CMS.move_entry(doc, %{parent_id: host.id}, actor: admin)
+      # It can still be edited, and moved out.
+      assert {:ok, host} = CMS.update_entry(host, %{title: "Host"}, actor: admin)
+      assert {:ok, host} = CMS.move_entry(host, %{parent_id: nil}, actor: admin)
+      assert {:ok, _} = CMS.move_entry(doc, %{parent_id: host.id}, actor: admin)
+    end
+
+    test "a child of another type still counts toward the height a move carries" do
+      admin = user(:admin)
+      max = ContentTree.max_depth()
+      [type, other] = [entry_type(admin), entry_type(admin)]
+
+      deepest =
+        Enum.reduce(1..(max - 1), nil, fn _, parent ->
+          row = entry(admin, type)
+          if parent, do: CMS.move_entry!(row, %{parent_id: parent.id}, actor: admin), else: row
+        end)
+
+      root = entry(admin, type)
+      force_entry_parent!(entry(admin, other), root)
+
+      assert {:error, error} = CMS.move_entry(root, %{parent_id: deepest.id}, actor: admin)
+      assert error_on(error, :parent_id) =~ "deeper than #{max} levels"
+    end
+  end
+
   defp error_on(error, field) do
     error
     |> Ash.Error.to_error_class()

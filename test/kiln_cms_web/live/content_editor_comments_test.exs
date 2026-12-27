@@ -11,6 +11,8 @@ defmodule KilnCMSWeb.ContentEditorCommentsTest do
 
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.Comment
+  alias KilnCMSWeb.ContentEditor.InspectorComponents
 
   @password "password123456"
 
@@ -273,6 +275,31 @@ defmodule KilnCMSWeb.ContentEditorCommentsTest do
 
       assert html =~ "No document-level comments."
     end
+
+    # Fixed timestamps where term order disagrees with time order: compared as
+    # plain terms, a DateTime sorts by day before month, so 1 February would
+    # come before 31 January.
+    test "threads are listed oldest first across a month boundary" do
+      older = document_comment("Older thread", ~U[2026-01-31 12:00:00.000000Z])
+      newer = document_comment("Newer thread", ~U[2026-02-01 12:00:00.000000Z])
+
+      for comments <- [[older, newer], [newer, older]] do
+        html = render_component(&InspectorComponents.document_comment_panel/1, comments: comments)
+
+        assert [["Older thread"], ["Newer thread"]] = Regex.scan(~r/(?:Older|Newer) thread/, html)
+      end
+    end
+  end
+
+  defp document_comment(body, inserted_at) do
+    %Comment{
+      id: Ash.UUID.generate(),
+      block_id: nil,
+      thread_id: nil,
+      body: body,
+      created_by_rule_id: Ash.UUID.generate(),
+      inserted_at: inserted_at
+    }
   end
 
   # #1252 review: the editor subscribes to `PreviewLive.topic(kind, id)` (the

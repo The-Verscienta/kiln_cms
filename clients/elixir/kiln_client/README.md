@@ -148,6 +148,9 @@ its visibility follows the credential, which is why viewer-minted keys matter.
 # Rendered content (fired artifact; retries once on a cold cache)
 {:ok, artifact} = KilnClient.artifact("posts", "hello-world", surface: "json")
 
+# When it was last written (ISO 8601); nil before Kiln 1.18 and with :as_of
+artifact["updated_at"]
+
 # The same document as it was on a date, and the collection as it was then
 {:ok, then} = KilnClient.artifact("posts", "hello-world", as_of: ~D[2026-01-01])
 {:ok, %{"entries" => entries}} = KilnClient.content_as_of("post", ~D[2026-01-01])
@@ -176,6 +179,21 @@ tags = KilnClient.resolve(post, "tags", included)
 
 Results are flattened JSON:API resources: the `attributes` map (string keys)
 plus `"id"`/`"type"`, with relationships reduced to `{type, id}` ref maps.
+
+To let Kiln check that your page shows the latest change, put the artifact's
+own `id` and `updated_at` in the page's `<head>`, and leave the tag out when
+`updated_at` is missing:
+
+```heex
+<meta
+  :if={@page["updated_at"]}
+  name="kiln-revision"
+  content={"#{@page["id"]}@#{@page["updated_at"]}"}
+/>
+```
+
+A Kiln admin then approves the page's address
+([Check that the page really changed](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/webhooks.md#check-that-the-page-really-changed)).
 
 ## Routing, navigation and forms
 
@@ -402,7 +420,9 @@ type name and the document's id, not its slug.
 
 `restore_revision/4` is a write: with no key passed or configured it returns
 `{:error, %KilnClient.Error{reason: :no_api_key}}` without sending anything,
-as `create/3` does.
+as `create/3` does. A restore can land without some values, for example one
+whose field changed since: `"left_out"` in its result lists them (`"field"`,
+`"reason"`, `"message"`).
 
 ## Writing content
 
@@ -518,7 +538,7 @@ writes alike. Branch on `:reason`:
 | `:unauthorized` / `:forbidden` | 401 (no/invalid/expired key) / 403 (the key's owner lacks the right) |
 | `:not_found` | 404, or `one/3` matched nothing (reported as 404 too) |
 | `:validation` | 400 / 422 — `KilnClient.Error.pointers/1`, `field_errors/1`. AshJsonApi answers most attribute errors with 400, not 422 |
-| `:conflict` | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `KilnClient.Error.current_state/1`) or a lost race |
+| `:conflict` | 409 — a transition from the wrong state (`code: "invalid_state_transition"`, `KilnClient.Error.current_state/1`) or a lost race (`code: "conflict"`; a revision restore that loses one keeps `invalid_state_transition`) |
 | `:rate_limited` | 429 — wait `:retry_after` seconds |
 | `:server` | 5xx (a 503 may carry `:retry_after`) |
 | `:transport` | no response (DNS, refused, TLS, timeout); the exception is in `:exception` |

@@ -35,23 +35,29 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   (`KilnCMS.Mail.suppressed?/2`, #3036), is sent nothing. A list that cannot
   be read fails the job, which retries.
 
+  All of the above holds in both modes of
+  `KilnCMS.Notifications.MailContents`. Under `:minimal` the mail that is then
+  sent is that module's: no title, note, name, date, count or link to a
+  document. It is asked when the job runs, so queued mail follows the setting.
+
   A skip finishes the job (`:ok`, logged with the job id and the reason), not
   a cancel, so it is not listed as a delivery failure on `/editor/mail`. A
   read that fails, including a refused one, fails the job, which retries.
 
-  The args name the job's type under `"event"`, not `"kind"`, on purpose:
-  the previous release's clauses match on `"kind"` alone and would build an
-  email with no recipient from a job of this shape. Without it an old node
-  fails the job during a rolling deploy and a new node delivers it on retry.
+  The args name the job's type under `"event"`, not `"kind"`, on purpose: a
+  release before 1.11 matches on `"kind"` alone and would build an email with
+  no recipient from a job of this shape. Without it an old node fails the job
+  during a rolling deploy and a new node delivers it on retry.
 
-  A job queued by the release before this one carries `"kind"`, the address,
-  the note and the actor's name. It is delivered only while an account that
-  existed when it was queued still holds that address, and those keys are
-  dropped from its row once it finishes (`KilnCMS.Jobs.PrivateArgs`). The
-  same rules apply to it: an assignment goes only while its task (`task_id`,
-  which it carries) is open and still the assignee's, a digest lists only
-  the lines on content where an open task of theirs still is (its lines name
-  no task), and the suppression lists are asked.
+  A job queued by a release before 1.11 carried `"kind"`, the address, the
+  note and the actor's name. This release no longer reads that shape (#3888):
+  such a job is cancelled, so it is listed as a delivery failure on
+  /editor/mail and the site's /editor/site-mail rather than completing
+  unsent, and the private keys are dropped from its row
+  (`KilnCMS.Jobs.PrivateArgs`). The tasks themselves are on `/editor/tasks`.
+  Upgrading from a release before 1.11 means stepping through one that
+  reads both shapes first (`docs/releasing.md`, "Rolling back past workflow and task
+  mail jobs that carry ids").
   """
   use Oban.Worker, queue: :mail, max_attempts: 8
   use KilnCMSWeb, :verified_routes
@@ -67,6 +73,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   alias KilnCMS.Mail
   alias KilnCMS.Notifications
   alias KilnCMS.Notifications.Link
+  alias KilnCMS.Notifications.MailContents
+
+  # The cancel reason of a pre-1.11 job, shown on /editor/mail and
+  # /editor/site-mail (first line, at most 240 characters with Oban's prefix;
+  # no address).
+  @legacy_shape "queued by a release before 1.11, whose job args this release no longer " <>
+                  "reads: task mail not sent by this release; open tasks are on /editor/tasks"
 
   @impl Oban.Worker
   def perform(
@@ -81,18 +94,10 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
          {:ok, task} <- open_task(task_id, user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
-      %{
-        "to" => to_string(user.email),
-        "task_id" => task.id,
-        "content_type" => task.content_type,
-        "content_id" => task.content_id,
-        "block_id" => task.block_id,
-        "org_id" => tenant,
-        "due_on" => task.due_on && Date.to_iso8601(task.due_on),
-        "note" => task.note,
-        "actor_name" => Notifications.actor_name_now(args["actor_id"])
-      }
-      |> deliver_assigned(job)
+      case MailContents.mode() do
+        :minimal -> deliver_minimal(:inbox, user, tenant, job)
+        :full -> deliver_assigned(args, task, user, job)
+      end
     else
       {:skip, reason} -> skip(job, reason)
       {:error, error} -> {:error, error}
@@ -106,61 +111,90 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     with {:ok, user} <- Notifications.mail_recipient(user_id, nil),
          {:ok, items} <- open_items(args["items"], user, tenant),
          :ok <- not_suppressed(to_string(user.email), tenant) do
-      args
-      |> Map.merge(%{"to" => to_string(user.email), "items" => items})
-      |> deliver_digest(job)
+      case MailContents.mode() do
+        # A digest writes no inbox row, so its mail opens the task list.
+        :minimal ->
+          deliver_minimal(:tasks, user, tenant, job)
+
+        :full ->
+          args
+          |> Map.merge(%{"to" => to_string(user.email), "items" => items})
+          |> deliver_digest(job)
+      end
     else
       {:skip, reason} -> skip(job, reason)
       {:error, error} -> {:error, error}
     end
   end
 
-  # Queued by the release before #3019, with the address, note and actor name
-  # in the args. Remove no earlier than the release after this one: the
-  # Pruner deletes finished rows after a week, and a retrying mail job is done
-  # within a day.
-  def perform(%Oban.Job{args: %{"kind" => kind, "to" => to} = args} = job)
-      when kind in ["assigned", "digest"] and is_binary(to) do
-    tenant = args["org_id"]
-
-    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), fn ->
-      with {:ok, user} <- Notifications.mail_recipient_by_address(to, job.inserted_at, nil),
-           {:ok, args} <- legacy_entitled(kind, args, user, tenant),
-           :ok <- not_suppressed(to, tenant) do
-        deliver(kind, args, job)
-      else
-        {:skip, reason} -> skip(job, reason)
-        {:error, error} -> {:error, error}
-      end
+  # Queued by a release before 1.11 (#3019), with the address and what the
+  # mail said in the args. No longer read (#3888): cancelled, not completed,
+  # so the unsent mail is listed as a delivery failure instead of vanishing,
+  # and those keys are dropped from the row like any finished job's.
+  # Matched on `"to"`, never on `"kind"` alone: a row with `"kind"` and no
+  # address already lost its keys to a release that may have sent it.
+  def perform(%Oban.Job{args: %{"to" => _to}} = job) do
+    PrivateArgs.finishing(job, PrivateArgs.keys(__MODULE__), [unsent: true], fn ->
+      {:cancel, @legacy_shape}
     end)
   end
 
-  # Neither shape: a legacy job whose keys were already dropped
-  # (`PrivateArgs.finishing/3` forgets before Oban acks the job, so a node
-  # lost in between leaves it executing without them, and Lifeline re-queues
-  # it). The mail went out; nothing is left to send.
+  # The job above, run again: its cancel dropped the keys and marked the row
+  # `"unsent"` (`PrivateArgs.finishing/4`), but the node was lost before Oban
+  # recorded it, and Lifeline re-queued the job. Still unsent, so cancelled
+  # again.
+  def perform(%Oban.Job{args: %{"unsent" => true}}), do: {:cancel, @legacy_shape}
+
+  # Neither shape and no marker: a legacy job whose keys an earlier release
+  # dropped before its node was lost. That release read the old shape, so the
+  # mail had gone out, been skipped or failed for good; nothing is left to send.
   def perform(%Oban.Job{id: id}) do
     # `:ok`, not `{:cancel, _}`: see `WorkflowMailWorker`'s catch-all.
-    Logger.info("task mail job #{id}: notification no longer in the job, nothing sent")
+    Logger.warning("task mail job #{id}: notification no longer in the job, nothing sent")
     :ok
   end
 
-  defp deliver("assigned", args, job), do: deliver_assigned(args, job)
-  defp deliver("digest", args, job), do: deliver_digest(args, job)
+  # Not given the task or the digest's lines, so it can't quote them. The
+  # Message-ID prefix is `WorkflowMailWorker`'s too, so the header doesn't say
+  # which kind of mail this is.
+  defp deliver_minimal(page, user, tenant, %Oban.Job{id: id}) do
+    with {:ok, email} <- MailContents.minimal_email(tenant, page) do
+      email
+      |> addressed(to_string(user.email))
+      |> Mail.ensure_message_id("notification-#{id}")
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
+  end
 
-  defp deliver_assigned(args, %Oban.Job{id: id}) do
-    args
-    |> build_assigned_email()
-    |> Mail.ensure_message_id("task-#{id}")
-    # Through the site's own relay when it has one (#1322).
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+  defp deliver_assigned(args, task, user, %Oban.Job{id: id}) do
+    tenant = args["org_id"]
+
+    with {:ok, org} <- MailContents.site(tenant) do
+      %{
+        "to" => to_string(user.email),
+        "task_id" => task.id,
+        "content_type" => task.content_type,
+        "content_id" => task.content_id,
+        "block_id" => task.block_id,
+        "org_id" => tenant,
+        "due_on" => task.due_on && Date.to_iso8601(task.due_on),
+        "note" => task.note,
+        "actor_name" => Notifications.actor_name_now(args["actor_id"])
+      }
+      |> build_assigned_email(org)
+      |> Mail.ensure_message_id("task-#{id}")
+      # Through the site's own relay when it has one (#1322).
+      |> Mail.deliver_for_worker(org_id: tenant)
+    end
   end
 
   defp deliver_digest(args, %Oban.Job{id: id}) do
-    args
-    |> build_digest_email()
-    |> Mail.ensure_message_id("task-digest-#{id}")
-    |> Mail.deliver_for_worker(org_id: args["org_id"])
+    with {:ok, org} <- MailContents.site(args["org_id"]) do
+      args
+      |> build_digest_email(org)
+      |> Mail.ensure_message_id("task-digest-#{id}")
+      |> Mail.deliver_for_worker(org_id: args["org_id"])
+    end
   end
 
   # The task as it is now, read as the notifier's system actor, which
@@ -195,27 +229,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     end
   end
 
-  # The legacy job's own rule (#3037): an assignment goes only while its task
-  # is still open and still this account's, and a digest lists only what is
-  # still open and assigned to it, as for a job of the current shape.
-  defp legacy_entitled("assigned", %{"task_id" => task_id} = args, user, tenant)
-       when is_binary(task_id) do
-    with {:ok, _task} <- open_task(task_id, user, tenant), do: {:ok, args}
-  end
-
-  defp legacy_entitled("assigned", _args, _user, _tenant), do: {:skip, :task_gone}
-
-  defp legacy_entitled("digest", args, user, tenant) do
-    with {:ok, items} <- open_items(args["items"], user, tenant),
-         do: {:ok, Map.put(args, "items", items)}
-  end
-
   # The digest's lines that are still the assignee's (#3037): one read of
   # their open tasks now, as the notifier's system actor with
   # `authorize_with: :error` (a refused read fails the job rather than
-  # reading as "no tasks"). A line names its task (`task_id`); a line queued
-  # before it did names only the content, and is kept while an open task of
-  # theirs is on that content. Each line kept shows its task's due date now,
+  # reading as "no tasks"), looked up by the `task_id` each line names. Each
+  # line kept shows its task's due date now,
   # not the one it was queued with. A task on a content type the assignee
   # cannot open is no line either. Nothing left is a skip. Filtered before
   # the email is built, so its count is of the lines it lists.
@@ -226,16 +244,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
            tenant: tenant
          ) do
       {:ok, tasks} ->
-        tasks = readable_tasks(tasks, user)
-        by_id = Map.new(tasks, &{&1.id, &1})
-        # The tasks come sorted by due date, so a legacy line on content with
-        # two open tasks takes the earlier one's.
-        by_target =
-          tasks |> Enum.reverse() |> Map.new(&{{&1.content_type, &1.content_id}, &1})
+        by_id = tasks |> readable_tasks(user) |> Map.new(&{&1.id, &1})
 
         items
         |> List.wrap()
-        |> Enum.flat_map(&with_due_now(&1, matching_task(&1, by_id, by_target)))
+        |> Enum.flat_map(&with_due_now(&1, Map.get(by_id, &1["task_id"])))
         |> case do
           [] -> {:skip, :no_open_tasks}
           open -> {:ok, open}
@@ -264,12 +277,6 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   defp with_due_now(item, task),
     do: [Map.put(item, "due_on", task.due_on && Date.to_iso8601(task.due_on))]
 
-  defp matching_task(%{"task_id" => task_id}, by_id, _by_target) when is_binary(task_id),
-    do: Map.get(by_id, task_id)
-
-  defp matching_task(item, _by_id, by_target),
-    do: Map.get(by_target, {item["content_type"], item["content_id"]})
-
   # The suppression lists (#3036), as `WorkflowMailWorker` asks them: an
   # address on the instance-wide list or the site's own is a skip, and a list
   # that cannot be read raises, which retries the job.
@@ -287,12 +294,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   @impl Oban.Worker
   def timeout(_job), do: Mail.attempt_timeout()
 
-  defp build_assigned_email(args) do
+  defp build_assigned_email(args, org) do
     title = content_title(args["content_type"], args["content_id"], args["org_id"])
     block_id = args["block_id"]
 
-    url =
-      editor_url(args["content_type"], args["content_id"], block_id)
+    # `?comment=<block_id>` is the editor's landing param (the shared preview's
+    # pins use it), so a block task's email opens the same drawer a pin does.
+    url = Link.editor_url(args["content_type"], args["content_id"], block_id, org)
 
     body = """
     <p>#{h(actor_display(args["actor_name"]))} assigned you a task on <strong>#{h(title)}</strong>.</p>
@@ -302,7 +310,8 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     <p><a href="#{url}">#{if block_id, do: "Open that block in the editor", else: "Open it in the editor"}</a>.</p>
     """
 
-    base(args["to"])
+    new()
+    |> addressed(args["to"])
     |> subject(plain("Task assigned: #{title}"))
     |> html_body(body)
   end
@@ -345,13 +354,13 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     _unknown_type -> ""
   end
 
-  defp build_digest_email(args) do
+  defp build_digest_email(args, org) do
     items = args["items"] || []
 
     rows =
       Enum.map_join(items, "\n", fn item ->
         title = content_title(item["content_type"], item["content_id"], args["org_id"])
-        url = editor_url(item["content_type"], item["content_id"])
+        url = Link.editor_url(item["content_type"], item["content_id"], nil, org)
         status = if overdue?(item["due_on"]), do: "overdue", else: "due soon"
 
         """
@@ -366,10 +375,11 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
     <ul>
     #{rows}
     </ul>
-    <p><a href="#{url(~p"/editor/tasks")}">View your tasks</a>.</p>
+    <p><a href="#{Link.site_url(~p"/editor/tasks", org)}">View your tasks</a>.</p>
     """
 
-    base(args["to"])
+    new()
+    |> addressed(args["to"])
     |> subject(
       plain("Your task digest: #{length(items)} #{plural(length(items), "item", "items")}")
     )
@@ -417,8 +427,8 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   defp plural(1, singular, _plural), do: singular
   defp plural(_n, _singular, plural), do: plural
 
-  defp base(to) do
-    new()
+  defp addressed(email, to) do
+    email
     |> from(Application.fetch_env!(:kiln_cms, :email_from))
     |> to(to)
   end
@@ -436,11 +446,4 @@ defmodule KilnCMS.Notifications.TaskMailWorker do
   # WorkflowMailWorker.plain/1: an editor-supplied title reaching subject/2
   # unescaped is a header-injection risk, see #468).
   defp plain(value), do: value |> to_string() |> String.replace(~r/[\r\n]+/, " ")
-
-  # `?comment=<block_id>` is the editor's existing landing param (the shared
-  # preview's pins already use it), so a block task's email opens the same
-  # drawer a pin does rather than needing a second deep-link vocabulary. Owned
-  # by `KilnCMS.Notifications.Link` since #1320, so this email, the workflow
-  # email and the in-app inbox row all resolve to the same URL.
-  defp editor_url(kind, id, block_id \\ nil), do: Link.editor_url(kind, id, block_id)
 end

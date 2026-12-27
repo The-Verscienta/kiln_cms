@@ -572,7 +572,7 @@ defmodule KilnCMSWeb.ContentEditorSuggestTest do
     end
 
     test "a conflict reload drops the cards it just invalidated", %{conn: conn} do
-      # "Reload and discard your unsaved changes" must discard the AI proposal
+      # "Reload latest" discards unsaved changes, so it must discard the AI proposal
       # too — it was generated from the content being thrown away, and the
       # reload clears :conflict, which is the guard accept/2 relies on.
       editor = authed_user(:editor)

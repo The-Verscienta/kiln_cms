@@ -53,6 +53,9 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
     %{admin: admin, field: field, a: user(:editor), b: user(:editor)}
   end
 
+  # Both ways someone leaves a site, whoever is named: never which one applied.
+  @gone_hint " (they may have been removed from it, or their account erased)"
+
   describe "the definition" do
     test "a :user field may hold several people, and stays private", ctx do
       assert ctx.field.multiple
@@ -78,7 +81,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 2 must be a person on this site"
+      assert Exception.message(error) =~ "item 2 must be a person on this site" <> @gone_hint
 
       assert {:error, error} =
                CMS.create_post(
@@ -86,7 +89,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 1 must be a person on this site"
+      assert Exception.message(error) =~ "item 1 must be a person on this site" <> @gone_hint
     end
 
     test "holds at most max_items people", ctx do
@@ -128,10 +131,10 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 2 must be a person on this site"
+      assert Exception.message(error) =~ "item 2 must be a person on this site" <> @gone_hint
     end
 
-    test "text left by a retype from a text field is checked, not held over", ctx do
+    test "text is removed by a retype to people, and checked when it is sent again", ctx do
       field =
         CMS.create_field_definition!(
           %{content_type: :post, name: "reviewers", label: "Reviewers", field_type: :string},
@@ -144,8 +147,14 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
           actor: ctx.admin
         )
 
-      CMS.update_field_definition!(field, %{field_type: :user, multiple: true}, actor: ctx.admin)
+      CMS.update_field_definition!(
+        field,
+        %{field_type: :user, multiple: true, remove_at_most: 1},
+        actor: ctx.admin
+      )
+
       post = CMS.get_post!(post.id, actor: ctx.admin)
+      refute Map.has_key?(post.custom_fields, "reviewers")
 
       assert {:error, error} =
                CMS.update_post(
@@ -154,7 +163,7 @@ defmodule KilnCMS.CMS.PeopleListFieldTest do
                  actor: ctx.admin
                )
 
-      assert Exception.message(error) =~ "item 1 must be a person on this site"
+      assert Exception.message(error) =~ "item 1 must be a person on this site" <> @gone_hint
     end
 
     test "a single person field sent an empty list refuses it, as before", ctx do

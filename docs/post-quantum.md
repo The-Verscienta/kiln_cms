@@ -128,6 +128,40 @@ That **FAIL** is expected here. Keep the output anyway, and write down why
 the link is private beside it. The same goes for an SMTP relay on a private
 network with `SMTP_TLS=false`.
 
+## Single sign-on signatures
+
+Signatures are the less urgent half. A forged signature needs a quantum
+computer at the moment of the forgery, so nothing recorded today is at risk, and
+an ID token is checked within moments of being issued. Some policies still
+allow no new signature that is classical only.
+
+For that case, the operator's own OpenID Connect provider can sign its ID tokens
+with ML-DSA-65 (FIPS 204, RFC 9964): set `OIDC_ID_TOKEN_ALG=ML-DSA-65` and
+follow
+[Accept ID tokens signed with ML-DSA-65](sso.md#accept-id-tokens-signed-with-ml-dsa-65).
+The default is `RS256`, and a site's own provider is `RS256` only.
+
+It is a separate switch from `KILN_CRYPTO_PROFILE`, which is about key exchange:
+neither turns the other on. The connection to the provider still offers the
+hybrid and accepts classical key exchange.
+
+## Signatures on published content
+
+A [provenance manifest](provenance.md) says who published a page and what it said,
+and is meant to be checked for years. A later quantum computer could undermine that
+by forging one for content you never published. Each manifest therefore has an ML-DSA-65 signature beside its RSA one,
+from a key Kiln generates or
+[one you mount](provenance.md#mount-an-ml-dsa-65-key-of-your-own). A platform admin
+can [rotate the generated one](provenance.md#rotate-the-generated-ml-dsa-65-key), and
+what the old key signed keeps verifying.
+
+The second signature counts for little until you ask for it, because older content
+has RSA alone. Once everything has been fired again,
+[require both signatures](provenance.md#require-both-signatures) with
+`KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES=true`. It is a separate switch from
+`KILN_CRYPTO_PROFILE`: neither turns the other on. The signatures on a document's
+history (anchors, checkpoints, versions) stay RSA.
+
 ## Running Kiln for health data
 
 A checklist for a site that collects health information, in the order to do
@@ -157,34 +191,62 @@ it. Each item names what is done and what is still open in this release.
      `BACKUP_RCLONE_REMOTE` run the `rclone` program, which negotiates its
      own TLS. Neither does it cover media storage, `MAIL_MODE=direct`, or
      outside services such as single sign-on and AI providers.
-5. **Encrypt backups.** Set `BACKUP_ENCRYPTION_KEY_FILE` (or
-   `BACKUP_ENCRYPTION_KEY`) and `BACKUP_ENCRYPTION_RECIPIENT`, and every
-   new backup is written as an age file to post-quantum recipients
-   (ML-KEM-768 + X25519): the in-app dump and media parts, the pre-migrate
-   dump, and `scripts/backup.sh` (#3824). Then a copy that leaves the
+5. **Encrypt backups.** Make a key offline and set only its public
+   recipient on the server (`BACKUP_ENCRYPTION_RECIPIENT_FILE`), so a
+   compromised server can't read old backups. Every new backup is then
+   written as an age file to post-quantum recipients (ML-KEM-768 + X25519):
+   the in-app dump and media parts, the pre-migrate dump, and
+   `scripts/backup.sh` (#3824). Then a copy that leaves the
    server, by rclone or any destination, is ciphertext, which also protects
    it from a recorded transfer whose key exchange is outside the profile.
-   Set it only once every node runs a release that encrypts (an older node
-   writes plaintext), give each host that runs `scripts/backup.sh` `age`
-   1.3 or later, and keep the key, or an offline key the backups also go
-   to, somewhere that does not depend on the server
-   ([Backups](backups.md#encrypting-backups)). Backups taken before stay
-   plaintext: send those only to destinations you control.
+   Set it only once every node runs 1.18 or later (an older node ignores
+   it and writes plaintext), give each host that runs `scripts/backup.sh` `age`
+   1.3 or later, and keep two copies of the key, neither on the server. A
+   key on the server as well is simpler to run and less safe
+   ([Backups](backups.md#encrypting-backups) compares the two). Backups
+   taken before stay plaintext: send those only to destinations you control.
 6. **Keep health data out of mail and webhooks.** Mail crosses relays whose
    key exchange Kiln can't choose. For a form that collects health data:
-   - leave **Notify email** empty: the notification contains every value
-     the visitor submitted. Read submissions on the form's **Entries** tab
-     instead. A "notify without contents" option is planned (#3826);
+   - under **What the email contains** on the form's **Notifications** tab,
+     choose **Only a link to the form's entries in Kiln**
+     ([steps](forms.md#choose-what-the-notification-contains), #3826). The mail
+     then holds no answers and doesn't name the form, only your site. Only an
+     administrator of the site can open the link, so check who reads
+     **Notify email**. Under `pq_required` this is the default; a form set to
+     **The submitted answers** still mails them. Under the default profile,
+     `pq_preferred`, a new form mails its answers until you change it. Rely
+     on it only once every node runs a release that has the setting: an older
+     node ignores it and mails the answers;
    - in an autoresponder, don't use `[field:…]` tokens for health
-     questions: each one copies the visitor's answer into the reply. Its
+     questions: each one copies the visitor's answer into the reply, under
+     either profile and whatever the notification contains. Its
      subject, its text and `[form-name]` can say as much ("Thanks for your
      HIV clinic intake"), so keep them generic;
    - a webhook subscribed to `form.submitted` receives every submitted
-     value. Point it only at a service you would trust with the data.
-7. **Push notifications** already say only what happened (waiting for
-   review, published, returned to draft) and the content type: never a
-   title, an excerpt or a link to the document. Nothing to change; even
-   smaller payloads are planned (#3825).
+     value, whatever the form's notification contains. Point it only at a
+     service you would trust with the data.
+   - mail to your team about reviews, publishing, comments and tasks holds
+     only a link to Kiln under `pq_required`. Under the default profile, set
+     `KILN_WORKFLOW_MAIL_CONTENTS=minimal`: otherwise the document's title is
+     in the subject, and the mail quotes the comment or the task's note
+     ([what each choice sends](environment-variables.md#what-workflow-and-task-mail-says)).
+     Rely on it only once every node runs a release that has the setting;
+   - an automation rule's email can hold a title under either profile. In a
+     **`send_email`** rule, write both the subject and the body yourself and
+     use no `{{…}}` value: each identifies the document or its content type. A
+     blank subject or body uses Kiln's own text, which includes the title. The
+     rules that email suggestions (`flag_duplicates`, `suggest_tags`,
+     `suggest_links`, `suggest_metadata`) always put the title in the subject,
+     so set `deliver_as` to `comment` or `task`
+     ([Reactions](automation.md#reactions)). A **`newsletter`** rule mails the
+     published document itself to subscribers.
+7. **Keep push notifications minimal.** Browsers fix how a push is encrypted,
+   and that encryption isn't quantum-safe. Under `pq_required` each push says
+   only "New notification" and opens the inbox (#3825). Under the default
+   profile, set `KILN_PUSH_PAYLOAD=minimal`: otherwise a push names what
+   happened and the content type, and a type called "HIV intake" says enough.
+   No push holds a title, an excerpt or a link to the document. The push
+   service still sees which server sent a push, to which device and when.
 8. **Leave federation off.** `KILN_FEDERATION_ENABLED` is off by default;
    federation sends posts to servers chosen by whoever follows the site.
 9. **Keep the evidence.** Save the output of the passing
@@ -199,6 +261,16 @@ Postgres, the mail relays, backup destinations on S3, WebDAV or SFTP, and
 webhooks ([the links it leaves on the default](security-posture.md#require-post-quantum-key-exchange)).
 It is not a compliance guarantee.
 
+- **It is about key exchange, not signatures.** Most signatures stay classical:
+  DKIM, passkeys, federation and the signatures on a document's history, for
+  example. Two kinds are post-quantum:
+  - The operator's single sign-on ID token, only if you
+    [turn it on](#single-sign-on-signatures). It is ML-DSA-65 alone, not paired
+    with a classical signature.
+  - The ML-DSA-65 signature on a provenance manifest, beside its RSA one. Kiln
+    makes it for all content fired once there is a key. By default a manifest
+    with RSA alone still counts, so it protects against a forged RSA signature only
+    once you [require both](#signatures-on-published-content).
 - **HIPAA's Security Rule doesn't require post-quantum cryptography.**
   Transmission security (§164.312(e)) and encryption are judged as
   reasonable and appropriate against current guidance. HHS's proposed

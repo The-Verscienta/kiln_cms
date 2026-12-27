@@ -252,6 +252,31 @@ editor whose role hides that private field from them (a read restriction,
 see [granular-rbac.md](granular-rbac.md#per-custom-field-grants-and-read-restrictions)),
 and a create or update response omits it too.
 
+A caller below editor gets only the keys the type's fields declare. A stored
+key that no field declares is left out as well.
+
+The whole map can't be a condition for these callers. `filter[custom_fields]=…`
+and `sort=custom_fields` are a `400` `invalid_argument`, *cannot be filtered or
+sorted as a whole: use custom_filter and custom_sort*, for anyone below editor,
+and for an editor from whom any type on the site hides a field. The same goes
+for the map of a related record, as in
+`/api/json/categories?filter[posts][custom_fields]=…`. Filter by field name
+instead, as below.
+
+On `/api/json/entries` without a type filter, a caller below editor gets
+matches only from entries whose own type defines that field as public. An entry
+of any other type answers as if it had no value.
+
+**When you write,** leave out what you can't see:
+
+- An editor who sends a field hidden from them gets a `400`
+  `invalid_attribute`, *custom_fields.notes cannot be changed: outside your
+  field grant for this content type*, whatever the value.
+- A `draft_write` key that sends a value for a private field gets the error an
+  unknown field gets, *"notes" is not a defined custom field (defined fields:
+  …)*. A blank value for it is ignored.
+- What you leave out keeps its stored value.
+
 Admin-defined custom fields (see
 [extending-content.md](extending-content.md)) live in one `custom_fields`
 JSONB map, so the derived `filter[...]`/`sort=` machinery above can't reach
@@ -301,8 +326,8 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   `a@example.com`, `+44 20 7946 0958` finds `+442079460958`, `9:30` finds
   `09:30`, `Hello World` finds the slug `hello-world`, and an option's label
   (in any letter case) finds the option. Matching the operand as sent as
-  well means a value stored before the field's type changed (a string field
-  holding `#FFF`, since made a color field) is still found by its own
+  well means a value left by a change of type made before #3881 (a string
+  field holding `#FFF`, since made a color field) is still found by its own
   spelling. `not_eq` leaves out both spellings, so
   `custom_filter[accent][not_eq]=#FFF` drops records holding `#FFF` and
   `#ffffff`.
@@ -317,6 +342,12 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
     and every operand on a plugin type of another kind, compares as the
     text sent, never a `400`
     ([Filters on a plugin field type](extending-content.md#filters-on-a-plugin-field-type)).
+    The exception is a plugin type whose `graphql_kind/1` fails: `eq`,
+    `not_eq`, `in` and the range operators are a `400`, `custom field "score"
+    can't be compared by value: its field type failed to say what kind of
+    value it holds`, while `null`, `ilike`, `contains`, `starts_with` and
+    `custom_sort` still work. It is a fault in the plugin, not in the request
+    ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
     A list of a plugin's type passes each operand through the type's
     `cast/2` ([Lists of values](#lists-of-values)).
   - An operand the field could never hold (`custom_filter[email]=foo` on an
@@ -357,7 +388,7 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   written it. A stored id in mixed case (`AbC…`) is not matched by these
   three: lowercase it in the stored value.
 - A **list of values** (`multiple` on a string, select, number, date, link,
-  … field, or a plugin type that takes lists) reads the same way for its items and also takes `has`,
+  user, … field, or a plugin type that takes lists) reads the same way for its items and also takes `has`,
   `has_all`, `has_none` and `count`; see [Lists of values](#lists-of-values).
 - Records without the field are excluded by every comparison (they're SQL
   `NULL`), and a record whose stored value has another JSON type simply
@@ -565,23 +596,41 @@ spell them snake_case here (`date_time`, `not_eq`, `starts_with`, `is_null`).
 A refusal spells them the same way: `is a date_time field, not date; use the
 date_time condition`.
 
-A query string carries **one condition**, with as many operators as you like:
+Number the conditions from `0`. A record has to meet all of them, and each can
+carry as many operators as you like:
 
 ```
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][gt]=10
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][gt]=10&custom_where[][int][lte]=50
-GET /api/json/posts?custom_where[][name]=price&custom_where[][int][in][]=10&custom_where[][int][in][]=20
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][gt]=10
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][gt]=10&custom_where[1][name]=color&custom_where[1][string][eq]=red
+GET /api/json/posts?custom_where[0][name]=price&custom_where[0][int][in][]=10&custom_where[0][int][in][]=20
+GET /api/json/posts?custom_where[0][_or][0][name]=price&custom_where[0][_or][0][int][lt]=10&custom_where[0][_or][1][name]=color&custom_where[0][_or][1][string][eq]=red
 ```
 
-- Every `custom_where[][…]` pair lands in the same list item, so a second
-  `[name]` replaces the first and its operators join the first condition. For
-  conditions on several fields, use `custom_filter`: it takes the same
-  operators (there the null test is `null`, not `is_null`), and groups too.
-  This is how the query-string decoder (Plug) reads repeated `[]` keys, which
-  Plug itself calls unspecified; a test pins it, but prefer `custom_filter`.
-- The indexed form (`custom_where[0][name]=price`) is a `400`
-  `invalid_query`. The query string decodes it to a map, and the parameter is
-  a list.
+- It works on every read route that takes `custom_where`: the list, the
+  published feed, the search routes and `/{id}` (a record that doesn't meet the
+  conditions is a `404` there).
+- The numbers only set the order. Gaps are fine, and `2` comes before `10`.
+- Number the members of `_or` and `_and` too. The values of `in` take `[]` or
+  numbers: `[int][in][0]=10&[int][in][1]=20` is the same list as
+  `[int][in][]=10&[int][in][]=20`. Either way it holds at most
+  50 values. Use one of the two in a list, not both: the decoder silently drops
+  one of them.
+- The [OpenAPI document](api.md) describes `custom_where` as an array of objects,
+  and OpenAPI has no way to say how one is spelled in a query string. A generated
+  client can't build it from the schema: build this part of the query yourself.
+  The parameter's `description` carries the spelling.
+- At most 10 conditions at the top of the list (a group counts as one); an
+  eleventh is a `400` `invalid_argument`. The same field may appear in several.
+- The unnumbered form, `custom_where[][name]=price&custom_where[][int][gt]=10`,
+  still works but holds **one condition**: every `custom_where[][…]` pair lands
+  in the same list item, so a second `[name]` replaces the first and its
+  operators join the first condition. Prefer the numbered form.
+- **Use one form, not both.** The query-string decoder (Plug) can't combine
+  them: `[]` before `[0]` is a `400`, and `[0]` before `[]` silently drops the
+  numbered conditions before Kiln sees them.
+- A key that isn't an integer (`custom_where[a][name]=…`) is a `400`
+  `invalid_query`. A condition that isn't an object (`custom_where[0]=price`) is
+  a `400` `invalid_argument`.
 - A wrong kind, an unknown operator or a bad operand is a `400`
   `invalid_argument`, as in `custom_filter`. A wrong kind's `detail` names the
   field's own kind.
@@ -594,6 +643,8 @@ date-times, times, URLs, emails, phone numbers, colours or slugs
 ([extending-content.md](extending-content.md#make-a-field-hold-a-list-of-values)),
 or of a plugin's field type that takes lists
 ([Let a plugin field type take a list](extending-content.md#let-a-plugin-field-type-take-a-list)).
+A `user` field with `multiple: true` holds several people the same way, as
+their account ids (below).
 Write it as an array; read it back as the array the field stored, tidied and
 in order:
 
@@ -640,15 +691,17 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
   number `10` on an integer list, and `10` finds `10.0` on a float list. On
   a plugin type's list the operand goes through the type's `cast/2`, so
   `RED` finds a tag the type stored as `red`. An operand the field could
-  never hold is a `400` (`invalid date value`).
+  never hold is a `400` (`invalid date value`). So is one a plugin type's
+  `cast/2` fails on: `custom field "tags" can't be compared with this value:
+  its field type failed to read it`.
   A single email, color, telephone, time, slug, string, URL or select field
   tidies its `eq`, `not_eq` and `in` operands too, and also matches them as
   sent (see "Equality operands also match the value as a save stores it"
   under **Filtering** above). An object operand
   (`custom_filter[event_dates][eq][year]=2026`) is a `400` on every list, as
   on a single field.
-- **A value stored before the field was a list** (a field retyped, or
-  switched to a list while a reshape did not finish) is read as a one-item
+- **A value stored before the field was a list** (left by a change of type
+  made before #3881, or by a switch to a list that did not finish) is read as a one-item
   list by every operator: `eq` matches it, `count` counts it as 1, and it
   never makes the query fail.
 - **Not supported yet:** comparing items (`gt`, `gte`, `lt`, `lte`) and
@@ -667,6 +720,14 @@ GET /api/json/posts?custom_filter[scores][count][gte]=2
 - **A single field sent an array** keeps the array's first non-blank item,
   so send one value. An object item there is refused (`must be a single
   value`).
+- **A list of people** (a `user` field, #2681) takes the operators above, with
+  an account id as the operand: `custom_filter[reviewers][has]=<user id>`. A
+  person sent twice is kept once. An id that isn't one of the site's people is
+  a `400` naming its position (`item 2 must be a person on this site (they may
+  have been removed from it, or their account erased)`), unless
+  the record already held it. The field is always private: a caller below
+  editor never gets it in a read, and filtering by it answers as for an unknown
+  field ([Let a person field hold several people](extending-content.md#let-a-person-field-hold-several-people)).
 - **A held list** is a list field whose plugin type no longer takes lists
   ([Narrow a list field whose type stopped taking lists](extending-content.md#narrow-a-list-field-whose-type-stopped-taking-lists)).
   It is read as stored, and every `custom_filter` operator on it, `null`
@@ -720,7 +781,12 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/$ID \
   types; the item's settings go under `_settings`. A write replaces the whole
   list: send the items in the order you want, and an item you leave out is
   removed. Kiln gives each item an `_id`. Send an item's `_id` back to keep
-  it; an absent, malformed or repeated `_id` gets a new one. An unknown
+  it; an absent, malformed or repeated `_id` gets a new one. A `draft_write`
+  key should send every item's `_id`, and a new UUID for an item it adds: an
+  item can hold a reference to a document the key can't read, which Kiln
+  leaves out of what it serves and puts back on the write. When it can't tell
+  which item was which, the write is refused: *has items that can't be matched
+  to the stored ones — send each item with its _id*. An unknown
   `_type` is a `400` naming the item's path and the type's item types
   (`sections[2]._type`, `item types: hero, quote`). Omitting the field keeps
   the stored list; `[]` clears it. The field's item types are defined under
@@ -779,8 +845,8 @@ GET /api/json/posts?filter[tags][has_none][]=<tag id>
   `count` work natively on `tags` and `related_<type>s`
   (`filter[related_posts][has_none]=<id>`). `filter[tags][slug]=x` stays the
   derived relationship filter.
-- **Only index routes.** Get-by-id, relationship routes and writes are not
-  rewritten.
+- **Only index routes.** `filter` and `sort` are not rewritten on get-by-id,
+  relationship routes or writes.
 - **OpenAPI.** The `sort` parameter's `format` lists built-in fields only. A
   client that validates `sort` strictly against it rejects `sort=price`; use
   `custom_sort` there.
@@ -935,6 +1001,12 @@ When you paginate, the response carries pagination metadata and links:
   }
 }
 ```
+
+The links spell your query their own way. A list of objects you sent unnumbered
+(`custom_where[][name]=…&custom_where[][int][gt]=…`) comes back numbered
+(`custom_where[0][name]=…`), or without its `[]` under `not` and a
+relationship in a filter, and means the same. Follow a link as it is instead of
+comparing it with what you sent.
 
 Example — page through a category newest-first, with a total count:
 
@@ -1204,7 +1276,9 @@ front end handle URLs without mirroring Kiln's scheme:
 ### Managing redirects
 
 An admin can add and remove redirects over the API, for example to carry a
-migrated site's old URLs:
+migrated site's old URLs. For a whole list of them, a CSV file on the
+**Redirects** page is quicker and shows a preview first
+([Export and import redirects as CSV](seo.md#export-and-import-redirects-as-csv)).
 
 ```bash
 curl -X POST https://example.com/api/json/redirects \
@@ -1352,6 +1426,16 @@ and for GraphQL and MCP writes. The format types (`email`, `color`, …) and a
 plugin's field type decide in their own `cast/2`, so a composite such as a
 geolocation still takes an object.
 
+<a id="language-of-a-refusal"></a>
+
+**The language of a refusal.** The `detail` of a refused custom field value is
+a sentence for a person, in the request's language: the site's default locale,
+which is English unless you configured another, or the locale the path starts
+with (`PATCH /fr/api/json/pages/:id`, on a site that has `fr`). A request with
+a Kiln session cookie and no such prefix takes the language chosen in that
+session. `Accept-Language` is not read. Rely on `code` and `source`, not on the text.
+The messages `custom_filter` and `custom_where` answer with are always English.
+
 `scheduled_at` takes publish rights (an admin, or an editor on a site that lets
 editors publish). Without them, write **`proposed_publish_at`** instead: a date
 you are asking for, which publishes nothing until someone with publish rights
@@ -1372,7 +1456,11 @@ editor may set them
 ### Discovering dynamic types
 
 An entry of an admin-defined type is created on `/api/json/entries` with the
-type's `type_definition_id`. The type registry is read-only over the API:
+type's `type_definition_id`. A `PATCH` with another type's id moves the entry
+to that type, which drops some custom fields. It is a `400` while the entry has a
+parent or documents beneath it in the content tree
+([Change the type of an entry](extending-content.md#change-the-type-of-an-entry)). The
+type registry is read-only over the API:
 
 | Route | Answers |
 |-------|---------|
@@ -1729,6 +1817,46 @@ curl -s -X PATCH http://localhost:4000/api/json/posts/<uuid> \
   record whose values (or pending draft) it rewrites, so a client holding a
   tag from before the change gets one 412. Re-read the record: the response
   carries the new field names and a fresh tag.
+- **A first value for a field that is being changed is refused, with or without
+  `If-Match`** (#3875). The record didn't hold the field, so its tag doesn't
+  move. If a `PATCH` gives a custom field its first value while that field is
+  being renamed, deleted or reshaped, it waits up to ten seconds for the change
+  and then gets the usual stale-record `409` `invalid_state_transition`, with
+  nothing written. Read the record and the type's fields again, then resend
+  under the new name. A `POST` gets a `400` `invalid_attribute` on
+  `custom_fields` instead: *The fields of this content type were changed while
+  you were saving. Save again.* Resend it with a new `Idempotency-Key` if you
+  use one, because the `400` is stored and replayed.
+  [What a save meets while a field changes](extending-content.md#what-a-save-meets-while-a-field-changes)
+  has the other cases.
+- **A `PATCH` whose record changes under it writes nothing and gets a `409`**
+  `conflict` (#4030). It needs no `If-Match`: the server itself reads the
+  record and then writes it, and someone can save, publish, unpublish or
+  archive it in between. The error says what the record is now:
+
+  ```jsonc
+  {
+    "errors": [{
+      "status": "409",
+      "code": "conflict",
+      "detail": "This content was changed by someone else while the request was running, so nothing was written. Read it again and retry.",
+      "meta": { "etag": "\"5-draft\"", "lock_version": 5, "state": "draft", "current_state": "draft" }
+    }]
+  }
+  ```
+
+  Read the record again, look at its `state` and content, and resend if the
+  change still makes sense. The same `Idempotency-Key` runs again, because a
+  `409` is not stored. Three things to know:
+  - It covers `PATCH /:id` and the four workflow routes. A workflow route only
+    conflicts with a change of `state`, so a `/publish` that meets a mere save
+    still publishes.
+  - If the record was trashed or deleted meanwhile, or your credential can no
+    longer read it, the answer is a `404` `not_found`, as for an id that never
+    existed.
+  - With an `If-Match`, a record that moved on is a `412`, not a `409`. If it was
+    trashed, or you can no longer read it, `etag`, `lock_version` and `state` in
+    `meta` are `null`.
 - The check runs inside the write's transaction, against the row locked for
   update, so a save that lands between your request arriving and the write
   cannot slip past it.

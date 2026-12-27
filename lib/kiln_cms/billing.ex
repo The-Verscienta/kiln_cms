@@ -33,6 +33,7 @@ defmodule KilnCMS.Billing do
   require Logger
 
   alias KilnCMS.Billing.Settings
+  alias KilnCMS.ErrorSummary
 
   # The checkout path, the webhook receiver, the reconcile sweep and GDPR
   # erasure all reach billing with no actor of their own. `Settings` admits
@@ -126,6 +127,8 @@ defmodule KilnCMS.Billing do
       define :stale_memberships, action: :stale, args: [:before]
       # System-only (`system/0`) — the webhook worker and reconcile sweep.
       define :apply_provider_state, action: :apply_provider_state
+      # The reconcile sweep's bookkeeping — system-only (`system/0`).
+      define :record_reconcile_check, action: :record_reconcile_check
       # GDPR erasure — system-only (`system/0`).
       define :anonymize_membership_row, action: :anonymize
       define :comp_membership, action: :comp
@@ -233,6 +236,47 @@ defmodule KilnCMS.Billing do
   def configured?, do: match?({:ok, _credentials}, credentials())
 
   @doc """
+  The secrets that are set up but can't be read, each with its `KilnCMS.Keys`
+  error; never the secret itself.
+
+  Tells the two reasons `configured?/0` is false apart (#3992): a secret counts
+  as set up when it is stored, or points at an environment variable or a file.
+  One that is merely missing (no settings row, the empty row the console
+  creates, or after a disconnect) is not listed.
+  """
+  @spec unreadable_secrets() :: [{:secret_key | :webhook_secret, term()}]
+  def unreadable_secrets do
+    case get_settings() do
+      nil ->
+        []
+
+      settings ->
+        for secret <- Settings.secrets(),
+            secret_set_up?(settings, secret),
+            {:error, reason} <- [KilnCMS.Keys.fetch_billing(settings, secret)],
+            do: {secret, reason}
+    end
+  end
+
+  @doc """
+  Whether `settings` holds anything to disconnect: a secret that is stored, or
+  that points at an environment variable or a file, readable or not (#4035).
+
+  Unlike `configured?/0`, true when only one of the two is set up, or when one
+  can't be read.
+  """
+  @spec any_secret_set_up?(Settings.t()) :: boolean()
+  def any_secret_set_up?(settings),
+    do: Enum.any?(Settings.secrets(), &secret_set_up?(settings, &1))
+
+  defp secret_set_up?(settings, secret) do
+    {provider_field, _config_field, encrypted_field} = Settings.fields(secret)
+
+    Map.fetch!(settings, provider_field) != :database or
+      not is_nil(Map.fetch!(settings, encrypted_field))
+  end
+
+  @doc """
   Confirm the stored credentials work, and record which account they belong to.
 
   Backs the console's "Test connection" so a mistyped key fails at save time
@@ -334,10 +378,45 @@ defmodule KilnCMS.Billing do
     do: String.contains?(secret_key, "_live_")
 
   @doc """
+  The memberships an erasure has to end: every one the account holds, on
+  every site and in any status (`opts` are the code interface's, for
+  `KilnCMS.Accounts.ErasureBackfill` to narrow the read with a `:query`).
+
+  Read as `system/0` with `authorize_with: :error`, so a refused read raises
+  rather than answering `[]`, which would read as "no memberships" and let the
+  erasure report success (#3991). A failure is logged, then travels on
+  unchanged, as in `anonymize_membership/1`. The read spans every site, so the
+  log has none to name.
+  """
+  @spec memberships_to_anonymize!(Ash.UUID.t(), keyword()) :: [struct()]
+  def memberships_to_anonymize!(user_id, opts \\ []) do
+    memberships_for_export!(
+      user_id,
+      Keyword.merge(opts, actor: system_actor(), authorize_with: :error)
+    )
+  catch
+    kind, reason ->
+      Logger.error(
+        "billing could not read the memberships to anonymize, across every site: " <>
+          ErrorSummary.describe(kind, reason)
+      )
+
+      :erlang.raise(kind, reason, __STACKTRACE__)
+  end
+
+  @doc """
   Terminate a membership for GDPR erasure, re-scoped to its own organization.
 
   Local only — see `KilnCMS.Accounts.Changes.AnonymizeUser` for why this does not
   cancel at the payment provider.
+
+  **Fails closed** (#3991): a refused or failed update is logged with the site
+  it happened on, then travels on unchanged. Inside the erasure's transaction
+  Ash reports a failed write by rolling back (a throw, not an exception), and
+  that has to reach a caller that ends the transaction; catching it here is
+  only to say where it began. The log names the kind of error
+  (`KilnCMS.ErrorSummary`) and never its message: Postgres quotes the failing
+  row, provider ids included.
   """
   @spec anonymize_membership(struct()) :: :ok
   def anonymize_membership(membership) do
@@ -346,8 +425,16 @@ defmodule KilnCMS.Billing do
     # (#1402). The caller is `Accounts.Changes.AnonymizeUser` — an
     # admin-policied erasure with no actor to hand down. `accept []`, tenant
     # re-scoped to the row's own org.
-    anonymize_membership_row(membership, actor: system_actor(), tenant: membership.org_id)
+    anonymize_membership_row!(membership, actor: system_actor(), tenant: membership.org_id)
     :ok
+  catch
+    kind, reason ->
+      Logger.error(
+        "billing anonymize_membership failed for org #{membership.org_id}: " <>
+          ErrorSummary.describe(kind, reason)
+      )
+
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   @doc """
@@ -392,7 +479,11 @@ defmodule KilnCMS.Billing do
           true
         rescue
           error ->
-            Logger.error("billing anonymize_actor failed for org #{org_id}: #{inspect(error)}")
+            Logger.error(
+              "billing anonymize_actor failed for org #{org_id}: " <>
+                ErrorSummary.describe(error)
+            )
+
             false
         end
       end)

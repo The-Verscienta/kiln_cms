@@ -41,14 +41,19 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
   write every entry. It runs only after this action's own policy admitted the
   caller (admin-only) and the checks above passed, scoped to the form and to
   the caller's site.
+    * The files attached to the rewritten entries are moved to `to` as well
+      (`KilnCMS.CMS.FormFile`).
     * When anything was renamed, an `org_setting_changed` security event
       records who did it (`setting` `"form_entries"`, `updated` the count,
-      target the form), in the same transaction: no rewrite without its audit
-      entry. Field names stay out of the event, like every setting value.
+      `from` and `to` the old and new key, target the form), in the same
+      transaction: no rewrite without its audit entry. The two keys are the
+      field's machine names (#3800), never an entry's values.
 
   Returns `%{renamed: n, skipped: m}`.
   """
   use Ash.Resource.Actions.Implementation
+
+  import Ecto.Query, only: [from: 2, where: 3]
 
   require Ash.Query
 
@@ -67,7 +72,8 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
     with :ok <- check_names(form_id, field_id, from, to, opts),
          {:ok, skipped} <- count(form_id, from, to, opts),
          {:ok, renamed} <- move(form_id, from, to, tenant(context)),
-         :ok <- audit(form_id, renamed, context) do
+         {:ok, _files} <- move_files(form_id, from, to, tenant(context)),
+         :ok <- audit(input.arguments, renamed, context) do
       {:ok, %{renamed: renamed, skipped: skipped}}
     end
   end
@@ -156,12 +162,40 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
     end
   end
 
+  # The files of the entries that were moved, so that an entry's value and its
+  # file stay under one name (part of #2263). An entry that still holds `from`
+  # was skipped, and its file with it; so is one that has a file under `to`,
+  # which the unique index would refuse.
+  defp move_files(form_id, from, to, tenant) do
+    query =
+      from(f in "form_files",
+        join: s in "form_submissions",
+        on: s.id == f.form_submission_id,
+        where:
+          s.form_id == type(^form_id, Ecto.UUID) and f.field_name == ^from and
+            not fragment("jsonb_exists(?, ?)", s.data, ^from) and
+            fragment("jsonb_exists(?, ?)", s.data, ^to) and
+            fragment(
+              "NOT EXISTS (SELECT 1 FROM form_files o WHERE o.form_submission_id = ? AND o.field_name = ?)",
+              s.id,
+              ^to
+            )
+      )
+
+    query = if tenant, do: where(query, [f], f.org_id == type(^tenant, Ecto.UUID)), else: query
+
+    {moved, _rows} =
+      KilnCMS.Repo.update_all(query, set: [field_name: to, updated_at: DateTime.utc_now()])
+
+    {:ok, moved}
+  end
+
   defp tenant(%{tenant: nil}), do: nil
   defp tenant(%{tenant: tenant}), do: Ash.ToTenant.to_tenant(tenant, FormSubmission)
 
-  defp audit(_form_id, 0, _context), do: :ok
+  defp audit(_arguments, 0, _context), do: :ok
 
-  defp audit(form_id, renamed, context) do
+  defp audit(%{form_id: form_id, from: from, to: to}, renamed, context) do
     case context.actor do
       %User{} = user ->
         :org_setting_changed
@@ -171,7 +205,12 @@ defmodule KilnCMS.CMS.FormSubmission.RenameKey do
           request: (context.source_context || %{})[Recorder.context_key()],
           target_type: "form",
           target_id: form_id,
-          metadata: %{"setting" => "form_entries", "updated" => renamed}
+          metadata: %{
+            "setting" => "form_entries",
+            "updated" => renamed,
+            "from" => from,
+            "to" => to
+          }
         )
         |> case do
           {:error, error} -> {:error, error}

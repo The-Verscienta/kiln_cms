@@ -271,6 +271,26 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
     end
   end
 
+  describe "a token that cannot be revoked (#3991)" do
+    alias KilnCMS.Test.ShadowTable
+
+    # A tombstone with a live session token is still signed in.
+    test "fails and rolls back the erasure, which completes when run again" do
+      admin = user(:admin)
+      subject = user(:editor)
+      token = token_for(subject)
+
+      ShadowTable.shadow!("tokens", "purpose <> 'revocation'")
+      assert {:error, _error} = Accounts.anonymize_user(subject, actor: admin)
+      assert is_nil(Accounts.get_user!(subject.id, authorize?: false).anonymized_at)
+      assert Ash.get!(Token, token.jti, authorize?: false).purpose == "user"
+      ShadowTable.unshadow!()
+
+      assert {:ok, %{anonymized_at: %DateTime{}}} = Accounts.anonymize_user(subject, actor: admin)
+      assert Ash.get!(Token, token.jti, authorize?: false).purpose == "revocation"
+    end
+  end
+
   describe "export_user_data/1" do
     test "returns the account's own profile and notification preferences" do
       u = user(:editor, %{name: "Export Me", notify_on_publish: false})
@@ -338,6 +358,7 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
                site: Accounts.default_org().name,
                status: :active,
                role: :editor,
+               custom_role: nil,
                granted_role: :admin,
                granted_role_expires_at: expires,
                audiences: [@gated],
@@ -346,7 +367,8 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
                field_grants: %{"post" => ["title"]},
                field_read_grants: %{"post" => []},
                inserted_at: active.inserted_at,
-               decided_at: nil
+               decided_at: nil,
+               expired_at: nil
              }
 
       assert %{
@@ -358,6 +380,90 @@ defmodule KilnCMS.Accounts.AnonymizeUserTest do
              } = second
 
       assert {org_id, name, inserted_at} == {site.id, site.name, pending.inserted_at}
+    end
+
+    defp custom_role(org_id, name) do
+      Accounts.create_role!(
+        %{name: name, description: "Internal note", org_id: org_id, editable_types: ["post"]},
+        authorize?: false
+      )
+    end
+
+    defp exported_roles(user) do
+      Map.new(Accounts.export_user_data(user).site_memberships, &{&1.org_id, &1.custom_role})
+    end
+
+    test "names the custom role held on each site (#3033)" do
+      u = user(:viewer)
+      default = Accounts.default_org_id()
+      [site, bare] = [org("export-role"), org("export-no-role")]
+      membership(u, default, role_id: custom_role(default, "Blog editor").id)
+      membership(u, site.id, role_id: custom_role(site.id, "Blog editor").id, status: :pending)
+      membership(u, bare.id, [])
+
+      assert exported_roles(u) == %{
+               default => "Blog editor",
+               site.id => "Blog editor",
+               bare.id => nil
+             }
+
+      # The name only: not the role's id, description or grants.
+      entry = hd(Accounts.export_user_data(u).site_memberships)
+      refute Map.has_key?(entry, :role_id)
+      refute inspect(entry) =~ "Internal note"
+      assert entry.editable_types == []
+    end
+
+    test "never names a role the person doesn't hold (#3033)" do
+      u = user(:viewer)
+      default = Accounts.default_org_id()
+      membership(u, default, role_id: custom_role(default, "Own role").id)
+
+      # Another member's role on the same site, and one nobody holds.
+      other = user(:editor)
+      others = custom_role(default, "Somebody else's role")
+      membership(other, default, role_id: others.id)
+      custom_role(default, "Unassigned role")
+
+      assert exported_roles(u) == %{default => "Own role"}
+      assert exported_roles(other) == %{default => "Somebody else's role"}
+
+      export = inspect(Accounts.export_user_data(u), limit: :infinity)
+      refute export =~ "Somebody else's role"
+      refute export =~ "Unassigned role"
+
+      # A struct the caller filled in is not where the ids come from.
+      assert exported_roles(%{u | org_memberships: [%{role_id: others.id}]}) ==
+               %{default => "Own role"}
+    end
+
+    test "a row pointing at another site's role exports no name (#3033)" do
+      u = user(:viewer)
+      foreign = custom_role(org("export-foreign").id, "Foreign role")
+      # Seeded: the write is refused.
+      membership(u, Accounts.default_org_id(), role_id: foreign.id)
+
+      assert exported_roles(u) == %{Accounts.default_org_id() => nil}
+    end
+
+    test "the holder still can't read the role itself (#3033)" do
+      u = user(:editor)
+      role = custom_role(Accounts.default_org_id(), "Own role")
+      membership(u, Accounts.default_org_id(), role_id: role.id)
+
+      assert {:error, _refused} = Accounts.get_role(role.id, actor: u)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Accounts.list_roles(actor: u, authorize_with: :error)
+    end
+
+    test "a deleted role leaves no name (#3033)" do
+      u = user(:viewer)
+      role = custom_role(Accounts.default_org_id(), "Short-lived")
+      membership(u, Accounts.default_org_id(), role_id: role.id)
+      Accounts.destroy_role!(role, authorize?: false)
+
+      assert exported_roles(u) == %{Accounts.default_org_id() => nil}
     end
 
     test "an erased account's export shows its memberships as erasure left them" do

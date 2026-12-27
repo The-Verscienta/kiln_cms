@@ -87,7 +87,12 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
            :error,
            ash_error_message(error,
              forbidden: forbidden_message(),
-             fallback: gettext("The security alert settings could not be saved.")
+             fallback: gettext("The security alert settings could not be saved."),
+             labels: %{
+               disabled_kinds: gettext("Alerts"),
+               notify_admins: gettext("Notify this site's admins by bell and email"),
+               include_full_ip: gettext("Show the full IP address in alerts")
+             }
            )
          )}
     end
@@ -124,7 +129,8 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
            :error,
            ash_error_message(error,
              forbidden: platform_forbidden_message(),
-             fallback: gettext("The platform alert settings could not be saved.")
+             fallback: gettext("The platform alert settings could not be saved."),
+             labels: %{disabled_kinds: gettext("Alerts")}
            )
          )}
     end
@@ -337,7 +343,7 @@ defmodule KilnCMSWeb.SecurityAlertsLive do
   defp kind_description(:form_held_wrong_host),
     do:
       gettext(
-        "A form's first entry is held in Spam because its human-verification check was completed on a site this deployment doesn't serve. Once per form. On by default."
+        "A form's first entry is held in Spam because its human-verification check was completed on a hostname the form doesn't accept. Once per form. On by default."
       )
 
   @impl true

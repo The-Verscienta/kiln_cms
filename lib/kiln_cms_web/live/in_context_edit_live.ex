@@ -31,6 +31,8 @@ defmodule KilnCMSWeb.InContextEditLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.RoleExpiry
+
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.Collab
@@ -40,6 +42,7 @@ defmodule KilnCMSWeb.InContextEditLive do
   # Shared inline-editing engine (block working set + Ash write path), also used
   # by the Presentation console (#355).
   alias KilnCMSWeb.InlineEditing
+  alias KilnCMSWeb.VariantLookup
 
   # Idle delay before a draft edit autosaves. Runtime-configurable so callers can
   # tune it; tests drive the autosave deterministically instead of waiting.
@@ -52,14 +55,13 @@ defmodule KilnCMSWeb.InContextEditLive do
   @impl true
   def mount(%{"type" => type, "slug" => slug} = params, _session, socket) do
     actor = socket.assigns.current_user
-    locale = locale_param(params)
+    locale = KilnCMSWeb.Params.string(params, "locale")
 
     # Each failure has its own answer, so they are tagged rather than collapsed
     # into one "no such content": an unwritable record is not a missing one, and
     # the reader is sent somewhere useful.
     with ct when not is_nil(ct) <- ContentTypes.get(type, socket.assigns.current_org),
-         %_{} = record <-
-           fetch_by_slug(ct.type, slug, locale, actor, socket.assigns.current_org),
+         {:ok, record} <- fetch_by_slug(ct, slug, locale, actor, socket.assigns.current_org),
          {true, _ct, _record} <-
            {may_write?(record, actor, socket.assigns.current_org), ct, record} do
       {:ok, socket |> assign(:may_write?, true) |> mount_editor(ct, record, actor, params)}
@@ -72,7 +74,7 @@ defmodule KilnCMSWeb.InContextEditLive do
          |> put_flash(:info, gettext("You can view this content but not edit it."))
          |> push_navigate(to: ~p"/editor/preview/#{ct.type}/#{record.id}")}
 
-      :ambiguous ->
+      {:ambiguous, _locales} ->
         {:ok,
          redirect_to_editor(
            socket,
@@ -81,7 +83,15 @@ defmodule KilnCMSWeb.InContextEditLive do
            )
          )}
 
-      nil ->
+      # Not "no such content": it may well be there, the database didn't answer.
+      :unavailable ->
+        {:ok,
+         redirect_to_editor(
+           socket,
+           gettext("Couldn't open this content just now. Please try again in a moment.")
+         )}
+
+      _ ->
         {:ok, redirect_to_editor(socket, gettext("No such content to edit."))}
     end
   end
@@ -98,6 +108,28 @@ defmodule KilnCMSWeb.InContextEditLive do
   # Keyed on `:autosave`, the same action `ContentEditorLive.may_write?/3` asks
   # about, so the two consoles cannot disagree about who may edit a record.
   defp may_write?(record, actor, org), do: Ash.can?({record, :autosave}, actor, tenant: org)
+
+  # The temporary role this page was opened with has ended, and the one that is
+  # left still opens the route (`KilnCMSWeb.RoleExpiry`). It stays open rather
+  # than joining again because unsaved edits are held by this process alone
+  # (`@block_inputs`): a new one would start without them. Nothing here is drawn
+  # for an admin alone; what the role decided is who may read and write the
+  # record. A record already gone has nothing to read again.
+  @impl KilnCMSWeb.RoleExpiry
+  def role_ended(socket) do
+    %{record: record, current_org: org, current_user: actor} = socket.assigns
+    socket = assign(socket, :actor, actor)
+    read = if socket.assigns.gone, do: {:ok, record}, else: reread(socket)
+
+    cond do
+      read == :undecided -> :undecided
+      match?({:ok, _record}, read) and may_write?(record, actor, org) -> {:ok, socket}
+      true -> {:leave, {:type, to_string(socket.assigns.kind)}}
+    end
+  end
+
+  defp reread(socket),
+    do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(socket, socket.assigns.record.id) end)
 
   defp mount_editor(socket, ct, record, actor, params) do
     # Trash, purge and restore of this record, from anywhere (#2529,
@@ -146,49 +178,19 @@ defmodule KilnCMSWeb.InContextEditLive do
   # so this can return a *published* record to someone who may not author it,
   # which is exactly why `mount/3` now asks whether they may write it.
   #
-  # Locale is part of the identity (`[slug, locale]`), and shared block ids
-  # across locale variants (#502) make loading the wrong variant a silent
-  # cross-locale write: every edit and autosave lands on it. So an absent
-  # `?locale=` (an older bridge or a hand-typed URL, #1104) opens a variant only
-  # when the slug names exactly one, whatever its locale (#3370): with one there
-  # is nothing to choose between. With several it is a guess, and the answer is
-  # `:ambiguous` rather than the default (#2758). "One" counts the variants the
-  # actor can read, so a restricted editor who reads only the `fr` variant of a
-  # slug that also has an unreadable `en` one opens `fr`; the edit bar shows
-  # the record's locale either way.
-  defp fetch_by_slug(kind, slug, locale, actor, org) do
-    # Scope to the current site's org (epic #336) so in-context editing on one
-    # site's host only resolves that site's content.
-    filter = if locale, do: [slug: slug, locale: locale], else: [slug: slug]
-
-    case ContentTypes.list!(kind,
-           actor: actor,
-           tenant: org,
-           query: [filter: filter, select: [:id, :locale], limit: 2]
-         ) do
-      [_, _] when is_nil(locale) ->
-        :ambiguous
-
-      [%{id: id} | _] ->
-        load_record(kind, id, actor, org)
-
-      _ ->
-        nil
-    end
-  rescue
-    _ -> nil
-  end
-
-  defp load_record(kind, id, actor, org) do
-    ContentTypes.get_record!(kind, id,
+  # An absent `?locale=` (an older bridge or a hand-typed URL, #1104) opens a
+  # variant only when the actor can read exactly one; see `VariantLookup`. The
+  # edit bar shows the record's locale either way (#3370).
+  #
+  # Scoped to the current site's org (epic #336), so in-context editing on one
+  # site's host only resolves that site's content.
+  defp fetch_by_slug(ct, slug, locale, actor, org) do
+    VariantLookup.fetch(ct, slug, locale,
       actor: actor,
       tenant: org,
       load: [:category, :featured_image, :tags]
     )
   end
-
-  # nil when absent: `fetch_by_slug/5` decides what an absent locale means.
-  defp locale_param(params), do: KilnCMSWeb.Params.string(params, "locale")
 
   defp assign_record(socket, record) do
     typed = TypedBlocks.to_typed(record.blocks)

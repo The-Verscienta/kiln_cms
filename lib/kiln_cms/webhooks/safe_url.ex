@@ -5,7 +5,11 @@ defmodule KilnCMS.Webhooks.SafeUrl do
   Rejects private/link-local/metadata addresses, loopback hostnames, and
   (in production) non-HTTPS schemes. Optionally resolves hostnames and
   rejects any answer that maps to a blocked address.
+
+  Messages are returned untranslated; `dgettext_noop/2` only puts them in the
+  catalog, for the forms that show them (`translate_error/1`).
   """
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   @blocked_hostnames ~w(
     localhost
@@ -28,13 +32,13 @@ defmodule KilnCMS.Webhooks.SafeUrl do
          :ok <- validate_resolved(host) do
       :ok
     else
-      nil -> {:error, "must be a valid URL with a host"}
-      "" -> {:error, "must be a valid URL with a host"}
+      nil -> {:error, dgettext_noop("errors", "must be a valid URL with a host")}
+      "" -> {:error, dgettext_noop("errors", "must be a valid URL with a host")}
       {:error, message} -> {:error, message}
     end
   end
 
-  def validate(_), do: {:error, "must be a valid URL with a host"}
+  def validate(_), do: {:error, dgettext_noop("errors", "must be a valid URL with a host")}
 
   @doc """
   Like `validate/1`, but also resolves the host and returns the single validated
@@ -61,13 +65,13 @@ defmodule KilnCMS.Webhooks.SafeUrl do
          :ok <- validate_host(host) do
       pin_address(host)
     else
-      nil -> {:error, "must be a valid URL with a host"}
-      "" -> {:error, "must be a valid URL with a host"}
+      nil -> {:error, dgettext_noop("errors", "must be a valid URL with a host")}
+      "" -> {:error, dgettext_noop("errors", "must be a valid URL with a host")}
       {:error, message} -> {:error, message}
     end
   end
 
-  def resolve_pinned(_), do: {:error, "must be a valid URL with a host"}
+  def resolve_pinned(_), do: {:error, dgettext_noop("errors", "must be a valid URL with a host")}
 
   @doc """
   `resolve_pinned/1` for a bare host rather than a URL — for a connection that
@@ -114,10 +118,10 @@ defmodule KilnCMS.Webhooks.SafeUrl do
 
       true ->
         case resolve_addresses(base) do
-          {:ok, []} -> {:error, "hostname could not be resolved"}
+          {:ok, []} -> {:error, dgettext_noop("errors", "hostname could not be resolved")}
           {:ok, addresses} -> {:ok, addresses}
-          {:error, :timeout} -> {:error, "hostname resolution timed out"}
-          {:error, _reason} -> {:error, "hostname could not be resolved"}
+          {:error, :timeout} -> {:error, dgettext_noop("errors", "hostname resolution timed out")}
+          {:error, _reason} -> {:error, dgettext_noop("errors", "hostname could not be resolved")}
         end
     end
   end
@@ -140,20 +144,25 @@ defmodule KilnCMS.Webhooks.SafeUrl do
     {:ok, address} = :inet.parse_address(String.to_charlist(base))
 
     if blocked_address?(address),
-      do: {:error, "must not target private or link-local addresses"},
+      do: {:error, dgettext_noop("errors", "must not target private or link-local addresses")},
       else: {:ok, address}
   end
 
-  defp pin_resolved({:ok, []}), do: {:error, "hostname could not be resolved"}
+  defp pin_resolved({:ok, []}),
+    do: {:error, dgettext_noop("errors", "hostname could not be resolved")}
 
   defp pin_resolved({:ok, addresses}) do
     if Enum.any?(addresses, &blocked_ip?/1),
-      do: {:error, "must not resolve to a private or link-local address"},
+      do:
+        {:error, dgettext_noop("errors", "must not resolve to a private or link-local address")},
       else: {:ok, hd(addresses)}
   end
 
-  defp pin_resolved({:error, :timeout}), do: {:error, "hostname resolution timed out"}
-  defp pin_resolved({:error, _}), do: {:error, "hostname could not be resolved"}
+  defp pin_resolved({:error, :timeout}),
+    do: {:error, dgettext_noop("errors", "hostname resolution timed out")}
+
+  defp pin_resolved({:error, _}),
+    do: {:error, dgettext_noop("errors", "hostname could not be resolved")}
 
   defp parse_uri(url) do
     case URI.parse(url) do
@@ -165,8 +174,8 @@ defmodule KilnCMS.Webhooks.SafeUrl do
   defp validate_scheme(scheme) do
     cond do
       scheme in allowed_schemes() -> :ok
-      require_https?() -> {:error, "must use HTTPS"}
-      true -> {:error, "must use HTTP or HTTPS"}
+      require_https?() -> {:error, dgettext_noop("errors", "must use HTTPS")}
+      true -> {:error, dgettext_noop("errors", "must use HTTP or HTTPS")}
     end
   end
 
@@ -176,17 +185,18 @@ defmodule KilnCMS.Webhooks.SafeUrl do
 
     cond do
       base in @blocked_hostnames ->
-        {:error, "must not target loopback or internal hostnames"}
+        {:error, dgettext_noop("errors", "must not target loopback or internal hostnames")}
 
       String.ends_with?(base, ".local") ->
-        {:error, "must not target .local hostnames"}
+        {:error, dgettext_noop("errors", "must not target .local hostnames")}
 
       String.ends_with?(base, ".internal") ->
-        {:error, "must not target .internal hostnames"}
+        {:error, dgettext_noop("errors", "must not target .internal hostnames")}
 
       ip_literal?(base) ->
         if blocked_ip?(base),
-          do: {:error, "must not target private or link-local addresses"},
+          do:
+            {:error, dgettext_noop("errors", "must not target private or link-local addresses")},
           else: :ok
 
       true ->
@@ -221,14 +231,16 @@ defmodule KilnCMS.Webhooks.SafeUrl do
 
   defp check_resolved_addresses({:ok, addresses}) do
     if Enum.any?(addresses, &blocked_ip?/1),
-      do: {:error, "must not resolve to a private or link-local address"},
+      do:
+        {:error, dgettext_noop("errors", "must not resolve to a private or link-local address")},
       else: :ok
   end
 
   defp check_resolved_addresses({:error, :timeout}),
-    do: {:error, "hostname resolution timed out"}
+    do: {:error, dgettext_noop("errors", "hostname resolution timed out")}
 
-  defp check_resolved_addresses({:error, _}), do: {:error, "hostname could not be resolved"}
+  defp check_resolved_addresses({:error, _}),
+    do: {:error, dgettext_noop("errors", "hostname could not be resolved")}
 
   # Resolve in a supervised task with a hard timeout (#223): `:inet.gethostbyname`
   # blocks for the resolver's full timeout, so a slow/firewalled/NXDOMAIN target

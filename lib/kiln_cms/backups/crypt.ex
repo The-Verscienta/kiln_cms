@@ -27,6 +27,9 @@ defmodule KilnCMS.Backups.Crypt do
     * A **key id** is a short fingerprint of a recipient (`key_id/1`), for a
       manifest to say which key a backup needs without holding the key.
 
+  `generate_identity/0` makes a new identity; `encode_identity/1` and
+  `identity_file/1` give the forms `age-keygen -pq` writes.
+
   Losing the identity loses every backup encrypted to it. Nothing here can
   recover one.
 
@@ -41,9 +44,10 @@ defmodule KilnCMS.Backups.Crypt do
 
   ## Fail closed
 
-  Every operation checks that `:crypto` offers ML-KEM-768
-  (`KilnCMS.Crypto.Capabilities`) and refuses with `:unavailable` when it
-  does not. There is no fallback to a classical recipient.
+  Encrypting and decrypting check that `:crypto` offers ML-KEM-768
+  (`KilnCMS.Crypto.Capabilities`) and refuse with `:unavailable` when it
+  does not. Parsing and generating keys do not need it. There is no
+  fallback to a classical recipient.
   """
 
   alias KilnCMS.Backups.Crypt.{Bech32, Error, Format, XWing}
@@ -134,6 +138,55 @@ defmodule KilnCMS.Backups.Crypt do
       {:ok, _other_hrp, _data} -> {:error, :wrong_type}
       {:error, _reason} = error -> error
     end
+  end
+
+  @doc """
+  Generates a new age post-quantum identity from 32 random bytes, as
+  `age-keygen -pq` does.
+
+  Works on a node without ML-KEM-768 in `:crypto`: deriving the key pair
+  uses only Kiln's own ML-KEM key generation, hashes and X25519. Where
+  ML-KEM is available the new pair is also proven with a seal and an open,
+  as `parse_identity/1` does. `{:error, :invalid_key}` only when that proof
+  fails, which a working `:crypto` never does.
+
+  The identity is shown to an operator once (`identity_file/1`) and never
+  stored by Kiln.
+  """
+  @spec generate_identity() :: {:ok, Identity.t()} | {:error, :invalid_key}
+  def generate_identity do
+    with {:ok, key} <- derive(:crypto.strong_rand_bytes(32)) do
+      {:ok, %Identity{key: key}}
+    end
+  end
+
+  @doc """
+  The `AGE-SECRET-KEY-PQ-1…` form of an identity: bech32, upper case, as
+  `age-keygen -pq` writes it. `parse_identity/1` reads it back.
+
+  The result is the secret itself: never log it or put it in an error.
+  """
+  @spec encode_identity(Identity.t()) :: String.t()
+  def encode_identity(%Identity{key: key}),
+    do: @identity_hrp |> Bech32.encode(key.seed) |> String.upcase()
+
+  @doc """
+  The text of an identity file as `age-keygen` writes it: a `# created:`
+  line (UTC, to the second), a `# public key: age1pq1…` line, then the key,
+  ending in a newline. `parse_identity/1`, `age -d -i` and `restore.sh`
+  read it.
+
+  Holds the secret, like `encode_identity/1`.
+  """
+  @spec identity_file(Identity.t()) :: String.t()
+  def identity_file(%Identity{} = identity) do
+    created = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+    """
+    # created: #{created}
+    # public key: #{to_recipient(identity)}
+    #{encode_identity(identity)}
+    """
   end
 
   # Expands the seed and, where ML-KEM is available, proves the key pair works

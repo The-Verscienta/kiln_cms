@@ -125,9 +125,11 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert RegistrationPolicy.settings(site) ==
                {:ok,
                 %{
+                  registration_closed: false,
                   approval_required: false,
                   approval_for_site_sso: false,
-                  rejected_accounts: :keep
+                  rejected_accounts: :keep,
+                  expire_unconfirmed_after_days: nil
                 }}
 
       CMS.save_site_registration!(%{approval_for_site_sso: true},
@@ -137,7 +139,13 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
 
       assert RegistrationPolicy.settings(site.id) ==
                {:ok,
-                %{approval_required: false, approval_for_site_sso: true, rejected_accounts: :keep}}
+                %{
+                  registration_closed: false,
+                  approval_required: false,
+                  approval_for_site_sso: true,
+                  rejected_accounts: :keep,
+                  expire_unconfirmed_after_days: nil
+                }}
 
       CMS.save_site_registration!(%{rejected_accounts: :erase_unconfirmed},
         actor: user(:admin),
@@ -197,12 +205,15 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
   end
 
   describe "registering with a password" do
-    test "with approval off, nothing is queued and the account is what it always was" do
+    test "with approval off, nothing is queued and the account is a viewer of the site" do
       {email, result} = register()
       assert {:ok, user} = result
 
-      assert memberships(user.id) == []
-      # Membership-less: a viewer on the default org, as before #2251.
+      default_id = Accounts.default_org_id()
+
+      assert [%{organization_id: ^default_id, status: :active, role: :viewer}] =
+               memberships(user.id)
+
       assert Scoping.effective_tier(user, nil) == :viewer
       assert [_] = users_with(email)
     end
@@ -247,7 +258,7 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       assert Scoping.effective_tier(user, nil) == :none
     end
 
-    test "an open site's host cannot route around the default org's approval: queued there" do
+    test "an open site's sign-up gets that site only, not a way past the default org's approval" do
       default_id = Accounts.default_org_id()
       require_approval!(default_id)
       site = org("open-site")
@@ -255,21 +266,23 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       {_email, result} = register(tenant: site)
       assert {:ok, user} = result
 
-      assert [%{organization_id: ^default_id, status: :pending}] = memberships(user.id)
-      # Not the legacy viewer a membership-less account would be.
+      site_id = site.id
+      assert [%{organization_id: ^site_id, status: :active}] = memberships(user.id)
+      # Affiliated, so not the legacy viewer a membership-less account would be.
       assert Scoping.effective_tier(user, nil) == :none
       assert Scoping.audiences(user, default_id) == []
-      assert Scoping.effective_tier(user, site) == :none
+      assert Scoping.effective_tier(user, site) == :viewer
     end
 
-    test "default off and site off: nothing is queued, the legacy viewer as before" do
+    test "default off and site off: nothing is queued, a viewer of the site alone" do
       require_approval!(Accounts.default_org_id(), false)
       site = org("both-off")
 
       {_email, result} = register(tenant: site)
       assert {:ok, user} = result
-      assert memberships(user.id) == []
-      assert Scoping.effective_tier(user, nil) == :viewer
+      site_id = site.id
+      assert [%{organization_id: ^site_id, status: :active}] = memberships(user.id)
+      assert Scoping.effective_tier(user, nil) == :none
     end
 
     test "a site that requires approval queues on itself, whatever the default org says" do
@@ -467,6 +480,10 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
                :confirmed?,
                :email,
                :erased?,
+               # An erasure prediction (#2515): false unless `predict_erasure: true`.
+               :erases?,
+               # Turned away by the site's expiry, not an admin (#2515).
+               :expired?,
                :membership,
                :name,
                :registered_at
@@ -949,6 +966,34 @@ defmodule KilnCMS.Accounts.RegistrationApprovalTest do
       refute Enum.any?(events(ctx.site.id, :role_granted), &(&1.target_id == applicant.id))
       # The invitation is used up.
       assert KilnCMS.Accounts.Invitations.peek(invitation.__metadata__.token) == nil
+    end
+
+    @tag :console_host_declared
+    test "an approval that applies the invitation's custom role records it too (#4042)", ctx do
+      {applicant, row} = applicant(ctx.site.id)
+      name = "Desk #{System.unique_integer([:positive])}"
+      role = Accounts.create_role!(%{name: name, org_id: ctx.site.id}, actor: ctx.admin)
+
+      invitation =
+        Accounts.invite_to_org!(
+          %{
+            organization_id: ctx.site.id,
+            email: to_string(applicant.email),
+            role: :editor,
+            role_id: role.id
+          },
+          actor: ctx.admin
+        )
+
+      drain_oban()
+
+      assert {:ok, %{outcome: :joined}} = accept_existing(invitation)
+
+      assert reload(row).role_id == role.id
+      assert [_approved] = approvals(ctx.site.id, applicant)
+      assert [event] = events(ctx.site.id, :member_custom_role_changed)
+      assert event.target_id == applicant.id
+      assert event.metadata == %{"change" => "assigned", "role_id" => role.id}
     end
 
     @tag :console_host_declared

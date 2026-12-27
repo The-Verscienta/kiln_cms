@@ -6,6 +6,7 @@ defmodule KilnCMSWeb.AuthController do
   alias KilnCMS.Accounts.Errors.AlreadyRegistered
   alias KilnCMS.Accounts.Errors.ChallengeRequired
   alias KilnCMS.Accounts.Errors.PasswordResetRequired
+  alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.PasswordNotice
   alias KilnCMS.Accounts.PendingSignIn
   alias KilnCMS.Accounts.SessionEviction
@@ -317,8 +318,9 @@ defmodule KilnCMSWeb.AuthController do
 
   @doc """
   Where this user lands after signing in (#157): editors/admins default to the
-  console overview, viewers to the site root, and an explicit `return_to`
-  session value (safe-listed to local paths) wins. Shared by every sign-in
+  console overview, viewers to their account page, and the console page they
+  were sent to sign in from (`KilnCMSWeb.Plugs.ReturnTo`, the session's
+  `:return_to`, safe-listed to local paths) wins. Shared by every sign-in
   completion — the redirecting flows here and the JSON passkey ceremony
   (`PasskeyController`) — so the landing rules can't drift per method.
   """
@@ -404,6 +406,13 @@ defmodule KilnCMSWeb.AuthController do
       phase == :register and AlreadyRegistered.in?(reason) ->
         registration_requested(conn)
 
+      # The site takes no registrations. Said to anyone: the page says so
+      # too, and nothing about the address was looked up.
+      phase == :register and RegistrationRefused.reason(reason) == :closed ->
+        conn
+        |> put_flash(:error, gettext("Registration is closed on this site."))
+        |> redirect(to: ~p"/sign-in")
+
       true ->
         rejected(conn, activity, reason)
     end
@@ -416,8 +425,17 @@ defmodule KilnCMSWeb.AuthController do
   # verifies it before the action runs), so a made-up or spent one still lands
   # on sign-in like any other refusal: this tells the holder of a valid link,
   # and no one else, that the password was wrong.
+  #
+  # A site that closed registration since the account signed up refuses the
+  # confirmation too (`Changes.RefuseClosedConfirmation`), after the token
+  # and password checked out, so only the applicant is told.
   def failure(conn, {:confirm_new_user, :confirm} = activity, reason) do
+    closed? = RegistrationRefused.reason(reason) == :closed
+
     case {password_refused?(reason), confirm_token(conn.params)} do
+      _closed when closed? ->
+        registration_closed(conn)
+
       {true, token} when is_binary(token) ->
         conn
         |> put_flash(
@@ -447,6 +465,24 @@ defmodule KilnCMSWeb.AuthController do
     require Logger
     Logger.info("Magic-link request refused: #{inspect(error_kind(reason))}")
     magic_link_requested(conn)
+  end
+
+  # A reset finished on an unconfirmed account whose site has closed
+  # registration: it would confirm the account, so it is refused. The reset
+  # token was valid, so only its holder is told.
+  def failure(conn, {:password, :reset} = activity, reason) do
+    if RegistrationRefused.reason(reason) == :closed,
+      do: registration_closed(conn),
+      else: rejected(conn, activity, reason)
+  end
+
+  # A magic link followed to an unconfirmed account whose site has closed
+  # registration: the takeover that would confirm it is refused, and the
+  # sign-in with it. The link was valid, so only its holder is told.
+  def failure(conn, {:magic_link, :sign_in} = activity, reason) do
+    if RegistrationRefused.reason(reason) == :closed,
+      do: registration_closed(conn),
+      else: rejected(conn, activity, reason)
   end
 
   def failure(conn, activity, reason), do: rejected(conn, activity, reason)
@@ -541,6 +577,18 @@ defmodule KilnCMSWeb.AuthController do
     |> redirect(to: ~p"/sign-in")
   end
 
+  defp registration_closed(conn) do
+    conn
+    |> put_flash(
+      :error,
+      gettext(
+        "Registration is closed on the site this account signed up on, so its email address " <>
+          "can't be confirmed. Ask an administrator of the site for an invitation."
+      )
+    )
+    |> redirect(to: ~p"/sign-in")
+  end
+
   defp registration_requested(conn) do
     conn
     |> put_flash(
@@ -596,7 +644,6 @@ defmodule KilnCMSWeb.AuthController do
 
   @impl true
   def sign_out(conn, _params) do
-    return_to = SafeRedirect.local_path(get_session(conn, :return_to), ~p"/")
     # Read before `clear_session/2` empties the session (#2490).
     jti = KilnCMS.Accounts.Token.peeked_jti(get_session(conn, "user_token"))
 
@@ -613,7 +660,9 @@ defmodule KilnCMSWeb.AuthController do
     # `load_from_session`.
     |> delete_remember_me_cookie(to_string(@remember_me_cookie))
     |> put_flash(:info, gettext("You are now signed out"))
-    |> redirect(to: return_to)
+    # Never the session's `:return_to`: that is a console page to go to after
+    # signing IN, which would only send this visitor back to `/sign-in`.
+    |> redirect(to: ~p"/")
   end
 
   # `clear_session/2` revokes the session's token but tells nobody, so this

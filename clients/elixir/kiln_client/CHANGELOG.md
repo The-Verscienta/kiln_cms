@@ -142,6 +142,11 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Added
 
+- **`restore_revision/4` documents `"left_out"` (kiln_cms#3995).** Restoring a
+  revision can land without a value its field can't hold any more. The result
+  lists each one with `"field"`, `"reason"` and `"message"`. An older KilnCMS
+  refuses such a restore and doesn't send the key.
+
 - **The docs describe a form schema's `"steps"` (kiln_cms#2266).** A form an
   admin splits with page breaks is answered in steps. `form/2` returns a
   top-level `"steps"` from newer servers: one

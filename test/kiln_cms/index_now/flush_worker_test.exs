@@ -206,6 +206,21 @@ defmodule KilnCMS.IndexNow.FlushWorkerTest do
     assert settings().last_outcome == :failed
   end
 
+  test "422 drops the batch, which is not in the dropped count (#3986)" do
+    enable()
+    queue(@base <> "/a")
+    queue(@base <> "/b")
+    stub(&Plug.Conn.send_resp(&1, 422, ""))
+
+    flush()
+    assert queued() == []
+    status = settings()
+    assert status.last_outcome == :failed
+    assert status.last_http_status == 422
+    assert status.last_url_count == 2
+    assert status.last_dropped_count == 0
+  end
+
   test "a site that turned IndexNow off has its queue dropped, unsent" do
     CMS.save_site_index_now!(%{enabled: false}, authorize?: false, tenant: org_id())
     queue(@base <> "/a")
@@ -233,6 +248,16 @@ defmodule KilnCMS.IndexNow.FlushWorkerTest do
     assert queued() == []
     # The week-old URL and the old host's URL.
     assert settings().last_dropped_count == 2
+  end
+
+  test "a URL on another host is counted as dropped however briefly it waited, unsent" do
+    enable()
+    queue("https://old-domain.example/a")
+    no_request()
+
+    assert :ok = flush()
+    assert queued() == []
+    assert settings().last_dropped_count == 1
   end
 
   test "at most max_urls go in one request, oldest first; the rest wait" do

@@ -47,7 +47,7 @@ defmodule Mix.Tasks.Kiln.Search.MeasureFloor do
 
   For each query, the nearest `--limit` rows of every content type (or the
   one named by `--type`, or the row's own `type`), measured by **the semantic
-  leg hybrid search runs**: `KilnCMS.Search.semantic_neighbours/3` runs the
+  leg hybrid search runs**: `KilnCMS.Search.semantic_neighbors/3` runs the
   `:search_semantic_published` action under the same context `hybrid/3` uses,
   so it sees the query's locale, embedded rows, and published rows only —
   and ignores any floor already configured, because you cannot tune a
@@ -234,7 +234,7 @@ defmodule Mix.Tasks.Kiln.Search.MeasureFloor do
   # --- what to measure against -----------------------------------------------
 
   # One target per content type: `{type name, section plural, base}` where the
-  # base is what `Search.semantic_neighbours/3` measures — the compiled type's
+  # base is what `Search.semantic_neighbors/3` measures — the compiled type's
   # resource, or `Entry` scoped to one dynamic type's definition. Slugs are
   # unique only within a type (and `Entry` holds every dynamic type in one
   # table), so a target is never wider than a type, and every row is labelled
@@ -298,7 +298,7 @@ defmodule Mix.Tasks.Kiln.Search.MeasureFloor do
 
   # Every target's nearest rows, tagged with the type, merged nearest first.
   # Rank is per type — the rank the hybrid search's semantic leg gives, since
-  # `semantic_neighbours/3` runs that leg.
+  # `semantic_neighbors/3` runs that leg.
   defp neighbours(targets, query, opts) do
     targets
     |> Enum.flat_map(fn {type, _section, base} -> type_neighbours(type, base, query, opts) end)
@@ -306,7 +306,7 @@ defmodule Mix.Tasks.Kiln.Search.MeasureFloor do
   end
 
   defp type_neighbours(type, base, query, opts) do
-    case Search.semantic_neighbours(base, query, opts) do
+    case Search.semantic_neighbors(base, query, opts) do
       {:ok, rows} ->
         rows
         |> Enum.with_index(1)
@@ -343,7 +343,7 @@ defmodule Mix.Tasks.Kiln.Search.MeasureFloor do
   # it is), rather than reporting only that it was not near.
   defp lookup(targets, query, slug, opts) do
     Enum.find_value(targets, fn {type, _section, base} ->
-      case Search.semantic_neighbours(base, query, [slug: slug, limit: 1] ++ opts) do
+      case Search.semantic_neighbors(base, query, [slug: slug, limit: 1] ++ opts) do
         {:ok, [row]} -> row |> Map.put(:type, type) |> Map.put(:rank, nil)
         {:ok, []} -> nil
         {:error, error} -> Mix.raise("Reading #{type} failed: #{Exception.message(error)}")

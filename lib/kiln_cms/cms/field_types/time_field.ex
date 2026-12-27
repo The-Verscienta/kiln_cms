@@ -60,5 +60,5 @@ defmodule KilnCMS.CMS.FieldTypes.TimeField do
 
   defp pad(number), do: number |> Integer.to_string() |> String.pad_leading(2, "0")
 
-  defp message, do: "must be a time of day such as 09:30"
+  defp message, do: dgettext("errors", "must be a time of day such as 09:30")
 end

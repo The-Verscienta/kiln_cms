@@ -32,7 +32,7 @@ defmodule KilnCMS.CMS.ContentLinks do
   reference nobody can follow yet is not a link. It becomes one when
   `publish_changes` moves it into the live column.
 
-  A hard delete (`:purge`) removes the record's outgoing edges. Edges pointing
+  A hard delete (`:purge`, `:purge_expired`) removes the record's outgoing edges. Edges pointing
   **at** a trashed or purged record stay: they are the broken references the
   backlinks panel and `broken/2` report, and they go away when the referrer is
   next saved with the field cleared or re-pointed.

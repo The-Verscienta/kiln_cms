@@ -115,4 +115,29 @@ defmodule KilnCMS.CMS.EditorialReadScopeCachedTest do
     assert group_outside_a_connection(definition.name, org_id) == "entry"
     assert definition.name in Cache.peek(Cache.archived_type_names_key(org_id))
   end
+
+  test "a type keeps its grant key when it is archived and when it is restored", %{
+    org_id: org_id
+  } do
+    admin = user(:admin)
+    definition = definition!(admin, "cachedgrant")
+    types = Cache.archived_types_key(org_id)
+
+    key = fn ->
+      Task.await(Task.async(fn -> ContentTypes.grant_key(definition.id, org_id) end))
+    end
+
+    # A live type is answered from the registry alone.
+    assert key.() == definition.name
+    assert Cache.peek(types) == nil
+
+    CMS.destroy_type_definition!(definition, actor: admin)
+    assert key.() == definition.name
+    assert Cache.peek(types) == %{definition.id => definition.name}
+
+    [archived] = CMS.list_archived_type_definitions!(actor: admin)
+    CMS.restore_type_definition!(archived, actor: admin)
+    assert Cache.peek(types) == nil
+    assert key.() == definition.name
+  end
 end

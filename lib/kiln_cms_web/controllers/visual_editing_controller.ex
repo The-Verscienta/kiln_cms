@@ -31,6 +31,14 @@ defmodule KilnCMSWeb.VisualEditingController do
   an anonymous read. A front end whose token lapsed then learns
   it has to re-mint, instead of quietly rendering the published page.
 
+  ## Which language
+
+  `?locale=` picks the variant. Without it the caller gets the default locale's
+  variant when it can read one, else the only variant it can read. When it can
+  read several and none is the default, the answer is `404 ambiguous_locale`
+  rather than a guess (`KilnCMSWeb.VariantLookup`). A preview token names its own
+  record, so none of this applies to one.
+
   Cross-origin access is governed by `KilnCMSWeb.Plugs.ApiCORS` (the `/api`
   surface) exactly like the write API the bridge rounds-trips to. The whole
   surface can be turned off with `VISUAL_EDITING_ENABLED=false`.
@@ -43,6 +51,7 @@ defmodule KilnCMSWeb.VisualEditingController do
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.Params
   alias KilnCMSWeb.PreviewDraft
+  alias KilnCMSWeb.VariantLookup
 
   def show(conn, %{"type" => type, "slug" => slug} = params) do
     org_id = KilnCMSWeb.Tenant.current_org_id(conn)
@@ -68,6 +77,16 @@ defmodule KilnCMSWeb.VisualEditingController do
       {:error, :invalid_preview} ->
         ApiError.send(conn, :not_found, "invalid_preview", "Invalid or expired preview token.")
 
+      {:ambiguous, _locales} ->
+        ApiError.send(
+          conn,
+          :not_found,
+          "ambiguous_locale",
+          "This content exists in more than one language, and none is the site's default. " <>
+            "Name one with `?locale=`.",
+          source_parameter: "locale"
+        )
+
       :unavailable ->
         conn
         |> put_resp_header("retry-after", "2")
@@ -88,42 +107,22 @@ defmodule KilnCMSWeb.VisualEditingController do
   defp fetch(%{assigns: %{preview_grant: grant}}, ct, slug, params, _org_id),
     do: PreviewDraft.fetch(grant, ct, slug, Params.string(params, "locale"))
 
-  defp fetch(conn, ct, slug, params, org_id) do
-    locale = Params.string(params, "locale", KilnCMS.I18n.default_locale())
-
-    case fetch_by_slug(ct.type, slug, locale, Ash.PlugHelpers.get_actor(conn), org_id) do
-      nil -> :error
-      record -> {:ok, record}
-    end
-  end
-
-  # Load the live working copy by slug+locale, scoped by the actor's read policy
+  # The live working copy by slug, scoped by the actor's read policy
   # (editors/admins see drafts; anonymous sees published only) and by the request
-  # host's org (epic #336). Mirrors `KilnCMSWeb.InContextEditLive.fetch_by_slug/4`,
-  # scoped to a locale.
-  defp fetch_by_slug(kind, slug, locale, actor, org_id) do
-    case ContentTypes.list!(kind,
-           actor: actor,
-           tenant: org_id,
-           query: [filter: [slug: slug, locale: locale], select: [:id], limit: 1]
-         ) do
-      [%{id: id} | _] ->
-        ContentTypes.get_record!(kind, id,
-          actor: actor,
-          tenant: org_id,
-          # `:effective_seo_description` (#1102) for the same reason
-          # `KilnCMS.Firing.References.load_published/3` carries it: a preview
-          # fire that resolved the type's pattern against an unloaded category
-          # would show the overlay a `description` the published artifact
-          # disagrees with, which is what this bridge exists to prevent.
-          load: [:featured_image] ++ KilnCMS.Seo.Patterns.loads()
-        )
-
-      _ ->
-        nil
-    end
-  rescue
-    _ -> nil
+  # host's org (epic #336). Read-only, so an absent locale prefers the default
+  # one where the two editors would ask.
+  defp fetch(conn, ct, slug, params, org_id) do
+    VariantLookup.fetch(ct, slug, Params.string(params, "locale"),
+      actor: Ash.PlugHelpers.get_actor(conn),
+      tenant: org_id,
+      prefer_default: true,
+      # `:effective_seo_description` (#1102) for the same reason
+      # `KilnCMS.Firing.References.load_published/3` carries it: a preview
+      # fire that resolved the type's pattern against an unloaded category
+      # would show the overlay a `description` the published artifact
+      # disagrees with, which is what this bridge exists to prevent.
+      load: [:featured_image] ++ KilnCMS.Seo.Patterns.loads()
+    )
   end
 
   defp not_found(conn, message) do

@@ -1,3 +1,5 @@
+import {uploadMustWait} from "./connection_notice.js"
+
 // The body's picture door (texttile's uploads.js, adapted to LiveView uploads).
 //
 // A rich-text block that receives image files (paste or drop — see the
@@ -21,7 +23,7 @@ export const BodyImageUploader = {
     this.seen = new Set()
     this.onFiles = e => {
       const {files, after} = e.detail || {}
-      if (files && files.length) this.send(files, after || null)
+      if (files && files.length && !uploadMustWait()) this.send(files, after || null)
     }
     document.addEventListener("kiln:body-files", this.onFiles)
   },

@@ -18,10 +18,10 @@ defmodule KilnCMS.Billing.MembershipEvent do
   trail: you would get a status diff on one resource and an invisible array
   mutation on another.
 
-  `DocumentEvent` is the *block-level content* event log — `document_type` is
-  `one_of: [:page, :post]` and `KilnCMS.History.replay/3` folds its rows into
-  document state. Billing transitions are not documents, and widening that enum
-  would pollute the fold.
+  `DocumentEvent` is the *block-level content* event log — `document_type`
+  names a content type and `KilnCMS.History.replay/3` folds its rows into
+  document state. Billing transitions are not documents, and admitting them
+  there would pollute the fold.
 
   Written by `KilnCMS.Billing.Changes.RecordTransition` inside the same
   transaction as the status change and the recompute, so the three cannot
@@ -121,7 +121,9 @@ defmodule KilnCMS.Billing.MembershipEvent do
     end
 
     # Append-only for people — no person may write one and there is no
-    # `destroy` action at all. Same shape as `KilnCMS.History.DocumentEvent`.
+    # `destroy` action at all. `KilnCMS.History.DocumentEvent` has the same
+    # create and update shape (its two destroys, a document's purge and the
+    # retention prune, are the system actor's).
     # The entitlement trail is written by the billing pipeline and redacted by
     # GDPR erasure (`:anonymize_actor`), both of which now say so here (#1402)
     # rather than bypassing the block.

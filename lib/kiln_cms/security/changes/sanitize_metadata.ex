@@ -64,5 +64,8 @@ defmodule KilnCMS.Security.Changes.SanitizeMetadata do
   defp clean(value, max) when is_atom(value) and not is_nil(value),
     do: clean(Atom.to_string(value), max)
 
+  # A column value a newer release wrote (#3508), by its stored text.
+  defp clean(%KilnCMS.Types.UnknownAtom{value: value}, max), do: clean(value, max)
+
   defp clean(_value, _max), do: nil
 end

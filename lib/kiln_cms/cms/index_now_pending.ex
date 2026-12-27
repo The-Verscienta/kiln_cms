@@ -2,7 +2,7 @@ defmodule KilnCMS.CMS.IndexNowPending do
   @moduledoc """
   A URL waiting to be submitted to IndexNow (#2257), one row per site and URL.
 
-  `KilnCMS.IndexNow.handle_event/4` upserts a row when a public document is
+  `KilnCMS.IndexNow.handle_event/5` upserts a row when a public document is
   published, edited, unpublished or trashed; the upsert on `[:org_id, :url]` is
   the per-URL debounce (ten saves of one page are one row).
   `KilnCMS.IndexNow.FlushWorker` sends a site's rows in one request and deletes

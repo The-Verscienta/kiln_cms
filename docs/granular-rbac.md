@@ -158,6 +158,18 @@ Deliberate semantics:
   `editable_by` covers block-field granularity in the editor).
 - Relationship arguments (tags, related links) are curation, not attributes —
   ungoverned by grants.
+- **Changing an entry's type is held to both types' grants.** An update that
+  sends another `type_definition_id` must find that key, and every other field
+  it changes, in the old type's list and in the new type's; a type the editor
+  has no list for limits nothing. The team page doesn't offer
+  `type_definition_id` (the content editor never changes a type), so an editor
+  who moves entries through the API needs it added to `field_grants` from code.
+  What the entry takes along is in
+  [Change the type of an entry](extending-content.md#change-the-type-of-an-entry).
+- **A grant outlives its type.** Entries of an archived type stay editable, and
+  the type's `field_grants` and `field_read_grants` still apply to them. If
+  Kiln can't tell which type an entry has, an editor with any such list is
+  treated as allowed none of its fields.
 - Creates are ungoverned: authoring a *new* document is gated by
   `editable_types`; grants refine stewardship of existing content. The one
   exception is **duplication** (`KilnCMS.CMS.Duplication`), the only create
@@ -213,7 +225,8 @@ stale name is shown as "(not found)" in the pickers. Link fields are not
 granted on their own (they ride on the reference they belong to), and computed
 fields are never written by anyone.
 
-- **Only the keys the editor changes are judged.** Re-sending a stored value,
+- **Only the keys the editor changes are judged**, among the fields they can
+  read. Re-sending a stored value,
   in whatever spelling the form uses, is not a change, so saving a document
   whose other fields are out of the editor's reach works. A change outside the
   grant is refused with "custom_fields.price cannot be changed: outside your
@@ -231,7 +244,12 @@ fields are never written by anyone.
   types. The console shows a flexible field read-only unless the whole field is
   granted (the same as a group with only sub-field entries); the grant is
   enforced on every write path.
-- **A hidden field cannot be written** (below), on a create or an update.
+- **A hidden field cannot be sent at all** (below), on a create or an update.
+  Any value for it, the stored one and a blank included, is refused with
+  "custom_fields.notes cannot be changed: outside your field grant for this
+  content type", and nothing is written. Leave the key out: an update keeps
+  the stored value, and a create gets the field's default. A client that sends
+  back the `custom_fields` it read is fine, because a hidden field is not in it.
 
 ### Read: `field_read_grants`
 
@@ -262,9 +280,14 @@ may see, with the same type keys as `field_grants`:
 - **The editor does not see a hidden field anywhere**: not in the document
   form, the content list's columns, filter, sort and CSV/JSON export, version
   history and diffs, nor in JSON:API, GraphQL and MCP responses (mutation
-  responses included). Filtering or sorting on a hidden name answers like an
-  unknown field. A restricted editor's save leaves hidden values exactly as
-  stored.
+  responses and subscription pushes included). Filtering or sorting on a hidden
+  name answers like an unknown field. An editor from whom any type on the site
+  hides a field can't filter or sort by the whole `custom_fields` map either,
+  on content or through a category, tag, tag group or media item. A restricted
+  editor's save leaves hidden values exactly as stored.
+- **History goes by the type at the time.** For an entry that has changed type,
+  each version is shown under the grants for the type it had when the version
+  was written.
 - **A field they can read but not change is shown read-only** in the editor
   ("Your role can see this field but not change it."). This now also applies to
   an editor holding an old whole-attribute grant that omits `custom_fields`.
@@ -312,7 +335,7 @@ custom field must exist on the type for the read picker to appear.
 | "Pick at least one field, or choose None of them." | **Only these private fields** with nothing ticked. |
 | "... is not a valid field name for ..." | A `field_grants` or `field_read_grants` entry is malformed. |
 | "... is not a private custom field of ..." | A read grant names a field that is not private. |
-| "custom_fields.<name> cannot be changed: outside your field grant for this content type" | What the editor sees when they change a field outside their grant. |
+| "custom_fields.<name> cannot be changed: outside your field grant for this content type" | The editor changed a field outside their grant, or a client sent a field that is hidden from them. Leave the key out. |
 
 ## Phase 2, slice 4 (shipped) — custom roles + `/editor/team`
 
@@ -364,6 +387,13 @@ What the pickers store:
   it. A role saved without any change is not written at all (the page says
   "No changes."), because every role update drops the live connections of
   everyone holding the role.
+- **A form opened on older field grants is refused.** If the role's or member's
+  field grants changed after you clicked **Edit** (someone renamed a custom
+  field, which moves its grants, or another admin saved), **Save** writes
+  nothing. The form closes and the page says someone else changed it. Click
+  **Edit** again and redo the change. From code, `Accounts.update_role/3` and
+  `Accounts.update_org_membership/3` return `Ash.Error.Changes.StaleRecord`:
+  read the record again.
 - On a member, **Only these…** *replaces* the custom role's list or grant for
   that axis or type — it can widen past the role — and **No fields** overrides
   the role's grant. Under **Inherit**, the form shows what currently applies:
@@ -377,6 +407,26 @@ What the pickers store:
   A custom type's own name on a type axis reads "(not found)" because the type
   axes match custom types only through `entry`: such a key allows nothing.
   This is display only: the stored values are still the keys.
+
+### A field rename can copy account grants onto a membership
+
+Per-field grants can be set on the account itself, which applies on every site
+where neither the membership nor its custom role has a list for the type. When a
+custom field named in such a list is renamed, Kiln writes the account's list for
+that type onto the person's membership of the field's site, with the new name
+(#3903). They can do there what they could before, and the account's list still
+serves their other sites, where the old name may be another field. Write and read
+grants are copied separately. A membership or custom role that has its own list,
+even an empty one, gets no copy.
+
+**The copy stays.** On `/editor/team` the list shows as the member's own, and from
+then on a change to the account's list, or a list added to their custom role, no
+longer reaches this member for that type. To go back to following those, edit the
+member and set the type to **Inherit**.
+
+An account with no membership on any site follows the rename through its own list
+(fields of the default site only). Its open pages reconnect once, so they use the
+new name. The person stays signed in.
 
 ### Scope a custom role
 
@@ -417,15 +467,31 @@ stay signed in and reload under the new scope. A `mix kiln.fields.import
 --grants` dry run, or an import that rolls back, closes nobody's pages; an
 applied import closes them after it commits.
 
+A save, an import or a delete that changes a role's field grants is in the
+site's **Security log** as **Role field grants changed**, with who did it, how
+many entries and content types changed, and whether the role now allows more
+than before ([The security log](security-events.md#what-is-recorded)).
+
+Giving a member a custom role, another one or none is recorded there too, as
+**Member custom role changed**, with who did it, the member and the roles' ids,
+never their names. Deleting a role records one for each member who held it.
+
 ### Override one member's scope
 
-1. On `/editor/team`, click **Edit** on the member's row.
+1. On `/editor/team`, click **Edit** on the member's row. A viewer with no
+   custom role is listed under **Readers**, below the members, and can be found
+   there by email.
 2. Each axis starts at **Inherit (custom role, then account)**, with
    "Currently inherited: …" showing what applies now. Choosing a different
    **Custom role** in the same form updates that line.
 3. Choose **Only these types** (or, on a field-grant row, **Only these
    fields** or **No fields**) for the axis to override, tick the values, and
    click **Save**. The page says "Saved."
+
+A save that changes the member's own field grants is in the site's **Security
+log** as **Member field grants changed**, with who did it, how many entries and
+content types changed, and whether the grants now allow more than before
+([The security log](security-events.md#what-is-recorded)).
 
 ### When the pickers refuse a save
 

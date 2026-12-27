@@ -249,45 +249,11 @@ defmodule KilnCMS.Notifications.EditorialReadScopeMailTest do
       assert Notifications.entitled("comment_added", unscoped, %{context | author_id: unscoped.id}) ==
                :ok
 
-      # A job without a comment names the type itself; with neither, skipped.
-      assert Notifications.entitled("comment_mention", scoped, %{
-               org_id: tenant(),
-               content_type: "page"
-             }) == {:skip, :cannot_read_thread}
-
+      # Without a comment there is no thread to open.
       assert Notifications.entitled("comment_mention", scoped, %{org_id: tenant()}) ==
                {:skip, :cannot_read_thread}
 
       drain()
-    end
-
-    test "a legacy comment job is checked by the type it names" do
-      scoped = user(:editor, %{readable_types: ["post"]})
-      unscoped = user(:editor)
-
-      for person <- [scoped, unscoped], event <- ["comment_added", "comment_mention"] do
-        %{
-          "to" => address(person),
-          "event" => event,
-          "kind" => "page",
-          "title" => "Legacy #{unique()}",
-          "id" => Ecto.UUID.generate(),
-          "actor_name" => "Legacy Actor",
-          "excerpt" => "legacy excerpt",
-          "org_id" => tenant()
-        }
-        |> WorkflowMailWorker.new()
-        |> Oban.insert!()
-      end
-
-      # As in `SendTimeEntitlementTest`: the column default is the sandbox
-      # transaction's start, which would make every account look younger.
-      Repo.update_all(Oban.Job, set: [inserted_at: DateTime.utc_now()])
-      drain()
-
-      sent = emails()
-      assert to(sent, scoped) == []
-      assert length(to(sent, unscoped)) == 2
     end
   end
 

@@ -264,7 +264,8 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
 
   # The resource's messages are English strings fixed in its changes, so they
   # are mapped here, keyed on field + message, to gettext sentences. A message
-  # that is not one of ours (a framework constraint) falls back to Ash's text.
+  # that is not one of ours (a framework constraint) falls back to the
+  # shared formatter, with the page's labels (#3865).
   defp error_message(%Ash.Error.Forbidden{} = error),
     do: ash_error_message(error, forbidden: forbidden_message())
 
@@ -298,11 +299,22 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
         gettext("The list can hold at most %{max} entries.", max: vars[:max])
 
       {:cidrs, message} ->
-        lockout_error(message, vars) || Exception.message(error)
+        lockout_error(message, vars) || labelled_message(error)
 
       _other ->
-        Exception.message(error)
+        labelled_message(error)
     end
+  end
+
+  defp labelled_message(error) do
+    ash_error_message(error,
+      fallback: gettext("The admin allowlist could not be saved."),
+      labels: %{
+        cidrs: gettext("Allowed addresses and ranges"),
+        restrict_sign_in: gettext("Also restrict sign-in"),
+        pending_cidrs: false
+      }
+    )
   end
 
   # `RefuseAdminLockout`'s refusals, or nil for a message that is not one.

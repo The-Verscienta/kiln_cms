@@ -33,9 +33,25 @@ defmodule KilnCMSWeb.WebhookLive do
   Choosing Slack limits the picker to the security events and ticks them all.
   A Slack row wears a badge and shows no signing secret or Rotate secret:
   Slack checks no signature, so the URL is the credential.
+
+  ## Names in button labels (#2331, #3788)
+
+  Every button on a row names its endpoint by the masked URL. Endpoints whose
+  URLs mask to the same text also show, and are named with, the start of their
+  id. A Redeliver button names the event, the endpoint and the time.
+
+  ## Page checks (#3951)
+
+  Each Kiln-format endpoint lists the page addresses approved for read-back
+  checks (`KilnCMSWeb.WebhookLive.ReadbackTargets`), one per content type.
+  Saving one is the approval, so each event re-reads its endpoint or target as
+  this admin on this site, and the resource's policy has the last word.
   """
   use KilnCMSWeb, :live_view
 
+  import KilnCMSWeb.WebhookLive.ReadbackTargets, only: [readback_targets: 1]
+
+  alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
   alias KilnCMS.CMS.WebhookEndpoint
   alias KilnCMS.Webhooks
@@ -51,6 +67,9 @@ defmodule KilnCMSWeb.WebhookLive do
      |> assign(:available_events, WebhookEndpoint.events(socket.assigns.current_org.id))
      |> assign(:default_events, WebhookEndpoint.default_events(socket.assigns.current_org))
      |> assign(:edit, nil)
+     |> assign(:readback_edit, nil)
+     |> assign(:readback_openings, 0)
+     |> assign(:content_types, CMS.ContentTypes.options(socket.assigns.current_org))
      |> assign(:revealed, MapSet.new())
      |> assign(:rotated, MapSet.new())
      |> assign(:revealed_urls, MapSet.new())
@@ -66,7 +85,7 @@ defmodule KilnCMSWeb.WebhookLive do
          tenant: socket.assigns.current_org
        )
      )
-     |> assign(:form, create_form(actor, socket.assigns.current_org))
+     |> assign(:form, create_form(socket))
      |> load_endpoints()
      |> mark_health_notices_read()
      |> load_deliveries()}
@@ -86,7 +105,7 @@ defmodule KilnCMSWeb.WebhookLive do
       {:ok, endpoint} ->
         socket =
           socket
-          |> assign(:form, create_form(socket.assigns.actor, socket.assigns.current_org))
+          |> assign(:form, create_form(socket))
           |> load_endpoints()
 
         {:noreply, created(socket, endpoint)}
@@ -126,7 +145,7 @@ defmodule KilnCMSWeb.WebhookLive do
     socket =
       case CMS.get_webhook_endpoint(id, actor: actor, tenant: org) do
         {:ok, endpoint} ->
-          assign(socket, :edit, %{id: id, form: edit_form(endpoint, actor, org)})
+          assign(socket, :edit, %{id: id, form: edit_form(endpoint, socket)})
 
         {:error, _error} ->
           socket
@@ -255,7 +274,8 @@ defmodule KilnCMSWeb.WebhookLive do
            {:ok, _} <-
              CMS.update_webhook_endpoint(endpoint, %{active: !endpoint.active},
                actor: actor,
-               tenant: org
+               tenant: org,
+               context: socket.assigns.security_context
              ) do
         load_endpoints(socket)
       else
@@ -336,6 +356,13 @@ defmodule KilnCMSWeb.WebhookLive do
                 gettext("That delivery's endpoint was deleted, so it can't be redelivered.")
               )
 
+            # Stale the other way: a newer release set a status this one doesn't
+            # know (#3508), so the reloaded row has no button either.
+            {:error, :unknown_status} ->
+              socket
+              |> load_deliveries()
+              |> put_flash(:error, gettext("Couldn't redeliver that webhook."))
+
             _queued ->
               # So "Redeliver failed since" does not send it again (#2584).
               CMS.mark_webhook_delivery_redelivered(delivery,
@@ -360,14 +387,231 @@ defmodule KilnCMSWeb.WebhookLive do
 
     socket =
       with {:ok, endpoint} <- CMS.get_webhook_endpoint(id, actor: actor, tenant: org),
-           :ok <- CMS.destroy_webhook_endpoint(endpoint, actor: actor, tenant: org) do
-        socket |> load_endpoints() |> put_flash(:info, gettext("Webhook deleted."))
+           :ok <-
+             CMS.destroy_webhook_endpoint(endpoint,
+               actor: actor,
+               tenant: org,
+               context: socket.assigns.security_context
+             ) do
+        # The deliveries too: the endpoint's rows are now a deleted endpoint's.
+        socket
+        |> load_endpoints()
+        |> load_deliveries()
+        |> put_flash(:info, gettext("Webhook deleted."))
       else
         _ -> put_flash(socket, :error, gettext("Couldn't delete that webhook."))
       end
 
     {:noreply, assign(socket, :edit, nil)}
   end
+
+  # --- page checks (#3951) -----------------------------------------------------
+
+  # One form at a time, on the endpoint it was opened for.
+  def handle_event("add_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    socket =
+      case CMS.get_webhook_endpoint(id, actor: actor, tenant: org) do
+        {:ok, endpoint} ->
+          open_readback(socket, endpoint)
+
+        {:error, _error} ->
+          socket
+          |> assign(:readback_edit, nil)
+          |> load_endpoints()
+          |> put_flash(:error, gettext("That webhook no longer exists."))
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("edit_readback", %{"id" => id}, socket) when is_binary(id) do
+    {:noreply, with_readback_target(socket, id, &open_readback(socket, &1))}
+  end
+
+  def handle_event("cancel_readback", _params, socket),
+    do: {:noreply, assign(socket, :readback_edit, nil)}
+
+  def handle_event(
+        "validate_readback",
+        %{"readback" => params},
+        %{assigns: %{readback_edit: %{form: form} = edit}} = socket
+      )
+      when is_map(params) do
+    form = AshPhoenix.Form.validate(form, readback_params(params, edit))
+    {:noreply, assign(socket, :readback_edit, %{edit | form: form})}
+  end
+
+  def handle_event(
+        "save_readback",
+        %{"readback" => params},
+        %{assigns: %{readback_edit: %{form: form} = edit}} = socket
+      )
+      when is_map(params) do
+    case AshPhoenix.Form.submit(form, params: readback_params(params, edit)) do
+      {:ok, _target} ->
+        {:noreply,
+         socket
+         |> assign(:readback_edit, nil)
+         |> load_endpoints()
+         # The refusal of an earlier try, if it is still showing.
+         |> clear_flash(:error)
+         |> put_flash(:info, gettext("Page address saved."))}
+
+      {:error, form} ->
+        {:noreply, readback_refused(socket, %{edit | form: form})}
+    end
+  end
+
+  # The form was closed, or its page is older than this one.
+  def handle_event(event, _params, socket) when event in ["validate_readback", "save_readback"],
+    do: {:noreply, socket}
+
+  # The button says which of the two it does, and that is what happens: on a page
+  # older than the target, a flip would do the other.
+  def handle_event("switch_readback", %{"id" => id, "to" => to}, socket)
+      when is_binary(id) and to in ["on", "off"] do
+    {:noreply,
+     with_readback_target(socket, id, fn target ->
+       # Switching on approves the address, so it has to be the one on the page.
+       if to == "off" or shown?(socket, target),
+         do: switch_readback(socket, target, to == "on"),
+         else: readback_changed(socket)
+     end)}
+  end
+
+  def handle_event("remove_readback", %{"id" => id}, socket) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    {:noreply,
+     with_readback_target(socket, id, fn target ->
+       case CMS.destroy_readback_target(target, actor: actor, tenant: org) do
+         :ok ->
+           socket
+           |> assign(:readback_edit, nil)
+           |> load_endpoints()
+           |> put_flash(:info, gettext("Page address removed."))
+
+         {:error, _error} ->
+           put_flash(socket, :error, gettext("Couldn't remove that page address."))
+       end
+     end)}
+  end
+
+  defp switch_readback(socket, target, active?) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    case CMS.update_readback_target(target, %{active: active?}, actor: actor, tenant: org) do
+      {:ok, _target} ->
+        socket |> clear_flash(:error) |> load_endpoints()
+
+      {:error, error} ->
+        if KilnCMS.Readback.stale?(error),
+          do: readback_changed(socket),
+          else: put_flash(socket, :error, gettext("Couldn't save that page address."))
+    end
+  end
+
+  defp shown?(socket, target) do
+    approval = &Map.take(&1, [:url_template, :withdrawal_condition])
+
+    socket.assigns.readback_targets
+    |> Map.get(target.endpoint_id, [])
+    |> Enum.any?(&(&1.id == target.id and approval.(&1) == approval.(target)))
+  end
+
+  defp readback_changed(socket) do
+    socket
+    |> load_endpoints()
+    |> put_flash(
+      :error,
+      gettext(
+        "That page address changed since this page was loaded, so nothing was switched. Check it, then try again."
+      )
+    )
+  end
+
+  # Somebody else changed the target while the form was open. Saving would
+  # approve what this admin never saw, so the form starts again from what is
+  # stored, and says so.
+  defp readback_refused(socket, %{target_id: id, form: form} = edit) do
+    if Enum.any?(AshPhoenix.Form.raw_errors(form), &is_struct(&1, StaleRecord)) do
+      with_readback_target(socket, id, fn target ->
+        socket
+        |> load_endpoints()
+        |> open_readback(target)
+        |> put_flash(
+          :error,
+          gettext(
+            "That page address changed since you opened it, so nothing was saved. The form now shows the current values: check them, then save again."
+          )
+        )
+      end)
+    else
+      socket
+      |> assign(:readback_edit, edit)
+      |> put_flash(:error, gettext("Couldn't save that page address."))
+    end
+  end
+
+  # Each opening is numbered, for the ids of its fields. A form opened again in
+  # place would otherwise keep the browser's value in the focused field, which
+  # LiveView does not overwrite.
+  defp open_readback(socket, subject) do
+    %{actor: actor, current_org: org, readback_openings: n} = socket.assigns
+    opening = n + 1
+
+    {endpoint_id, target_id} =
+      case subject do
+        %WebhookEndpoint{id: id} -> {id, nil}
+        %CMS.ReadbackTarget{} = target -> {target.endpoint_id, target.id}
+      end
+
+    opts = [actor: actor, tenant: org, as: "readback", id: "readback-#{opening}"]
+
+    socket
+    |> assign(:readback_openings, opening)
+    |> assign(:readback_edit, %{
+      endpoint_id: endpoint_id,
+      target_id: target_id,
+      opening: opening,
+      form: readback_form(subject, opts)
+    })
+  end
+
+  # The id comes from the client, so the target is re-read as this admin on this
+  # site: another site's, or one removed since the page was drawn, is no target.
+  defp with_readback_target(socket, id, fun) do
+    case CMS.get_readback_target(id,
+           actor: socket.assigns.actor,
+           tenant: socket.assigns.current_org
+         ) do
+      {:ok, target} ->
+        fun.(target)
+
+      {:error, _error} ->
+        socket
+        |> assign(:readback_edit, nil)
+        |> load_endpoints()
+        |> put_flash(:error, gettext("That page address no longer exists."))
+    end
+  end
+
+  # The endpoint is the one the form was opened for, never one the browser names.
+  defp readback_params(params, %{target_id: nil, endpoint_id: endpoint_id}),
+    do: Map.put(params, "endpoint_id", endpoint_id)
+
+  defp readback_params(params, _edit), do: params
+
+  defp readback_form(%WebhookEndpoint{id: id}, opts) do
+    CMS.ReadbackTarget
+    |> AshPhoenix.Form.for_create(:create, [params: %{"endpoint_id" => id}] ++ opts)
+    |> to_form()
+  end
+
+  defp readback_form(%CMS.ReadbackTarget{} = target, opts),
+    do: target |> AshPhoenix.Form.for_update(:update, opts) |> to_form()
 
   # --- data ------------------------------------------------------------------
 
@@ -430,8 +674,20 @@ defmodule KilnCMSWeb.WebhookLive do
 
     listed = MapSet.new(endpoints, & &1.id)
 
+    readback_targets =
+      CMS.list_readback_targets!(
+        actor: socket.assigns.actor,
+        tenant: socket.assigns.current_org,
+        query: [sort: [document_type: :asc]]
+      )
+
+    short_ids = colliding_short_ids(endpoints)
+
     socket
     |> assign(:endpoints, endpoints)
+    |> assign(:short_ids, short_ids)
+    |> assign(:endpoint_names, Map.new(endpoints, &{&1.id, endpoint_name(&1, short_ids)}))
+    |> assign(:readback_targets, Enum.group_by(readback_targets, & &1.endpoint_id))
     |> update(:revealed, &MapSet.intersection(&1, listed))
     |> update(:rotated, &MapSet.intersection(&1, listed))
     |> update(:revealed_urls, &MapSet.intersection(&1, listed))
@@ -443,6 +699,63 @@ defmodule KilnCMSWeb.WebhookLive do
       |> Map.new(&{&1.id, default_since(&1)})
       |> Map.merge(Map.take(since, MapSet.to_list(listed)))
     end)
+    |> label_deliveries()
+  end
+
+  # Two URLs on one host with short paths mask to the same text (#3788), and
+  # showing more of either would show the credential (ADR 0028). Those rows,
+  # and only those, are told apart by the start of the endpoint's id, the same
+  # characters the security log shows for its target.
+  defp colliding_short_ids(endpoints) do
+    for {_masked, [_, _ | _] = alike} <-
+          Enum.group_by(endpoints, &Webhooks.display_url(&1.url)),
+        endpoint <- alike,
+        into: %{},
+        do: {endpoint.id, short_id(endpoint)}
+  end
+
+  defp short_id(%{id: id}), do: String.slice(id, 0, 8)
+
+  defp short_id_label(short_id), do: gettext("ID %{id}", id: short_id)
+
+  # What a button's label calls the endpoint: its masked URL, and its short id
+  # when that is not enough.
+  defp endpoint_name(endpoint, short_ids) do
+    masked = Webhooks.display_url(endpoint.url)
+
+    case short_ids[endpoint.id] do
+      nil -> masked
+      short_id -> "#{masked} (#{short_id_label(short_id)})"
+    end
+  end
+
+  # An endpoint added since the list was read has no name in it yet.
+  defp delivery_endpoint_name(delivery, names),
+    do: names[delivery.endpoint_id] || Webhooks.display_url(delivery.endpoint.url)
+
+  # Each Redeliver button names its delivery (#3788): the event, the endpoint
+  # and the time to the second. A bulk publish queues several in one second;
+  # those also carry the start of the delivery's id.
+  defp redeliver_labels(deliveries, names) do
+    deliveries
+    |> Enum.filter(& &1.endpoint)
+    |> Enum.group_by(&redeliver_label(&1, names))
+    |> Enum.flat_map(fn
+      {label, [delivery]} ->
+        [{delivery.id, label}]
+
+      {label, alike} ->
+        Enum.map(alike, &{&1.id, "#{label} (#{short_id_label(short_id(&1))})"})
+    end)
+    |> Map.new()
+  end
+
+  defp redeliver_label(delivery, names) do
+    gettext("Redeliver %{event} to %{url}, %{time}",
+      event: delivery.event,
+      url: delivery_endpoint_name(delivery, names),
+      time: Calendar.strftime(delivery.inserted_at, "%Y-%m-%d %H:%M:%S")
+    )
   end
 
   # An hour before the auto-disable, when there was one (the failures that
@@ -495,30 +808,46 @@ defmodule KilnCMSWeb.WebhookLive do
         load: [:endpoint]
       )
     )
+    |> label_deliveries()
+  end
+
+  # After either list is read: an endpoint added or deleted can change what the
+  # others are called. At mount the endpoints are read before the deliveries.
+  defp label_deliveries(%{assigns: assigns} = socket) do
+    assign(
+      socket,
+      :redeliver_labels,
+      redeliver_labels(assigns[:deliveries] || [], assigns.endpoint_names)
+    )
   end
 
   # Pre-checked with exactly the resource's default subscription for this org —
   # the list an endpoint created without naming events gets. It leaves out the
   # events that carry unpublished content (#1776); ticking every event here
   # used to send drafts to receivers that never asked for them.
-  defp create_form(actor, org),
-    do:
-      WebhookEndpoint
-      |> AshPhoenix.Form.for_create(:create,
-        actor: actor,
-        tenant: org,
-        as: "webhook",
-        params: %{"events" => WebhookEndpoint.default_events(org)}
-      )
-      |> to_form()
+  #
+  # Both forms carry the request's context, so the audit event of the save
+  # (#3800) has the address and browser it came from.
+  defp create_form(%{assigns: %{current_user: actor, current_org: org} = assigns}) do
+    WebhookEndpoint
+    |> AshPhoenix.Form.for_create(:create,
+      actor: actor,
+      tenant: org,
+      context: assigns.security_context,
+      as: "webhook",
+      params: %{"events" => WebhookEndpoint.default_events(org)}
+    )
+    |> to_form()
+  end
 
-  defp edit_form(endpoint, actor, org) do
+  defp edit_form(endpoint, %{assigns: %{actor: actor, current_org: org} = assigns}) do
     endpoint
     # Its own `id` so its inputs don't share the new form's DOM ids
     # (`webhook_url`); `as` keeps the `webhook[...]` param names.
     |> AshPhoenix.Form.for_update(:update,
       actor: actor,
       tenant: org,
+      context: assigns.security_context,
       as: "webhook",
       id: "webhook_edit"
     )
@@ -760,6 +1089,8 @@ defmodule KilnCMSWeb.WebhookLive do
                     </span>
                     <.endpoint_url
                       endpoint={endpoint}
+                      name={@endpoint_names[endpoint.id]}
+                      short_id={@short_ids[endpoint.id]}
                       revealed={MapSet.member?(@revealed_urls, endpoint.id)}
                     />
                     <span
@@ -805,6 +1136,7 @@ defmodule KilnCMSWeb.WebhookLive do
                   <.signing_secret
                     :if={endpoint.format != :slack}
                     endpoint={endpoint}
+                    name={@endpoint_names[endpoint.id]}
                     revealed={MapSet.member?(@revealed, endpoint.id)}
                     rotated={MapSet.member?(@rotated, endpoint.id)}
                   />
@@ -812,13 +1144,15 @@ defmodule KilnCMSWeb.WebhookLive do
                 <%!-- Every row's actions name their endpoint (#2331): a
                      screen reader listing buttons otherwise hears the same
                      "Delete" once per row. Each name starts with the visible
-                     label (WCAG 2.5.3) and carries the masked URL (#2245). --%>
+                     label (WCAG 2.5.3) and carries the masked URL (#2245), with
+                     the endpoint's short id when another row's URL masks to
+                     the same text (#3788). --%>
                 <div class="flex shrink-0 flex-wrap items-center gap-1">
                   <button
                     type="button"
                     phx-click="ping"
                     phx-value-id={endpoint.id}
-                    aria-label={gettext("Ping %{url}", url: Webhooks.display_url(endpoint.url))}
+                    aria-label={gettext("Ping %{url}", url: @endpoint_names[endpoint.id])}
                     class="btn btn-sm btn-default"
                   >
                     {gettext("Ping")}
@@ -827,7 +1161,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     type="button"
                     phx-click="toggle_active"
                     phx-value-id={endpoint.id}
-                    aria-label={toggle_label(endpoint)}
+                    aria-label={toggle_label(endpoint, @endpoint_names[endpoint.id])}
                     class="btn btn-sm btn-default"
                   >
                     {if endpoint.active, do: gettext("Disable"), else: gettext("Enable")}
@@ -836,7 +1170,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     type="button"
                     phx-click="edit"
                     phx-value-id={endpoint.id}
-                    aria-label={gettext("Edit %{url}", url: Webhooks.display_url(endpoint.url))}
+                    aria-label={gettext("Edit %{url}", url: @endpoint_names[endpoint.id])}
                     class="btn btn-sm btn-default"
                   >
                     {gettext("Edit")}
@@ -853,7 +1187,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-disable-with={gettext("Rotating…")}
                     data-confirm={rotate_confirmation()}
                     aria-label={
-                      gettext("Rotate secret for %{url}", url: Webhooks.display_url(endpoint.url))
+                      gettext("Rotate secret for %{url}", url: @endpoint_names[endpoint.id])
                     }
                     class="btn btn-sm btn-default"
                   >
@@ -868,9 +1202,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-click="delete"
                     phx-value-id={endpoint.id}
                     data-confirm={delete_confirmation()}
-                    aria-label={
-                      gettext("Delete webhook %{url}", url: Webhooks.display_url(endpoint.url))
-                    }
+                    aria-label={gettext("Delete webhook %{url}", url: @endpoint_names[endpoint.id])}
                     class="btn btn-sm btn-danger"
                   >
                     <.icon name="hero-trash" class="size-4" />
@@ -905,7 +1237,7 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-disable-with={gettext("Queuing…")}
                     aria-label={
                       gettext("Redeliver failed deliveries to %{url}",
-                        url: Webhooks.display_url(endpoint.url)
+                        url: @endpoint_names[endpoint.id]
                       )
                     }
                     class="btn btn-sm btn-default"
@@ -920,6 +1252,17 @@ defmodule KilnCMSWeb.WebhookLive do
                   </p>
                 </div>
               </form>
+
+              <%!-- A Slack endpoint hears about no content, so there is no page
+                   to look at. --%>
+              <.readback_targets
+                :if={endpoint.format == :kiln && !editing?(@edit, endpoint.id)}
+                endpoint={endpoint}
+                name={@endpoint_names[endpoint.id]}
+                targets={Map.get(@readback_targets, endpoint.id, [])}
+                types={@content_types}
+                edit={@readback_edit}
+              />
 
               <.form
                 :if={editing?(@edit, endpoint.id)}
@@ -948,6 +1291,8 @@ defmodule KilnCMSWeb.WebhookLive do
                     <span>{gettext("Current URL:")}</span>
                     <.endpoint_url
                       endpoint={endpoint}
+                      name={@endpoint_names[endpoint.id]}
+                      short_id={@short_ids[endpoint.id]}
                       revealed={MapSet.member?(@revealed_urls, endpoint.id)}
                     />
                   </p>
@@ -1037,6 +1382,14 @@ defmodule KilnCMSWeb.WebhookLive do
                     <code :if={delivery.endpoint_id && delivery.endpoint} class="text-xs">
                       {Webhooks.display_url(delivery.endpoint.url)}
                     </code>
+                    <%!-- On its own line: the cell cuts a long URL short. --%>
+                    <span
+                      :if={@short_ids[delivery.endpoint_id]}
+                      data-role="endpoint-short-id"
+                      class="block font-mono text-xs text-base-content/70"
+                    >
+                      {short_id_label(@short_ids[delivery.endpoint_id])}
+                    </span>
                     <%!-- The endpoint was deleted; the row keeps its URL copy
                          (#2330), shown masked like every URL (#2245). --%>
                     <code :if={is_nil(delivery.endpoint_id) and delivery.endpoint_url} class="text-xs">
@@ -1055,7 +1408,9 @@ defmodule KilnCMSWeb.WebhookLive do
                       "rounded px-1.5 py-0.5 text-xs font-medium",
                       delivery.status == :succeeded && "bg-success/15 text-success-ink",
                       delivery.status == :failed && "bg-error/15 text-error-ink",
-                      delivery.status == :pending && "bg-warning/15 text-warning-ink"
+                      delivery.status == :pending && "bg-warning/15 text-warning-ink",
+                      delivery.status not in [:succeeded, :failed, :pending] &&
+                        "bg-base-content/10 text-base-content/70"
                     ]}>
                       {delivery_status_label(delivery.status)}
                     </span>
@@ -1067,10 +1422,13 @@ defmodule KilnCMSWeb.WebhookLive do
                   </td>
                   <td class="text-right">
                     <button
-                      :if={delivery.status != :pending and not is_nil(delivery.endpoint_id)}
+                      :if={
+                        delivery.status in [:succeeded, :failed] and not is_nil(delivery.endpoint_id)
+                      }
                       type="button"
                       phx-click="redeliver"
                       phx-value-id={delivery.id}
+                      aria-label={@redeliver_labels[delivery.id]}
                       class="btn btn-sm btn-default"
                     >
                       {gettext("Redeliver")}
@@ -1089,6 +1447,7 @@ defmodule KilnCMSWeb.WebhookLive do
   attr :endpoint, :map, required: true
   attr :revealed, :boolean, required: true
   attr :rotated, :boolean, default: false
+  attr :name, :string, required: true, doc: "the endpoint's name in button labels"
 
   # The plaintext secret is rendered only while revealed; masked, the page
   # carries at most its last four characters (#2140).
@@ -1112,9 +1471,7 @@ defmodule KilnCMSWeb.WebhookLive do
             id={"copy-secret-#{@endpoint.id}"}
             phx-hook="Clipboard"
             data-clipboard-text={@secret}
-            aria-label={
-              gettext("Copy signing secret for %{url}", url: Webhooks.display_url(@endpoint.url))
-            }
+            aria-label={gettext("Copy signing secret for %{url}", url: @name)}
             class="btn btn-sm btn-default px-2 py-0.5 text-xs"
           >
             <.icon name="hero-clipboard-document" class="size-3.5" />
@@ -1125,9 +1482,7 @@ defmodule KilnCMSWeb.WebhookLive do
             id={"reveal-secret-#{@endpoint.id}"}
             phx-click="hide_secret"
             phx-value-id={@endpoint.id}
-            aria-label={
-              gettext("Hide signing secret for %{url}", url: Webhooks.display_url(@endpoint.url))
-            }
+            aria-label={gettext("Hide signing secret for %{url}", url: @name)}
             class="btn btn-sm btn-default px-2 py-0.5 text-xs"
           >
             <.icon name="hero-eye-slash" class="size-3.5" />
@@ -1150,9 +1505,7 @@ defmodule KilnCMSWeb.WebhookLive do
             id={"reveal-secret-#{@endpoint.id}"}
             phx-click="reveal_secret"
             phx-value-id={@endpoint.id}
-            aria-label={
-              gettext("Reveal signing secret for %{url}", url: Webhooks.display_url(@endpoint.url))
-            }
+            aria-label={gettext("Reveal signing secret for %{url}", url: @name)}
             class="btn btn-sm btn-default px-2 py-0.5 text-xs"
           >
             <.icon name="hero-eye" class="size-3.5" />
@@ -1170,18 +1523,19 @@ defmodule KilnCMSWeb.WebhookLive do
     if String.length(secret) >= 16, do: @mask <> " " <> String.slice(secret, -4, 4), else: @mask
   end
 
-  defp toggle_label(%{active: true} = endpoint),
-    do: gettext("Disable %{url}", url: Webhooks.display_url(endpoint.url))
-
-  defp toggle_label(endpoint),
-    do: gettext("Enable %{url}", url: Webhooks.display_url(endpoint.url))
+  defp toggle_label(%{active: true}, name), do: gettext("Disable %{url}", url: name)
+  defp toggle_label(_endpoint, name), do: gettext("Enable %{url}", url: name)
 
   defp delivery_status_label(:succeeded), do: gettext("Delivered")
   defp delivery_status_label(:failed), do: gettext("Failed")
   defp delivery_status_label(:pending), do: gettext("Retrying")
+  # A status a newer release wrote (#3508): its stored text.
+  defp delivery_status_label(unknown), do: to_string(unknown)
 
   attr :endpoint, :map, required: true
   attr :revealed, :boolean, required: true
+  attr :name, :string, required: true, doc: "the endpoint's name in button labels"
+  attr :short_id, :string, default: nil, doc: "set when another URL masks to the same text"
 
   # The endpoint's URL, masked unless this admin revealed it (#2245), with the
   # button that reveals or hides it.
@@ -1190,13 +1544,20 @@ defmodule KilnCMSWeb.WebhookLive do
     <code id={"webhook-#{@endpoint.id}-url"} class="truncate text-sm">
       {if @revealed, do: @endpoint.url, else: Webhooks.display_url(@endpoint.url)}
     </code>
+    <span
+      :if={@short_id}
+      id={"webhook-#{@endpoint.id}-short-id"}
+      class="shrink-0 font-mono text-xs text-base-content/70"
+    >
+      {short_id_label(@short_id)}
+    </span>
     <button
       :if={!@revealed}
       type="button"
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="reveal_url"
       phx-value-id={@endpoint.id}
-      aria-label={gettext("Reveal URL for %{url}", url: Webhooks.display_url(@endpoint.url))}
+      aria-label={gettext("Reveal URL for %{url}", url: @name)}
       class="btn btn-sm btn-default px-2 py-0.5 text-xs"
     >
       <.icon name="hero-eye" class="size-3.5" />
@@ -1208,7 +1569,7 @@ defmodule KilnCMSWeb.WebhookLive do
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="hide_url"
       phx-value-id={@endpoint.id}
-      aria-label={gettext("Hide URL for %{url}", url: Webhooks.display_url(@endpoint.url))}
+      aria-label={gettext("Hide URL for %{url}", url: @name)}
       class="btn btn-sm btn-default px-2 py-0.5 text-xs"
     >
       <.icon name="hero-eye-slash" class="size-3.5" />

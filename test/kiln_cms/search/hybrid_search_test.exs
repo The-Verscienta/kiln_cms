@@ -520,7 +520,7 @@ defmodule KilnCMS.Search.HybridTest do
     # test measures the corpus and places the floor relative to what it found.
 
     defp distance_of(page, query, admin) do
-      {:ok, rows} = Search.semantic_neighbours(:page, query, actor: admin, limit: 50)
+      {:ok, rows} = Search.semantic_neighbors(:page, query, actor: admin, limit: 50)
       %{distance: distance} = Enum.find(rows, &(&1.id == page.id))
       distance
     end
@@ -705,7 +705,7 @@ defmodule KilnCMS.Search.HybridTest do
 
     defp distance_by_slug(page, query, admin) do
       {:ok, [%{distance: distance}]} =
-        Search.semantic_neighbours(:page, query, actor: admin, slug: page.slug)
+        Search.semantic_neighbors(:page, query, actor: admin, slug: page.slug)
 
       distance
     end

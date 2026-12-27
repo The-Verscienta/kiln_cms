@@ -550,7 +550,7 @@ defmodule KilnCMS.SchemaExport do
         {name,
          property
          |> Map.put("x-kiln-graphql-kind", graphql_kind(definition))
-         |> put_graphql_item_kind(definition)}
+         |> put_graphql_inner_kinds(definition)}
       end)
     end)
     |> Map.put("x-kiln-graphql", graphql_target(ct))
@@ -559,14 +559,48 @@ defmodule KilnCMS.SchemaExport do
   defp graphql_kind(definition),
     do: definition |> KilnCMS.CMS.FieldKind.kind_for() |> Atom.to_string()
 
-  # A flexible field is a `list` like any `multiple` one; its items have a
-  # kind of their own, which is what the typed GraphQL selection keys on.
-  defp put_graphql_item_kind(property, definition) do
-    case KilnCMS.CMS.FieldKind.item_kind_for(definition) do
-      :flexible_item -> Map.put(property, "x-kiln-graphql-item-kind", "flexible_item")
-      _other -> property
-    end
+  # What is inside a value that is not a scalar, so the generated selection can
+  # name the kinds the field can hold and no others (#3346): a list's item kind,
+  # and the kinds of a group's sub-fields. A flexible field reports its item
+  # types together, its setting sub-fields apart from the rest. Every definition
+  # here is one the document already describes: no private field reaches it.
+  defp put_graphql_inner_kinds(property, definition) do
+    property
+    |> then(fn property ->
+      if definition.multiple,
+        do: Map.put(property, "x-kiln-graphql-item-kind", graphql_item_kind(definition)),
+        else: property
+    end)
+    |> put_graphql_sub_kinds(definition)
   end
+
+  defp put_graphql_sub_kinds(property, %{field_type: :group} = definition) do
+    Map.put(
+      property,
+      "x-kiln-graphql-sub-kinds",
+      graphql_kinds(FieldDefinition.group_fields(definition))
+    )
+  end
+
+  defp put_graphql_sub_kinds(property, %{field_type: :flexible} = definition) do
+    {settings, content} =
+      definition
+      |> item_types_of()
+      |> Enum.flat_map(&FieldDefinition.group_fields/1)
+      |> Enum.split_with(& &1.item_setting)
+
+    property
+    |> Map.put("x-kiln-graphql-sub-kinds", graphql_kinds(content))
+    |> Map.put("x-kiln-graphql-setting-kinds", graphql_kinds(settings))
+  end
+
+  defp put_graphql_sub_kinds(property, _definition), do: property
+
+  defp graphql_kinds(definitions),
+    do: definitions |> Enum.map(&graphql_kind/1) |> Enum.uniq() |> Enum.sort()
+
+  defp graphql_item_kind(definition),
+    do: definition |> KilnCMS.CMS.FieldKind.item_kind_for() |> Atom.to_string()
 
   defp graphql_target(%{source: :dynamic} = ct),
     do: %{"type" => "Entry", "type_name" => to_string(ct.type)}
@@ -729,6 +763,20 @@ defmodule KilnCMS.SchemaExport do
           },
           "required" => ["title"],
           "additionalProperties" => false
+        },
+        # Optional (#3951): an artifact fired before format_version 5 lacks it
+        # until it is re-fired, and a point-in-time read never has it.
+        "updated_at" => %{
+          "type" => "string",
+          "format" => "date-time",
+          "description" =>
+            "When the document was last written, in the webhook payload's `updated_at` " <>
+              "format. It can be later than the last webhook's value, so compare with " <>
+              "\"at or after\", never equality. Not a content revision: it can move " <>
+              "without the content changing, and the body can change without it moving " <>
+              "(an embedded fragment, a computed field, a setting); use the ETag to " <>
+              "detect a changed body. Absent on a point-in-time read (`?as_of=`) and on " <>
+              "an artifact fired before format version 5."
         }
       },
       "required" => ["blocks", "custom_fields", "id", "locale", "slug", "title", "type"],
@@ -739,9 +787,9 @@ defmodule KilnCMS.SchemaExport do
   # **Open**, though firing's own path is closed. `Firing.CustomFields.resolve/3`
   # projects onto the current definitions with a `Map.take` — but only on its
   # `recompute?: true` branch. Point-in-time delivery fires
-  # `custom_fields: :as_stored` and returns the stored map whole, and
-  # `?as_of=` is served from the very route this schema describes. So a field
-  # deleted last month still reaches a historical read, and a closed object
+  # `custom_fields: :as_stored`, which keeps the keys of the day, and `?as_of=`
+  # is served from the very route this schema describes. So a field renamed last
+  # month reaches a historical read under its old name, and a closed object
   # would make that legitimately-published document validate against nothing.
   #
   # Nothing is `required`, including definitions marked required. A definition
@@ -758,7 +806,8 @@ defmodule KilnCMS.SchemaExport do
       "description" =>
         "Admin-defined custom fields (`KilnCMS.CMS.FieldDefinition`). Open: a " <>
           "point-in-time read (`?as_of=`) serves the values stored at that " <>
-          "instant, which may include fields since removed from the registry.",
+          "instant under the names their fields had then. A field removed " <>
+          "since is left out.",
       "properties" => Map.new(definitions, &{&1.name, custom_field_schema(&1, section_displays)}),
       "additionalProperties" => true
     }
@@ -773,9 +822,9 @@ defmodule KilnCMS.SchemaExport do
     |> put_target_rules(definition)
     |> put_inverse(definition)
     |> put_link_fields(definition)
-    |> put_localization(Map.get(definition, :localization))
+    |> put_localization(FieldDefinition.localization_of(definition))
     |> put_section(Map.get(definition, :section), section_displays)
-    |> put_width(Map.get(definition, :width))
+    |> put_width(FieldDefinition.width_of(definition))
     |> put_widget(definition)
     |> put_number_options(definition)
   end
@@ -901,10 +950,15 @@ defmodule KilnCMS.SchemaExport do
   # only (`put_live_selection/2`), tag and category as ids.
   # Annotations for the reason the item bounds are: they govern writes and
   # purges, and tightening the cap leaves stored connections alone.
+  # A delete rule a newer release wrote (#3890) is exported as what it does
+  # here, `restrict`.
   defp put_target_rules(schema, %{field_type: :reference} = definition) do
     schema
     |> put_bound("x-kiln-max-sources", Map.get(definition, :max_sources))
-    |> put_bound("x-kiln-on-target-delete", delete_rule(Map.get(definition, :on_target_delete)))
+    |> put_bound(
+      "x-kiln-on-target-delete",
+      delete_rule(FieldDefinition.target_delete_of(definition))
+    )
     |> put_bound("x-kiln-selection", Map.get(definition, :selection))
     |> put_edit_inline(definition)
   end
@@ -1138,7 +1192,7 @@ defmodule KilnCMS.SchemaExport do
   # A rich `:text` field (the default `format`) holds sanitized HTML; saying
   # so lets a client pick its renderer without guessing. A plain one is text.
   defp base_custom_field_schema(:text, d) do
-    if Map.get(d, :format, :rich) == :rich,
+    if FieldDefinition.rich_text?(d),
       do: %{"type" => ["string", "null"], "contentMediaType" => "text/html"},
       else: %{"type" => ["string", "null"]}
   end

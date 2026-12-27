@@ -76,12 +76,18 @@ config :kiln_cms,
   backup_marker_sync_cron: false,
   backup_scheduler_cron: false,
   backup_hold_sweep_cron: false,
+  upgrade_request_sweep_cron: false,
   crawler_ranges_cron: false,
   index_now_sweep_cron: false,
+  readback_sweep_cron: false,
   private_args_scrub_cron: false,
   form_retention_cron: false,
+  registration_expiry_cron: false,
   billing_webhook_purge_cron: false,
-  billing_reconcile_cron: false
+  document_event_prune_cron: false,
+  billing_reconcile_cron: false,
+  media_derive_sweep_cron: false,
+  form_file_sweep_cron: false
 
 # No journey checks a crawler against a published range list, and a browser
 # run must make no outbound request to a search engine (#2586): nothing
@@ -99,6 +105,7 @@ config :kiln_cms, :totp_secret_backfill_on_boot, false
 config :kiln_cms, :erasure_backfill_on_boot, false
 config :kiln_cms, :section_layout_sweep_on_boot, false
 config :kiln_cms, :stranded_release_item_sweep_on_boot, false
+config :kiln_cms, :ml_dsa_key_generation_on_boot, false
 config :kiln_cms, :private_args_scrub_on_boot, false
 
 config :kiln_cms, token_signing_secret: "e2eTokenSigningSecretForBrowserTests0"
@@ -179,3 +186,9 @@ config :kiln_cms, KilnCMS.Accounts.BreachedPassword, enabled: false
 # cursors as JSON, which the untyped key of a reference or media field sort
 # (`CustomFieldQuery.Relations.sort_key/2`) cannot be. Production derives its own from SECRET_KEY_BASE (runtime/prod/web.exs).
 config :ash, keyset_signing_secret: "jYej/ofZdIEHVOvfnGVSthLTDsuKYDVWMrdqTUh3Fmc"
+
+# The backup setup page offers to make a key only where this node can encrypt,
+# and CI's OpenSSL has no ML-KEM. Making and downloading one needs neither
+# (#3824): say it can, so e2e/tests/backup_setup.spec.js covers the download.
+config :kiln_cms, KilnCMSWeb.BackupSetupLive,
+  encryption_reader: fn -> %{mode: :off, key_ids: [], ml_kem?: true} end

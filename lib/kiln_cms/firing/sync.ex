@@ -492,7 +492,9 @@ defmodule KilnCMS.Firing.Sync do
   # API disclosed it before. A purge deletes the artifacts, so this source
   # never names a purged document; the version of the purge does. Read
   # through `published_artifacts_org_json_fired_at_index`, which covers the
-  # filter and returns the id from the index.
+  # filter and returns the id from the index; for a window holding most of
+  # the corpus Postgres may walk the identity index in id order instead, and
+  # stop at the limit (`KilnCMS.Firing.SyncRefireIndexTest`).
   #
   # Each branch takes its own `limit` in id order before the union, so a
   # window holding a whole re-fired corpus is cut down in each branch rather

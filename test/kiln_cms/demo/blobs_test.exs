@@ -122,8 +122,19 @@ defmodule KilnCMS.Demo.BlobsTest do
         archived_at: DateTime.utc_now()
       })
 
+      # A file of a form entry (part of #2263).
+      Ash.Seed.seed!(KilnCMS.CMS.FormFile, %{
+        field_name: "cv",
+        filename: "cv.pdf",
+        content_type: "application/pdf",
+        byte_size: 1,
+        sha256: "abc",
+        storage_key: "form-a.pdf",
+        scanned_at: DateTime.utc_now()
+      })
+
       assert Blobs.referenced_keys() ==
-               {:ok, ~w(orig-a.png poster-a.jpg small-a.webp trashed.png)}
+               {:ok, ~w(form-a.pdf orig-a.png poster-a.jpg small-a.webp trashed.png)}
     end
   end
 

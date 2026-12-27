@@ -158,4 +158,84 @@ defmodule KilnCMSWeb.TranslationsExportControllerTest do
     assert error =~ "record not found"
     refute error =~ page.slug
   end
+
+  describe "the security log (#4042)" do
+    setup %{conn: conn} do
+      editor = authed_user(:editor)
+      conn = conn |> log_in(editor) |> put_req_header("user-agent", "xliff-test-agent")
+      %{conn: conn, editor: editor, page: page(editor)}
+    end
+
+    # The site's `translations_exported` events, oldest first.
+    defp exports(record) do
+      %{type: :translations_exported}
+      |> KilnCMS.Security.list_events!(authorize?: false, tenant: record.org_id)
+      |> Enum.reverse()
+    end
+
+    test "a file records who, from where, the type and how many, never the text or its name",
+         %{conn: conn, editor: editor, page: page} do
+      assert conn
+             |> get_export(%{"target" => "fr", "record" => ["page:#{page.id}"]})
+             |> response(200)
+
+      assert [event] = exports(page)
+
+      assert event.metadata == %{
+               "format" => "xliff",
+               "type" => "page",
+               "rows" => 1,
+               "target_locale" => "fr"
+             }
+
+      assert event.actor_id == editor.id
+      assert event.target_type == "content"
+      assert event.target_id == page.id
+      assert is_binary(event.ip)
+      assert event.user_agent == "xliff-test-agent"
+
+      stored = inspect(event, limit: :infinity, printable_limit: :infinity)
+      refute stored =~ page.slug
+      refute stored =~ "Downloadable"
+    end
+
+    test "a batch names its types and no one item", %{conn: conn, editor: editor, page: page} do
+      post = CMS.create_post!(%{title: "Batch", slug: slug(), locale: "en"}, actor: editor)
+      other = page(editor)
+      records = ["post:#{post.id}", "page:#{page.id}", "page:#{other.id}"]
+
+      assert conn |> get_export(%{"target" => "fr", "record" => records}) |> response(200)
+
+      assert [event] = exports(page)
+      assert %{"type" => "page,post", "rows" => 3} = event.metadata
+      assert event.target_type == nil
+      assert event.target_id == nil
+    end
+
+    test "a refusal and a HEAD record nothing", %{conn: conn, page: page} do
+      params = %{"target" => "fr", "record" => ["page:#{page.id}"]}
+
+      assert conn |> get_export(%{params | "target" => "zz"}) |> json_response(400)
+
+      assert build_conn()
+             |> log_in(authed_user(:viewer))
+             |> get_export(params)
+             |> json_response(403)
+
+      assert build_conn() |> get_export(params) |> json_response(403)
+      assert head(conn, ~p"/editor/translations/export.xlf?#{params}").status == 200
+
+      assert exports(page) == []
+    end
+
+    test "an event that can't be written does not fail the download", %{conn: conn, page: page} do
+      KilnCMS.Security.with_actor(nil, fn ->
+        assert conn
+               |> get_export(%{"target" => "fr", "record" => ["page:#{page.id}"]})
+               |> response(200) =~ "Downloadable"
+      end)
+
+      assert exports(page) == []
+    end
+  end
 end

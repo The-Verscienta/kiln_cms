@@ -521,10 +521,10 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
   defp reload_def(definition), do: CMS.get_field_definition!(definition.id, authorize?: false)
 
   # T12
-  test "a retype into a scalar list reshapes neither copy", ctx do
+  test "a retype into a scalar list converts both copies", ctx do
     notes = field!(ctx.admin, %{name: "notes_#{System.unique_integer([:positive])}"})
     post = live_post(ctx.admin, %{notes.name => "dark"})
-    saved = draft!(post, %{notes.name => "light"}, ctx.admin)
+    draft!(post, %{notes.name => "light"}, ctx.admin)
 
     CMS.update_field_definition!(
       notes,
@@ -533,9 +533,9 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
     )
 
     after_retype = reload(post)
-    assert after_retype.custom_fields[notes.name] == "dark"
-    assert held(after_retype)[notes.name] == "light"
-    assert after_retype.working_base == saved.working_base
+    assert after_retype.custom_fields[notes.name] == ["dark"]
+    assert held(after_retype)[notes.name] == ["light"]
+    assert WorkingCopy.reconcile(after_retype).conflicts == []
   end
 
   # T13

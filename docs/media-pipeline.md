@@ -47,36 +47,178 @@ Variants are made by `KilnCMS.Media.VariantWorker`, and a video's or audio
 file's duration and poster by `KilnCMS.Media.AVWorker` (see "Duration and
 poster frames" under [Video and audio](#video-and-audio-494)). Both run on
 the `:media` Oban queue after upload and read the original back from
-storage. What they do when that read fails depends on why (#3066):
+storage. What they do when that read fails depends on why (#3066, #3295):
 
-- **The original is definitely gone** (`KilnCMS.Storage.not_found?/1`: the
-  Local adapter's `:enoent`, an S3 `404`, a `:not_found` from an image backend
-  or plugin store). There is nothing to derive from, so the job completes and
-  logs a warning: "Variant processing for media (id): original unreadable
-  (…); nothing to derive." or "A/V processing for media (id): original
-  unreadable (…); nothing to probe."
-- **Any other failure** (an object-store timeout or `5xx`, an S3 `403`, a
-  full temp disk). The job logs "… could not read its original (…); will
-  retry." and fails, so Oban retries it. Both workers allow 3 attempts,
-  spread over about a minute by Oban's default backoff; after the third, Oban
-  discards the job. Each failed attempt is an Oban job error, so error
-  tracking (Sentry, when configured) records it.
+- **The file is gone, and the store is there.** There is nothing to derive
+  from, so the job completes and logs a warning: "Variant processing for media
+  (id): original unreadable (…); nothing to derive." or "A/V processing for
+  media (id): original unreadable (…); nothing to probe." A store says so with
+  an S3 `404` whose code is `NoSuchKey`, a `:not_found` from an image backend
+  or a storage adapter of your own, or, on the Local adapter, a missing file
+  in a directory that holds other files.
+- **Anything else.** An object-store timeout or `5xx`, an S3 `403`, a full
+  temp disk, a bucket that doesn't exist, a `404` that doesn't say what is
+  missing, or a Local media directory whose volume isn't mounted
+  ([Volume markers](#volume-markers)). The job logs "… could not read its
+  original (…); will retry." and fails, so Oban retries it.
 
-Until this release, a failed read from the operator's or a site's store
-completed the job silently, and the item was left with no dimensions and no variants, or
-no duration and no poster.
+A result that can't be stored, a full disk while encoding and an ffmpeg run
+that hits its time limit are retried the same way. Each logs its own warning
+that ends in "will retry." An image the encoder refuses, or a file ffprobe
+can't read, is finished: trying again would give the same answer.
 
-A discarded job is not re-run automatically. For an image, run
-`mix kiln.media.regenerate_variants` (or **Regenerate variants** on `/media`)
-once storage is healthy: an image with no variants and no recorded width
-counts as missing, so the default run picks it up. An A/V item has no such
-command; its probe runs again only when it is un-gated (see "Gating A/V"
-under [Video and audio](#video-and-audio-494)), so pick a poster by hand on
-the block or upload the file again.
+Both workers allow 3 attempts, spread over about a minute by Oban's default
+backoff. After the third, Oban discards the job, and the
+[sweep](#after-a-storage-outage) takes over. Each failed attempt is an Oban
+job error, so error tracking (Sentry, when configured) records it.
+
+Until a Local volume has [its marker](#volume-markers), Kiln can't recognize one
+case: a mount point that was written to while its volume was away. The directory
+then holds files, so an original that is only on the missing volume reads as
+gone, and the item is finished without its poster or variants. Mount the volume,
+then [ask again by hand](#process-media-again-by-hand).
 
 `VariantWorker` reads nothing for an item whose audience is not `:public`: its
 original is in private storage, so there is nothing at its public key, and a
 public variant would publish what the gate withholds. The job completes.
+
+### After a storage outage
+
+Kiln records on the item itself that it still needs its poster, duration or
+variants: at upload, after a rotate, a flip or a moved focal point, when a
+video is made public again, and for a bulk run. The record is cleared only
+when a job finishes, so an outage that outlasts the job's attempts doesn't
+lose the work (#3295). Nobody has to do anything once storage is back.
+
+`KilnCMS.Media.DeriveSweepWorker` runs at 35 minutes past each hour
+([`KILN_MEDIA_DERIVE_SWEEP_CRON`](environment-variables.md)) on the
+`media_maintenance` queue. Each run:
+
+1. **Checks each store that has items waiting**, with a one-byte read and 10
+   seconds to answer. The items of a store that doesn't answer wait for the
+   next run, and no attempt is counted. An image backend is not checked; its
+   items go straight to step 2.
+2. **Queues up to 50 items per site** on the `:media` queue, at the lowest
+   priority, those waiting longest since their last attempt first. An item is
+   left to its own job for the first hour, and skipped while a job for it is
+   waiting or running.
+
+An item that keeps failing is tried again after 1 hour, then 2, 4, 8, 16 and
+from then on every 24. A trashed item is not tried until it is restored, and a
+[quarantined upload](#the-deferred-strip-behind-a-quarantine-1122) not until
+its metadata strip releases it. The same run also asks for that strip again when
+it is overdue ([A held upload whose strip ran out of
+attempts](#a-held-upload-whose-strip-ran-out-of-attempts)).
+
+**When it gives up.** An item is given up on once an attempt made 32 days or
+more after it was asked for has also failed. One error in the log then names the
+item, and Kiln stops asking until something asks again. An item whose store
+doesn't answer can't be attempted, so it is never given up on: it waits for as
+long as the store is away, and the sweep's warning repeats on every run.
+
+Each run also gives a Local media volume [its marker](#volume-markers) if it has
+none, and logs an error while a marked one is away.
+
+Each run also deletes what a killed job left in the temp directory of the node
+it runs on: `kiln-av-<uuid>`, `kiln-avstrip-<uuid>`, `kiln-variant-<uuid>`, `kiln-encode-<uuid>` and
+`kiln-poster-<uuid>` files that nothing has written to for a day.
+
+What the log lines mean, and what to do:
+
+| Log line | What to do |
+| --- | --- |
+| "Media derive sweep: (store) did not answer (…); its items wait for the next run." (warning) | Bring the store back. The brackets hold the reason: `timeout`, `HTTP 503`, or "no such bucket, or an empty directory", which means a volume that isn't mounted or a wrong bucket name. The line repeats every run until the store answers. |
+| "Media (id) ((filename)) of site (id) has been waiting for its poster, duration or variants since (time) and is given up on after (n) more attempt(s). …" (error) | Fix the store the line names, then [ask again by hand](#process-media-again-by-hand). |
+| "Media (id): the file (key) in (store) is no longer used but could not be deleted (…). It stays there until it is deleted by hand." (warning) | Delete that key from that store. No item uses the file and nothing deletes it later. |
+| "Media (id): recording its derived files failed, and whether its row lists them could not be checked (…). …", or "changing its audience failed, and whether its row names the copy (key) in (store) could not be checked (…). …" (warning) | The database went away during the write. Once it is back, check whether the item still uses each key the line names, and delete the ones it doesn't from that store. |
+| "Media (id): could not record that it needs deriving (…). Its job is still queued, but nothing asks again if that job fails." (warning) | Nothing, unless the item ends up without its poster, duration or variants. Then ask again by hand. |
+| "media derive sweep failed for site (id): …" (error) | The other sites were still swept. The job fails too, naming the sites, and the next run tries again. If it repeats, the message says what is wrong. |
+
+The store is named as "the operator's store", "the site's own store (storage
+profile (id), site (id))" or "the image backend (name)", followed by "public
+copy" or "private copy". On the operator's S3 storage those are `S3_BUCKET`
+and `S3_PRIVATE_BUCKET`; on the Local adapter, the public and private
+directories.
+
+The recovered poster and duration show in the media library. A video or audio
+block takes the duration when the item is chosen, so a block placed before the
+recovery has none until the item is chosen again.
+
+### Trashed before it was processed
+
+A job that finds its item in the trash ends without doing anything, and a
+restore queues no new one. The item still says what it needs, so the
+[sweep](#after-a-storage-outage) does the work after the restore (#3901):
+
+- **An image, audio or video file** gets its variants, duration or poster on
+  the first run after the restore, so usually within the hour. The original is
+  served meanwhile.
+- **A held audio or video upload** gets its metadata strip on the same run and
+  stays held until then. If the sweep had already asked for that strip before
+  the item was trashed, the wait since that attempt still applies: half as long
+  as the upload had been held by then, up to 7 days.
+
+The wait is longer if the file was uploaded less than an hour ago (the sweep
+leaves it alone for that hour), its store doesn't answer, more than 50 items of
+the site are waiting, or the item had already failed (the sweep's backoff). With
+`KILN_MEDIA_DERIVE_SWEEP_CRON=false` nothing picks these up: run
+`mix kiln.media.regenerate_variants` for images and `mix kiln.media.reprocess_av`
+for audio and video. Neither strips a held upload, so delete that one and upload
+the file again.
+
+### Process media again by hand
+
+The sweep knows only the items that asked since the upgrade that added it
+(#3295). Ask by hand for the rest: items uploaded before that upgrade, items
+the sweep gave up on, and audio and video processed while ffmpeg wasn't
+installed (a run without ffmpeg counts as finished).
+
+**Audio and video.**
+
+1. Check that storage answers and that the nodes that run the `:media` queue
+   have ffmpeg.
+2. Run the command for the default site:
+
+   ```bash
+   mix kiln.media.reprocess_av
+   ```
+
+   On a release, which has no `mix`:
+
+   ```bash
+   bin/kiln_cms rpc 'KilnCMS.Release.reprocess_av()'
+   ```
+
+   It prints what it did:
+
+   ```
+   Enqueued 3 of 3 audio/video item(s) missing a duration or a poster (41 scanned) in org 00000000-0000-0000-0000-000000000001. Watch the :media queue.
+   ```
+
+3. With several sites, run it for each one, with `--org <uuid>`, or on a
+   release for all of them at once:
+
+   ```bash
+   bin/kiln_cms rpc 'Enum.each(KilnCMS.Accounts.list_org_ids(), &KilnCMS.Release.reprocess_av(org: &1))'
+   ```
+
+It picks every audio or video item with no duration, and every public video
+with no poster. An item that has both is left alone, and a poster an item
+already has is never replaced. The second number in the report can be higher
+than the first: an item with a job already waiting is not queued twice.
+
+- "ffprobe or ffmpeg is not installed on this node. …" is a warning. The jobs
+  are queued anyway, and add nothing unless the node that runs them has both.
+- "This needs the running application …": you used `eval`. Use `rpc`.
+- A file that never yields a duration or a poster is queued again on every
+  run, so don't put the command on a schedule.
+
+**Images.** Run `mix kiln.media.regenerate_variants`
+([Bulk regeneration](#bulk-regeneration)), which picks up an image that never
+got its variants. Two kinds need `--all`: a GIF, and an image that was rotated,
+flipped or given a new focal point, because it still has its earlier variants
+and so counts as done. **Regenerate variants** on `/media` always does all of
+the site's images, and is the way to do it on a release.
 
 ## Modern formats (#473)
 
@@ -686,71 +828,78 @@ of that happens on the request:
    **stores the stripped copy at the public key, releases the quarantine
    (a system-only action), deletes the private blob, and only then enqueues
    derivation** (`AVWorker` — probe, poster), which fetches from public storage
-   and must not run before promotion.
+   and must not run before promotion. The public copy is read back, and its size
+   checked, before the release, so the credentials must be able to read the
+   public store as well as write to it.
 4. Failure outcomes are the table's, one step later:
-   - **The private blob can't be read.** If the store says it is definitely
-     missing (`:enoent`, `:not_found`, an HTTP `404`), there is nothing to
-     strip: the job completes, logs "private blob unreadable", and leaves the
-     row to the reaper. Any other read error (an object-store timeout or
-     `5xx`, a full temp disk, an S3 `403`) fails the job with the warning
-     "Deferred metadata strip for media (id): could not read its private blob
-     (…); will retry.", and Oban retries it up to 5 attempts with backoff
-     (#2723). A storage hiccup therefore costs a few minutes, not the upload.
-     If every attempt fails, the reaper removes the row after its window, as
-     before. (An S3 bucket that answers `403` for a missing key, because the
-     credentials lack `s3:ListBucket`, ends that way too.) Before 1.11 any read
-     error completed the job, so an upload already reaped after a passing
-     fault can't be recovered: upload the file again. The derivation job the
-     release enqueues reads by the same rule
+   - **The private blob can't be read.** If the store is there and says it
+     doesn't have the file (S3's `NoSuchKey`, `:not_found`, or a missing file
+     in a Local directory that holds others), there is nothing to strip: the
+     job completes, logs "private blob unreadable", and leaves the row to the
+     reaper. Anything else (an object-store timeout or `5xx`, an S3 `403`, a
+     missing bucket, a volume that isn't mounted, a `404` that doesn't say what
+     is missing, a full temp disk) fails the job with the warning "Deferred
+     metadata strip for media (id): could not read its private blob (…); will
+     retry.", and Oban retries it up to 5 attempts with backoff (#2723). If
+     every attempt fails, the upload stays held and the
+     [sweep asks again](#a-held-upload-whose-strip-ran-out-of-attempts). The
+     derivation job the release enqueues reads by the same rule
      ([When a media job cannot read the original](#when-a-media-job-cannot-read-the-original)).
+   - **The public copy can't be stored or read back**, or the public
+     directory's volume isn't mounted: retried the same way. The upload stays
+     held and its private blob is kept
+     ([An empty public directory](#an-empty-public-directory)).
    - **The strip fails for a passing reason** (`insufficient_space`,
      `timeout`): retried the same way.
    - **The strip fails for a standing reason** (no ffmpeg, a container that
      can't be remuxed): under `REQUIRE_AV_METADATA_STRIP=true` the upload is
      **refused**: an error naming the item is logged, the row is purged, and
-     only then is the private blob deleted. If the purge fails, the blob is
-     kept with its row and the job fails, so Oban redoes the refusal. Without
-     `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it arrived, with
-     the same `:warning`.
+     only then are its files deleted: the private blob, and any copy an
+     earlier attempt stored at the public key. If the purge fails, the files
+     are kept with their row and the job fails, so Oban redoes the refusal.
+     Without `REQUIRE_AV_METADATA_STRIP` the upload is promoted as it
+     arrived, with the same `:warning`.
 5. `KilnCMS.Media.QuarantineReaper` (hourly, `KILN_MEDIA_QUARANTINE_REAPER_CRON`)
-   removes any item still quarantined after `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`
-   (24): a strip job that was never queued or never succeeded, retries
-   included, must not leave a private blob and a permanently held row. It
-   purges the row first and deletes the private blob only when the purge
-   succeeds (#2835). A purge that fails or is refused (the strip released
-   the item after the reaper listed it) leaves the blob alone, and the item
-   is not counted as reaped.
+   removes a held upload that can't be stripped, once it is older than
+   `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` (24). Age alone removes nothing: its
+   file must be gone, or its strip must have failed 5 times while storage was
+   answering ([below](#a-held-upload-whose-strip-ran-out-of-attempts)). It
+   purges the row first, and deletes the private blob and any copy at the
+   public key only when the purge succeeds (#2835). A purge that fails or is
+   refused (the strip released the item after the reaper listed it) leaves
+   the files alone, and the item is not counted as reaped.
 
    The reaper also leaves alone an item whose strip job is **executing right
    now and started within the last 2 hours 15 minutes** (#3068): the strip's
    longest time limit (2 hours, for the largest uploads, see
    [Large objects](#large-objects)) plus a 15-minute margin. It logs "Not
    reaping quarantined media (id): its metadata strip is running now." A
-   later sweep takes it if it is still quarantined then. A strip that is only
-   queued, scheduled or waiting for a retry does not hold the reaper off. A
-   strip still marked `executing` after that window was killed or orphaned,
-   so a paused queue or a dead node can't keep a row for ever: the item is
-   reaped on the next sweep. The window always ends before Oban Lifeline's
+   later run looks at it again if it is still quarantined then. A strip that
+   is queued, scheduled or waiting for a retry holds the reaper off too, unless
+   the file is gone. A strip still marked `executing` after that window was
+   killed or orphaned and no longer counts as running. The window always ends before Oban Lifeline's
    rescue (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default).
 
    If the row is purged anyway while the strip runs (by a sweep that checked
    just before the strip started, or from the media trash), the strip has
    already stored its copy at the public key, and its release comes back
-   stale. It then checks whether
-   any row with the item's id is left, trashed included. If none is, it
-   deletes the public copy and the private upload, and logs "Media (id) was
-   purged while its strip ran; withdrew the copy at its public key (key)."
-   Before this, that copy stayed public at a URL nothing recorded. A row
-   that still exists keeps both blobs. Nothing retries a withdraw, so a
-   failure is logged with the key for you to act on:
+   stale. It then checks whether the item's row, trashed included, still
+   names that key. If it does, both files stay. If it doesn't, because the
+   row is gone or because the item was released and then moved to another key
+   (gating it does that), the strip deletes the public copy and the private
+   upload, and logs "Media (id) was purged while its strip ran; withdrew the
+   copy at its public key (key)." Nothing retries a withdraw, so a failure is
+   logged with the key for you to act on:
    - "Media (id) was purged while its strip ran, and the copy at its public
      key (key) could not be deleted (…). It stays public until it is deleted
-     by hand." Delete that key from the item's **public** store.
+     by hand from (store)." Delete that key from the **public** store it names.
    - "Media (id)'s release was stale, and whether its row still exists could
      not be checked (…). Its public copy (key) will not be cleaned up
      automatically; …" Check whether the item is still in the media library
-     or its trash; if it isn't, delete that key from its public store.
-   - "Purged media (id) left its private blob (key) behind: …" See below.
+     or its trash under that key; if it isn't, delete the key from its public
+     store.
+   - "Purged media (id) left its private blob (key) behind in (store): …" See
+     below.
 
 If a private blob delete fails *after* a successful purge, the blob has no
 row and nothing deletes it later: see
@@ -836,6 +985,193 @@ A document is placed on content with the **`file` block** (title,
 description, and a download link) — separate from the `image` block, which
 never renders a document.
 
+### A held upload whose strip ran out of attempts
+
+The upload's own strip job is over within minutes, so a storage outage can
+outlast it. The upload then stays held, and the hourly
+[sweep](#after-a-storage-outage) (`KILN_MEDIA_DERIVE_SWEEP_CRON`) asks for the
+strip again (#3990), from an hour after the upload. It asks only while the
+upload's private store answers and, on the Local adapter, while the public
+volume is mounted; at most 50 per site and run. Each wait is half as long as the
+upload had been held at the last attempt, up to 7 days (#4021). Nobody has to do
+anything once storage is back. After an outage of a public S3 bucket, an upload
+held for weeks can wait up to 7 more days for its turn.
+
+The reaper deletes an upload only when it is older than
+`KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS` and one of these is true (a strip that
+**refuses** an upload still deletes it at once):
+
+- **Its file is gone.** The store is there and says it doesn't have it, and Kiln
+  knows it for the store it put the file in: the store has the marker Kiln left
+  in it, from before the upload
+  ([Volume markers](#volume-markers), [Bucket markers](#bucket-markers)).
+- **Its strip failed 5 times while storage was answering.** Only a strip the
+  sweep asked for counts, and only if it had read the whole file and then
+  ffmpeg hit its time limit or the job was killed while it ran. A download or an
+  upload of the stripped copy that fails, hangs or is cut off by a restart is not
+  counted, and neither is a strip that found no room on the temp disk.
+
+So an upload never goes because its store was away or the temp disk was full,
+however long. While it
+waits, the reaper logs one warning per store and reason on every run:
+"Keeping (n) quarantined upload(s) in (store) past (hours)h (media (id) and
+others): (reason)."
+
+| Reason in the line | What to do |
+| --- | --- |
+| "it did not answer (…); their metadata strip is tried again once it does" | Bring the store back. "no such bucket, or an empty directory" means a volume that isn't mounted or a wrong bucket name. |
+| "the store would not say whether their files are there (…)" | An `HTTP 403` means the credentials are wrong, or lack `s3:ListBucket` and the file is missing. A `404` that doesn't say what is missing can come from a proxy whose store is down. Fix that first. |
+| "their files are not there, and neither is the marker Kiln left in the store it put them in, …" | The private bucket setting names another bucket, or the marker object was deleted. Set the right bucket: nothing is lost, and the strips go on. If you moved to this bucket on purpose, see [Bucket markers](#bucket-markers). |
+| "their files are not there, and Kiln has not confirmed yet that this is the store it put them in. …" | No marker yet. Check that the volume is mounted or the bucket is the right one. If the files are gone for good, delete the items by hand. |
+| "their files are not there, and Kiln can't tell whether they ever were, because the private media directory is not on a mounted volume. …" | A directory that isn't on a volume of its own never gets a marker. If a volume belongs there, mount it. If the files are gone for good, delete the items by hand. |
+| "their files are not there, and the store would not say whether it is the one Kiln knows" | The marker could not be read. Look for the reasons in the rows above. |
+| "their files are not there, but they were uploaded before Kiln marked this store, …" | The files may be in the bucket or directory that was set before. Look there. If they are gone for good, delete the items by hand. |
+| "the private directory doesn't hold their files, nor any older one, as when its volume isn't mounted" | Only for the release's own `priv/private_uploads`, with `KILN_MEDIA_ROOT` unset. An upgrade replaced it, or the files were deleted. Set `KILN_MEDIA_ROOT`, and delete the items by hand. |
+| "their metadata strip is queued or running" | Nothing, unless it repeats for hours: then check that the `media` queue isn't paused and a node polls it. |
+| "their metadata strip was cut off, and its job is still marked running" | The node running it died, and nothing is tried again while the job looks alive. Oban's rescue ends it after `KILN_OBAN_RESCUE_AFTER_MINUTES`. If you turned that off, cancel the job by hand. |
+| "their metadata strip has not failed 5 times yet" | Nothing after an outage: the sweep tries again. If it repeats for days, look for "Deferred metadata strip for media (id)" lines. They name the cause, such as a public store that refuses the copy or can't be read, [a public volume that isn't mounted](#an-empty-public-directory), or `:insufficient_space` for a full temp disk. |
+
+If a file is really gone and Kiln can't be sure of it, delete the item in the
+media library and then from its trash. S3 credentials without `s3:ListBucket`,
+or a store whose `404` has no body, always need that.
+
+An upload too large for the 2-hour limit on a slow uplink
+([Large objects](#large-objects)) is cut off in a transfer every time. Kiln never
+deletes it for that: it is kept and tried again, after a few weeks about once a
+week. Give the server a faster link to the store, or delete the item and upload a
+smaller file.
+
+With the sweep turned off, no strip is tried again and none is counted, so the
+reaper removes only uploads whose file is gone.
+
+**Rolling back.** A release before this one deletes every held upload older than
+`KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`, whether or not its store was away. Set
+`KILN_MEDIA_QUARANTINE_REAPER_CRON=false` before you roll back while uploads are
+waiting.
+
+### Volume markers
+
+On the Local adapter, a volume that isn't mounted leaves its empty mount point
+behind. A file stored there disappears once the volume is mounted over it. So
+Kiln gives each media directory on a mounted volume a marker, a small
+`.kiln-volume` file with a random id, and records the id in the database (#4024).
+
+There is nothing to set. The hourly sweep marks the volumes of an existing
+installation, once more than half of the newest and of the oldest files the media
+library expects are in the directory. The public and the private directory have a
+marker each.
+
+**While a marked volume is away:**
+
+- Uploads are refused: the person uploading sees "couldn't be stored". The log
+  says "Refused to store a file: the public media directory is not the volume Kiln
+  stored its files in …".
+- A held upload stays held, and its strip isn't tried until the volume is back.
+- An item can't be restricted to an audience, or made public again. The editor
+  sees "couldn't relocate storage: …", and the file stays where it is.
+- No upload is deleted from the media library.
+
+Mount the volume. Everything goes on by itself.
+
+**If the files are gone for good** (the volume was lost, or the database was
+restored without its media), tell Kiln to use the directory as it is now, on the
+running node:
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:public)'
+```
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.trust_media_storage(:private)'
+```
+
+Only do that when there is nothing left to mount. It moves and deletes nothing.
+
+**Moving a volume.** `cp -a`, `rsync -a` and Kiln's own backups copy the marker.
+`cp *` leaves it behind. That is fine: Kiln marks the new volume when at least
+half of the newest five files are there. A directory where no file is expected is
+marked again with the other one, if both are on the same volume; if they aren't,
+run the command above for it. Stop Kiln while you copy, or set
+`KILN_MEDIA_QUARANTINE_REAPER_CRON=false`: the marker may arrive before the files
+do, and the reaper would take a held upload for gone.
+
+**A volume that is emptied by a redeploy**, such as a Kubernetes `emptyDir`, a
+tmpfs or an anonymous Docker volume, is marked like any other. After the redeploy
+its files are gone, and uploads are refused until you run the command above. Use a
+volume that lasts.
+
+**What never gets a marker**: the release's own `priv/uploads` (`KILN_MEDIA_ROOT`
+unset), and a directory on the same file system as the release or as `/`, which
+can't be unmounted. A container directory with no volume attached is one of these.
+Neither refuses an upload, with one exception: if a volume was marked for that
+media directory before, a plain directory in its place refuses uploads until it
+holds at least half of the newest five files. If you replaced the volume on
+purpose, run `KilnCMS.Release.trust_media_storage(:public)` and the same with
+`:private` (above).
+
+The public marker can be fetched at `/uploads/.kiln-volume`. The id means nothing
+anywhere else.
+
+**Not covered:**
+
+- **A volume that isn't marked yet.** Until the first hourly run after an
+  upgrade, a mount point that was written to looks like the volume. Upgrade with
+  the volumes mounted.
+- **A mount point that holds copies of the newest files too.** Keep the bare
+  mount points empty: with the volumes unmounted, nothing should be in them.
+- **An item deleted for good while its volume is away.** Its file is still on the
+  volume, and is there again, a public one at its old address, once it is mounted.
+
+### Bucket markers
+
+A private bucket setting that names the wrong bucket, if that bucket exists,
+answers "no such file" for every held upload. So Kiln leaves a small object,
+`kiln-store-marker`, in the private bucket after it has read a held upload from
+it, and records its id and the time (#4021). It is written once. The reaper deletes an upload
+as gone only when the marker is there, and was recorded before the upload.
+Otherwise it keeps the upload and logs why.
+
+- Don't let a lifecycle rule expire `kiln-store-marker`. Without it nothing is
+  lost, but uploads whose file is gone are no longer cleaned up.
+- **Moving to another bucket with its files:** copy the marker too. A sync of the
+  whole bucket does. Turn the reaper off for the whole move, or an upload that
+  the first sync missed is deleted as gone:
+  1. Set `KILN_MEDIA_QUARANTINE_REAPER_CRON=false` and restart (or stop uploads).
+  2. Sync the bucket.
+  3. Switch the setting to the new bucket and restart.
+  4. Sync again, for what was uploaded in between.
+  5. Remove `KILN_MEDIA_QUARANTINE_REAPER_CRON` and restart.
+- **Moving without them:** held uploads from before the move are kept until you
+  delete them by hand. Run `KilnCMS.Release.trust_media_storage(:private)`
+  (above), and the next held upload marks the new bucket. This is for the
+  operator's bucket: a site's own can't be changed in place.
+- Uploads aren't refused because of a bucket's marker. One made while the wrong
+  bucket was set has its file there. Copy such files over before you change the
+  setting back. The reaper keeps a held one if Kiln had read any held upload from
+  the wrong bucket after it was made; otherwise it takes it for gone.
+- When Kiln reads a held upload but the store doesn't show the marker (it has
+  none, or refuses the read), the recorded time moves to now. That can also happen
+  in the right bucket, after a passing error. Uploads from before then whose file
+  is gone are kept until you delete them by hand.
+
+### An empty public directory
+
+Before a public volume has its marker, an empty public directory is either a new
+installation's or the mount point of a volume that isn't mounted. Kiln tells them
+apart by the media library: if another item, on any site and in the trash or not,
+should have its file there, the volume is taken to be away (#4020). Files whose
+name starts with a dot, and `lost+found`, don't count as files. While it looks
+away, held uploads aren't released and an item can't be made public again, as
+[above](#volume-markers). Ordinary uploads are accepted.
+
+Mount the volume, and the next attempt goes through. If it is mounted and the
+directory is empty all the same, the library's files are missing: the database
+was restored or copied without its media, the site moved from S3 to local
+storage without its files, or `KILN_MEDIA_ROOT` isn't set and an upgrade
+replaced the release directory that held them. Put the files back. If they are
+gone for good, run `KilnCMS.Release.trust_media_storage(:public)` on a volume; in
+any other directory, put a file whose name doesn't start with a dot.
+
 ### Bounding ffmpeg
 
 Four limits, covering different failure modes:
@@ -874,7 +1210,8 @@ that raised or timed out could, so a `TMPDIR` that filled up over time on
 an older release may hold such files. A stripped copy can still be in use
 while a deferred strip stores it, for up to that job's 2-hour limit, so
 delete only `kiln-poster-*` and `kiln-avstrip-*` files more than three hours
-old.
+old. The hourly [sweep](#after-a-storage-outage) deletes `kiln-poster-*` files
+after a day by itself, on the node it runs on, but never `kiln-avstrip-*`.
 
 ### Gated documents
 
@@ -927,12 +1264,12 @@ the key: see
 A private blob whose row is gone is an orphan: it is never served (private
 storage has no URL), but it takes space and holds a file someone deleted.
 Kiln deletes a private blob when the row that recorded it goes, on three
-paths, and each logs the key when that delete fails:
+paths, and each logs the key and the store when that delete fails:
 
 | Log line (`:error`) | Written by |
 | --- | --- |
-| "Reaped media (id) left its private blob (key) behind: …" | the quarantine reaper (step 5 of the deferred strip) |
-| "Purged media (id) left its private blob (key) behind: …" | the strip's refusal (step 4), **Delete permanently** in the media trash, and a strip that withdrew its copy (step 5) |
+| "Reaped media (id) left its private blob (key) behind in (store): …" | the quarantine reaper (step 5 of the deferred strip) |
+| "Purged media (id) left its private blob (key) behind in (store): …" | the strip's refusal (step 4), **Delete permanently** in the media trash, and a strip that withdrew its copy (step 5) |
 
 A quarantined item that is moved to the trash is hidden from both the strip
 job and the reaper, which read only rows outside the trash. **Delete
@@ -974,11 +1311,14 @@ releases before these paths deleted them, and the copy a gating change
 leaves when its transaction rolls back. Nothing logs the last two.
 
 **To remove an orphan**, search the error log for the two lines above, take
-the key, and delete it from that item's private store: `priv/private_uploads`
-on the Local adapter, the `S3_PRIVATE_BUCKET` bucket, or, for an item kept in
-a site's bucket, that site's private bucket. The line names the key but not
-the store, so on a deployment with per-site buckets check each in turn. The
-key is a fresh UUID and its row is gone, so nothing else uses it.
+the key, and delete it from the store the line names. "The operator's store,
+private copy" is the private directory on the Local adapter
+(`priv/private_uploads`, or `private` under `KILN_MEDIA_ROOT`), or the
+`S3_PRIVATE_BUCKET` bucket. "The site's own store (storage profile (id), site
+(id)), private copy" is the private bucket of that storage profile. The key is
+a fresh UUID and its row is gone, so nothing else uses it. Lines logged before
+the store was named (#3295) give only the key: with per-site buckets, check
+each in turn.
 
 If a need is ever measured, the safer design is record-based: when a delete
 fails, record the key in a table, and let a job retry it after checking that
@@ -1073,7 +1413,9 @@ video's intrinsic dimensions, and a poster frame taken one second in.
 your image (`apk add ffmpeg` / `apt-get install -y ffmpeg`) to get those
 three things. Without it every step no-ops: the upload still stores and still
 plays, it simply has no duration and no generated poster, and an editor picks
-a poster image by hand — which the `video` block supports either way.
+a poster image by hand — which the `video` block supports either way. After
+installing ffmpeg, run `mix kiln.media.reprocess_av` for the items uploaded
+without it ([Process media again by hand](#process-media-again-by-hand)).
 
 Note that ffprobe writes `width`/`height` for a video exactly as libvips does
 for an image, so **`width` alone does not mean "this is an image"** anywhere
@@ -1187,8 +1529,8 @@ local-disk storage too. The 2-hour cap keeps the job inside Oban's rescue
 window (`KILN_OBAN_RESCUE_AFTER_MINUTES`, 3 hours by default), so a long
 strip is never taken for an orphan and started a second time. At the cap, a
 500 MB video needs an uplink of about 1.1 Mbit/s; on a slower one the largest
-uploads time out on every attempt, and the reaper removes them once they are
-older than `KILN_MEDIA_QUARANTINE_MAX_AGE_HOURS`. Lowering the variable
+uploads time out on every attempt, and stay held while the sweep tries them
+again. Lowering the variable
 lengthens the limit, up to the cap. Before 1.15 every strip had a flat 10
 minutes, so a large video on a slow uplink was never promoted. A strip job
 queued before the upgrade sizes itself from the item's size cap, or keeps 10
@@ -1265,7 +1607,7 @@ is never due while the object is being read, however long that takes. Only
 one completion can claim a job, so a second, concurrent completion of the
 same token is refused with `422 not_uploaded`. When the completion ends:
 
-* **It found the staged object.** It deletes the object and makes the job due
+* **It read the staged object**, or found one of the wrong size. It deletes the object and makes the job due
   at once, keeping the claim, so the token stays spent. The job then deletes
   again: a no-op, or the retry of a delete that failed.
 * **It found nothing** (the client completed before its `PUT` landed, or the
@@ -1274,12 +1616,19 @@ same token is refused with `422 not_uploaded`. When the completion ends:
   original schedule, so the same token can be completed again. Which error
   depends on why (#3334): the store said the object isn't there (a `404`)
   answers `422 not_uploaded`, so finish the `PUT` first; any other failure to
-  ask (a `5xx`, throttling, a timeout) answers `503 storage_unavailable` with
+  ask (a `5xx`, throttling, a timeout, a bucket that doesn't exist) answers `503 storage_unavailable` with
   `retry-after: 5`, so retry the same completion. Before 1.15 every failure
   read as `not_uploaded`. On a private bucket whose key lacks
   `s3:ListBucket`, S3 answers `403` for an object never uploaded, which reads
   as `storage_unavailable` too; those retries end when the token expires and
   its cleanup runs. An empty staged object answers `422 size_mismatch`.
+* **The store failed during the copy** (#4019): a `5xx`, a timeout, throttling,
+  a missing bucket, or a `404` that doesn't say what is missing, after the object
+  was found. The object stays, the claim is
+  given back as above, and the client gets `503 storage_unavailable`, so
+  the same completion can be retried without uploading again. An object that is
+  gone by then answers `422 not_uploaded`, and a full temp disk on the server
+  `502 storage_failed`; both spend the token.
 * **It died** (the node went down mid-copy). The heartbeat dies with it, the
   lease lapses, and the job deletes the object.
 * **It lost the claim anyway** (the heartbeat stalled past the lease and the

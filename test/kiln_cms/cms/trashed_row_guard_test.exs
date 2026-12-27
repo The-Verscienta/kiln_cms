@@ -187,6 +187,42 @@ defmodule KilnCMS.CMS.TrashedRowGuardTest do
       end
     end
 
+    # Ash's bulk path, which the APIs write through, skips the `UPDATE`, and
+    # the row filter with it, when no column changes, and then still manages
+    # the relationships (#3900). So an action that manages one from an
+    # argument needs something that always changes a column.
+    test "every update action that manages a relationship always changes a column" do
+      always_writes = [
+        Ash.Resource.Change.OptimisticLock,
+        KilnCMS.CMS.Changes.TouchOnManagedArguments
+      ]
+
+      # The last two call `Ash.Changeset.manage_relationship` themselves.
+      managing_changes = [
+        Ash.Resource.Change.ManageRelationship,
+        KilnCMS.I18n.Changes.ApplySharedFields,
+        KilnCMS.CMS.Changes.PromoteWorkingCopy
+      ]
+
+      managing =
+        for resource <- [CMS.MediaItem | @content_resources],
+            %{type: :update} = action <- Ash.Resource.Info.actions(resource),
+            modules = for(%{change: {module, _opts}} <- action.changes, do: module),
+            Enum.any?(managing_changes, &(&1 in modules)) do
+          assert Enum.any?(always_writes, &(&1 in modules)),
+                 "#{inspect(resource)}.#{action.name} manages a relationship, but a write " <>
+                   "that changes no column skips its trash filter over the APIs"
+
+          {resource, action.name}
+        end
+
+      assert {CMS.MediaItem, :update} in managing
+      assert {CMS.MediaItem, :update_metadata} in managing
+      assert {CMS.Page, :update} in managing
+      assert {CMS.Page, :sync_shared_fields} in managing
+      assert {CMS.Page, :publish_changes} in managing
+    end
+
     defp archived_at_refs(nil), do: []
 
     defp archived_at_refs(filter) do

@@ -39,6 +39,7 @@ config :kiln_cms, :totp_secret_backfill_on_boot, false
 config :kiln_cms, :erasure_backfill_on_boot, false
 config :kiln_cms, :section_layout_sweep_on_boot, false
 config :kiln_cms, :stranded_release_item_sweep_on_boot, false
+config :kiln_cms, :ml_dsa_key_generation_on_boot, false
 
 # Keep DNS checks and the port-25 preflight off the network in tests; explicit
 # `dns:`/`tcp:` opts in DnsCheck tests still override these.
@@ -107,6 +108,11 @@ config :kiln_cms, KilnCMS.Accounts.SignInVelocity, enabled: false
 # checks two URLs on one stub host wait for it.
 config :kiln_cms, KilnCMS.Links.External, req_options: [plug: {Req.Test, KilnCMS.Links.External}]
 config :kiln_cms, KilnCMS.Links.Throttle, per_host: {10_000, 1_000}
+
+# Read-back checks (#3951): off until a test approves a target, and then every
+# look goes to a Req.Test stub. The pacing is widened for the reason above.
+config :kiln_cms, KilnCMS.Readback, req_options: [plug: {Req.Test, KilnCMS.Readback}]
+config :kiln_cms, KilnCMS.Readback.Throttle, per_host: {10_000, 1_000}
 
 # S3 storage adapter: dummy credentials + route ExAws HTTP through a Req.Test
 # stub, so the adapter is exercised end-to-end (signing included) with no live S3.

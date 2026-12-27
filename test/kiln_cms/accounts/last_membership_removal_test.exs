@@ -17,6 +17,8 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalTest do
   import KilnCMS.OrgFixtures, only: [org: 1]
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.LegacyAffiliation
+  alias KilnCMS.Accounts.LegacyAudiencesWorker
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.SessionEviction
@@ -240,6 +242,73 @@ defmodule KilnCMS.Accounts.LastMembershipRemovalTest do
                events(default_org(), :role_revoked),
                &(&1.target_id == erased.id and &1.metadata["level"] == "platform")
              )
+    end
+  end
+
+  describe "audiences left on the account" do
+    test "are cleared with the last membership, so the boot job carries nothing" do
+      admin = user(:admin)
+      site = org("audiences-last")
+
+      for org_id <- [site.id, default_org()] do
+        reader = user(:viewer, %{audiences: [:member]})
+        remove!(member!(reader, org_id, :viewer, %{audiences: [:member]}), admin)
+
+        assert reload(reader).audiences == []
+        assert :ok = LegacyAudiencesWorker.perform(%Oban.Job{})
+        assert Accounts.list_memberships_for_user!(reader.id, authorize?: false) == []
+        assert Scoping.audiences(reload(reader), default_org()) == []
+      end
+    end
+
+    test "are cleared for a platform admin, whose role stays" do
+      other_admin = user(:admin, %{audiences: [:member]})
+
+      remove!(member!(other_admin, default_org(), :admin), user(:admin))
+
+      assert %{role: :admin, audiences: []} = reload(other_admin)
+    end
+
+    test "stay while another membership is left" do
+      site = org("audiences-not-last")
+      reader = user(:viewer, %{audiences: [:member]})
+      member!(reader, default_org(), :viewer)
+
+      remove!(member!(reader, site.id, :viewer), user(:admin))
+
+      assert reload(reader).audiences == [:member]
+    end
+
+    test "left by an earlier release are cleared by the boot job, not carried" do
+      site = org("audiences-earlier")
+      reader = user(:viewer)
+      remove!(member!(reader, site.id, :viewer), user(:admin))
+
+      # What the removal used to leave behind.
+      reader
+      |> reload()
+      |> Accounts.manage_user_access!(%{audiences: [:member]}, authorize?: false)
+
+      # Nor by any other caller of the carry, before that job has run.
+      assert {:ok, %{audiences: []} = carried} =
+               LegacyAffiliation.ensure_default_membership(reload(reader), authorize?: false)
+
+      assert :ok = Accounts.remove_org_membership(carried, authorize?: false)
+
+      reader
+      |> reload()
+      |> Accounts.manage_user_access!(%{audiences: [:member]}, authorize?: false)
+
+      # Never a member anywhere: still carried.
+      legacy = user(:viewer, %{audiences: [:member]})
+
+      assert :ok = LegacyAudiencesWorker.perform(%Oban.Job{})
+
+      assert reload(reader).audiences == []
+      assert Accounts.list_memberships_for_user!(reader.id, authorize?: false) == []
+
+      assert [%{audiences: [:member]}] =
+               Accounts.list_memberships_for_user!(legacy.id, authorize?: false)
     end
   end
 

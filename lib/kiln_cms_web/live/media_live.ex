@@ -17,7 +17,7 @@ defmodule KilnCMSWeb.MediaLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.Media
-  alias KilnCMS.Media.{Derivatives, Ingest}
+  alias KilnCMS.Media.{Derivatives, Ingest, VariantFiles}
   alias KilnCMS.MediaKind
   alias KilnCMS.Storage
   alias KilnCMS.Unsplash
@@ -341,10 +341,15 @@ defmodule KilnCMSWeb.MediaLive do
         # and if the open drawer's item was in the selection, its tags just
         # changed, so re-read it rather than rendering the stale struct. The
         # grid itself can only have changed when a tag filter is active
-        # (membership), so skip the reload otherwise — a tag write touches
-        # only the join table.
+        # (membership) or an item failed, most likely because someone trashed
+        # it (#3900). Skip the reload otherwise — a tag write touches only the
+        # join table.
         socket = socket |> bulk_tag_flash(op, ok, failed) |> refresh_open_drawer()
-        socket = if socket.assigns.filters.tag_id, do: reload_media(socket), else: socket
+
+        socket =
+          if socket.assigns.filters.tag_id || failed > 0,
+            do: reload_media(socket),
+            else: socket
 
         {:noreply, socket}
     end
@@ -805,13 +810,10 @@ defmodule KilnCMSWeb.MediaLive do
 
       {:error, reason} ->
         Logger.error(
-          "Purged media #{item.id} left its private blob #{key} behind: #{inspect(reason)}"
+          "Purged media #{item.id} left its private blob #{key} behind in " <>
+            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
         )
     end
-  end
-
-  defp delete_variant_blobs(variants, item) do
-    for {_label, %{"key" => key}} <- variants || %{}, do: Storage.delete(key, item)
   end
 
   # Soft delete: stamp `archived_at` but keep the row and blobs, so content still
@@ -826,22 +828,31 @@ defmodule KilnCMSWeb.MediaLive do
   # Permanent delete: drop the row and reclaim the original + variant blobs,
   # and the on-the-fly transforms cached from it. Those are listed BEFORE the
   # purge: their rows go with the item through the foreign key, and after that
-  # nothing records where the blobs are. Blobs go only on `:ok`: `:purge`
+  # nothing records where the blobs are. Blobs go only on `{:ok, _}`: `:purge`
   # refuses an item someone restored meanwhile (#2531), and its files stay.
   #
   # A gated or quarantined item's original is in private storage, and goes
   # too (#3067). Only for such an item: a public one has no private blob, and
   # a store with no private bucket (or an image backend) refuses the call.
+  #
+  # `purged` is the row as it was when it went, which may name files the trash
+  # listing did not: a job still running can record a poster after the listing.
   defp purge_item(socket, item, actor) do
     derivatives = Derivatives.blobs(item)
-    private_key = if Media.private_original?(item), do: item.storage_key
 
-    case CMS.purge_media_item(item, actor: actor, tenant: socket.assigns.current_org) do
-      :ok ->
+    case CMS.purge_media_item(item,
+           actor: actor,
+           tenant: socket.assigns.current_org,
+           return_destroyed?: true
+         ) do
+      {:ok, purged} ->
+        item = purged
+        private_key = if Media.private_original?(item), do: item.storage_key
+
         # Every blob of the item is in its own store (#1559).
-        if item.storage_key, do: Storage.delete(item.storage_key, item)
+        if item.storage_key, do: VariantFiles.delete(item.storage_key, :public, item)
         if private_key, do: delete_private(item, private_key)
-        delete_variant_blobs(item.variants, item)
+        VariantFiles.delete_unlisted(item.variants, %{}, item)
         Derivatives.delete_blobs(derivatives, item)
         put_flash(socket, :info, gettext("Permanently deleted %{name}.", name: item.filename))
 
@@ -1030,8 +1041,9 @@ defmodule KilnCMSWeb.MediaLive do
   # charge the reference-graph fan-out (`References.usages/3` — edges read
   # plus up to 25 whole-document loads) to every chained tag pass, and a tag
   # write cannot change usages (same cost this file already dodges on
-  # variant broadcasts, #1314). A miss (item deleted concurrently) leaves
-  # the socket alone rather than flashing over the tag pass's own report.
+  # variant broadcasts, #1314). An item trashed or purged meanwhile closes the
+  # drawer, with no flash of its own: the tag pass's report stays. Any other
+  # failed read leaves the socket alone.
   defp refresh_open_drawer(socket) do
     with %{id: id} <- socket.assigns.selected,
          true <- MapSet.member?(socket.assigns.selected_ids, id),
@@ -1043,7 +1055,12 @@ defmodule KilnCMSWeb.MediaLive do
            ) do
       put_selected(socket, item)
     else
-      _miss_or_closed -> socket
+      # Trashed or purged meanwhile: the drawer has nothing left to edit (#3900).
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        push_patch(socket, to: media_path(socket.assigns.filters, nil))
+
+      _miss_or_closed ->
+        socket
     end
   end
 

@@ -185,6 +185,27 @@ defmodule KilnCMSWeb.Telemetry do
           "Breached-password lookups by outcome; a rising result=error share means " <>
             "api.pwnedpasswords.com is unreachable and passwords are accepted unchecked"
       ),
+      # Malware scans (#2263). `result` is clean|infected|error and `reason` one
+      # of `KilnCMS.AntiVirus.reasons/0`, or none. No file or signature name.
+      counter("kiln_cms.antivirus.scan.count",
+        tags: [:result, :reason],
+        description:
+          "Files scanned for malware by outcome; every result=error is a file refused " <>
+            "because the scanner could not vouch for it"
+      ),
+      distribution("kiln_cms.antivirus.scan.duration",
+        unit: {:native, :millisecond},
+        tags: [:result],
+        description: "Time to scan a file for malware, waiting for a slot included"
+      ),
+      # Files sent with a form (#2263), by how each ended
+      # (`KilnCMS.Forms.Uploads`). No file name, size, form or site.
+      counter("kiln_cms.forms.upload.count",
+        tags: [:result],
+        description:
+          "Files sent with a form by outcome; not_scanned means the scanner could not " <>
+            "vouch for the file and it was refused"
+      ),
       # Untagged on purpose: the event's `org_id` is metadata for
       # KilnCMS.CMS.CalendarRequeryMonitor's per-org log line, not a label.
       distribution("kiln_cms.calendar.requery.messages",
@@ -211,6 +232,21 @@ defmodule KilnCMSWeb.Telemetry do
       sum("kiln_cms.propagation.complete.endpoints_failed",
         tags: [:kind],
         description: "Webhook deliveries of a transition that were given up on"
+      ),
+
+      # Read-back checks (#3951): what consumers' pages showed after a webhook
+      # was acknowledged, one event per check when it settles. `elapsed_ms` is
+      # on the verified ones only, and an upper bound (see
+      # `KilnCMS.Readback.summary/2`). Not tagged by site: that is unbounded.
+      counter("kiln_cms.readback.settled.count",
+        tags: [:kind, :state],
+        description:
+          "Read-back checks settled, by how they ended (no_answer = before any look was finished)"
+      ),
+      distribution("kiln_cms.readback.settled.elapsed_ms",
+        unit: :millisecond,
+        tags: [:kind],
+        description: "Transition to the look that saw it on the consumer's page"
       ),
 
       # Delivery / cache / firing Metrics (#206)
@@ -448,6 +484,13 @@ defmodule KilnCMSWeb.Telemetry do
           "Backup retention passes that stopped part-way through deleting, by scope " <>
             "(local / destination)"
       ),
+      sum("kiln_cms.backups.retention.store_kept.count",
+        tags: [:scope],
+        description:
+          "Old backups retention chose that an S3 destination would not delete (a version " <>
+            "under Object Lock, a key that may not delete), by scope. They stay in the " <>
+            "bucket and are tried again; not a failed pass (#3918)"
+      ),
       sum("kiln_cms.backups.hold.deleted_outside.count",
         tags: [:scope],
         description:
@@ -484,6 +527,10 @@ defmodule KilnCMSWeb.Telemetry do
       ),
       last_value("kiln_cms.provenance.coverage.verifiable",
         description: "Published artifacts carrying a verifiable manifest"
+      ),
+      # What `verifiable` would be with both signatures required (#3829).
+      last_value("kiln_cms.provenance.coverage.both_signed",
+        description: "Published artifacts whose manifest has both signatures"
       ),
       last_value("kiln_cms.provenance.coverage.total",
         description: "Published artifacts (one per document)"

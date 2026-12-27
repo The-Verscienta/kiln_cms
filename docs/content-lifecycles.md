@@ -53,6 +53,10 @@ There is no separate `expires_at`. `unpublish_at` is the expiry timestamp, and
   `:expired` from then on. For content that must not silently vanish from a live
   site but does need a human told its stated shelf life has run out.
 
+An action a newer release wrote, met after a rollback, acts as `:flag` (#3508):
+the record stays published and reads `:expired`. The content list and the
+editor show the stored name, and the calendar plots it as an expiry. Take the page down by hand if it must not be read past its date.
+
 The first two run as AshOban triggers on the same minute cron as scheduled
 publishing, partitioned in SQL by `expiry_action` so neither can pick up the
 other's rows — or a `:flag` row, which belongs to neither. `:flag` needs no
@@ -353,7 +357,8 @@ the same stale document is exactly what the review exists to question.
 `/editor/governance` carries a **Content health** section: counts across
 `:due_soon` / `:due` / `:overdue` / `:expired`, the ten most urgent records, and
 an **Export CSV** of all of them (`GET /editor/governance/health.csv`,
-admin-only). Most urgent means worst state first (expired, overdue, due, due
+admin-only; each download is in the site's
+[security log](security-events.md#what-is-recorded)). Most urgent means worst state first (expired, overdue, due, due
 soon), then the earliest due date. Within a state, a record with no due date
 (an expiry, which has no review deadline) comes first.
 
@@ -455,8 +460,10 @@ rights who sends a different value gets a forbidden error, and nothing in the
 update is saved. On a draft nobody has scheduled, or on a create, they do
 nothing until someone publishes or schedules the record, so any editor may set,
 move or clear them there. Resending the value the record already has is not a
-change and is allowed. In the editor, **Scheduled unpublish at** is locked on a
-live or scheduled page for someone who may not publish. The
+change and is allowed. Which rule applies is settled when the update is written:
+if the record was published, unpublished or scheduled after it was read, the
+update is refused and nothing is saved, for admins too. In the editor,
+**Scheduled unpublish at** is locked on a live or scheduled page for someone who may not publish. The
 [policy matrix](policy-matrix.md) has the rows.
 
 ### Proposed publish dates

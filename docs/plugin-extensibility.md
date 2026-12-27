@@ -108,7 +108,9 @@ policies or web layer is an overlay.
    locks into `config/project.lock`, seeded from `mix.lock` so the core's
    dependencies stay at the release's versions. Both files are git-ignored
    in the core and committed in the overlay, like `config/project.exs`, and
-   `mix kiln.update` re-seeds the lock when it moves the pin. An entry may
+   `mix kiln.update` re-seeds the lock when it moves the pin. The image build
+   holds to that lock and fails when it is out of date: run `mix deps.get` and
+   commit it. An entry may
    not set `override: true`. As an overlay: copy, `git subtree` or
    `git submodule` the plugin's repository into `projects/<name>/` in your
    overlay, pinned to a tag.
@@ -135,9 +137,15 @@ policies or web layer is an overlay.
    `contributes: couldn't be read (it took too long)` or
    `security checks: couldn't be read (it failed)` under the plugin.
    `mix kiln.plugins.doctor` reads under the same one-second deadline
-   (#3812): a plugin whose `name/0` blocks is named by its module, and one
-   whose security checks or a check's `title/0` block is reported as a
-   problem instead of hanging the task.
+   (#3812, #3854): a manifest callback that blocks or raises is one problem
+   line (`my_plugin: blocks/0 did not answer within 1000 ms`), a plugin whose
+   `name/0` does is named by its module, and each module a plugin contributes
+   (a block, a field type, an image backend, a backup destination, a
+   verification provider) is checked under a deadline of five seconds, with a
+   line naming the module and the step that blocked. The other checks still
+   run. The task compiles the project first, and compiling reads some of the
+   same callbacks with no deadline, so a plugin that blocks there hangs
+   `mix compile` instead.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
    package changed there since this build, is the release retired, has the
@@ -253,7 +261,7 @@ What the core does with it:
   returns `""`, and `conn.params` holds only the query and path params. A
   request that sends a body with no `content-type` is treated as
   `application/octet-stream`. The cap is 1 MB; over it the request is refused
-  with `413` before it reaches the plugin (`Request Entity Too Large`, as plain
+  with `413` before it reaches the plugin (`Content Too Large`, as plain
   text, or the JSON error envelope for a client that accepts JSON). Two
   exceptions: `multipart/*` is parsed into `conn.params` and has no raw bytes
   (and is spooled to disk under the endpoint's 8 MB limit before the plugin
@@ -403,6 +411,139 @@ This is `KilnDepFixture.HookPlug`'s `:webhook` action in
 non-default org host, a redelivery, a wrong, missing or re-serialised
 signature, the wrong tenant, and an unconfigured hook.
 
+#### Plugin console pages when a temporary role ends
+
+A LiveView mounted by `admin_routes/0` or `editor_routes/0` is checked again
+when the [temporary role](account-administration.md#temporary-roles) it was
+opened with ends (`KilnCMSWeb.RoleExpiry`, since Kiln 1.18). You do nothing to
+get this. If the reader's own role can't open the route, the page leaves for the
+access-denied page. If it can, the page's process ends and the browser mounts it
+afresh at the same URL, so everything in `mount/3` is read as the remaining
+role. A form with an `id` and a `phx-change` is sent back to the new process as
+the browser shows it; any other unsaved state is gone.
+
+`public_routes/0` pages are not covered. Components must use
+`use KilnCMSWeb, :live_component`, not `use Phoenix.LiveComponent`: that is what
+stops a component's own events once the role has ended.
+
+These are core modules, so this applies to an overlay plugin. `KilnCMSWeb.*` is
+**Internal** in the [overlay contract](overlay-contract.md): check these calls
+when you upgrade.
+
+##### Require a platform admin
+
+The admin routes admit any admin of the site. A page that shows or changes
+something of the whole installation checks for a platform admin in `mount/3`,
+and declares the hook so that it also closes when a temporary platform role
+ends for someone who stays an admin of the site:
+
+```elixir
+defmodule MyPlugin.InstanceLive do
+  use KilnCMSWeb, :live_view
+
+  on_mount {KilnCMSWeb.RoleExpiry, :platform}
+
+  def mount(_params, _session, socket) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket),
+      do: {:ok, load(socket)},
+      else: {:ok, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
+  end
+end
+```
+
+The hook refuses nobody by itself. Without the check in `mount/3`, a site admin
+opens the page. `:platform` is the only argument the hook takes; a page that
+needs only the role its route asks for needs no hook.
+
+##### Keep unsaved text on the page
+
+A page whose process holds text the browser can't send back can stay open.
+Implement the optional callback `role_ended/1`. `:current_user` is already the
+account without the ended role; read what is open again as that account:
+
+```elixir
+@behaviour KilnCMSWeb.RoleExpiry
+
+@impl KilnCMSWeb.RoleExpiry
+def role_ended(socket) do
+  %{note: note, current_user: actor, current_org: org} = socket.assigns
+
+  case KilnCMSWeb.RoleExpiry.reread(fn ->
+         MyPlugin.Notes.get_note(note.id, actor: actor, tenant: org)
+       end) do
+    {:ok, _note} -> {:ok, assign(socket, :actor, actor)}
+    :undecided -> :undecided
+    {:error, _refused} -> {:leave, :editor}
+  end
+end
+```
+
+| Return | What happens |
+|---|---|
+| `{:ok, socket}` | The page stays open. Bring every assign the ended role decided up to date first, and pass the new `:current_user` to your components. A read is not enough if the page writes: check that the person may still do that too |
+| `:rejoin` | The page is mounted afresh, as without the callback |
+| `{:leave, needs}` | The page goes to access denied. `needs` is `:editor`, `:admin`, `:platform` or `{:type, name}` |
+| `:undecided` | Nobody can say yet. The page keeps what it has, takes nothing in, and is asked again every few seconds |
+
+`reread/1` runs the read a second time if it failed, and answers `:undecided`
+when it failed twice. A refusal or a missing record is an answer, and comes back
+as it is.
+
+**While the page waits**, the reader sees *We can't check your access right now.
+Nothing is being saved until we can, so keep this page open.* Messages are kept
+and arrive afterwards. Events and async results are dropped. After ten minutes
+the page mounts afresh.
+
+If the browser can send everything on screen in one event, name that event in
+the optional callback `resend_event/1`; the wait is then one minute. Your
+client hook listens for `kiln:undecided` and, when its `send_again` is true,
+pushes that event. Other events the page drops are answered with
+`%{taken: false}`. Once the page has dropped one, only the event you name lets
+it go on, so the hook must always send it. Return `nil` when there is nothing
+to send again.
+
+```elixir
+@impl KilnCMSWeb.RoleExpiry
+def resend_event(_socket), do: "recover_note"
+```
+
+```js
+this.handleEvent("kiln:undecided", ({send_again}) => {
+  if (send_again) this.pushEvent("recover_note", {text: this.el.value})
+})
+```
+
+##### Finish an upload that ends late
+
+An upload's progress callback runs even after the role has ended. If it writes,
+ask `ended?/0` first and send the work to the page as a message, which arrives
+only if the person may stay:
+
+```elixir
+defp handle_progress(:files, entry, socket) do
+  cond do
+    not entry.done? ->
+      {:noreply, socket}
+
+    KilnCMSWeb.RoleExpiry.ended?() ->
+      send(self(), {:upload_done, entry.ref})
+      {:noreply, socket}
+
+    true ->
+      {:noreply, store(socket, entry)}
+  end
+end
+
+def handle_info({:upload_done, ref}, socket) do
+  case Enum.find(socket.assigns.uploads.files.entries, &(&1.ref == ref)) do
+    nil -> {:noreply, socket}
+    entry -> {:noreply, store(socket, entry)}
+  end
+end
+```
+
+A component's `update/2` runs too, so one that writes there asks the same.
+
 #### Human-verification providers (#2249)
 
 The operator's sign-in, registration and form checks
@@ -477,7 +618,11 @@ What the core does with it:
 - **Nothing until it is named.** The operator selects a provider with
   `CHALLENGE_PROVIDER=<id>`. The id is a lowercase letter, then up to 31 of
   `a-z`, `0-9` and `_`. A built-in's id (`turnstile`, `recaptcha`) always
-  means the built-in, and two plugins should not share an id.
+  means the built-in, and two plugins should not share an id. While your
+  provider is named, a site admin may also pick it, with the site's own keys,
+  for that site's forms
+  ([A site's own keys](human-verification.md#a-sites-own-keys)). `verify/2`
+  is then given that site's secret.
 - **Checked once, then used as data.** The first time the named provider is
   needed on a node, the core runs `Kiln.Challenge.Provider.conformance/1`
   and memoises the result. Pages read only that: `id/0`, `label/0`,
@@ -658,6 +803,23 @@ What the core holds an adapter to:
   that is taken; `mix kiln.plugins.list` counts each plugin's backup
   destinations. A destination whose plugin was removed stays listed, and
   each backup records it failed until it is deleted or disabled.
+- **`backup_destinations/0`, `kind/0`, `label/0`, `fields/0` and
+  `supports/0` must answer at once** (#4043). Kiln asks every adapter at the
+  same time, each callback in a process of its own that is killed after a
+  second, once for each page, save or backup destination, and again after a
+  destination's files are sent, before anything there is deleted. So answer
+  from constants: no network, no disk, no call to a process that may be busy.
+  An answer that doesn't come in time, a crash or an answer of the wrong
+  shape is never read as "no":
+
+  | Missing | What Kiln does until it answers |
+  |---|---|
+  | `supports/0` | Backups are still sent, whole rather than resumed. Nothing there is listed, aborted or deleted, and the run and the Destinations tab say why |
+  | `fields/0` | Adding a destination, changing its settings or credentials and enabling it are refused. Renaming, disabling and turning pruning off still work |
+  | `label/0` | The kind is shown in its place |
+  | `kind/0`, or the plugin's `backup_destinations/0` (or an entry in it that is no adapter) | Nothing is sent to, pruned from or saved for this adapter's destinations: a backup tries again, then that destination fails. Every adapter registered after it may have the same kind, so its destinations aren't pruned either and, after a timeout, aren't sent to or saved |
+
+  An adapter without `supports/0` is one that supports nothing, as before.
 - **What `put/3` answers decides what Kiln does next** (`kiln_plugin`
   1.5). `:ok` once the whole file is stored. `{:ok, :already_present}` when
   the destination already holds this very file, same size and SHA-256, and
@@ -712,13 +874,18 @@ today** on a site with two plugins' destinations: without it, your
 destinations are pruned whenever `BACKUP_RCLONE_REMOTE` is unset. Kiln's own
 destinations never block yours, nor yours theirs.
 
-`location/1` gets the settings only (`config.secrets` is empty) and runs in
-Kiln's own process, on saves, on the Destinations tab and before each
-prune, so keep it pure: no network, no disk, never a secret in the answer.
+`location/1` gets the settings only (`config.secrets` is empty) and is asked
+on saves, on the Destinations tab and before each prune, so keep it pure: no
+network, no disk, never a secret in the answer. Kiln asks all the stored
+destinations at once, each in a process of its own, and waits one second for
+the lot (#3864). An answer that doesn't come in time is not `:unknown`: the
+destination, and any other plugin's destination beside it, isn't pruned on
+that pass, and a save that needs the answer is refused.
 A raise, a throw, an exit or an answer of another shape counts as
-`:unknown`, and an edit is let through when either side is `:unknown`, so
-answer `:unknown` only when the settings really don't say where the
-destination writes: an edit to such settings can move it. The
+`:unknown`. While the stored settings answer `:unknown`, any edit is let
+through and can move the destination, so answer `:unknown` only when the
+settings really don't say where it writes. An edit from settings that tell to
+ones that answer `:unknown` is refused (#3864). The
 key Kiln records sends under stays a fingerprint of the settings, so adding
 or changing `location/1` in an upgrade never makes Kiln send a backup
 again.
@@ -1052,7 +1219,10 @@ agility of a live marketplace while staying compile-time-safe:
   [Choose how editors fill in a field](extending-content.md#choose-how-editors-fill-in-a-field)).
   The optional `graphql_kind/1` (`kiln_plugin` 1.4) names how the GraphQL API
   types the stored value (`:string`, `:int`, `:float`, `:boolean`, `:date`,
-  `:datetime` or `:json`); a type without it is served as `:json`. A scalar
+  `:datetime` or `:json`); a type without it is served as `:json`. So is one whose
+  `graphql_kind/1` raises, and API filters that compare its value are then
+  refused ([When it fails](extending-content.md#when-graphql_kind1-or-cast2-fails)).
+  A scalar
   type can also opt into holding a **list** with the optional `multiple?/0`
   (`kiln_plugin` 1.6), and drop repeated items with `unique_items?/0`; the
   fields admin then offers **A list** for it, and `cast/2` runs once per

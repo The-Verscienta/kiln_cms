@@ -80,6 +80,16 @@ defmodule KilnCMS.Notifications.Link do
   `KilnCMS.Types.UnknownAtom`, #2509) may not be about a document at all, so it
   is not guessed at: it links to `/editor/inbox`, where the row is listed.
 
+  ## An email's link is on the site's own host
+
+  The console shows the site its host resolves to, so a link has to name the
+  site as well as the document. `editor_url/4` and `site_url/2` take the
+  organization and build the URL with `KilnCMSWeb.Plugs.ConsoleHost.org_url/2`:
+  the site's console host under `KILN_CONSOLE_HOST`, else its own domain or
+  subdomain. The default site keeps the endpoint's URL, which resolves to it,
+  and is redirected to the console host when there is one. The bell and inbox
+  need none of this: they are read on the site's console already.
+
   ## Named `editor_path` / `editor_url`, not `path` / `url`
 
   `Phoenix.VerifiedRoutes` imports `path/2,3` and `url/2,3` as macros, and an
@@ -89,7 +99,10 @@ defmodule KilnCMS.Notifications.Link do
   """
   use KilnCMSWeb, :verified_routes
 
+  alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Organization
   alias KilnCMS.Types.UnknownAtom
+  alias KilnCMSWeb.Plugs.ConsoleHost
 
   @typedoc """
   Anything carrying the anchor trio — a `Notification`, a `Task`, or a plain map.
@@ -177,7 +190,12 @@ defmodule KilnCMS.Notifications.Link do
     document_path(content_type, content_id) <> "?" <> URI.encode_query(comment: block_id)
   end
 
-  @doc "The absolute URL for the same link — what an email has to carry."
+  @doc """
+  The absolute URL for the same link — what an email has to carry.
+
+  A document's is on its site's own host when the subject carries the site
+  (`:org`, an `Organization`); otherwise it can only be the default site's.
+  """
   @spec editor_url(subject()) :: String.t()
   def editor_url(%{event: %UnknownAtom{}} = subject),
     do: KilnCMSWeb.Endpoint.url() <> editor_path(subject)
@@ -186,8 +204,8 @@ defmodule KilnCMS.Notifications.Link do
   # `:org`) can only say the endpoint's.
   def editor_url(%{event: :registration_pending} = subject) do
     case Map.get(subject, :org) do
-      %KilnCMS.Accounts.Organization{} = org ->
-        KilnCMSWeb.Plugs.ConsoleHost.org_url(editor_path(subject), org)
+      %Organization{} = org ->
+        ConsoleHost.org_url(editor_path(subject), org)
 
       _no_site ->
         KilnCMSWeb.Endpoint.url() <> editor_path(subject)
@@ -211,7 +229,11 @@ defmodule KilnCMS.Notifications.Link do
       do: KilnCMSWeb.Endpoint.url() <> editor_path(subject)
 
   def editor_url(%{content_type: content_type, content_id: content_id} = subject),
-    do: editor_url(content_type, content_id, Map.get(subject, :block_id))
+    do: editor_url(content_type, content_id, Map.get(subject, :block_id), subject_org(subject))
+
+  # A stored row's `:org` is `Ash.NotLoaded` unless it was loaded.
+  defp subject_org(%{org: %Organization{} = org}), do: org
+  defp subject_org(_no_site), do: nil
 
   @doc """
   The absolute URL a row links to on **another** console, or `nil` when it
@@ -221,7 +243,8 @@ defmodule KilnCMS.Notifications.Link do
   shortened (its row is in the default org's console, and it links to that
   site's security log on the site's own console host), and a registration
   notice (#2515), which links to the site's queue on its own console host.
-  Followed with a full page load, not a live navigation.
+  Followed with a full page load, unless it is on the console it is read on
+  (`destination/2`).
   """
   @spec external_url(map()) :: String.t() | nil
   def external_url(%{
@@ -244,6 +267,57 @@ defmodule KilnCMS.Notifications.Link do
   def external_url(_subject), do: nil
 
   @doc """
+  How the bell and the inbox follow a row, given the URI of the console it is
+  read on (`socket.host_uri`, or the URI `handle_params/3` was given).
+
+  `{:navigate, path}` is a live navigation within this console;
+  `{:external, url}` is a full page load. A row's `external_url/1` is
+  external only when it is on another origin: when its scheme, host and port
+  are the current console's own (an admin reading a registration notice on
+  the site it is about), it is followed live, to its path and query, like
+  any other row. A host that differs only in its port is another origin, and
+  a current URI that is not a `URI` (a LiveView not mounted at the router)
+  cannot be compared, so both keep the full page load.
+
+      iex> KilnCMS.Notifications.Link.destination(
+      ...>   %{event: :registration_pending, details: %{"console_url" => "https://a.test/editor/registrations"}},
+      ...>   URI.parse("https://a.test/editor/inbox")
+      ...> )
+      {:navigate, "/editor/registrations"}
+  """
+  @spec destination(subject(), URI.t() | term()) ::
+          {:navigate, String.t()} | {:external, String.t()}
+  def destination(subject, current_uri) do
+    case external_url(subject) do
+      nil -> {:navigate, editor_path(subject)}
+      url -> follow(URI.parse(url), current_uri, url)
+    end
+  end
+
+  defp follow(%URI{} = target, %URI{} = current, url) do
+    here = origin(current)
+
+    if here != :none and origin(target) == here do
+      {:navigate, (target.path || "/") <> if(target.query, do: "?" <> target.query, else: "")}
+    else
+      {:external, url}
+    end
+  end
+
+  defp follow(_target, _not_a_uri, url), do: {:external, url}
+
+  # Hostnames are case-insensitive and a rooted FQDN's trailing dot names the
+  # same host, as `KilnCMSWeb.Plugs.ConsoleHost` normalizes them. `URI.parse/1`
+  # fills in the scheme's default port, so `https://a.test` and
+  # `https://a.test:443` are one origin.
+  defp origin(%URI{scheme: scheme, host: host, port: port})
+       when is_binary(scheme) and is_binary(host) and host != "" do
+    {String.downcase(scheme), host |> String.trim_trailing(".") |> String.downcase(), port}
+  end
+
+  defp origin(_no_host), do: :none
+
+  @doc """
   Where the "N unread platform alerts" entry another site's console shows
   links to (#2642): the unread inbox of the default org's console, on that
   console's own host, where the rows are and can be read. An absolute URL,
@@ -252,18 +326,43 @@ defmodule KilnCMS.Notifications.Link do
   """
   @spec platform_alerts_url() :: String.t()
   def platform_alerts_url do
-    path = ~p"/editor/inbox?filter=unread"
-
-    case KilnCMS.Accounts.default_org() do
-      %KilnCMS.Accounts.Organization{} = org -> KilnCMSWeb.Plugs.ConsoleHost.org_url(path, org)
-      _unreadable -> KilnCMSWeb.Endpoint.url() <> path
+    case Accounts.default_org() do
+      %Organization{} = org -> unread_inbox_url(org)
+      _unreadable -> KilnCMSWeb.Endpoint.url() <> ~p"/editor/inbox?filter=unread"
     end
   end
 
-  @doc "The absolute URL, from the three parts."
-  @spec editor_url(String.t() | atom(), String.t(), String.t() | nil) :: String.t()
-  def editor_url(content_type, content_id, block_id \\ nil),
-    do: KilnCMSWeb.Endpoint.url() <> editor_path(content_type, content_id, block_id)
+  @doc """
+  The unread inbox of `org`'s console, on that console's own host: where an
+  entry about another site's unread notifications leads
+  (`KilnCMS.Notifications.unread_on_other_sites/2`). Takes the organization
+  itself, never `nil`, which would mean the default site.
+  """
+  @spec unread_inbox_url(Organization.t()) :: String.t()
+  def unread_inbox_url(%Organization{} = org),
+    do: ConsoleHost.org_url(~p"/editor/inbox?filter=unread", org)
+
+  @doc """
+  The absolute URL, from the three parts and the site the document belongs to.
+  `nil` is the default site. There is no shorter form on purpose: a link
+  without its site opens the default one's console.
+  """
+  @spec editor_url(String.t() | atom(), String.t(), String.t() | nil, Organization.t() | nil) ::
+          String.t()
+  def editor_url(content_type, content_id, block_id, org),
+    do: site_url(editor_path(content_type, content_id, block_id), org)
+
+  @doc """
+  The absolute URL of a console path on `org`'s own console
+  (`KilnCMSWeb.Plugs.ConsoleHost.org_url/2`). For the default site, or `nil`,
+  it is the endpoint's URL.
+  """
+  @spec site_url(String.t(), Organization.t() | nil) :: String.t()
+  def site_url(path, org) do
+    if Accounts.org_id(org) == Accounts.default_org_id(),
+      do: KilnCMSWeb.Endpoint.url() <> path,
+      else: ConsoleHost.org_url(path, org)
+  end
 
   # Every type, pages and posts included, compiled or dynamic `:entry`, goes
   # through `/content/`. The `/editor/pages|posts/:id` aliases this used to

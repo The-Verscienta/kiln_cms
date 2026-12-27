@@ -10,10 +10,15 @@ defmodule KilnCMS.Social.Announcer do
 
   ## What is never announced
 
-  Three refusals, each recorded as a `:skipped` ledger row rather than dropped,
+  Four refusals, each recorded as a `:skipped` ledger row rather than dropped,
   so an operator asking "why didn't this post?" finds the answer in the same
   place as everything else:
 
+    * **Content that is not published** when the job runs. A rule can react to
+      any lifecycle event, `unpublished` and `in_review` among them, and a
+      `published` job may run after the document has been taken down again. What
+      the job reads then is a draft: text nobody published, at an address that
+      answers 404.
     * **Gated content** (`audience != :public`) — an announcement is a push to
       strangers' timelines carrying the title and a link. A members-only
       document is not for strangers.
@@ -25,8 +30,9 @@ defmodule KilnCMS.Social.Announcer do
       three times. The same guard the newsletter reaction draws, for the same
       reason.
 
-  Draft, scheduled and unpublished content never reaches here at all: the
-  reaction is wired to the `published` trigger.
+  A document that was never published gets no ledger row, since a claim is keyed
+  on the publish it announces: `announce/3` returns the error instead, before
+  anything is sent.
   """
   require Logger
 
@@ -189,6 +195,9 @@ defmodule KilnCMS.Social.Announcer do
 
   defp refusal(record) do
     cond do
+      Map.get(record, :state) != :published ->
+        "not announced: the document is not published"
+
       Map.get(record, :audience, :public) != :public ->
         "not announced: the document is audience-gated"
 

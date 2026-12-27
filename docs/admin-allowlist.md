@@ -186,8 +186,11 @@ With it off:
   signed in, and the console still answers "Not available from this network".
 - Console pages that are open keep their live connection only while their
   address is listed, as before. Sign-in pages that are open are not sent away
-  by a save unless it turns **Also restrict sign-in** back on and their address
-  is not listed.
+  until **Also restrict sign-in** is back on and their address is not listed.
+
+Clearing the box applies at once. Ticking it again narrows who can sign in, so
+that save waits for **Confirm new list**
+(see "Confirming a change that narrows the list").
 
 **What this gives up.** With sign-in restricted, a stolen password is useless
 from outside the list. With it off, a password (and its second factor, if the
@@ -243,6 +246,61 @@ carrier-grade NAT (`100.64.0.0/10`), unique-local (`fc00::/7`) or link-local
 space: "This looks like a private or shared address, which may be your proxy's
 or your provider's: adding it admits everyone behind it." Kiln is then most
 likely seeing a proxy or a NAT, not you.
+
+## Save the list from a script
+
+A script, a seed or a remote shell (`bin/kiln_cms remote`) saves the list
+through the same actions as the page, so the same two rules apply: the
+lock-out check, and the confirmation of a save that narrows the list. Nobody
+clicks **Confirm new list** for a script, so it confirms its own save:
+
+```elixir
+alias KilnCMS.{Accounts, CMS}
+
+admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
+
+opts = [
+  actor: admin,
+  tenant: Accounts.default_org_id(),
+  # Where the site's admins connect from. Both calls check it against the list.
+  context: %{client_ip: {203, 0, 113, 7}}
+]
+
+{:ok, row} =
+  CMS.save_site_admin_allowlist(
+    %{cidrs: ["203.0.113.0/24", "2001:db8:1200::/48"], restrict_sign_in: true},
+    opts
+  )
+
+# `pending_at` is set when the save is waiting, and nil when it applied at once.
+{:ok, row} =
+  if row.pending_at,
+    do: CMS.confirm_site_admin_allowlist(row, %{pending_at: row.pending_at}, opts),
+    else: {:ok, row}
+
+row.cidrs
+#=> ["203.0.113.0/24", "2001:db8:1200::/48"]
+```
+
+- The actor is an admin of the site, and the security log names them for both
+  the save and the confirmation.
+- `client_ip` is an address as an Erlang tuple, and the new list must admit
+  it. Without it both calls are refused, because there is nothing to check
+  the list against. Kiln takes the script's word for it: give the address an
+  admin really uses, or the check protects nobody.
+- Send `restrict_sign_in` on every save. Left out, it goes back to `true`.
+- `pending_at` must be the one the save returned. If someone saved another
+  list in between, the confirmation is refused.
+- A script that only saves leaves a narrowing list waiting. The save still
+  returns `{:ok, row}`, with the old list in `row.cidrs` and the new one in
+  `row.pending_cidrs`, and it lapses after 10 minutes unless an admin
+  confirms it on the page.
+- `CMS.discard_site_admin_allowlist_pending(row, opts)` drops a waiting list.
+- Saving `cidrs: []` turns the list off at once and needs no `client_ip`.
+
+An operator who only needs to let admins back in uses
+[`KilnCMS.Release.admin_allowlist`](#recovering-from-a-lock-out) instead. It
+needs no admin and no address, and never waits.
 
 ## Behind a proxy
 
@@ -310,7 +368,8 @@ that case it is refused while a list is on.
 
 - **Saving in the console** clears every node's copy of the list at once, and
   open console and sign-in pages whose address the new list does not admit
-  leave at once. An open collaborative-editing session closes at its next
+  leave at once. A save that narrows the list does this when it is confirmed,
+  not when it is saved. An open collaborative-editing session closes at its next
   periodic re-check.
 - **A change made directly in the database** is seen within **one minute**,
   when each node's copy expires. Open pages are not told; they are checked
@@ -409,8 +468,11 @@ run `rpc`:
 2. Sign in from anywhere. The allowlist page shows "This server isn't enforcing
    the admin allowlist (KILN_ADMIN_ALLOWLIST_DISABLED is set). The list is
    saved but not applied."
-3. Fix the list and save it. The lock-out check still applies.
-4. Remove the variable and restart.
+3. Fix the list and save it. The lock-out check still applies, and a list that
+   leaves out a network the saved one has still waits: select **Confirm new
+   list**, or the old list comes back when the switch goes.
+4. Check that the entries on the page are the ones you want and that no list
+   is waiting for confirmation. Remove the variable and restart.
 
 The switch turns the allowlist off for **every site** on the node, and it is
 **not** recorded in any security log: it has no site and no person. Your
@@ -422,11 +484,14 @@ you can.
 From a database console, empty the list:
 
 ```sql
-UPDATE site_admin_allowlist SET cidrs = '{}'
+UPDATE site_admin_allowlist
+SET cidrs = '{}', pending_cidrs = NULL, pending_restrict_sign_in = NULL, pending_at = NULL
 WHERE org_id = (SELECT id FROM organizations WHERE slug = 'acme');
 ```
 
-Each node sees it within one minute. You do not need to change `updated_at`.
+The `pending_*` columns hold a list waiting for confirmation; clearing them
+stops it from being confirmed afterwards. Each node sees the change within one
+minute. You do not need to change `updated_at`.
 Nothing is written to the security log, and open pages are not told.
 
 ## Try it on a development machine
@@ -445,7 +510,8 @@ production build; in development set the same thing from IEx.
    header-editing extension; under Playwright, `extraHTTPHeaders`). Sign in
    as an admin and open `/editor/admin-allowlist`. **Your address** reads
    `203.0.113.7`.
-3. Enter `203.0.113.0/24` and select **Save**.
+3. Enter `203.0.113.0/24` and select **Save**, then **Confirm new list**.
+   Until you confirm, the list is off and both checks below answer `200`.
 4. Check both sides with `curl`:
 
    ```sh
@@ -473,6 +539,8 @@ production build; in development set the same thing from IEx.
 | An admin signs in from home and the console says "Not available from this network" | Expected with **Also restrict sign-in** off: sign-in is open, the console is not. |
 | A security monitor gets `403` `network_not_allowed` from `/api/security/posture`, `/api/security/plugin-health` or `/api/security/plugin-health/check` | The monitoring endpoints are restricted too, whatever the key. Add the monitor's network to the list of the site whose host it calls. |
 | "Saved, but not applied yet" after **Save** | The new list leaves out networks the current one allows. Select **Confirm new list** within 10 minutes (see "Confirming a change that narrows the list"). |
+| "The new list doesn't include your current address, `<ip>`, so it can't be confirmed from here." | Your address changed between loading the page and confirming, which is what the confirmation is there to catch. The current list still applies. Confirm from a listed network, or discard the list and save one that includes this address. |
+| "Kiln is seeing a proxy's address, not yours, so it can't tell whether the new list admits you." | The request to confirm carried a forwarding header that nothing is configured to trust. Fix the proxy settings (see "Behind a proxy"), then save the list again. |
 | **Confirm new list** is disabled | The new list doesn't include an address you are at. Confirm from a listed network, add your address and save again, or **Discard**. |
 | "There is no pending list to confirm. It may have lapsed after 10 minutes: save it again." | The 10 minutes passed, or someone discarded it or confirmed it first. Save the list again. |
 | "This needs the running application ... Run it against the live node with `bin/kiln_cms rpc '...'`, not `bin/kiln_cms eval`." | You used `eval`. Use `rpc` against the running release. |

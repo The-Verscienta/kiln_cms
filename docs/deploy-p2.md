@@ -19,7 +19,7 @@ container start (`bin/migrate` → `KilnCMS.Release.migrate`, per the container
 
 | Feature | Schema | Assets | New env/config | New Oban queue |
 | --- | --- | --- | --- | --- |
-| #340 provenance | none (stateless) | none | **only if enabling** (off by default) | none |
+| #340 provenance | none (stateless) | none | **only if enabling** (off by default then; on since 1.7) | none |
 | #353 static export | none | none | optional (`output_dir`) | none (`:default`) |
 | #341 DB-outage delivery | none | none | none | none |
 | #342 automation | **1 migration** (`automation_rules`) | none | none (rules are UI-created) | none (`:default`) |
@@ -74,7 +74,12 @@ Key points:
 
 ## 4. Optional — enable the config-gated features
 
-### #340 provenance (off by default)
+### #340 provenance (off by default then, on since 1.7)
+
+> **Since 1.7 there is nothing to enable.** Provenance is on, and `/setup`
+> generates the signing keys. Set `KILN_PROVENANCE_ENABLED=false` to turn it off.
+> The steps below are for the release this checklist was written for; see
+> [provenance.md](provenance.md) for today's.
 
 In the Coolify env (no rebuild needed — see `docs/environment-variables.md`):
 

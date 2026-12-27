@@ -94,12 +94,28 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
 
   def update(assigns, socket) do
     # The parent re-renders the panel on every keystroke; the list only moves
-    # when the record does (a save), so it is read again only then.
+    # when the record does (a save), so it is read again only then, and when the
+    # editor's role ended while the page was open (`KilnCMSWeb.RoleExpiry`).
     stale? = Map.get(socket.assigns, :loaded) != version(assigns.record)
+    other_actor? = Map.get(socket.assigns, :actor, assigns.actor) != assigns.actor
     socket = assign(socket, assigns)
 
-    {:ok,
-     if(stale?, do: socket |> load() |> assign(:loaded, version(assigns.record)), else: socket)}
+    socket =
+      if stale? or other_actor?,
+        do: socket |> load() |> assign(:loaded, version(assigns.record)),
+        else: socket
+
+    {:ok, if(other_actor?, do: drop_unreadable(socket), else: socket)}
+  end
+
+  # What was said about a source names it, and details being edited are its own:
+  # both go unless the source is still on the list to write.
+  defp drop_unreadable(socket) do
+    socket = assign(socket, errors: %{}, notice: nil)
+
+    if editable_row(socket, socket.assigns.editing),
+      do: socket,
+      else: assign(socket, editing: nil, link_draft: %{})
   end
 
   defp version(record), do: {record.id, Map.get(record, :updated_at)}

@@ -45,10 +45,58 @@ defmodule KilnCMSWeb.ErrorHTML do
     end
   end
 
+  # A form whose files are over the endpoint's limit together (#2263): the
+  # parser refuses the body before the router runs, so there is no form, site
+  # or page to draw, and this is all the visitor reads. A plain page with no
+  # script and nothing of the site's, so it is the same inside an embed's
+  # frame. The language is the path's prefix when it has one.
+  def render("413.html", %{conn: %Plug.Conn{method: "POST", path_info: path}} = assigns) do
+    case path do
+      ["forms", _slug] -> form_too_large(assigns, nil)
+      [locale, "forms", _slug] -> localized_form_too_large(assigns, locale)
+      _other -> Phoenix.Controller.status_message_from_template("413.html")
+    end
+  end
+
   # The default is to render a plain text page based on
   # the template name. For example, "404.html" becomes
   # "Not Found".
   def render(template, _assigns) do
     Phoenix.Controller.status_message_from_template(template)
+  end
+
+  # Only a language the site has is a prefix: `/api/forms/:slug` is the
+  # headless route, which takes no files and keeps the plain answer.
+  defp localized_form_too_large(assigns, locale) do
+    if KilnCMS.I18n.supported?(locale),
+      do: form_too_large(assigns, locale),
+      else: Phoenix.Controller.status_message_from_template("413.html")
+  end
+
+  defp form_too_large(assigns, locale) do
+    locale =
+      if locale,
+        do: KilnCMS.I18n.normalize(locale),
+        else: Gettext.get_locale(KilnCMSWeb.Gettext)
+
+    # Translated here, not in the template: a template's text is produced when
+    # the page is sent, after `with_locale/3` has returned.
+    {title, body} =
+      Gettext.with_locale(KilnCMSWeb.Gettext, locale, fn ->
+        {gettext("The files are too large"),
+         gettext(
+           "Your form was not sent. All its files together can be %{max} MB at most. Go back, choose smaller files and send it again.",
+           max: div(KilnCMS.Forms.Uploads.max_total_bytes(), 1_000_000)
+         )}
+      end)
+
+    assigns = assigns |> Map.put(:title, title) |> Map.put(:body, body)
+
+    ~H"""
+    <main class="mx-auto max-w-xl p-6" data-role="form-too-large">
+      <h1 class="text-lg font-semibold tracking-tight">{@title}</h1>
+      <p class="mt-2 text-sm">{@body}</p>
+    </main>
+    """
   end
 end

@@ -221,6 +221,113 @@ defmodule KilnCMSWeb.SecurityLogExportControllerTest do
 
       conn = admin_conn(conn, org) |> get(~p"/editor/security-log/export.csv")
       assert json_response(conn, 413)["error"] == "too_many_rows"
+
+      assert Security.list_events!(%{type: :security_log_exported},
+               authorize?: false,
+               tenant: org.id
+             ) == []
+    end
+  end
+
+  # A client that goes away: takes `payload` chunks, then refuses the next.
+  defmodule GoneAdapter do
+    def send_chunked(left, _status, _headers), do: {:ok, "", left}
+    def chunk(0, _body), do: {:error, :enotconn}
+    def chunk(left, _body), do: {:ok, "", left - 1}
+  end
+
+  # A send that raises once the header has left.
+  defmodule RaisingAdapter do
+    def send_chunked(state, _status, _headers), do: {:ok, "", state}
+    def chunk(:header, _body), do: {:ok, "", :rows}
+    def chunk(:rows, _body), do: raise("the download broke")
+  end
+
+  describe "the download in the log it came from (#4042)" do
+    # The site's `security_log_exported` events, oldest first.
+    defp exports(org) do
+      %{type: :security_log_exported}
+      |> Security.list_events!(authorize?: false, tenant: org.id)
+      |> Enum.reverse()
+    end
+
+    test "records who, from where, the type filter and how many, and is not in its own file",
+         %{conn: conn, org: org} do
+      record!(org, %{type: :sign_in, actor_label: "one@example.com"})
+      record!(org, %{type: :api_key_created, actor_label: "two@example.com"})
+      conn = conn |> admin_conn(org) |> put_req_header("user-agent", "log-test-agent")
+
+      body = conn |> get(~p"/editor/security-log/export.csv") |> response(200)
+      refute body =~ "security_log_exported"
+
+      assert conn |> get(~p"/editor/security-log/export.csv?type=sign_in") |> response(200)
+
+      assert [all, filtered] = exports(org)
+      assert all.metadata == %{"format" => "csv", "rows" => 2, "outcome" => "complete"}
+
+      assert filtered.metadata == %{
+               "format" => "csv",
+               "type" => "sign_in",
+               "rows" => 1,
+               "outcome" => "complete"
+             }
+
+      for event <- [all, filtered] do
+        assert is_binary(event.actor_id)
+        assert is_binary(event.ip)
+        assert event.user_agent == "log-test-agent"
+      end
+    end
+
+    test "never records whom it was filtered by", %{conn: conn, org: org} do
+      conn = admin_conn(conn, org)
+
+      assert conn
+             |> get(~p"/editor/security-log/export.csv?actor=somebody@example.com")
+             |> response(200)
+
+      assert [event] = exports(org)
+      assert event.metadata == %{"format" => "csv", "rows" => 0, "outcome" => "complete"}
+      refute inspect(event) =~ "somebody"
+    end
+
+    test "a browser that goes away is recorded with the events it got", %{conn: conn, org: org} do
+      record!(org, %{actor_label: "one@example.com"})
+      served = conn |> admin_conn(org) |> get(~p"/editor/security-log/export.csv?type=sign_in")
+      assert [_complete] = exports(org)
+
+      # {chunks the client took, events among them}: the header is the first.
+      for {chunks, rows} <- [{0, 0}, {1, 0}, {2, 1}] do
+        gone = %{build_conn() | assigns: served.assigns, adapter: {GoneAdapter, chunks}}
+        KilnCMSWeb.SecurityLogExportController.export_csv(gone, %{"type" => "sign_in"})
+        outcome = if chunks < 2, do: "disconnected", else: "complete"
+
+        assert %{"outcome" => ^outcome, "rows" => ^rows} = List.last(exports(org)).metadata
+      end
+    end
+
+    test "a download that breaks is recorded as failed, and still raises", %{conn: conn, org: org} do
+      record!(org, %{actor_label: "one@example.com"})
+      served = conn |> admin_conn(org) |> get(~p"/editor/security-log/export.csv?type=sign_in")
+      broken = %{build_conn() | assigns: served.assigns, adapter: {RaisingAdapter, :header}}
+
+      assert_raise RuntimeError, "the download broke", fn ->
+        KilnCMSWeb.SecurityLogExportController.export_csv(broken, %{"type" => "sign_in"})
+      end
+
+      assert [_complete, %{metadata: %{"outcome" => "failed", "rows" => 0}}] = exports(org)
+    end
+
+    test "a refusal and a HEAD record nothing", %{conn: conn, org: org} do
+      path = ~p"/editor/security-log/export.csv"
+      assert conn |> org_conn(org) |> get(path) |> json_response(403)
+
+      editor = authed_user(:editor)
+      grant_tier(editor, org, :editor)
+      assert build_conn() |> org_conn(org) |> log_in(editor) |> get(path) |> json_response(403)
+      assert (build_conn() |> admin_conn(org) |> head(path)).status == 200
+
+      assert exports(org) == []
     end
   end
 

@@ -59,6 +59,119 @@ defmodule KilnCMSWeb.FormEntriesExportControllerTest do
     form
   end
 
+  # The site's `form_entries_exported` events of `form`, oldest first.
+  defp exports_of(form, admin) do
+    KilnCMS.Security.list_events!(%{type: :form_entries_exported},
+      actor: admin,
+      tenant: form.org_id
+    )
+    |> Enum.filter(&(&1.target_id == form.id))
+    |> Enum.reverse()
+  end
+
+  defp entry!(form, email) do
+    CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => email}},
+      authorize?: false
+    )
+  end
+
+  # A client that goes away: takes `payload` chunks, then refuses the next.
+  defmodule GoneAdapter do
+    def send_chunked(left, _status, _headers), do: {:ok, "", left}
+    def chunk(0, _body), do: {:error, :enotconn}
+    def chunk(left, _body), do: {:ok, "", left - 1}
+  end
+
+  describe "the security log (#3816)" do
+    setup %{conn: conn} do
+      admin = authed_user(:admin)
+      form = form!(admin)
+      conn = conn |> log_in(admin) |> put_req_header("user-agent", "entries-test-agent")
+      %{conn: conn, admin: admin, form: form}
+    end
+
+    test "a download records who, from where, which form and how many entries, never an entry",
+         %{conn: conn, admin: admin, form: form} do
+      entry!(form, "one@example.com")
+      entry!(form, "two@example.com")
+
+      assert conn |> get(~p"/editor/forms/#{form.id}/entries/export.csv") |> response(200)
+
+      assert [event] = exports_of(form, admin)
+      assert event.actor_id == admin.id
+      assert event.target_type == "form"
+      assert is_binary(event.ip)
+      assert event.user_agent == "entries-test-agent"
+
+      assert event.metadata == %{
+               "form_id" => form.id,
+               "form_slug" => form.slug,
+               "rows" => 2,
+               "outcome" => "complete"
+             }
+    end
+
+    test "the status filter is recorded when there was one", %{
+      conn: conn,
+      admin: admin,
+      form: form
+    } do
+      entry!(form, "one@example.com")
+
+      for status <- ["spam", "nonsense"] do
+        assert conn
+               |> get(~p"/editor/forms/#{form.id}/entries/export.csv?status=#{status}")
+               |> response(200)
+      end
+
+      assert [spam, unfiltered] = exports_of(form, admin)
+      assert spam.metadata["state"] == "spam"
+      assert spam.metadata["rows"] == 0
+      refute Map.has_key?(unfiltered.metadata, "state")
+      assert unfiltered.metadata["rows"] == 1
+    end
+
+    test "a browser that goes away is recorded with the entries it got", %{
+      conn: conn,
+      admin: admin,
+      form: form
+    } do
+      for n <- 1..3, do: entry!(form, "v#{n}@example.com")
+      served = get(conn, ~p"/editor/forms/#{form.id}/entries/export.csv")
+      assert [_complete] = exports_of(form, admin)
+
+      # {chunks the client took, entries among them}: the header is the first.
+      for {chunks, rows} <- [{0, 0}, {1, 0}, {3, 2}] do
+        gone = %{build_conn() | assigns: served.assigns, adapter: {GoneAdapter, chunks}}
+        KilnCMSWeb.FormEntriesExportController.export_csv(gone, %{"id" => form.id})
+
+        assert %{"outcome" => "disconnected", "rows" => ^rows} =
+                 List.last(exports_of(form, admin)).metadata
+      end
+    end
+
+    test "a refusal, an unknown form and a HEAD record nothing", %{
+      conn: conn,
+      admin: admin,
+      form: form
+    } do
+      path = ~p"/editor/forms/#{form.id}/entries/export.csv"
+      assert build_conn() |> get(path) |> json_response(403)
+      assert build_conn() |> log_in(authed_user(:editor)) |> get(path) |> json_response(403)
+
+      assert conn
+             |> get(~p"/editor/forms/#{Ecto.UUID.generate()}/entries/export.csv")
+             |> json_response(404)
+
+      assert head(conn, path).status == 200
+
+      assert KilnCMS.Security.list_events!(%{type: :form_entries_exported},
+               actor: admin,
+               tenant: form.org_id
+             ) == []
+    end
+  end
+
   describe "tier gate" do
     test "anonymous requests are forbidden", %{conn: conn} do
       admin = authed_user(:admin)

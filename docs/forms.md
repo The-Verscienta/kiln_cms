@@ -10,7 +10,10 @@ and review submissions in the same builder.
 - `Form` — name, public `slug`, description, `active` flag, success message,
   optional `redirect_url` (#2264, see
   [Send visitors to another page after they submit](#send-visitors-to-another-page-after-they-submit)),
-  optional `notify_email`, optional submitter autoresponder (subject/body +
+  optional `notify_email`, `notify_contents` (`:default`, `:include` or
+  `:omit`: whether that mail holds the answers or only a link, #3826, see
+  [Choose what the notification contains](#choose-what-the-notification-contains)),
+  optional submitter autoresponder (subject/body +
   on/off toggle — see Side effects below), and `challenge` (`:off`, the
   default, or `:always`), whether visitors must complete a human-verification
   check (#2249, see [Abuse protection](#abuse-protection)). Also an
@@ -49,6 +52,12 @@ and review submissions in the same builder.
   Entries can also be deleted on a schedule
   ([Delete old entries automatically](#delete-old-entries-automatically))
   or by email address ([Erase entries by email address](#erase-entries-by-email-address)).
+- `FormFile` — a file a visitor sent with a submission, through a **File
+  upload** field (#2263, see [Take a file on a form](#take-a-file-on-a-form)).
+  The submission's `data` holds the file's name; this row holds where the
+  file is. The file is in private storage, admin-only to download, and goes
+  with its submission, whichever of the ways above that is deleted. See
+  [Data flows](data-flows.md) for what is kept and for how long.
 - `FormSpamSettings` — one row per org, a disallowed-keyword list for the
   spam scorer below. Admin-only, never delivered.
 - `SiteEmbedSettings` — one row per org, this org's default `frame-ancestors`
@@ -93,14 +102,15 @@ valid UTF-8 is refused with a `400` before any field is read.
 | `phone` | digits with `+ ( ) - .` and spaces; 6 to 15 digits, at most 32 characters. Stored as typed, not normalised | string |
 | `url` | an `http` or `https` URL with a host, no credentials (`http://a@b` is refused), at most 2048 bytes. `javascript:` and `data:` are refused | string |
 | `hidden` | free text, trimmed | string |
+| `file` | one file, on the HTML form only: a PDF, a Word, Excel or PowerPoint file, or an image, up to 5 MB. `POST /api/forms/<slug>` takes none. See [Take a file on a form](#take-a-file-on-a-form) | string: the file's name, cleaned. Never the file or an address for it |
 
 In the builder's **Add a field** palette the types are labeled **Single line
 text** (`string`), **Paragraph text** (`text`), **Email**, **Number**
 (`integer`), **Checkbox** (`boolean`), **Date**, **Time**, **Date and
 time** (`datetime`), **Dropdown** (`select`),
 **Radio buttons** (`radio`), **Checkbox group** (`checkboxes`), **Phone**,
-**Web address** (`url`), **Number (range)** (`number`), **Rating** and
-**Hidden field** (`hidden`). A `page_break` is not in the palette and asks
+**Web address** (`url`), **Number (range)** (`number`), **Rating**,
+**Hidden field** (`hidden`) and **File upload** (`file`). A `page_break` is not in the palette and asks
 nothing: it splits the form into steps, added with **Add page break** (see
 [Split a form into steps](#split-a-form-into-steps)).
 
@@ -126,6 +136,10 @@ Things to know:
   value with a UTC offset is refused rather than stored as a different time,
   so a front end must not send the output of `toISOString()`. See
   [Build a booking request form](#build-a-booking-request-form).
+- **Upgrade: add a `file` field only once every node runs the release that
+  has it.** An older node skips the field, even a **Required** one, and
+  stores no file. See
+  [Before you upgrade or roll back file fields](#before-you-upgrade-or-roll-back-file-fields).
 - **Upgrade: do not add a `time` or `datetime` field until every node runs
   v1.14.1.** A node on v1.14.0 skips such a field: it
   leaves it off the form and drops any value sent for it, even when the
@@ -315,7 +329,8 @@ A form can ask visitors when they want to come. You need the **admin** role.
 5. Add **Single line text** and **Email** fields for the visitor's name and
    address.
 6. To hear about each booking, fill in **Notify email** in the
-   **Notifications** tab. To confirm the request to the visitor, turn on the autoresponder in the
+   **Notifications** tab, and choose
+   [what that email contains](#choose-what-the-notification-contains). To confirm the request to the visitor, turn on the autoresponder in the
    **Confirmations** tab, and use the field's token (`[field:datetime]`,
    unless you renamed the field) to repeat the time they asked for. See
    [Autoresponder](#autoresponder-468).
@@ -366,6 +381,15 @@ reloading or closing the browser tab brings up the browser's own "leave
 site?" prompt, and clicking a link within Kiln, such as **← All forms**, asks
 *You have unsaved changes. Leave without saving?* Confirm and every unsaved
 value is lost; cancel to stay and save.
+
+**It does not ask when a temporary admin role ends.** If that role was what let
+you into the builder, the page closes at that moment and unsaved values are
+lost, so save before then. If you are an admin of the site without it, the
+builder stays open with your values. While it shows *We can't check your access
+right now. Nothing is being saved until we can, so keep this page open.*,
+nothing you type or click is taken in: wait until the notice has gone, then
+check your latest changes and click **Save**. See
+[What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 **Renaming a field keeps your unsaved autoresponder text.** Kiln rewrites the
 field's tokens in the stored autoresponder **Subject** and **Body** (see
@@ -494,6 +518,10 @@ So after the rename above, the two earlier entries show their value in that
 box under `string`, and new entries show it under the field's label, with
 `full_name` beside it.
 
+Each **Export CSV** download is in the site's **Security log** as **Form
+entries exported**, with who took it, the form and how many entries it held,
+never what they say ([The security log](security-events.md#what-is-recorded)).
+
 **Export CSV** on the same tab keeps the old keys too. After the current
 fields' columns, in form order, it adds one column per old key the exported
 entries carry, headed with the key and ` (renamed or removed)`, sorted by key,
@@ -513,8 +541,8 @@ outcome as the **Verified** or **Held** badge on the **Entries** tab:
 |---|---|
 | `passed` | The visitor passed the check. The entry is marked **Verified**. |
 | `missing` | The submission carried no token. Held in Spam. |
-| `wrong_host` | The check was solved on a host this site does not serve, usually a headless site missing from `CHALLENGE_HOSTNAMES`. Held in Spam. |
-| `unavailable` | The provider could not answer, or this server could not run the check. Held in Spam. |
+| `wrong_host` | The check was solved on a host the form doesn't accept, usually a headless site missing from `CHALLENGE_HOSTNAMES`. Held in Spam. |
+| `unavailable` | The check couldn't be verified: the provider could not answer, this server could not run the check, or the site's own settings can't be used. Held in Spam. |
 | *(empty)* | The form asked for no check. |
 
 It comes after `submitted_at` so that an import or script reading the
@@ -623,8 +651,8 @@ What it does, and does not, touch:
   what is left under the old key.* and nothing is written. Any other failure
   says *The entries could not be changed. Nothing was written.*
 - **Audit.** Each move is recorded in the site's **Security log** as **Site
-  setting changed** (`form_entries`), with who did it, the form, and how many
-  entries changed.
+  setting changed** (`form_entries`), with who did it, the form, how many
+  entries changed, and the old and new key.
 
 **Swapping two names.** Machine names are unique, so swapping `a` and `b`
 takes three renames: `a` to `tmp`, `b` to `a`, then `tmp` to `b`. Click
@@ -1276,6 +1304,418 @@ these come from a change made from code, such as an overlay or seed calling
 An empty **Step title** is refused like an empty field label, with the
 reason under the input.
 
+## Take a file on a form
+
+A **File upload** field lets a visitor send one file with a form (#2263): a
+CV with an application, a photo with a report. The file is checked, scanned
+for malware, cleaned of its metadata where Kiln can
+([What is cleaned and what is not](#what-is-cleaned-and-what-is-not)) and
+kept in private storage. Only an admin of the site can download it, from
+the form's **Entries** tab. You need the **admin** role to build the form.
+
+Files are taken on Kiln's own HTML form only: on a page, at `/forms/<slug>`
+and in the embed. The JSON route, `POST /api/forms/<slug>`, takes none (see
+[File fields over the API](#file-fields-over-the-api)).
+
+### What the server needs first
+
+A form takes files only while all four of these hold. An operator sets up
+the first three for the site; the fourth is the form's own, and an admin
+turns it on. The builder tells you which one is missing.
+
+| Needed | How |
+| --- | --- |
+| A malware scanner | ClamAV's daemon, named by `CLAMAV_HOST` or `CLAMAV_SOCKET` ([Malware scanner](environment-variables.md#malware-scanner-clamav-2263)). The Compose files have an `antivirus` profile for it ([Deploy](deploy.md)). |
+| `qpdf` 11.10 or newer | It removes a PDF's metadata. The official image has it ([System requirements](system-requirements.md)). |
+| Private storage | Local storage always has it. On S3, set `S3_PRIVATE_BUCKET`; a site that uses its own bucket needs a private bucket of its own. |
+| A human check on the form | A human-verification provider, the operator's (`CHALLENGE_PROVIDER`, `CHALLENGE_SITE_KEY` and a secret) or [the site's own keys](human-verification.md#a-sites-own-keys), and the form's **Ask visitors to complete a human-verification check** box ticked ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+
+The check is needed because a file is read only from a visitor who passed
+it: scanning and storing a file costs the server far more than storing
+text, so a form that isn't held to a check takes no file at all, and a
+script gets nothing scanned or stored.
+
+After setting them up, open **Security posture**: the
+[Malware scanner](security-posture.md#malware-scanner) line says whether the
+scanner answers and how old its signatures are, and the
+[File uploads on forms](security-posture.md#file-uploads-on-forms) line says
+whether every form with a file field asks for a check.
+
+### Add a file upload field
+
+1. Open the form in the builder (`/editor/forms`, then the form's name).
+2. In the **Add a field** palette, click **File upload**. A field labeled
+   *File upload* appears on the canvas, drawn as a file input with the line
+   *One file: PDF, Word, Excel, PowerPoint or an image. Up to 5 MB per file,
+   and 8 MB for all the files of this form.*
+3. Click the field. In its settings, change the **Label** (for example
+   *Your CV*), add help text, and tick **Required** if every visitor must
+   send a file. A file field has no placeholder, default value, options or
+   range, so the panel doesn't offer them.
+4. Read the notes under **Required**. They say what the field takes and
+   what happens to a file (see [What is cleaned and what is not](#what-is-cleaned-and-what-is-not)).
+   When the form can't take files, a warning above them says why (see
+   [When the site cannot take files](#when-the-site-cannot-take-files)).
+5. Turn on human verification for the form: on the **General** tab, tick
+   **Ask visitors to complete a human-verification check** and click
+   **Save**. Until you do, the field carries the warning *File uploads are
+   off: file uploads need a human check on this form.*, on the canvas and
+   in its settings. The form saves either way, but it takes no file: the
+   field is not shown to visitors, or, if it is **Required**, the form is
+   closed. The warning goes when the save puts the check on. If the box is
+   greyed out, the line under it says what is missing
+   ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)).
+
+Things the builder won't do:
+
+- **Change the type.** A file upload can't be changed into another kind of
+  field, nor another kind into a file upload: the **Type** list of a file
+  field holds only *File upload*, and the other fields' lists leave it out.
+  Answers already stored for one kind mean nothing as the other. Delete the
+  field and add a new one instead.
+- **Test anything but whether a file was chosen.** A later field's
+  condition can test a file field for *is empty* or *is not empty* only
+  (see [Show or hide a field based on an earlier answer](#show-or-hide-a-field-based-on-an-earlier-answer)).
+  The file field can have a condition of its own, like any field.
+- **Take several files in one field.** Add one field per file. All the
+  files of one submission share the 8 MB limit.
+
+### What visitors see on a form with a file field
+
+The field is a file input that offers the accepted types, with the limits
+under it. A visitor chooses one file and sends the form as usual.
+
+When a file is refused, nothing is stored and the form comes back with the
+visitor's other answers, the reason against the field, and *Choose your file
+again: it was not kept.* under every file input (a browser never keeps a
+chosen file). In a browser with JavaScript a file over 5 MB, or files over
+8 MB together, are refused before anything is uploaded, with the same
+sentences.
+
+| The visitor reads | Meaning |
+| --- | --- |
+| This file is too large: 5 MB at most. | The file is over 5 MB. |
+| The files are too large together: 8 MB at most for the whole form. | Each file is within 5 MB, but together they are over 8 MB. |
+| A page headed **The files are too large**: *Your form was not sent. All its files together can be 8 MB at most. Go back, choose smaller files and send it again.* | The request was over 8 MB of files and the server stopped reading it (HTTP 413), so there is no form to draw. Mostly seen without JavaScript. |
+| This file is empty. | The file has no bytes. |
+| Choose one file only. | Several files were sent for one field. |
+| Choose a file. | Something that isn't a file was sent for the field. Seen only from a script. |
+| This kind of file isn't accepted. Send a PDF, a Word, Excel or PowerPoint file, or an image. | The file's content is none of the accepted types, whatever its name says. That includes the old `.doc`, `.xls` and `.ppt`. |
+| This file has macros, which aren't accepted. Save it without macros and try again. | An Office file with macros. |
+| This file is protected by a password or restricted. Remove the protection and try again. | An encrypted Office file or PDF, or a PDF that limits what may be done with it. |
+| This file couldn't be accepted. It may be damaged or unsafe. | The scanner refused it, or its metadata could not be removed. The two read the same on purpose: the answer doesn't say what the scanner knows. |
+| This couldn't be checked right now. Try again in a few minutes. | The scanner didn't answer or was busy, the file could not be stored, or the human check's provider could not be asked. The form stays open. |
+| Too many files were sent recently. Try again in a few minutes. | A byte budget is spent (see [File limits](#file-limits)). |
+| The human-verification check didn't pass. Complete it again, then send the form. | A submission with a file must pass the form's check. Without a file, such a submission would be held in Spam; with one, it is refused. |
+| Files can't be taken right now. Send the form without the file. | The form stopped taking files after the page was drawn (see [When the site cannot take files](#when-the-site-cannot-take-files)). |
+
+### Download a file from an entry
+
+1. Open the form in the builder and click **Entries**.
+2. Find the entry. The file field's value is the file's name, with a paper
+   clip: a link.
+3. Click it. The browser saves the file under that name. It is never opened
+   in the page and has no preview: a stranger sent it.
+
+The link is drawn for an admin of the site only, and the address behind it,
+`/editor/forms/<form id>/entries/<entry id>/files/<file id>`, answers 404 to
+everyone else, an editor included. Where the file's row can't be read, the
+name is plain text. The address needs your session: it can't be passed on
+as a link, and there are no signed links.
+
+Each download is written to the site's security log as *Form entry file
+downloaded* (`form_file_downloaded`): who, from where, and the ids of the
+form, the entry and the file. Never the file's name, which can be a
+person's ([Security events](security-events.md)).
+
+An entry keeps its file when the field is deleted or renamed afterwards: the
+file is then listed under *From a renamed or removed field*, or under *Files
+sent under a field name this entry no longer has*, still as a link.
+
+A clean scan is not a promise. Signatures lag behind new malware, and a
+clean document can still link to a phishing page. Open a stranger's file
+with the care you would give an email attachment.
+
+### Where the file name goes
+
+The entry's `data` holds the file's name under the field's machine name,
+with any folder path and control characters removed. Everything that shows
+or sends an entry carries that name and nothing more:
+
+- the notification email, when it holds the answers;
+- the autoresponder: a `[field:…]` token of a file field is the name;
+- the `form.submitted` webhook: `"cv": "Jane Doe.pdf"`;
+- the entries CSV (**Export CSV**).
+
+None of them attaches the file or links to it. The only way to the file is
+the **Entries** tab. [Duplicating a form](#duplicate-a-form) copies the file
+field and no files.
+
+The file is deleted with its entry, however the entry goes: by hand, the
+spam prune, [retention](#delete-old-entries-automatically),
+[erasure by email address](#erase-entries-by-email-address) or deleting the
+form. A job queued by the deletion removes it within about a minute, and an
+hourly job (`KILN_FORM_FILE_SWEEP_CRON`) removes what is left. When a store
+can't be reached for three files in a row, or refuses three deletes in a
+row, that job leaves the store alone for the rest of its run and tries
+again at the next.
+[Data flows](data-flows.md) has what is kept and for how long.
+
+### File limits
+
+| Limit | Value |
+| --- | --- |
+| Files per field | 1 |
+| One file | 5 MB (5,000,000 bytes), by its real size |
+| All the files of one submission | 8 MB. It is also the most the server reads of one request's files before it answers 413 |
+| Types | PDF (`.pdf`), Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), JPEG (`.jpg`, `.jpeg`), PNG, GIF and WebP, told by the file's first bytes and never by its name or what the browser said |
+| Bytes from one address | 40 MB a minute, across all forms |
+| Bytes to one form | 2 GB in ten minutes, whoever sends them |
+
+The last two are budgets in bytes, on top of the 20 submissions a minute an
+address may send ([Abuse protection](#abuse-protection)). Only a submission
+that passed the human check is charged to them. They are counted on
+each node, so a cluster admits that much per node. A file that is too large
+or of no accepted type is never charged to them. None of these limits is a
+setting of the form. The two budgets can be changed in an overlay's config,
+like the other rate limits:
+`config :kiln_cms, KilnCMSWeb.RateLimit, limits: %{form_upload_bytes: {80_000_000, :timer.minutes(1)}}`.
+
+A file costs the server a scan, so nothing reads one until every cheaper
+check has passed. In order:
+
+1. The form is open, and the honeypot is empty.
+2. Every other field is valid, and each file is one file, not empty, within
+   5 MB and of an accepted type by its first bytes; together they are within
+   8 MB.
+3. The human check is passed. A form that takes files always has one: see
+   [When the site cannot take files](#when-the-site-cannot-take-files).
+4. The form is not already full ([Maximum entries](#how-maximum-entries-counts)).
+5. The byte budgets have room.
+6. Every file is checked, scanned and cleaned. Only when all of them pass is
+   the first one stored.
+7. The entry is stored with its files attached, together. If the entry is
+   refused at that point (the form filled up meanwhile, say), its files are
+   given up and deleted about a minute later.
+
+### What is cleaned and what is not
+
+| File | What happens |
+| --- | --- |
+| JPEG, PNG, GIF, WebP | EXIF, GPS and other metadata is removed. |
+| PDF | Metadata is removed. **A signed PDF loses its signature**, because removing the metadata rewrites the file. A PDF protected by a password, or restricted, is refused. |
+| Word, Excel, PowerPoint | Refused with macros, when encrypted, and in the old `.doc`, `.xls` and `.ppt` formats. **Author and company names inside the file are kept**: Kiln has nothing that removes them. Tell visitors if that matters for your form. |
+
+A PDF or an image is scanned as it arrived, before anything else opens it,
+and every file is scanned in the form it is stored in. If the scanner
+doesn't answer, the file is refused, never let through.
+
+The builder says the same under the field's **Required** box: *A signed PDF
+loses its signature: its metadata is removed.* and *Word, Excel and
+PowerPoint files keep their author and company names.*
+
+### When the site cannot take files
+
+Uploads are off for every form of a site while the site has no malware
+scanner, no usable `qpdf`, or no private storage. They are off for one form
+while that form is not held to a human check a visitor can complete: its
+**Ask visitors to complete a human-verification check** box is not ticked,
+the operator has turned the check off for forms (`CHALLENGE_FORMS=false` or
+`KILN_CHALLENGE_DISABLED=1`), a site admin has turned it off for the site,
+no provider is set up for the site, or the site's own verification settings
+leave no widget to draw (its provider is gone, or the settings can't be
+read: [When the settings cannot be used](human-verification.md#when-the-settings-cannot-be-used)).
+A file is read only after a passed check, so where there is no check to
+pass, no file is taken. Either way:
+
+- **A form with a required file field is closed.** In place of its fields,
+  and after a submission, visitors read *This form can't take files right
+  now, so it is closed. Try again later.* The form's own
+  [Message while closed](#say-why-a-form-is-closed) is not used here: you
+  wrote that for a form you closed. The text doesn't say what is missing. A
+  file field that is required only when its condition shows it closes the
+  form too.
+- **An optional file field is not drawn**, and the rest of the form works.
+  A file sent for it anyway, from a page drawn earlier or by a script, is
+  refused with *Files can't be taken right now. Send the form without the
+  file.*, so no visitor believes a file arrived that didn't. The file is
+  not read: it reaches neither the scanner nor the store, and is not
+  charged to a byte budget.
+- **The builder says why**, on the field in the canvas and in its settings:
+
+  | The builder says | What to do |
+  | --- | --- |
+  | File uploads are off: no malware scanner is set up. | Set `CLAMAV_HOST` or `CLAMAV_SOCKET`. |
+  | File uploads are off: the server can't clean PDFs (qpdf is missing or too old). | Install `qpdf` 11.10 or newer on the server. |
+  | File uploads are off: the site's storage has no private area. | Set `S3_PRIVATE_BUCKET`, or give the site's own bucket a private one. |
+  | File uploads are off: file uploads need a human check on this form. | On the form's **General** tab, tick **Ask visitors to complete a human-verification check** and click **Save**. If the box is ticked already, or greyed out, the line under it says why the check can't be used ([Ask for a check on a form](human-verification.md#ask-for-a-check-on-a-form)). |
+
+  Each is followed by *While they are off, a form with a required file field
+  is closed, and an optional file field is not shown.* The builder shows
+  one reason at a time, the site's first: fix it and the next one, if any,
+  appears. The form saves whatever the warning says.
+
+A scanner that is set up but doesn't answer does **not** turn uploads off:
+the form stays open, and each submission with a file hears *This couldn't be
+checked right now. Try again in a few minutes.* The **Security posture**
+page shows that as *The malware scanner doesn't answer, so every file would
+be refused.* A human check whose provider is down does not turn them off
+either: a submission with a file hears the same sentence.
+
+The **Security posture** page counts the forms this leaves without files,
+under [File uploads on forms](security-posture.md#file-uploads-on-forms).
+
+A delivered page may be served from a cache for up to six minutes, so a
+page can show a file field just after uploads went off, or a closed form
+just after they came back. The submission decides each time.
+
+### File fields over the API
+
+`POST /api/forms/<slug>` never takes a file, whatever the body's type.
+
+- `GET /api/forms/<slug>` lists a file field with `"type": "file"`,
+  `"supported": false`, `"accept"` (the extensions, as an `<input accept>`
+  value) and `"max_bytes"`. Every other field reads `"supported": true`,
+  and `null` for the other two.
+- A form with a **required** file field can't be submitted through the API:
+
+  ```json
+  {
+    "ok": false,
+    "code": "file_upload_unsupported",
+    "errors": {"form": "has a required file upload, which can't be sent through the API"}
+  }
+  ```
+
+  The status is `422`. Send the visitor to the form's own page instead
+  ([Share a form at its own address](#share-a-form-at-its-own-address)).
+- A form with an **optional** file field is taken without it. Anything sent
+  under the field's name (a file in a multipart body, text, a list, a map)
+  is refused on that field with `can't be sent through the API`.
+- While the form can't take files
+  ([When the site cannot take files](#when-the-site-cannot-take-files),
+  which includes a form with no human check), a form with a required file
+  field reads `"accepting": false` in the schema, with Kiln's text as its
+  `closed_message`
+  ([Closed forms over the API](#closed-forms-over-the-api)). A submission
+  to it still answers `file_upload_unsupported`, as above: the API could
+  not have sent the file either way.
+
+[Embeddable forms](api.md#embeddable-forms) has the full shapes.
+
+### Before you upgrade or roll back file fields
+
+A file field needs no migration of its own: it is a form field row with the
+type `file`. Forms without one work and render as before.
+
+- **Add file fields only once every node runs this release.** A node on
+  v1.14.0 to v1.18.x doesn't know the type and skips the field, as it skips
+  any type a newer release adds: a page it draws has no file input, and a
+  submission it takes stores no file, even when the field is **Required**.
+  The builder repeats this under the field.
+- **Before rolling back, switch off the forms that need a file.** The older
+  release shows them without the file field and takes entries without the
+  file. Files already stored stay in private storage; the older release
+  neither offers nor deletes them. After you upgrade again the links are
+  back, and the hourly job deletes the files of entries that were deleted
+  meanwhile.
+
+### File field errors you can see
+
+The builder doesn't offer these settings for a file field, so the messages
+come from a change made from code, such as an overlay or seed calling
+`KilnCMS.CMS.create_form_field/2` or `KilnCMS.CMS.update_form_field/3`:
+
+| Message | Meaning |
+| --- | --- |
+| a file upload and another kind of field can't be changed into each other | A field was given the type `file`, or a file field another type. |
+| a file upload has no options | A file field was given options. |
+| a file upload has no placeholder | A file field was given a placeholder. |
+| a file upload has no default value | A file field was given a default value. |
+| a file upload has no range | A file field was given a minimum, maximum or step. |
+| can't test “Your CV” with eq | A condition tests a file field with anything but *is empty* or *is not empty*. |
+
+## Choose what the notification contains
+
+A form with a **Notify email** mails that address about each submission. The
+mail can hold the submitted answers, or only a link to the form's entries in
+Kiln (#3826). Email passes through servers Kiln doesn't control, so for a form
+that collects health or other sensitive data, send only the link. You need the
+**admin** role.
+
+1. Open **Forms** (`/editor/forms`), click the form's name, then the
+   **Notifications** tab.
+2. Check **Notify email**. The person who reads that mailbox must be an
+   administrator of this site to open the link
+   ([Who can open the link](#who-can-open-the-link)).
+3. Under **What the email contains**, choose one:
+
+   | Choice | What is mailed |
+   |---|---|
+   | **This installation's default (…)** | Whatever the brackets say. It is **the submitted answers**, unless the operator set `KILN_CRYPTO_PROFILE=pq_required`; then it is **only a link to the form's entries**. New forms, and forms made before this setting existed, use it. |
+   | **The submitted answers** | The form's name and every answer, whatever the installation's default is. |
+   | **Only a link to the form's entries in Kiln** | No answers, whatever the installation's default is. |
+
+4. Click **Save**. The message *Saved.* appears.
+
+The choice is read when a mail is sent, not when the visitor submits. It
+applies to the next submission, and also to mail still waiting or retrying.
+
+With only a link, the mail looks like this:
+
+```text
+Subject: New form submission on Northside Clinic
+
+Northside Clinic received a new form submission.
+
+View it in Kiln
+
+The answers are not in this email. To read them, sign in as an administrator of the site.
+```
+
+**View it in Kiln** opens the form's **Entries** tab. Someone who is signed
+out signs in first, and then lands there.
+
+**What it leaves out.** The answers, the names of the fields, the visitor's
+address and the form's own name. A form called "HIV clinic intake" says as much
+in a subject line as an answer does. The mail does name your site, and the
+link holds the form's id.
+
+### Who can open the link
+
+Only an administrator of the site can open a form's entries. An editor can't,
+and neither can someone without an account. If **Notify email** is a shared
+inbox, such as a front desk's, the people reading it learn that something
+arrived, but the link doesn't open for them unless they are administrators.
+Before you choose the link, change the address to an administrator's, or
+decide who will check the **Entries** tab.
+
+### Where answers are still sent
+
+This setting changes the notification only. Answers can still leave Kiln in:
+
+- **The visitor's confirmation email**, when its subject or text uses
+  `[field:…]` tokens. When you choose the link on such a form, the
+  **Notifications** tab says so: *This form's confirmation email still sends
+  the visitor the answers its text names with [field:…]. Change that on the
+  Confirmations tab.* See [Autoresponder](#autoresponder-468).
+- **The `form.submitted` webhook**, which carries every answer to each
+  endpoint subscribed to it.
+
+Mail that was already sent can't be called back.
+
+### Before you upgrade or roll back notification contents
+
+- **Upgrading with `KILN_CRYPTO_PROFILE=pq_required`:** every existing form is
+  on the installation's default, so its mail stops holding answers. Check who
+  receives each form's mail first. To go on mailing the answers of one form,
+  choose **The submitted answers** on it after the upgrade.
+- **During a rolling deploy,** a server on the previous release ignores the
+  setting and mails the answers. Don't rely on the link until every server
+  runs the new release.
+- **After a rollback,** the older release mails the answers for every form. See
+  [Rolling back past form mail without the answers](releasing.md#rolling-back-past-form-mail-without-the-answers).
+
 ## Send visitors to another page after they submit
 
 After a successful submission, a form can send the visitor to a page on your
@@ -1662,6 +2102,11 @@ a number of times (#2264). You need the **admin** role.
   for the same reason.
 - **Lowering the limit below the stored count** makes the form full at once.
   No entry is deleted.
+- **After a rollback, an entry can have a status only the newer release
+  knows** (#3508). The **Entries** tab shows the stored status. Until a
+  release that knows it runs again, the entry counts toward neither limit,
+  no notification or confirmation email is sent for it, and you can't mark it
+  as spam or reviewed. You can still delete it.
 
 ### How Maximum entries per email address counts
 
@@ -1726,6 +2171,7 @@ Without a message, visitors read Kiln's own text:
 | not open yet | *This form isn't open yet.* |
 | full | *This form has received all the entries it can take.* |
 | past its closing time | *This form is no longer accepting submissions.* |
+| unable to take the file it requires | *This form can't take files right now, so it is closed. Try again later.* Always this text, never your message: see [When the site cannot take files](#when-the-site-cannot-take-files) |
 | inactive | nothing: the form block is left out, and its page and embed answer 404 |
 
 Where visitors see it:
@@ -1748,6 +2194,8 @@ so a theme can style it.
 
 - `accepting`: `true` while the form takes entries by its schedule and its
   **Active** flag. A full form reads `true` until a submission is refused.
+  A form with a required file field reads `false` while it can't take
+  files (#2263): its site can't, or the form is not held to a human check.
 - `closed_message`: the text to show while `accepting` is `false` (the form's
   own, or Kiln's default), and `null` while it is `true`.
 - `opens_at` and `closes_at`: ISO 8601 in UTC, such as
@@ -1885,6 +2333,9 @@ The address is never recorded or logged.
 
 What it does not reach:
 
+- **An address inside an attached file.** An entry's files
+  ([Take a file on a form](#take-a-file-on-a-form)) are deleted with it,
+  but Kiln doesn't look inside files for the address.
 - **Mail already sent.** Notification and confirmation emails already
   delivered keep their copies. One not sent yet finds no entry and sends
   nothing.
@@ -2022,12 +2473,15 @@ The builder warns you on both sides of the change:
 - Under **Slug**, the hint says *Changing the slug changes the form's public
   address, its embed code and its API path. Links and embeds that use the old
   slug stop working: Kiln does not redirect them.*
-- When you save a new slug on an active form, the message names both
-  addresses, for example *Saved. The form's address is now
+- When you save a new slug on a form whose address answers, the message names
+  both addresses, for example *Saved. The form's address is now
   /forms/contact-us. Links and embed code that use /forms/contact no longer
-  work: Kiln does not redirect them.* If the same save also turns the form
-  off, it names only the old address. A form that was inactive had no public
-  address, so its save just says *Saved.*
+  work: Kiln does not redirect them.* An address answers when the form is
+  active, or inactive with a [closed message](#say-why-a-form-is-closed). If
+  the new address doesn't answer after the same save, for example because it
+  also turns off a form with no closed message, it names only the old address.
+  An inactive form with no closed message had no public address, so its save
+  just says *Saved.*
 
 Before changing the slug of a form you have shared, update the links, QR
 codes and embed snippets that use it, or plan to: the old address answers 404
@@ -2279,25 +2733,31 @@ couldn't carry a token). Instead:
 - **honeypot** — a hidden `website` input; a filled honeypot gets a *fake
   success* and stores nothing;
 - **rate limit** — the tight per-IP `form` bucket (20/min);
+- **byte budgets for files** (#2263) — 40 MB a minute per address and 2 GB
+  in ten minutes per form, and a file is read only after every other check
+  ([File limits](#file-limits));
 - server-side validation of every declared field (unknown keys dropped);
 - **human verification** (#2249), per form and off by default: with the
   form's **General** tab's "Ask visitors to complete a human-verification
-  check" ticked, the form draws the operator's provider's widget
-  (Cloudflare Turnstile, Google reCAPTCHA v2 or a plugin's) and every
+  check" ticked, the form draws the widget of the operator's provider, or of
+  the site's own when a site admin has set
+  [the site's own keys](human-verification.md#a-sites-own-keys)
+  (Cloudflare Turnstile, Google reCAPTCHA v2 or a plugin's), and every
   submission must carry its token. Only after the fields validate and the
   honeypot is empty is the token checked. A refused token gets the form back
-  (`422`); a submission with no token, one solved on a host the deployment
-  does not serve, or one that could not be checked (the provider could not be
-  asked, or the server could not run the check) is **held**: stored as
+  (`422`); a submission with no token, one solved on a host the form doesn't
+  accept, or one that could not be checked (the provider could not be asked,
+  the server could not run the check, or the site's own settings can't be
+  used) is **held**: stored as
   `:spam` and never acted on. With a widget the visitor has to click
   (reCAPTCHA's checkbox), the first click on submit without a token asks
   them to complete it ("Complete the check above, then send again.") and the
   second sends. With such a provider the **General** tab says so under the
   box: "Visitors will tick a checkbox before sending. Without it,
-  submissions are held in Spam for review." Needs the operator's provider;
-  the box's **Learn more** link opens
+  submissions are held in Spam for review." Needs a provider, the operator's
+  or the site's; the box's **Learn more** link opens
   [Public forms](human-verification.md#public-forms). When Spam holds
-  entries solved on a host the deployment doesn't serve, the **Entries** tab
+  entries solved on a host the form doesn't accept, the **Entries** tab
   says how many and names `CHALLENGE_HOSTNAMES`; see
   [Review held submissions](human-verification.md#review-held-submissions).
   The first such entry on a form also raises the site's
@@ -2340,6 +2800,11 @@ language. The JSON endpoint keeps returning the short English fragments as its
 | Choose a time no earlier than 09:00. | `must be no earlier than 09:00` |
 | Choose a time no later than 17:00. | `must be no later than 17:00` |
 | Choose a time in steps of 30 min, counting from 09:00. | `must be a time every 30 minutes from 09:00` |
+
+A file field's messages are under
+[What visitors see on a form with a file field](#what-visitors-see-on-a-form-with-a-file-field). The JSON endpoint takes no file,
+so of those it returns only `can't be sent through the API`
+([File fields over the API](#file-fields-over-the-api)).
 
 The number keeps the server's form (`0.5`, never `0,5`) in every language,
 because it is the value the visitor has to type and a number input takes a
@@ -2404,9 +2869,13 @@ module, declared from the plugin's `spam_checks/0` callback — see
 
 Each accepted submission that wasn't scored `:spam` (held submissions
 included, above) optionally mails
-`notify_email` (Oban `:mail` queue, HTML-escaped), optionally autoresponds to
+`notify_email` the answers or only a link to them
+([Choose what the notification contains](#choose-what-the-notification-contains);
+Oban `:mail` queue, HTML-escaped), optionally autoresponds to
 the submitter (below), and fires the `form.submitted` webhook event
 (selectable per endpoint at `/editor/webhooks`) with `{form: slug, data: {...}}`; values are typed per the table under [Field types](#field-types), so a `checkboxes` answer is a list and a `number` or `rating` a number.
+A file field's value is the file's name: no mail and no webhook carries the
+file or a link to it (#2263).
 
 The two mails are background jobs that carry the form's, site's and
 submission's ids, never what the visitor typed (#2992). Each worker reads the
@@ -2418,7 +2887,10 @@ submission as it is stored. That also means:
   job runs sends no notification and no confirmation. The job completes
   without sending.
 - The notification goes to the form's `notify_email` as it is when the job
-  runs, and none goes if it was cleared in the meantime (as before).
+  runs, and none goes if it was cleared in the meantime (as before). What it
+  contains is the form's choice at that moment too (#3826).
+- A notification that holds only a link needs the site's own address. If the
+  site can't be read, the job fails and retries.
 - If the read is refused (the system actor lost its grant), the job fails and
   retries rather than treating the submission as deleted.
 - An address on a **suppression list** is sent nothing (#3051). Before it
@@ -2435,8 +2907,8 @@ mail is retrying after a failed delivery (up to five attempts over about 81
 minutes). Jobs queued by v1.10 or earlier carry the submitted data
 themselves. This release no longer reads them (#3445): such a job is
 cancelled unsent and listed as a delivery failure on `/editor/mail` (platform
-admins), and its
-data is dropped from the row. Upgrading from v1.10 or earlier, step through
+admins) and the site's `/editor/site-mail` (#3888), and its data is dropped
+from the row. Upgrading from v1.10 or earlier, step through
 a release from v1.11.0 to v1.15.1 first
 ([Releasing](releasing.md#rolling-back-past-form-mail-jobs-that-carry-ids)).
 See [Job args retention](data-flows.md#job-args-retention).

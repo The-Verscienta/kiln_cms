@@ -19,7 +19,9 @@ defmodule KilnCMS.CMS.Validations.PrivateField do
     * **not `:fallback`-localized** — a variant that inherits the value serves
       it through the `inherited_fields` calculation, which is no read of the
       field. `:shared` is fine: the copy stays under the same private
-      definition.
+      definition. A mode a newer release wrote (#3890) can't be told apart from
+      one that inherits, so a field can't be made private under it; one that
+      already is stays editable.
 
   These are refused rather than cleared, unlike the other options the fields
   admin hides for a type: clearing `private` would silently publish a value
@@ -30,6 +32,7 @@ defmodule KilnCMS.CMS.Validations.PrivateField do
 
   alias Ash.Error.Changes.InvalidAttribute
   alias KilnCMS.CMS.PrivateFields
+  alias KilnCMS.Types.UnknownAtom
 
   @copies [
     searchable: "can't be searchable: search results would show it",
@@ -72,9 +75,17 @@ defmodule KilnCMS.CMS.Validations.PrivateField do
           do: error(attribute, "a private field " <> message)
       end)
 
-    if copied == :ok and Ash.Changeset.get_attribute(changeset, :localization) == :fallback,
+    if copied == :ok and may_inherit?(changeset),
       do: error(:localization, "a private field can't inherit from another locale"),
       else: copied
+  end
+
+  defp may_inherit?(changeset) do
+    case Ash.Changeset.get_attribute(changeset, :localization) do
+      :fallback -> true
+      %UnknownAtom{} -> Ash.Changeset.changing_attribute?(changeset, :private)
+      _known -> false
+    end
   end
 
   defp error(field, message),

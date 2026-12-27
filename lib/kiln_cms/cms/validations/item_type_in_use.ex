@@ -35,8 +35,9 @@ defmodule KilnCMS.CMS.Validations.ItemTypeInUse do
   # with it) lets the destroy through unguarded; a failed read, a chain past
   # the depth cap or an unresolvable table refuses, as `items_exist?/3` does.
   #
-  # Check-then-act: an item can be saved between this check and the post-commit
-  # purge in `Changes.SyncFieldValues`; the purge then removes it with the type.
+  # Check-then-act: an item can be saved between this check and the purge in
+  # `Changes.SyncFieldValues`, which runs in the destroy's own transaction and
+  # removes it with the type. One saved later is refused (`FieldValueLock`).
   defp guard(item_type) do
     case FlexiblePath.item_path_detailed(item_type, item_type.org_id) do
       {:ok, top, steps} -> guard_items(item_type, top, steps)

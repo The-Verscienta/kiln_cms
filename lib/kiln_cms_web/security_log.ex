@@ -171,11 +171,15 @@ defmodule KilnCMSWeb.SecurityLog do
   @doc """
   The label for one event's row: its type's (`type_label/1`), except a
   two-step sign-in reset done on the server (#3844, `via: "release"`), which
-  says so rather than "by an admin".
+  says so rather than "by an admin", and a content health download (#3816),
+  which is no trail.
   """
   @spec event_label(%{type: atom() | UnknownAtom.t()}) :: String.t()
   def event_label(%{type: :second_factor_reset, metadata: %{"via" => "release"}}),
     do: gettext("Two-step sign-in reset on the server")
+
+  def event_label(%{type: :governance_exported, metadata: %{"kind" => "health"}}),
+    do: gettext("Content health list exported")
 
   def event_label(%{type: type}), do: type_label(type)
 
@@ -231,6 +235,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:registration_approved), do: gettext("Registration approved")
   def type_label(:registration_rejected), do: gettext("Registration rejected")
   def type_label(:registration_confirmed), do: gettext("Registration waiting: address confirmed")
+  def type_label(:member_registered), do: gettext("Signed up on this site")
   def type_label(:backup_canceled), do: gettext("Backup canceled")
   def type_label(:backup_downloaded), do: gettext("Backup downloaded")
   def type_label(:backup_hold_released), do: gettext("Backup hold released")
@@ -261,6 +266,21 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:restore_hold_approved), do: gettext("Account approved after a restore")
 
+  def type_label(:upgrade_requested), do: gettext("Upgrade requested")
+  def type_label(:upgrade_request_cancelled), do: gettext("Upgrade request canceled")
+  def type_label(:upgrade_request_claimed), do: gettext("Upgrade request claimed by the updater")
+  def type_label(:upgrade_request_closed), do: gettext("Upgrade request closed by a report")
+  def type_label(:upgrade_request_expired), do: gettext("Upgrade request expired")
+  def type_label(:upgrade_report_received), do: gettext("Upgrade report received")
+  def type_label(:updater_credential_minted), do: gettext("Updater credential created")
+  def type_label(:updater_credential_revoked), do: gettext("Updater credential revoked")
+
+  def type_label(:updater_credential_network_refused),
+    do: gettext("Updater credential refused outside its networks")
+
+  def type_label(:provenance_key_rotated), do: gettext("Provenance signing key rotated")
+  def type_label(:provenance_key_forgotten), do: gettext("Retired provenance signing key deleted")
+
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")
   def type_label(:api_key_rate_limited), do: gettext("API key hit a rate limit")
@@ -271,12 +291,22 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:second_factor_required), do: gettext("Held for two-step sign-in setup")
   def type_label(:webhook_secret_rotated), do: gettext("Webhook signing secret rotated")
+  def type_label(:webhook_endpoint_changed), do: gettext("Webhook endpoint changed")
+  def type_label(:role_field_grants_changed), do: gettext("Role field grants changed")
+  def type_label(:member_field_grants_changed), do: gettext("Member field grants changed")
+  def type_label(:member_custom_role_changed), do: gettext("Member custom role changed")
+  def type_label(:translations_exported), do: gettext("Translation file exported")
+  def type_label(:security_log_exported), do: gettext("Security log exported")
+  def type_label(:form_entries_exported), do: gettext("Form entries exported")
+  def type_label(:governance_exported), do: gettext("Governance trail exported")
   def type_label(:content_exported), do: gettext("Content exported")
   def type_label(:form_entries_deleted), do: gettext("Form entries deleted")
   def type_label(:api_key_live_write), do: gettext("Live change made with an API key")
 
   def type_label(:form_entry_held_wrong_host),
     do: gettext("Form entry held: verified on another host")
+
+  def type_label(:form_file_downloaded), do: gettext("Form entry file downloaded")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
@@ -497,6 +527,10 @@ defmodule KilnCMSWeb.SecurityLog do
   @doc """
   The label for a metadata key (#2843). A key with no label here (one a newer
   type added) reads as its name with spaces.
+
+  Every key the two logs' allowlists name has a clause of its own (#3943):
+  `KilnCMSWeb.SecurityLogMetadataTest` reads this file for them, because the
+  fallback's text can equal a real label and so can't tell the two apart.
   """
   @spec metadata_key_label(String.t()) :: String.t()
   def metadata_key_label("action"), do: gettext("Action")
@@ -512,11 +546,15 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("change"), do: gettext("Change")
   def metadata_key_label("cidrs"), do: gettext("Networks")
   def metadata_key_label("changed"), do: gettext("Changed")
+  def metadata_key_label("claim_id"), do: gettext("Claim ID")
+  def metadata_key_label("closed_request"), do: gettext("Closed the request")
   def metadata_key_label("column_count"), do: gettext("Column count")
   def metadata_key_label("columns"), do: gettext("Columns")
   def metadata_key_label("components"), do: gettext("Components")
   def metadata_key_label("count"), do: gettext("Count")
   def metadata_key_label("created"), do: gettext("Created")
+  def metadata_key_label("credential_id"), do: gettext("Credential ID")
+  def metadata_key_label("custom_role"), do: gettext("Custom role")
   def metadata_key_label("data_loss"), do: gettext("Data loss confirmed")
   def metadata_key_label("days"), do: gettext("Days")
   def metadata_key_label("deleted"), do: gettext("Deleted")
@@ -524,17 +562,23 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("distinct"), do: gettext("Distinct addresses")
   def metadata_key_label("effective_days"), do: gettext("Days in effect")
   def metadata_key_label("enabled"), do: gettext("Enabled")
+  def metadata_key_label("entry_id"), do: gettext("Entry ID")
   def metadata_key_label("except_self"), do: gettext("Kept own session")
+  def metadata_key_label("expired"), do: gettext("Turned away by the expiry")
   def metadata_key_label("failures"), do: gettext("Failures")
   def metadata_key_label("fetch_metadata"), do: gettext("Fetch Metadata sent")
   def metadata_key_label("file"), do: gettext("File")
+  def metadata_key_label("file_id"), do: gettext("File ID")
   def metadata_key_label("fingerprint"), do: gettext("Fingerprint")
+  def metadata_key_label("form_events"), do: gettext("Form answer events added")
   def metadata_key_label("form_id"), do: gettext("Form ID")
   def metadata_key_label("form_slug"), do: gettext("Form")
   def metadata_key_label("format"), do: gettext("Format")
+  def metadata_key_label("from"), do: gettext("Previous key")
   def metadata_key_label("from_label"), do: gettext("Previous label")
   def metadata_key_label("from_name"), do: gettext("Previous name")
   def metadata_key_label("from_slug"), do: gettext("Previous slug")
+  def metadata_key_label("from_version"), do: gettext("From version")
   def metadata_key_label("grace_days"), do: gettext("Grace days")
   def metadata_key_label("held_since"), do: gettext("Held since")
   def metadata_key_label("how"), do: gettext("How")
@@ -555,9 +599,11 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("method"), do: gettext("Method")
   def metadata_key_label("minutes"), do: gettext("Minutes")
   def metadata_key_label("name"), do: gettext("Name")
+  def metadata_key_label("new_key_id"), do: gettext("New key ID")
   def metadata_key_label("node"), do: gettext("Node")
   def metadata_key_label("offered_fingerprint"), do: gettext("Offered fingerprint")
   def metadata_key_label("ok"), do: gettext("Succeeded")
+  def metadata_key_label("old_key_id"), do: gettext("Previous key ID")
   def metadata_key_label("operation"), do: gettext("Operation")
   def metadata_key_label("outcome"), do: gettext("Outcome")
   def metadata_key_label("passkeys"), do: gettext("Passkeys")
@@ -566,20 +612,25 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("previous_effective_days"), do: gettext("Previous days in effect")
   def metadata_key_label("previous_fingerprint"), do: gettext("Previous fingerprint")
   def metadata_key_label("previous_required_for"), do: gettext("Previously required for")
+  def metadata_key_label("previous_role_id"), do: gettext("Previous custom role ID")
   def metadata_key_label("previous_role"), do: gettext("Previous role")
   def metadata_key_label("proof"), do: gettext("Proof")
   def metadata_key_label("provider"), do: gettext("Provider")
   def metadata_key_label("prune"), do: gettext("Prune")
+  def metadata_key_label("read_types"), do: gettext("Types with changed read grants")
   def metadata_key_label("reason"), do: gettext("Reason")
   def metadata_key_label("recovery_codes"), do: gettext("Recovery codes")
   def metadata_key_label("remaining"), do: gettext("Remaining")
   def metadata_key_label("removed"), do: gettext("Removed")
+  def metadata_key_label("request_id"), do: gettext("Request ID")
+  def metadata_key_label("requeued"), do: gettext("Waiting again")
   def metadata_key_label("required_for"), do: gettext("Required for")
   def metadata_key_label("resend"), do: gettext("Re-send")
   def metadata_key_label("resent"), do: gettext("Resent")
   def metadata_key_label("resume"), do: gettext("Resume")
   def metadata_key_label("revoked"), do: gettext("Revoked")
   def metadata_key_label("role"), do: gettext("Role")
+  def metadata_key_label("role_id"), do: gettext("Custom role ID")
   def metadata_key_label("rows"), do: gettext("Rows")
   def metadata_key_label("rule"), do: gettext("Rule")
   def metadata_key_label("scope"), do: gettext("Scope")
@@ -595,37 +646,54 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("state"), do: gettext("State")
   def metadata_key_label("step"), do: gettext("Step")
   def metadata_key_label("surface"), do: gettext("Surface")
+  def metadata_key_label("target_locale"), do: gettext("Target language")
+  def metadata_key_label("target_version"), do: gettext("Target version")
   def metadata_key_label("tier"), do: gettext("Tier")
   def metadata_key_label("time_of_day"), do: gettext("Time of day")
   def metadata_key_label("time_zone"), do: gettext("Time zone")
   def metadata_key_label("timeout_minutes"), do: gettext("Timeout (minutes)")
+  def metadata_key_label("to"), do: gettext("New key")
   def metadata_key_label("to_label"), do: gettext("New label")
   def metadata_key_label("to_name"), do: gettext("New name")
   def metadata_key_label("to_slug"), do: gettext("New slug")
+  def metadata_key_label("to_version"), do: gettext("To version")
   def metadata_key_label("totp"), do: gettext("Authenticator app")
+  def metadata_key_label("trigger"), do: gettext("Trigger")
   def metadata_key_label("trusted_fingerprint"), do: gettext("Trusted fingerprint")
   def metadata_key_label("type"), do: gettext("Type")
+  def metadata_key_label("unpublished_events"), do: gettext("Unpublished content events added")
   def metadata_key_label("updated"), do: gettext("Updated")
   def metadata_key_label("via"), do: gettext("Via")
+  def metadata_key_label("was"), do: gettext("Was")
   def metadata_key_label("was_locked"), do: gettext("Was locked")
+  def metadata_key_label("widened"), do: gettext("Allows more than before")
   def metadata_key_label("window_minutes"), do: gettext("Window (minutes)")
+  def metadata_key_label("write_types"), do: gettext("Types with changed write grants")
 
   def metadata_key_label(key) when is_binary(key),
     do: key |> String.replace("_", " ") |> String.capitalize()
 
   @doc """
-  The text for one metadata value of a `type` event (#2843): `via`, `change`
-  and `level` values this release knows are translated, booleans read Yes or
-  No, and anything else is shown as stored.
+  The text for one metadata value of a `type` event (#2843): `via`, `change`,
+  `level`, `required_for`, an allowlist event's `state` and a refused key's
+  `surface` are translated where this release knows the value, booleans read
+  Yes or No, and anything else is shown as stored.
+
+  A value's meaning can depend on the type, so those clauses name it: `state`
+  is an allowlist's here, and a form export's status filter elsewhere.
   """
+  @policy_keys ~w(required_for previous_required_for)
+  @allowlist_types [:admin_allowlist_changed, :admin_allowlist_confirmed]
+
   @spec metadata_value_label(atom() | UnknownAtom.t(), String.t(), term()) :: String.t()
   def metadata_value_label(_type, _key, true), do: gettext("Yes")
   def metadata_value_label(_type, _key, false), do: gettext("No")
 
   # `via: "console"` means the server's release console here, but the
-  # audiences panel on `audiences_changed`.
+  # audiences panel on `audiences_changed`. Worded as a person, because the
+  # two-step sign-in page reads "changed by …" with it (#3943).
   def metadata_value_label(:second_factor_policy_changed, "via", "console"),
-    do: gettext("server console")
+    do: gettext("the server operator")
 
   def metadata_value_label(:audiences_changed, "via", "console"),
     do: gettext("audiences panel")
@@ -633,6 +701,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_value_label(:audiences_changed, "via", "edit"), do: gettext("membership edit")
   def metadata_value_label(:audiences_changed, "via", "create"), do: gettext("new membership")
   def metadata_value_label(:audiences_changed, "via", "billing"), do: gettext("billing")
+
+  def metadata_value_label(:upgrade_request_expired, "reason", "credential_revoked"),
+    do: gettext("the credential that claimed it was revoked")
 
   def metadata_value_label(_type, "via", "admin"), do: gettext("an admin")
   def metadata_value_label(_type, "via", "server"), do: gettext("the server")
@@ -659,6 +730,95 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:role_revoked, "change", "grant_revoked"),
     do: gettext("temporary role cleared early")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "created"),
+    do: gettext("endpoint added")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "repointed"),
+    do: gettext("URL changed")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "updated"),
+    do: gettext("endpoint edited")
+
+  def metadata_value_label(:webhook_endpoint_changed, "change", "removed"),
+    do: gettext("endpoint deleted")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "created"),
+    do: gettext("role added")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "updated"),
+    do: gettext("role edited")
+
+  def metadata_value_label(:role_field_grants_changed, "change", "deleted"),
+    do: gettext("role deleted")
+
+  def metadata_value_label(:invitation_accepted, "custom_role", "not_applied"),
+    do: gettext("not applied")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "created"),
+    do: gettext("new membership")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "updated"),
+    do: gettext("grants edited")
+
+  def metadata_value_label(:member_field_grants_changed, "change", "deleted"),
+    do: gettext("membership removed")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "assigned"),
+    do: gettext("assigned")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "changed"),
+    do: gettext("replaced by another")
+
+  def metadata_value_label(:member_custom_role_changed, "change", "removed"),
+    do: gettext("taken away")
+
+  def metadata_value_label(:member_custom_role_changed, "via", "membership_removed"),
+    do: gettext("membership removed")
+
+  def metadata_value_label(:member_custom_role_changed, "via", "role_deleted"),
+    do: gettext("role deleted")
+
+  # Who has to set up a second factor (#3943), in the words of the two-step
+  # sign-in page, which takes its choices' labels from here.
+  def metadata_value_label(:second_factor_policy_changed, key, "off") when key in @policy_keys,
+    do: gettext("Off")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "admins")
+      when key in @policy_keys,
+      do: gettext("Administrators")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "editors")
+      when key in @policy_keys,
+      do: gettext("Editors and administrators")
+
+  def metadata_value_label(:second_factor_policy_changed, key, "everyone")
+      when key in @policy_keys,
+      do: gettext("Everyone")
+
+  # An admin allowlist's `state` (#3943). `form_entries_exported` has a
+  # `state` too, the status its download was filtered by, shown as stored.
+  def metadata_value_label(type, "state", "on") when type in @allowlist_types,
+    do: gettext("on")
+
+  def metadata_value_label(type, "state", "off") when type in @allowlist_types,
+    do: gettext("off")
+
+  def metadata_value_label(type, "state", "pending") when type in @allowlist_types,
+    do: gettext("new list waiting for confirmation")
+
+  def metadata_value_label(type, "state", "discarded") when type in @allowlist_types,
+    do: gettext("new list discarded")
+
+  # Where a key was refused outside its networks (#3943). Other types'
+  # surfaces ("browser", "socket", "mcp", ...) are shown as stored.
+  def metadata_value_label(:api_key_network_refused, "surface", "api"), do: gettext("API")
+
+  def metadata_value_label(:api_key_network_refused, "surface", "rotate"),
+    do: gettext("key rotation")
+
+  def metadata_value_label(:api_key_network_refused, "surface", "bridge"),
+    do: gettext("live preview connection")
 
   def metadata_value_label(_type, "level", "site"), do: gettext("this site")
   def metadata_value_label(_type, "level", "platform"), do: gettext("platform")

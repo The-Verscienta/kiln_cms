@@ -16,7 +16,7 @@
 // Every command here produces only tags already on the server-side allowlist
 // (KilnCMS.HTMLSanitizer.RichText) — including the code-block language class,
 // which the allowlist admits as `language-<tag>` (#503).
-import {Editor, Extension} from "@tiptap/core"
+import {createNodeFromContent, Editor, Extension} from "@tiptap/core"
 import {Plugin, PluginKey} from "@tiptap/pm/state"
 import StarterKit from "@tiptap/starter-kit"
 import Link from "@tiptap/extension-link"
@@ -24,7 +24,7 @@ import {Table, TableRow, TableHeader, TableCell} from "@tiptap/extension-table"
 import {markdownPaste} from "./markdown_paste"
 import {ListDetect} from "./list_detect"
 import {EmptyHeadings} from "./empty_headings"
-import {isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
+import {afterRejoin, isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
 
 // StarterKit v3 bundles Link, Underline, ListKeymap and TrailingNode. Link is
 // switched off here because LINK_EXTENSIONS registers its own, gated by
@@ -834,7 +834,7 @@ async function mountCollab(hook, {token, topic, fragment}) {
     handle.release()
     hook.collab = null
     // Remembered for a socket rejoin, whose new LiveView must hear it again
-    // (`onReconnected`, #3387).
+    // (`settle`, #3387).
     hook._fellBack = true
     // Before the editor exists, so the server hears it ahead of any body push:
     // this session must save its own text rather than stand down for a
@@ -1041,19 +1041,53 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   // `version` is the editor generation this host was mounted under
   // (`data-editor-version`). The server drops a push from an older one: it was
   // typed before the form was rebuilt from the record (#3284) and would put
-  // the old body back over what was just loaded.
-  const pushBody = () => {
+  // the old body back over what was just loaded. `_form_version` says the same
+  // across a reconnect, where the new process may never have had this form.
+  const formVersion = () => hook.el.closest("form")?.querySelector("[name=_form_version]")?.value
+  const pushBody = ({resent = false} = {}) => {
     clearTimeout(hook._debounce)
+    // Between two server processes the next one would refuse it: `settle` sends
+    // the words once the page is that one's.
+    if (!resent && !hook.collab && hook.isAway()) return
+    const edits = hook._edits
     const event = pushEventName({collab: !!hook.collab, pendingLocal: hook._pendingLocal})
     hook._pendingPush = false
     hook._pendingLocal = false
     hook._remoteBehind = false
-    hook.pushEvent(event, {
+    const payload = {
       id: hook.el.dataset.blockId || null,
       idx: hook.el.dataset.blockIndex,
       version: hook.el.dataset.editorVersion,
+      _form_version: formVersion(),
       doc: hook.editor.getJSON(),
-    })
+      ...(resent && {_resent: "true"}),
+    }
+    // One the server dropped as stale is still only here. Servers before #3972
+    // don't say.
+    const answered = reply => {
+      hook._refused = reply?.taken === false
+      if (hook._refused) return
+      hook._acked = edits
+      noteSaved()
+    }
+    hook.pushEvent(event, payload).then(answered, () => {})
+  }
+
+  // How many changes the person made, how many of them the server process has
+  // had, and how many a save has: what is behind that is only here.
+  hook._edits ||= 0
+  hook._acked ||= 0
+  hook._saved ||= 0
+  // The process here dropped it (`FormUnsaved.sendAgain`). Under collaboration
+  // the words are in the shared document, but the form lacks them.
+  hook.sendAgain = () => (hook.unsavedText() || hook._refused) && pushBody({resent: true})
+  hook.unsavedText = () => !hook.collab && hook._edits !== hook._saved
+  // By a form with nothing unsaved. Not while LiveView holds its patches back:
+  // it would still look the way it did before the change.
+  const noteSaved = () => {
+    const form = hook.el.closest("form")
+    if (hook._acked !== hook._edits || !form || form.dataset.dirty === "true") return
+    if (!form.closest("[data-phx-ref-lock]")) hook._saved = hook._edits
   }
 
   // Settle the debounce on the mousedown of any control that carries
@@ -1162,12 +1196,13 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
       }
       if (kind === "local") {
         hook._pendingLocal = true
-        hook._everEdited = true
+        hook._edits += 1
+        hook.el.dispatchEvent(new CustomEvent("kiln:typed", {bubbles: true}))
       }
       // Debounced push so the live preview reflects rich-text edits.
       hook._pendingPush = true
       clearTimeout(hook._debounce)
-      hook._debounce = setTimeout(pushBody, 300)
+      hook._debounce = setTimeout(() => pushBody(), 300)
     },
     onSelectionUpdate: () => {
       if (!hook.slash) return
@@ -1204,41 +1239,58 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   }
 
   // Back from a dropped line (liveness.js revives one; LiveView rejoins on its
-  // own too). The rejoin remounted the LiveView from the database, so the
-  // server has forgotten every body push since the last save — but this host
-  // is `phx-update="ignore"`, so the words are still here. LiveView keeps an
-  // ignored host's data-* attributes current, and the RichText hook stops
-  // reading `data-record-version` while the line is down, so the version on
-  // the host now is the rejoin's and `_serverVersion` is the last one heard
-  // before the drop. Equal: nobody else wrote the record, the document goes up
-  // again and autosave takes it from there. Moved: someone saved while we
-  // were away — their words win, this block reloads them, and the server
-  // says so once. Only a block that was edited has anything to lose or to
-  // send; under collaboration the shared doc already holds the truth.
-  hook._serverVersion = hook.el.dataset.recordVersion
-  hook.onReconnected = () => {
+  // own too), or a process that ended: the form carries another one's stamp.
+  // That one mounted from the database, so it has forgotten every body push
+  // since the last save, but this host is `phx-update="ignore"`, so the words
+  // are still here. What becomes of them is `afterRejoin`'s (./rich_text_push):
+  // the document goes up again and autosave takes it from there, or someone
+  // saved while we were away. Then the server is told of the typing first, as
+  // `FormFocus` does for an input: it goes into conflict, saves nothing, and
+  // the words stay on screen under the banner (#3972). Only a block with
+  // unsaved words has anything to lose or to send, and others reload; under
+  // collaboration the shared doc already holds the truth.
+  hook._form ??= formVersion()
+  const settle = () => {
+    const now = formVersion()
+    if (hook._destroyed || !now) return
+    const before = hook._form
+    let next = afterRejoin(before, now)
+    hook._form = now
+    if (next === "wait") return noteSaved()
+    hook._acked = -1
     if (hook.collab) return
-    const now = hook.el.dataset.recordVersion
-    const events = rejoinEvents({
-      fellBack: hook._fellBack === true,
-      versionMoved: now !== hook._serverVersion,
-      everEdited: hook._everEdited,
-    })
+    const edited = hook.unsavedText()
+    if (next === "reload" && edited && !showsSaved()) next = "hold"
+    const events = rejoinEvents({fellBack: hook._fellBack === true, next, edited})
     // A fallen-back block re-reports itself first, ahead of any body push, as
     // at mount: the rejoined LiveView starts out as a collab tab (#3387).
-    if (events.includes("collab_unavailable")) hook.pushEvent("collab_unavailable", {})
-    if (now === hook._serverVersion) {
-      if (events.includes("rich_text_body")) pushBody()
-    } else {
+    if (events.includes("collab_unavailable")) hook.pushEvent("collab_unavailable", {}).catch(() => {})
+    if (next === "hold") {
+      const typed = {field: hook.el.dataset.lockField, stamp: before}
+      hook.pushEvent("unsent_field", typed).catch(() => {})
+    }
+    if (next === "reload") {
+      clearTimeout(hook._debounce)
       // v3's setContent emits an update by default; this reload must not, or
       // onUpdate would push the server's own words back as a fresh edit.
       hook.editor.commands.setContent(hook.el.dataset.content || "", {emitUpdate: false})
-      if (hook._everEdited) hook.pushEvent("rich_text_superseded", {})
-      hook._everEdited = false
+      hook._saved = hook._edits
       hook._pendingPush = false
     }
-    hook._serverVersion = now
+    if (events.includes("rich_text_body")) pushBody({resent: true})
   }
+  // The old process may have saved the words after the line dropped.
+  const showsSaved = () => {
+    const saved = createNodeFromContent(hook.el.dataset.content || "", hook.editor.schema, {
+      slice: false,
+    })
+    return JSON.stringify(saved.toJSON()) === JSON.stringify(hook.editor.getJSON())
+  }
+  // Once the patch, and the join it is part of, is through: the answer to the
+  // form's replay comes in another, right after the first.
+  window.removeEventListener("phx:update", hook._settle)
+  hook._settle = () => queueMicrotask(settle)
+  window.addEventListener("phx:update", hook._settle)
   // The block editor can spawn new blocks from "/": choosing a block-insert
   // command adds it right after this block (anchored by the block's stable id —
   // the same B2 add_block path the inline "+" uses).
@@ -1373,6 +1425,7 @@ export function mountField(hook) {
     onUpdate: () => {
       sync()
       clearTimeout(hook._debounce)
+      if (hook._offline) return writeField(hook)
       hook._debounce = setTimeout(() => writeField(hook), 250)
     },
     onSelectionUpdate: sync,
@@ -1380,10 +1433,7 @@ export function mountField(hook) {
     onTransaction: ({transaction}) => {
       if (transaction.storedMarksSet) sync()
     },
-    onBlur: () => {
-      clearTimeout(hook._debounce)
-      if (hook._dirty) writeField(hook)
-    },
+    onBlur: () => flushField(hook),
   })
   hook.editor.on("update", () => (hook._dirty = true))
 
@@ -1408,6 +1458,12 @@ export function updateField(hook) {
     hook.editor.commands.setContent(fieldContent(input.value), {emitUpdate: false})
     syncFieldToolbar(hook)
   }
+}
+
+// Write what the debounce still holds.
+export function flushField(hook) {
+  clearTimeout(hook._debounce)
+  if (hook._dirty) writeField(hook)
 }
 
 function writeField(hook) {

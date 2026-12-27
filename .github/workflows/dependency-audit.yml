@@ -1,0 +1,86 @@
+# The dependency audit, called by the three workflows that need it (#3908):
+#
+#   ci.yml                          every push and PR; not a required check
+#   dependency-audit-nightly.yml    daily on main; keeps an issue when red
+#   release.yml                     what ships; no image is published on red
+#
+# What it checks, and why two databases, is in scripts/ci/audit_dependencies.sh.
+#
+# It only reads. Anything that writes (the nightly issue, the image) is a job
+# of the caller, so an audit never holds a token that can.
+name: Dependency audit
+
+on:
+  workflow_call:
+    inputs:
+      scope:
+        description: "`all` (every lockfile in the repository) or `shipped` (what the release image runs)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    # A called workflow does not inherit its caller's `env`.
+    env:
+      MIX_ENV: test
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Elixir/OTP
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # .tool-versions is the only place the versions live (#600).
+          version-file: .tool-versions
+          version-type: strict
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+
+      # OTP 29.1.1's `:httpc` caps response headers at 10240 bytes, and GitHub's
+      # release downloads send more, so a deps-cache miss failed fetching
+      # precompiled NIFs (y_ex, lazy_html, vix) and tailwind. Same lift as the
+      # Dockerfile; see the escript. Skipped on a checkout that predates it.
+      - name: Lift httpc's header limit (OTP 29.1.1)
+        run: |
+          script="$GITHUB_WORKSPACE/rel/docker/httpc_header_limit.escript"
+          if [ -f "$script" ]; then escript "$script"; else echo "::notice::no $script in this checkout; httpc left stock"; fi
+
+      - name: Cache deps and _build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-audit-mix-${{ hashFiles('.tool-versions') }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-audit-mix-${{ hashFiles('.tool-versions') }}-
+
+      # Needs no database and no asset build: it reads lockfiles and never
+      # compiles the app.
+      - name: Audit
+        env:
+          SCOPE: ${{ inputs.scope }}
+          AUDIT_OUT: ${{ runner.temp }}/dependency-audit
+        run: scripts/ci/audit_dependencies.sh "--$SCOPE"
+
+      # For the nightly run's issue. Uploaded on a red audit too, which is the
+      # only time it says anything.
+      - name: Upload the findings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-audit
+          path: ${{ runner.temp }}/dependency-audit
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

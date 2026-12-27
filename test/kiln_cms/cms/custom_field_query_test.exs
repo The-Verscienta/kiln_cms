@@ -37,6 +37,14 @@ defmodule KilnCMS.CMS.CustomFieldQueryTest do
     CMS.create_page!(%{title: "P", slug: slug(), custom_fields: fields}, actor: actor)
   end
 
+  # A value written past the content actions, as an older release left it.
+  defp store!(page, name, value) do
+    KilnCMS.Repo.query!(
+      "UPDATE pages SET custom_fields = jsonb_set(custom_fields, ARRAY[$1::text], $2) WHERE id = $3",
+      [name, value, Ecto.UUID.dump!(page.id)]
+    )
+  end
+
   defp list_ids!(inputs, actor) do
     inputs |> CMS.list_pages!(actor: actor) |> Enum.map(& &1.id)
   end
@@ -478,7 +486,13 @@ defmodule KilnCMS.CMS.CustomFieldQueryTest do
         name = field_name("retyped")
         definition = define!(%{name: name, field_type: :string}, admin)
         before = page!(%{name => raw}, admin)
-        CMS.update_field_definition!(definition, %{field_type: type}, actor: admin)
+
+        CMS.update_field_definition!(definition, %{field_type: type, rewrite_at_most: 1},
+          actor: admin
+        )
+
+        # A retype converts the value (#3881). One that ran before it did not.
+        store!(before, name, raw)
         since = page!(%{name => raw}, admin)
 
         assert CMS.get_page!(before.id, actor: admin).custom_fields[name] == raw
@@ -502,9 +516,17 @@ defmodule KilnCMS.CMS.CustomFieldQueryTest do
 
       CMS.update_field_definition!(
         definition,
-        %{field_type: :select, options: ["ny"], option_labels: %{"ny" => "New York"}},
+        %{
+          field_type: :select,
+          options: ["ny"],
+          option_labels: %{"ny" => "New York"},
+          rewrite_at_most: 1
+        },
         actor: admin
       )
+
+      # A retype stores the option (#3881). One that ran before it kept the label.
+      store!(typed_label, name, "New York")
 
       by_value = page!(%{name => "ny"}, admin)
 

@@ -41,6 +41,7 @@ defmodule KilnCMS.CMS.Form do
       :success_message,
       :redirect_url,
       :notify_email,
+      :notify_contents,
       :submit_label,
       :autoresponder_enabled,
       :autoresponder_subject,
@@ -119,6 +120,9 @@ defmodule KilnCMS.CMS.Form do
   changes do
     # Embedded on arbitrary published pages via the :form block — bust wide.
     change KilnCMS.CMS.Changes.BustFormCache, on: [:create, :update, :destroy]
+
+    # Its entries go with it by foreign key, so no entry's own action runs.
+    change KilnCMS.CMS.Changes.SweepFormFiles, on: [:destroy]
 
     # A changed `redirect_url` (#2264) is decided here, once the save is
     # authorized: it reads the site's list as the system.
@@ -225,6 +229,17 @@ defmodule KilnCMS.CMS.Form do
     attribute :notify_email, :string,
       public?: true,
       constraints: [max_length: KilnCMS.Limits.line()]
+
+    # Whether that mail holds the submitted answers or only a link to the
+    # form's entries (#3826). `:default` follows the installation's crypto profile, read
+    # through `KilnCMS.Forms.NotificationContents`. `KnownAtom`, not `:atom`: a
+    # choice a later release adds must not fail this release's read of the form.
+    attribute :notify_contents, KilnCMS.Types.KnownAtom do
+      constraints one_of: [:default, :include, :omit]
+      default :default
+      allow_nil? false
+      public? true
+    end
 
     # Submit-button text; nil falls back to the translated "Submit".
     attribute :submit_label, :string,
@@ -350,9 +365,10 @@ defmodule KilnCMS.CMS.Form do
   aggregates do
     count :submission_count, :submissions
 
-    # What `max_entries` counts (#2264): every stored entry but spam.
+    # What `max_entries` counts (#2264): `FormSubmission.counted_statuses/0`,
+    # so neither spam nor an entry in a status this release doesn't know.
     count :accepted_submission_count, :submissions do
-      filter expr(status != :spam)
+      filter expr(status in [:new, :reviewed])
     end
   end
 

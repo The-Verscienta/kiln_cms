@@ -1,6 +1,6 @@
 defmodule KilnCMS.CMS.Changes.ApplyTargetDeleteRules do
   @moduledoc """
-  On a content record's hard `:purge`, applies the `on_target_delete` rule of
+  On a content record's hard delete (`:purge`, `:purge_expired`), applies the `on_target_delete` rule of
   every `:reference` field that connects other records to it (R5,
   `KilnCMS.CMS.ContentLinks.TargetDelete`): a `:restrict` field refuses the
   purge before anything is deleted, and a `:clear` field's referrers are

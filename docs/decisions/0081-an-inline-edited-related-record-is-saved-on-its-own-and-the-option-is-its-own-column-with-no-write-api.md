@@ -138,3 +138,29 @@ part 2b left, without changing the decision above:
   bring back the shared-transaction question, merge two resources' errors into
   one path and need one `expected_lock_version` per child in one request. If
   there is demand it is its own issue and record.
+
+## Amendment (2026-12-19, #3770, #3771): a card is in the way only when its row would go
+
+[#3770](https://github.com/The-Verscienta/kiln_cms/issues/3770) and
+[#3771](https://github.com/The-Verscienta/kiln_cms/issues/3771) narrow the
+#3254 refusal. It stopped every restore and reload while any card was dirty,
+including the ones that would have lost nothing, and a lock takeover was not
+covered at all.
+
+- **The test is the row, not the dirty flag.** A card whose row the incoming
+  record still lists in the same field keeps its edits when the form is
+  replaced, so the restore, reload or takeover goes ahead. Only a dirty card
+  whose row would go holds the form.
+- **The refusal carries its own way out.** A strip
+  (`KilnCMSWeb.ContentEditor.CardNotice`) names the fields and offers *Discard
+  those changes*, which discards the cards it names and nothing else. The
+  card may be in a field its condition hides, where its own buttons can't be
+  reached. A Save stopped by such a card raises the same strip.
+- **A takeover keeps unsaved Settings too.** On a live document they go back
+  on the reloaded form, unless the saved settings changed as well; then the
+  form is held behind the conflict banner.
+- **The Restore buttons stay enabled.** Whether a restore is refused depends
+  on the version picked, so the click answers, not a tooltip.
+
+Not chosen: ignoring cards in hidden fields (Save still saves them), and
+warning after the edits are gone.

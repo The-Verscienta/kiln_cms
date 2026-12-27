@@ -41,7 +41,7 @@ defmodule KilnCMS.Reporting.ViewSql do
       `variants` with their urls), which is the same data a published page
       links to.
     * Every other allowed value is exposed as stored, including an
-      off-type value a retype left behind.
+      off-type value left by a retype from before they were converted (#3881).
 
   A row is visible while it is `published`, not archived, without an access
   password, and for the `public` audience.

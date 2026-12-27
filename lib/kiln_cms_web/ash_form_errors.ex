@@ -10,4 +10,10 @@ defmodule KilnCMSWeb.AshFormErrors do
       {:form, "This record was updated by someone else. Please reload and try again.", []}
     end
   end
+
+  # Counts for a confirmation, not a problem with an input: the fields admin
+  # asks about them (`KilnCMSWeb.FieldDefinitionLive`), and no form shows them.
+  defimpl AshPhoenix.FormData.Error, for: KilnCMS.CMS.Errors.FieldValuesWouldBeLost do
+    def to_form_error(_error), do: []
+  end
 end

@@ -867,6 +867,27 @@ defmodule Kiln.Plugins.HealthTest do
       assert %Report{state: :fresh} = Health.cached(installed: installed)
     end
 
+    # #3863
+    test "answers :busy when the supervisor is full and no round runs, sparing the floor" do
+      enable()
+      stub()
+      installed = [hex_plugin()]
+      settings = Application.get_env(:kiln_cms, Health, [])
+      full = start_supervised!({Task.Supervisor, max_children: 0})
+      Application.put_env(:kiln_cms, Health, Keyword.put(settings, :task_supervisor, full))
+
+      assert Health.warm(installed: installed, force: true) == :busy
+      assert Health.warm(installed: installed) == :busy
+      assert Process.whereis(Health.warmer_name()) == nil
+      assert requests() == []
+
+      # Room again: the refused attempt didn't use up the minute.
+      Application.put_env(:kiln_cms, Health, settings)
+      assert Health.warm(installed: installed, force: true) == :started
+      round_done(installed)
+      assert [_ | _] = requests()
+    end
+
     test "is floored for a minute after System's forced check" do
       enable()
       stub()

@@ -129,7 +129,11 @@ defmodule KilnCMS.Firing.DeliverLlmTest do
       assert number.deliver_llm == false
 
       # Retyping a flagged field to one of those drops it.
-      retyped = CMS.update_field_definition!(ctx.note, %{field_type: :integer}, actor: ctx.admin)
+      retyped =
+        CMS.update_field_definition!(ctx.note, %{field_type: :integer, remove_at_most: 1},
+          actor: ctx.admin
+        )
+
       assert retyped.deliver_llm == false
     end
 

@@ -70,6 +70,13 @@ defmodule KilnCMS.Accounts.AccountLock do
   transition used to take its membership row first and the account in the
   recompute after it, and deadlocked with an erasure cancelling that row.
 
+  Deleting a custom role (`Accounts.Role` `:destroy`, #4042) takes no users
+  row: it locks the role, then the memberships holding it in id order, and the
+  foreign keys then clear the role from those and from any invitation naming
+  it. An invitation to one of those members, accepted at the same moment, can
+  hold the invitation and wait for the role or the membership; Postgres then
+  aborts one of the two, and nothing is half-written.
+
   The invitation row is the exception to "the users row first": the accept
   paths lock the invitation and then the account (`FOR KEY SHARE` through
   `Changes.LockAccount`, or `FOR NO KEY UPDATE` for an unconfirmed account's

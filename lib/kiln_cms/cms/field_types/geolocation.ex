@@ -41,6 +41,7 @@ defmodule KilnCMS.CMS.FieldTypes.Geolocation do
   `contentLocation` — see `KilnCMS.Firing.CustomFields`.
   """
   use Kiln.FieldType
+  use Gettext, backend: KilnCMSWeb.Gettext
 
   # Web Mercator tile zoom levels; anything outside this is a typo, not a view.
   @zoom_range 0..24
@@ -52,8 +53,8 @@ defmodule KilnCMS.CMS.FieldTypes.Geolocation do
   @impl Kiln.FieldType
   def cast(value, _definition) do
     with {:ok, parts} <- parts(value),
-         {:ok, lat} <- coordinate(parts, "lat", 90, "latitude"),
-         {:ok, lng} <- coordinate(parts, "lng", 180, "longitude"),
+         {:ok, lat} <- coordinate(parts, "lat", 90),
+         {:ok, lng} <- coordinate(parts, "lng", 180),
          {:ok, extra} <- optional(parts) do
       {:ok, Map.merge(%{"lat" => lat, "lng" => lng}, extra)}
     end
@@ -150,21 +151,24 @@ defmodule KilnCMS.CMS.FieldTypes.Geolocation do
 
   defp parts(_value), do: {:error, format_message()}
 
-  defp coordinate(parts, key, limit, name) do
+  defp coordinate(parts, key, limit) do
     case number(Map.get(parts, key)) do
       {:ok, number} when number >= -limit and number <= limit ->
         {:ok, number}
 
       {:ok, _out_of_range} ->
-        {:error, "#{name} must be between -#{limit} and #{limit}"}
+        {:error, out_of_range(key)}
 
       :out_of_range ->
-        {:error, "#{name} must be between -#{limit} and #{limit}"}
+        {:error, out_of_range(key)}
 
       :error ->
         {:error, format_message()}
     end
   end
+
+  defp out_of_range("lat"), do: dgettext("errors", "latitude must be between -90 and 90")
+  defp out_of_range("lng"), do: dgettext("errors", "longitude must be between -180 and 180")
 
   # `zoom` and `label` are genuinely optional: blank means "not set", which
   # drops the key rather than storing a null.
@@ -187,16 +191,16 @@ defmodule KilnCMS.CMS.FieldTypes.Geolocation do
       # `String.length/1`, not `byte_size/1`: the cap reads as a character count,
       # and bytes would reject a Japanese place name at a third of the limit.
       trimmed when byte_size(trimmed) > @label_max * 4 ->
-        {:error, "place name is too long"}
+        {:error, dgettext("errors", "place name is too long")}
 
       trimmed ->
         if String.length(trimmed) > @label_max,
-          do: {:error, "place name is too long"},
+          do: {:error, dgettext("errors", "place name is too long")},
           else: {:ok, Map.put(extra, "label", trimmed)}
     end
   end
 
-  defp put_label(_extra, _raw), do: {:error, "place name must be text"}
+  defp put_label(_extra, _raw), do: {:error, dgettext("errors", "place name must be text")}
 
   defp zoom(parts), do: parts |> Map.get("zoom") |> parse_zoom()
 
@@ -238,7 +242,8 @@ defmodule KilnCMS.CMS.FieldTypes.Geolocation do
   defp number(_value), do: :error
 
   defp format_message,
-    do: "must be a latitude and longitude (e.g. 51.5074, -0.1278)"
+    do: dgettext("errors", "must be a latitude and longitude (e.g. 51.5074, -0.1278)")
 
-  defp zoom_message, do: "map zoom must be a whole number from 0 to 24"
+  defp zoom_message,
+    do: dgettext("errors", "map zoom must be a whole number from 0 to 24")
 end

@@ -504,7 +504,9 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       owner = user(:viewer, %{email: to_string(invitation.email)})
       row = member!(owner, site.id, :editor)
 
-      assert {:ok, %{outcome: :already_member, role: :editor}} = accept_existing(token)
+      # It named no custom role, so none was dropped (#3180).
+      assert {:ok, %{outcome: :already_member, role: :editor, custom_role_dropped?: false}} =
+               accept_existing(token)
 
       assert %{role: :editor} = after_row = reload(row)
       assert after_row.updated_at == row.updated_at
@@ -630,7 +632,12 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
 
       assert {:ok, accepted} = accept_with_password(squatter, token)
 
-      assert accepted.__metadata__.invitation_outcome == %{outcome: :raised, role: :editor}
+      assert accepted.__metadata__.invitation_outcome == %{
+               outcome: :raised,
+               role: :editor,
+               custom_role_dropped?: false
+             }
+
       assert reload(row).role == :editor
       assert Invitations.peek(token) == nil
 
@@ -647,7 +654,12 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
     test "a new account's password accept reports a join", %{site: site} do
       {_invitation, token} = invite!(%{organization_id: site.id, role: :editor})
       assert {:ok, user} = register(token)
-      assert user.__metadata__.invitation_outcome == %{outcome: :joined, role: :editor}
+
+      assert user.__metadata__.invitation_outcome == %{
+               outcome: :joined,
+               role: :editor,
+               custom_role_dropped?: false
+             }
     end
 
     @tag :console_host_declared
@@ -832,7 +844,10 @@ defmodule KilnCMS.Accounts.RegisterWithInvitationTest do
       {_invitation, token, owner} =
         invited_legacy(admin, :admin, :editor, %{}, %{role_id: role.id})
 
-      assert {:ok, %{outcome: :already_member, role: :admin}} = accept_existing(token)
+      # Not applied, and said so (#3180).
+      assert {:ok, %{outcome: :already_member, role: :admin, custom_role_dropped?: true}} =
+               accept_existing(token)
+
       assert memberships(owner.id)[default].role_id == nil
     end
 

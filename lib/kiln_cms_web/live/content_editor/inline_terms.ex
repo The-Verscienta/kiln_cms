@@ -98,14 +98,16 @@ defmodule KilnCMSWeb.ContentEditor.InlineTerms do
   defp error_message(:tag, error) do
     KilnCMSWeb.CoreComponents.ash_error_message(error,
       forbidden: gettext("You don't have permission to add tags."),
-      fallback: gettext("Couldn't add that tag.")
+      fallback: gettext("Couldn't add that tag."),
+      labels: %{name: gettext("Name"), slug: gettext("Slug")}
     )
   end
 
   defp error_message(:category, error) do
     KilnCMSWeb.CoreComponents.ash_error_message(error,
       forbidden: gettext("You don't have permission to add categories."),
-      fallback: gettext("Couldn't add that category.")
+      fallback: gettext("Couldn't add that category."),
+      labels: %{name: gettext("Name"), slug: gettext("Slug")}
     )
   end
 end

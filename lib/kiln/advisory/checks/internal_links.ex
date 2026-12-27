@@ -58,7 +58,7 @@ defmodule Kiln.Advisory.Checks.InternalLinks do
   defp findings(context, targets) do
     # Only the paths this document actually links. The fact map may legitimately
     # hold more (a caller resolving several documents at once), and reporting a
-    # neighbour's broken link on this page would be baffling.
+    # neighbor's broken link on this page would be baffling.
     grouped =
       context.body.internal_link_paths
       |> Enum.map(&{&1, Map.get(targets, &1)})

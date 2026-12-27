@@ -57,10 +57,13 @@ defmodule KilnCMS.CMS.ReferenceSelection do
 
   A condition that names something that no longer exists is **dropped**, not
   turned into "match nothing": a type that left the registry, a field that was
-  deleted, renamed, made private or retyped to a type without equality, and a
-  tag or category that was deleted. The other conditions and the actor's read
-  policy still bound the result, and a stale filter cannot lock editors out.
-  Destroying or renaming a field a selection names is therefore not guarded
+  deleted, made private or retyped to a type without equality, and a tag or
+  category that was deleted. A rename is not drift: it moves the condition to
+  the new name (`KilnCMS.CMS.Changes.RenameFieldReferences`), except one made
+  by a release before that, whose condition still names the old field. The
+  other conditions and the actor's read policy still bound the result, and a
+  stale filter cannot lock editors out.
+  Destroying a field a selection names is therefore not guarded
   (only making it private or retyping it is, `Validations.ReferenceSelection`).
 
   ## Who it does not bind

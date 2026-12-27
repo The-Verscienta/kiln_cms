@@ -28,8 +28,9 @@ and are refused if they open its address.
    `/editor/security-log`.
 2. Read the table, newest first: **Time**, **Event**, **Who**, **Target**,
    **IP address** and **Browser**. Failed sign-ins, lockouts, refused unlock
-   links, a rotated API key used again, a request from a blocked address and
-   an API key over a rate limit are marked with a warning badge. Under a
+   links, a rotated API key used again, a request from a blocked address, an
+   API key over a rate limit and an API key refused outside its networks are
+   marked with a warning badge. Under a
    sign-in or a failed one, a small line names the second factor it dealt
    with, and under a content export a small line says what was downloaded
    (see below). **Load more** fetches the next 50.
@@ -46,7 +47,7 @@ and are refused if they open its address.
 
 The extra detail an event stores (the `metadata` in the table below, such as a
 sign-in method or an API key's name) is shown under the event's badge (#2843),
-one labeled line per key, for example `Via: server console` and
+one labeled line per key, for example `Via: the server operator` and
 `Change: weakened` under **Two-step sign-in requirement changed**. It is also
 the last column of the CSV (see [Download the log as CSV](#download-the-log-as-csv)).
 
@@ -56,9 +57,25 @@ the last column of the CSV (see [Download the log as CSV](#download-the-log-as-c
 - Values are shown as text, never as markup, and at most 200 characters.
 - `via`, `change` and `level` values this release knows, and an
   `ip_block_refused` event's `source: scanner_guard`, are translated (for
-  `second_factor_policy_changed`, `via: console` reads "server console", the
-  release command, and `via: admin` reads "an admin"); `true` and `false` read
-  **Yes** and **No**. Any other value is shown as stored.
+  `second_factor_policy_changed`, `via: console` reads "the server operator",
+  the release command, and `via: admin` reads "an admin"); `true` and `false`
+  read **Yes** and **No**. Any other value is shown as stored.
+- Three more are translated for the types they belong to (#3943):
+  - `required_for` and `previous_required_for` on
+    `second_factor_policy_changed` read as the choices on the two-step
+    sign-in settings page: **Off**, **Administrators**, **Editors and
+    administrators**, **Everyone**. That page takes its wording from the log,
+    so the two always agree.
+  - `state` on `admin_allowlist_changed` and `admin_allowlist_confirmed`:
+    "on", "off", "new list waiting for confirmation" (`pending`) and "new
+    list discarded" (`discarded`). A `form_entries_exported` event's `state`
+    is the status its download was filtered by, and is shown as stored.
+  - `surface` on `api_key_network_refused`: "API" (`api`), "key rotation"
+    (`rotate`) and "live preview connection" (`bridge`). Other types'
+    surfaces are shown as stored.
+- Every key has a label of its own. `requeued` reads **Waiting again**,
+  `expired` reads **Turned away by the expiry**, and a downloaded form file's
+  `entry_id` and `file_id` read **Entry ID** and **File ID**.
 - An `ip_block_refused` event's `rule` is shown in full, like the row's IP
   address. Only an alert, which leaves the site, masks it.
 
@@ -179,7 +196,8 @@ rows (10,000 by default; `config :kiln_cms, :content_export, max_rows:`), and a
 rate limit per person. A log with more matching rows is not silently cut short;
 the request is refused with `413 Payload Too Large` and
 `{"error": "too_many_rows", ...}`. Narrow it with **From** and **To** and try
-again. Content-list downloads count too: each is a **Content exported** row,
+again. Downloads count too: each content-list download is a **Content exported** row,
+and each download of this log a **Security log exported** one (#4042),
 so a site that exports often reaches the cap sooner. The **Event** filter takes
 one type, not "all but exports", so narrow the dates or download one event
 type at a time. Cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return are
@@ -287,8 +305,21 @@ every site (`all_sessions_revoked_everywhere`; #2491), and a platform admin
 approving an account held after a database restore
 (`restore_hold_approved`), a platform admin resetting a person's two-step
 sign-in (`second_factor_reset`; #2536, which is also written to the site's
-log), and failed password sign-ins across many accounts of the installation
-(`sign_in_velocity_exceeded`, with no person behind it). A site's log is readable by that
+log), failed password sign-ins across many accounts of the installation
+(`sign_in_velocity_exceeded`, with no person behind it), a platform admin
+downloading this log as CSV (`security_log_exported`; #4042), the three
+events of the [updater's credential](#one-button-upgrades)
+(`updater_credential_minted`, `updater_credential_revoked`,
+`updater_credential_network_refused`), a [provenance signing
+key](#provenance-signing-keys) rotated or a retired one deleted
+(`provenance_key_rotated`, `provenance_key_forgotten`; #3829, with no person
+when it was done from a shell on the server), and the six
+events of a [one-button upgrade](#one-button-upgrades): a platform admin
+asking for one or withdrawing the request (`upgrade_requested`,
+`upgrade_request_cancelled`), and, with no person behind them, the updater
+claiming the request, a report closing it, its time running out and a report
+arriving (`upgrade_request_claimed`, `upgrade_request_closed`,
+`upgrade_request_expired`, `upgrade_report_received`). A site's log is readable by that
 site's admins, who need not be platform admins, so these go to a separate
 **instance security log** instead (#2541).
 
@@ -320,9 +351,9 @@ again ([code-injection.md](code-injection.md),
 [backups.md](backups.md#while-the-console-shares-an-origin)).
 
 If you are not a platform admin, the page sends you to the access-denied page
-and the CSV answers `403`. If your grant expires while the page is open, the
-next filter or **Load more** shows "Only platform administrators can view the
-instance security log."
+and the CSV answers `403`. If your temporary platform role ends while the page
+is open, the page goes there by itself
+([what happens to an open page](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends)).
 
 **Retention.** The instance log has no site, so no site's retention setting
 applies. It keeps events for `KILN_INSTANCE_SECURITY_LOG_RETENTION_DAYS` days
@@ -358,10 +389,12 @@ event ([Platform notices](security-alerts.md#platform-notices)).
 Every type below goes to a site's log except `backup_canceled`, the three
 `backup_schedule_*` types, the `backup_destination_*` types,
 `backup_downloaded`, `backup_hold_released`, `platform_alerts_changed`,
-`all_sessions_revoked_everywhere`, `restore_hold_approved` and
-`sign_in_velocity_exceeded`, which go to the
+`all_sessions_revoked_everywhere`, `restore_hold_approved`,
+`sign_in_velocity_exceeded`, the three `updater_credential_*` types, the two
+`provenance_key_*` types and the six `upgrade_*` types, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
+`security_log_exported` goes to the log that was downloaded.
 
 Every event has a time, a type, the person who acted (an email snapshot and
 their id, only for a known account), an optional target (a user, an API key, a
@@ -386,13 +419,13 @@ a type may carry only the keys below; anything else is dropped.
 | `audiences_changed` | Audiences changed | A member's audiences on the site changed, granting or removing gated access (#3395): an admin's save on the audiences panel, a membership edit, a new membership with audiences, or the billing recompute of a paid membership. Never written when the set came out as it was, nor by erasure. The person is the admin (none for the billing recompute); the target is the account (target type `user`). Raises no security alert | `added`, `removed`, `audiences`, `previous_audiences`, `via` (see below) |
 | `member_invited` | Member invited | An admin invited an address to the site, or resent an invitation | `role`, `resent` |
 | `invitation_revoked` | Invitation revoked | An admin revoked a pending invitation, or changed the tier or custom role of the person it names, or removed them, or added the address directly, which retires it | `role` |
-| `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via` |
+| `invitation_accepted` | Invitation accepted | Someone accepted an invitation to the site, whatever it changed: recorded beside the `role_granted` or `registration_approved` of the membership, and on its own when they already held the invited tier or a higher one. The person is the invitee | `outcome`, `role`, `via`, `custom_role` |
 | `elevation_granted` | Temporary elevation granted | A time-boxed role was granted | `role`, `minutes`, `level`, `via` |
 | `api_key_created` | API key created | A key was minted, or a draft-write key was rotated into a new one | `name`, `scope`, `via`, `live_writes`, `cidrs` |
 | `api_key_revoked` | API key revoked | A key was revoked by an admin, or when an invitation took over its unconfirmed account (a repeat revoke records nothing) | `name` |
 | `api_key_live_write` | Live change made with an API key | An API key created or changed a tag, category or tag group, or created, changed or deleted a payload link (`ContentLink`), on any surface: these are public the moment they commit. Every key, with or without [Live writes](mcp.md#live-writes); a person's own write in the console is not recorded. The person is the key's owner; the target is the record (target type `tag`, `category`, `tag_group` or `content_link`). Raises no security alert. See [API key live writes](#api-key-live-writes) | `key_id`, `key_name`, `surface`, `action`, `from_name`, `to_name`, `from_slug`, `to_slug`, `source_state`, `from_label`, `to_label` |
 | `sso_config_changed` | Single sign-on changed | The site's identity provider or a verified SSO domain was saved, verified or removed | `provider`, `change` |
-| `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never a field name | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed) |
+| `org_setting_changed` | Site setting changed | Any other site-level setting, or a blocked-address rule, was saved or removed. Also an admin's **Rename the key in these N entries too** in the form builder (#2344), with `setting` `form_entries` and the form as target, written only when an entry was renamed; never an entry's values | `setting` (the field-definition import adds `created`, `updated`, `deleted`, `prune`, `data_loss`; the form entries key rename adds `updated`, the number of entries renamed, and `from` and `to`, the form field's old and new machine name (#3800)) |
 | `security_log_retention_changed` | Security log retention changed | The site's security log retention window was saved or reset to the default, by an admin or with no actor (the server). Every write, an unchanged one included. One that shortens the window in force also sends a notice ([Shortening the window notifies the admins](#shortening-the-window-notifies-the-admins)). The target is the site's retention setting (`site_security_log`) | `days`, `previous_days`, `effective_days`, `previous_effective_days`, `change`, `via` |
 | `ip_auto_blocked` | Address blocked automatically | The [scanner guard](ip-blocking.md#block-scanners-automatically) temporarily blocked an address for racking up 404s or probing bait paths. The address is the event's IP; there is no acting person | `reason`, `count`, `window_minutes`, `block_minutes`, `fetch_metadata` (see below) |
 | `session_idle_expired` | Signed out after inactivity | A browser session (with its remember-me cookie) was signed out by the site's [idle timeout](account-administration.md#sign-people-out-when-idle). The person is the account signed out | `timeout_minutes`, `tier`, `surface` |
@@ -407,10 +440,11 @@ a type may carry only the keys below; anything else is dropped.
 | `sign_in_unlocked` | Sign-in pause lifted by email | An unlock link was redeemed and the account's sign-in pause cleared. The person is the account | `was_locked` |
 | `sign_in_unlock_refused` | Sign-in unlock link refused | An unlock link was not redeemed. The person is named only when the link's signature verified and the account belongs to this site. Sampled: see below | `reason` |
 | `sign_in_pause_lifted` | Sign-in pause lifted by an admin | A platform admin [lifted an account's sign-in pause](account-administration.md#lift-a-sign-in-pause-for-someone) from `/editor/accounts` (#2511), in the log of the site whose console it was done on, which the account belongs to. Recorded whether or not the account was paused. The person is the admin; the target is the account (target type `user`) | `was_locked` |
-| `registration_queued` | Registration awaiting approval | A password sign-up on a site that [requires approval](account-administration.md#approving-registrations) was queued, or a new account from the site's own single sign-on on a site that [holds those](account-administration.md#hold-new-single-sign-on-accounts-too). No acting person (the registration's own system write); the target is the new account. With `method` `site_sso` it raises the site's `registration_pending` [alert](security-alerts.md) (the provider verified the address); a password sign-up raises nothing until the applicant confirms (`registration_confirmed`) | `method` |
+| `member_registered` | Signed up on this site | Someone became a viewer of the site by themselves: a password sign-up on a site that needs no approval, or an account with no membership there, new or not, that came in through the site's own single sign-on ([ADR 0118](decisions/0118-a-self-registration-belongs-to-the-site-it-was-made-on.md)). Not a `role_granted`, since nobody granted anything. No acting person (the registration's own system write); the target is the account. Raises no alert | `method` |
+| `registration_queued` | Registration awaiting approval | A password sign-up on a site that [requires approval](account-administration.md#approving-registrations) was queued, or an account with no membership there that came in through the site's own single sign-on, new or not, on a site that [holds those](account-administration.md#hold-new-single-sign-on-accounts-too). No acting person (the registration's own system write); the target is the new account. With `method` `site_sso` it raises the site's `registration_pending` [alert](security-alerts.md) (the provider verified the address); a password sign-up raises nothing until the applicant confirms (`registration_confirmed`). Also written, with `requeued`, when a registration the site's [expiry](account-administration.md#when-an-applicant-turned-away-confirms-later) turned away waits again because the applicant confirmed their address (#2515): no person after the confirmation link (the system re-queued it), or the applicant when they asked on `/account`; that one raises no alert itself | `method`, `requeued` |
 | `registration_approved` | Registration approved | A waiting or rejected registration was approved: by a site admin on Registrations, by the applicant accepting an invitation to the site (no person), or by a platform admin adding the address on Team. The target is the applicant | `role`, `via` |
-| `registration_rejected` | Registration rejected | A site admin rejected a waiting registration, one at a time or in bulk. The person is the admin; the target is the applicant, or none when the account was erased | `outcome`, `bulk` |
-| `registration_confirmed` | Registration waiting: address confirmed | Someone whose registration waits on this site confirmed their address: the moment it can be approved. One per site where they wait; not written for a row the same confirmation approved (an invitation accepted). The person and the target are the applicant. Raises the site's `registration_pending` [alert](security-alerts.md) | none |
+| `registration_rejected` | Registration rejected | A site admin rejected a waiting registration, one at a time or in bulk, or the site's [expiry](account-administration.md#turn-away-unconfirmed-registrations-automatically) turned away one still unconfirmed (#2515). The person is the admin, or none for an expired row (the system rejected it); the target is the applicant, or none when the account was erased | `outcome`, `bulk`, `expired` |
+| `registration_confirmed` | Registration waiting: address confirmed | Someone whose registration waits on this site confirmed their address: the moment it can be approved. One per site where they wait; not written for a row the same confirmation approved (an invitation accepted). Also written when an applicant who confirmed earlier puts a registration the expiry turned away back in the queue with **Ask to be considered again** on `/account` (#2515). The person and the target are the applicant. Raises the site's `registration_pending` [alert](security-alerts.md) | none |
 | `backup_canceled` | Backup canceled | A platform admin [canceled a running backup](backups.md#cancel-a-running-backup), or [a resume of one that was waiting to start](backups.md#cancel-a-resume-that-is-waiting-to-start) (#2816), or a running [re-send to the destinations a backup missed](backups.md#re-send-a-partly-off-site-backup) (#2949). In the [instance log](#the-instance-log), never a site's. The person is the admin; the target is the backup run (target type `backup_run`) | `stamp`, `step` (the step it was on; `start` for a resume canceled before it started), `resume` (`true` only for a resume canceled before it started, absent otherwise), `resend` (`true` only for a canceled re-send, absent otherwise) |
 | `backup_schedule_created` | Backup schedule created | A platform admin [created an in-app backup schedule](backups.md#schedule-backups-in-the-app) (part of #2219). In the instance log. The person is the admin; the target is the schedule (target type `backup_schedule`) | `components` (comma-joined, `db,media`), `interval`, `time_of_day` (`HH:MM`), `time_zone`, `starts_on` (ISO date), `enabled`, `keep_count`, `keep_days` ([the schedule's keep settings](backups.md#set-how-long-a-schedule-keeps-its-backups); an empty value is dropped, so a field that isn't set is absent) |
 | `backup_schedule_changed` | Backup schedule changed | A platform admin changed a schedule: paused, resumed or edited it. Only when a field's value changed; resubmitting the same values records nothing. In the instance log; target as above | `changed` (the fields that changed, comma-joined), `components`, `interval`, `enabled` (the values after), `keep_count_before`, `keep_count_after`, `keep_days_before`, `keep_days_after` (absent when not set, as above). A change to the keep fields alone records `changed` as `keep_count`, `keep_days` or both |
@@ -418,7 +452,7 @@ a type may carry only the keys below; anything else is dropped.
 | `backup_destination_created` | Backup destination added | A platform admin [added a backup destination](backups.md#send-backups-to-several-destinations) (#2220). In the instance log. The person is the admin; the target is the destination (target type `backup_destination`). Never where it writes or a secret | `name`, `kind`, `enabled`, `prune`, `secrets_changed` (whether secret fields were given) |
 | `backup_destination_changed` | Backup destination changed | A platform admin edited, enabled, disabled or moved a destination. Only when something changed. In the instance log; target as above | `changed` (the fields that changed, comma-joined, from `name`, `enabled`, `position`, `settings`, `prune` and `secrets`; never their values), `name`, `kind`, `enabled`, `prune`, `secrets_changed` |
 | `backup_destination_deleted` | Backup destination deleted | A platform admin deleted a destination. In the instance log; target as above | `name`, `kind`, `enabled` |
-| `backup_destination_tested` | Backup destination tested | A platform admin pressed **Test** on a destination. In the instance log. The person is the admin; target as above | `name`, `kind`, `ok`, `node` (the node the test ran on) |
+| `backup_destination_tested` | Backup destination tested | A platform admin pressed **Test** on a destination. In the instance log. The person is the admin; target as above | `name`, `kind`, `ok`, `node` (the node the test ran on), `fingerprint` (the host key a passing test of an SFTP destination verified; absent otherwise) |
 | `backup_destination_adoptions_changed` | Backup destination's adopted backup directories changed | A platform admin ticked or unticked **Let this server prune these backups** for another backup directory on a destination ([Retention on a destination](backups.md#retention-on-a-destination)). Only when something changed. In the instance log; target as above | `name`, `kind`, `adopted` and `removed` (backup-directory ids, comma-joined, or `none`) |
 | `backup_destination_host_key_trusted` | Backup server host key trusted | A platform admin trusted an SFTP destination's host key, as a check showed it or as a fingerprint they typed (#2222). In the instance log; target as above | `name`, `kind`, `algorithm`, `fingerprint`, `previous_fingerprint` (`none` for the first), `how` (`scanned` or `entered`) |
 | `backup_destination_host_key_mismatch` | Backup server host key changed | An SFTP destination's server presented a host key other than the trusted one, before Kiln logged in (#2222). The destination fails permanently. No person and no address. At most one per destination per hour. Raises the platform alert [`backup_host_key_changed`](security-alerts.md). In the instance log; target as above | `name`, `kind`, `offered_fingerprint`, `trusted_fingerprint` |
@@ -435,9 +469,29 @@ a type may carry only the keys below; anything else is dropped.
 | `second_factor_policy_changed` | Two-step sign-in requirement changed | A site's two-step sign-in requirement (who must hold a second factor, and the grace period) was saved, including turned off, or was turned off from the server with `KilnCMS.Release.second_factor_requirement_off/1` ([Turn the requirement off from the server](two-factor-auth.md#turn-the-requirement-off-from-the-server)). An admin's save names the admin; the server's names no person and has no IP address. The target is the setting (target type `site_second_factor_policy`). Saved at `/editor/two-factor` (#2247) | `required_for`, `grace_days`, `previous_required_for`, `change`, `via` |
 | `second_factor_required` | Held for two-step sign-in setup | A sign-in was held, or refused, because the site requires a second factor of the account (#2247): sent to set one up, or a passkey-only account's password refused where its passkey cannot be used. Recorded once per sign-in, at the sign-in doors only, never for each request a held session or token makes afterwards. The person is the account | `tier`, `surface`, `reason` |
 | `webhook_secret_rotated` | Webhook signing secret rotated | An admin [rotated a webhook endpoint's signing secret](webhooks.md#rotate-a-webhook-signing-secret) (#2383). The person is the admin; the target is the endpoint (target type `webhook_endpoint`). Never the secret, old or new, and never the endpoint's URL. Raises no security alert (an endpoint subscribed to `security.*` events also raises the `webhook_secret_rotated` [silencing notice](security-alerts.md#silencing-notices)) | `format` (`kiln` or `slack`) |
+| `webhook_endpoint_changed` | Webhook endpoint changed | An admin added a [webhook endpoint](webhooks.md) or deleted one, gave it another URL (#3800), switched it on or off, or changed the events it is subscribed to (#4031): each decides where the site's content is sent, and which of it. One save is one event. Saving what the endpoint already has records nothing. The person is the admin; the target is the endpoint (target type `webhook_endpoint`). Never the URL, old or new, and never the secret. Raises no security alert (re-pointing, switching off or deleting an endpoint subscribed to `security.*` events, or unsubscribing it from one, also raises a [silencing notice](security-alerts.md#silencing-notices)) | `change`, `format` (`kiln` or `slack`), `added`, `removed`, `enabled`, `unpublished_events`, `form_events` (see below) |
+| `role_field_grants_changed` | Role field grants changed | A custom role's [field grants](granular-rbac.md#per-custom-field-grants-and-read-restrictions) changed (#3800): on **Team**, by `mix kiln.fields.import --grants`, or by making or deleting a role that carries some. Never written when both grant maps came out as they were. The person is the admin; the target is the role (target type `role`), and the log is the role's own site's. Raises no security alert | `change`, `added`, `removed`, `write_types`, `read_types`, `widened` (see below) |
+| `member_field_grants_changed` | Member field grants changed | One person's own [field grants](granular-rbac.md#per-custom-field-grants-and-read-restrictions) changed (#4031): on their membership of the site, on **Team** or by adding or removing a membership that carries some, or on their account, from code (`KilnCMS.Accounts.manage_user_access/3`; no page edits those). Never written when both grant maps came out as they were. The person is the admin, or nobody for a write from code that names none; the target is the account (target type `user`). A membership's event is in its own site's log. An account's is in the log of the site the request ran in, or the default site's when it named none. Raises no security alert | `change`, `added`, `removed`, `write_types`, `read_types`, `widened`, `level` (see below) |
 | `content_exported` | Content exported | An editor or admin downloaded the content list as CSV or JSON ([Export the content list as CSV or JSON](extending-content.md#export-the-content-list-as-csv-or-json), #2377), written once when the download ends, finished or not. The person is the one who downloaded; there is no target. Never a cell value, the filter or search text, or the selected ids. Raises no security alert. The page shows a line under it (see [Find who exported private fields](#find-who-exported-private-fields)) | `type`, `format`, `rows`, `columns`, `column_count`, `include_private`, `outcome`, `selected` |
+| `member_custom_role_changed` | Member custom role changed | The [custom role](granular-rbac.md#scope-a-custom-role) of a member of the site changed (#4042): assigned, replaced by another or taken away. Written for every way that happens: an edit on **Team**, a membership added or removed, an accepted invitation that names a role (by its link or through single sign-on), a write from code, and deleting the role, which records one event for each member who held it. Never written when the member's custom role came out as it was. The person is the admin, or nobody for an accepted invitation or a write from code that names none; the target is the account (target type `user`), or none when a deleted role was held by an erased account, and the log is the membership's own site's. Ids only, never the role's name. Raises no security alert | `change`, `role_id`, `previous_role_id`, `via` (see below) |
+| `translations_exported` | Translation file exported | An editor or admin downloaded content for translation as [XLIFF](localization-workflows.md) (#4042), which can hold unpublished text. Written once when the file has been sent or breaks off. The person is whoever downloaded it; the target is the item (target type `content`), or none for a file of several. Never the text or the file name. Raises no security alert | `format` (`xliff`), `type` (the content types in the file, comma-joined), `rows` (how many items), `target_locale` (the language to translate into) |
+| `security_log_exported` | Security log exported | An admin downloaded this log with **Download CSV** (#4042), written once when the download ends, finished or not, so a file does not hold its own entry. A download of the [instance log](#the-instance-log) is an event of the same name there, and in no site's log. The person is the admin; there is no target. Raises no security alert | `format` (`csv`), `type` (the event type it was filtered by; absent for all), `rows` (events written), `outcome` (`complete`, `disconnected`, `row_limit` or `failed`). That it was filtered by a person is not kept |
+| `upgrade_requested` | Upgrade requested | A platform admin asked for the installation to be [upgraded to a version](#one-button-upgrades) ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). In the [instance log](#the-instance-log), never a site's. The person is the admin; the target is the request (target type `upgrade_request`). The row itself names no one, so this event is the only record of who asked. Raises no security alert | `target_version` |
+| `upgrade_request_cancelled` | Upgrade request canceled | A platform admin withdrew a pending [upgrade request](#one-button-upgrades), before the updater claimed it. In the instance log. The person is the admin; the target is the request | `target_version` |
+| `upgrade_request_claimed` | Upgrade request claimed by the updater | The updater took a pending [upgrade request](#one-button-upgrades). In the instance log. No person: the updater is not an account. The target is the request. A claim repeated under the same claim id changes nothing and records nothing | `target_version`, `claim_id` (the random id the updater sent), `credential_id` (the updater's credential) |
+| `upgrade_request_closed` | Upgrade request closed by a report | A terminal report from the updater ended an open [upgrade request](#one-button-upgrades), written with the report's own `upgrade_report_received`. In the instance log. No person. The target is the request | `target_version`, `outcome` (the report's), `credential_id` (the reporting credential), `was` (`pending` or `claimed`) |
+| `upgrade_request_expired` | Upgrade request expired | An [upgrade request](#one-button-upgrades) ran out of time: a pending one after an hour, a claimed one two hours after its claim. Written when the sweep marks it, or when the next request takes its place, which can be later than the moment it stopped being open. Also written, at once, when the updater credential that claimed a request is revoked: the claim is given up so a new request can be made, and `reason` says so. In the instance log. No person (a release is written beside the admin's `updater_credential_revoked`). The target is the request | `target_version`, `was` (`pending` or `claimed`), `reason` (`credential_revoked` when a revocation released it; absent when its time ran out) |
+| `updater_credential_minted` | Updater credential created | A platform admin created a credential for the [updater](#one-button-upgrades) ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). In the [instance log](#the-instance-log). The person is the admin; the target is the credential (target type `updater_credential`). The token is in no event | `name`, `cidrs` (how many addresses or ranges it is bound to; `0` means anywhere) |
+| `updater_credential_revoked` | Updater credential revoked | A platform admin revoked an updater credential. In the instance log. The person is the admin; the target is the credential. A repeat revoke records nothing | `name` |
+| `updater_credential_network_refused` | Updater credential refused outside its networks | A live updater credential bound to its own networks was presented from an address outside them, or with no address Kiln could see. The request got the `401` an unknown token gets. In the instance log. No person (whoever presented it is not known to be the updater); the target is the credential, the IP the request's. At most one per credential per alert window on each server. Raises no alert | `name` |
+| `provenance_key_rotated` | Provenance signing key rotated | The ML-DSA-65 key Kiln generated for signing published content was [replaced with a new one](provenance.md#rotate-the-generated-ml-dsa-65-key) (#3829), from the **Content signing** page or from a shell on the server. In the [instance log](#the-instance-log). The person is the platform admin, or none from a shell. The target is the new key's row (target type `provenance_signing_key`). Raises no security alert | `old_key_id`, `new_key_id` (key ids, which are public), `via` (`release` from a shell on the server; absent otherwise) |
+| `provenance_key_forgotten` | Retired provenance signing key deleted | A retired ML-DSA-65 key that no configured `SECRET_KEY_BASE` opens was [deleted](provenance.md#forget-a-retired-key) (#3829), in the same two ways. In the instance log. The person is the platform admin, or none from a shell. The target is the deleted key's row (target type `provenance_signing_key`). Raises no security alert | `key_id`, `via` (as above) |
+| `upgrade_report_received` | Upgrade report received | The updater reported what it did or refused ([one-button upgrades](#one-button-upgrades)). In the instance log. No person. The target is the report (target type `upgrade_report`). A report is stored and recorded whether or not the request it names is still open. Raises no security alert | `outcome` (`upgraded`, `refused`, `failed`, `rolled_back`, or `unknown` for one this release has no name for), `reason`, `from_version`, `to_version`, `trigger` (`button`, `automatic`, or `unknown` for one this release has no name for), `request_id`, `credential_id`, `closed_request` (whether it closed the request it names) |
+| `form_entries_exported` | Form entries exported | An admin downloaded a form's entries with **Export CSV** on its **Entries** tab (#3816), written once when the download ends, finished or not. The person is the admin; the target is the form (target type `form`). Never an entry's data. Raises no security alert | `form_id`, `form_slug`, `rows` (entries sent), `outcome` (`complete`, or `disconnected` when the browser went away), `state` (the status it was filtered by: `new`, `reviewed` or `spam`; absent for all) |
+| `form_file_downloaded` | Form entry file downloaded | An admin downloaded a file attached to a form entry (part of #2263), one event per download. The person is the admin; the target is the file's row (target type `form_file`). Never the file's name, which can be a person's, and never the entry's data. Raises no security alert | `form_id`, `entry_id`, `file_id` |
+| `governance_exported` | Governance trail exported | An admin downloaded a content item's [governance trail](governance-dashboard.md) as JSON or CSV, or the site's [content health](content-lifecycles.md) list as CSV (#3816). The person is the admin; the target of a trail is the item (target type `content`), and the health list has none (its row reads **Content health list exported**). Never what the file said. Raises no security alert | `kind` (`trail` or `health`), `format` (`csv` or `json`), `type` (the item's content type, for a trail), `rows` (items listed, for the health list) |
 | `form_entries_deleted` | Form entries deleted | Form entries were deleted in bulk (#2265). `reason` `retention`: the daily retention prune deleted a form's entries that were past its retention, one event per form that lost any, with no person (an admin who runs the prune by hand is named); the target is the form (target type `form`). `reason` `erasure`: an admin erased a visitor's entries by email address from **Forms → Form settings**, one event per request even when nothing matched; the person is the admin, with no target. Never the address asked for and never an entry's data. Raises no security alert | `deleted` (how many entries), `reason` (`retention` or `erasure`), `form_id` and `form_slug` (retention only) |
-| `form_entry_held_wrong_host` | Form entry held: verified on another host | A form's first entry was held in Spam because its human-verification check was completed on a host this deployment does not serve (#2503; see [Review held submissions](human-verification.md#review-held-submissions)). Once per form: later holds on the form record nothing while this event is in the log, and once retention deletes it the next hold records a new one. No person, no IP address, no user agent; the target is the form (target type `form`). Never the entry's values and never the host the provider reported, which anyone can choose by solving a check on a site of their own. Raises the site alert [`form_held_wrong_host`](security-alerts.md#what-raises-an-alert) | `form_id`, `form_slug` |
+| `form_entry_held_wrong_host` | Form entry held: verified on another host | A form's first entry was held in Spam because its human-verification check was completed on a host the form doesn't accept: one this deployment does not serve or, with the [site's own keys](human-verification.md#which-hostnames-count), one the site does not (#2503; see [Review held submissions](human-verification.md#review-held-submissions)). Once per form: later holds on the form record nothing while this event is in the log, and once retention deletes it the next hold records a new one. No person, no IP address, no user agent; the target is the form (target type `form`). Never the entry's values and never the host the provider reported, which anyone can choose by solving a check on a site of their own. Raises the site alert [`form_held_wrong_host`](security-alerts.md#what-raises-an-alert) | `form_id`, `form_slug` |
 
 `method` is `password`, `password_reset`, `magic_link`, `sso`, `passkey`,
 `second_factor` or `other`. `reason` is `invalid_credentials`,
@@ -524,6 +578,78 @@ and approval keeps them, so nothing changed. The account-wide audiences
 column (`User` `:manage_access`) is a legacy record no access check reads, and
 its changes are not recorded.
 
+`role_field_grants_changed` (#3800) records how much a role's field grants
+changed, never which fields: open the role on **Team** to see what it grants
+now.
+
+- `change`: `created`, `updated` or `deleted`, what was done to the role.
+- `added` / `removed`: how many grant entries were put in and taken out, write
+  and read grants together.
+- `write_types` / `read_types`: how many content types' write grant
+  (`field_grants`) or read grant (`field_read_grants`) changed.
+- `widened`: `true` when the role allows something it did not before: a type's
+  grant was removed (a type without one is not restricted), or a list gained a
+  field it did not cover. So deleting a role that carries grants is `true`, and
+  creating one is `false`. It judges the role alone, so `false` does not say
+  that nobody gained anything: a member's own grants and their account's decide
+  too, and a role's grant for a type takes the place of a narrower one on the
+  account
+  ([granular-rbac.md](granular-rbac.md#per-custom-field-grants-and-read-restrictions)).
+
+`member_field_grants_changed` (#4031) counts the same way for one person's own
+grants. Open the member on **Team** to see what they hold now.
+
+- `level`: `site` for the grants on a membership, `platform` for those on the
+  account, which apply on every site where neither the membership nor its
+  custom role has an entry for the type.
+- `change`: `created`, `updated` or `deleted`, what was done to the membership.
+  Always `updated` for an account.
+- `added`, `removed`, `write_types`, `read_types`: as above.
+- `widened`: `true` when the grants allow something they did not before. For
+  each content type, the first of the membership, its custom role and the
+  account to have an entry decides, so for a membership the three are compared
+  together: giving a member an entry of their own is `true` when it is wider
+  than the role's entry it takes the place of, and taking it away again is
+  `false`. A custom role assigned in the same save does not count: it is
+  an event of its own, `member_custom_role_changed`. For an account,
+  only the account's own grants are compared. Absent when a membership was
+  removed.
+
+`member_custom_role_changed` (#4042) says which custom role, by id:
+
+- `change`: `assigned` (the member had none), `changed` (another one) or
+  `removed` (none now).
+- `role_id` / `previous_role_id`: the custom role held after and before. Each is
+  absent when there was none. A role's own `role_field_grants_changed` events
+  carry the same id as their target.
+- `via`: `membership_removed` when the membership itself was removed, or
+  `role_deleted` when the custom role was. Absent for every other write. An
+  accepted invitation has its own `invitation_accepted` event beside this one.
+
+It does not say whether the member may now do more or less: that depends on the
+role's type scopes and field grants, the member's own and the account's.
+
+`webhook_endpoint_changed` (#3800, #4031) says what about the endpoint changed:
+
+- `change`: `created`, `repointed` (another URL, whatever else changed with
+  it), `updated` (the same URL, switched on or off or with other events) or
+  `removed`.
+- `added` / `removed`: how many events it was subscribed to and unsubscribed
+  from. Absent when an update left the events alone. Counts only: open the
+  endpoint on **Webhooks** to see its events.
+- `enabled`: whether an update switched it on (`true`) or off (`false`). Absent
+  when it did neither.
+- `unpublished_events`: the events carrying [unpublished
+  content](webhooks.md#event-names--payload) (`created`, `in_review`, `returned_to_draft`) that the
+  endpoint's URL receives now and did not before, such as
+  `page.created,page.in_review`. An endpoint that is off receives none, so
+  switching one on, or giving it another URL, names the ones it already had. A
+  long list ends in a count of the names left out (`…+3`). Absent when there
+  are none.
+- `form_events` (#4042): `form.submitted`, which sends what visitors typed into
+  a form, when the endpoint's URL receives it now and did not before, on the
+  same terms. A new endpoint is subscribed to it by default. Absent otherwise.
+
 Replacing a member's live temporary **admin** grant with a lower temporary
 role records two events: the `elevation_granted` of the new grant, and a
 `role_revoked` (`role` `admin`, `change` `grant_revoked`) for the admin power
@@ -539,7 +665,9 @@ tester of an operator round) also raises the platform `new_admin`
 [alert](security-alerts.md); an editor seat raises none, as a platform role
 raised short of admin never does. An address that already has an account is
 adopted, and records a `role_granted` or `role_revoked` from the role it held,
-or nothing if it already held the seat's tier. Before #2641 a new seat was
+or nothing if it already held the seat's tier. For an editor seat, an adopted
+account that belongs to a site has its default-site membership moved to the
+seat's tier too, recorded the same way with `level` `site`. Before #2641 a new seat was
 written straight to the database and recorded nothing.
 
 For `api_key_created`, `via` is `rotate` when the key was minted by rotating
@@ -680,8 +808,16 @@ without pressing the button records nothing. For `sign_in_pause_lifted`,
 and `false` when it was not (the counter is cleared either way).
 
 For `registration_queued`, `method` is `password` (a sign-up at `/register`)
-or `site_sso` (a new account the site's own single sign-on provisioned; the
-event carries the address the sign-in came from). For `registration_approved`,
+or `site_sso` (an account the site's own single sign-on brought in, newly
+created or not; the event carries the address the sign-in came from).
+`member_registered` has the same `method`, for a site where nobody waits. `requeued` is `true` when a
+registration the site's
+[expiry](account-administration.md#when-an-applicant-turned-away-confirms-later)
+turned away waits again (#2515), and absent otherwise; such an event has no
+`method`, so it raises no `registration_pending` alert of its own (the
+confirmation's, or the button's, `registration_confirmed` does). Its person
+is none (the system, after the confirmation link) or the applicant (who
+asked on `/account`). For `registration_approved`,
 `role` is the tier the membership now grants and `via` says how:
 
 - `queue`: a site admin approved it on the Registrations page, always as
@@ -707,13 +843,20 @@ and this account qualified, so it was
 [erased](account-administration.md#erase-unconfirmed-applicants-you-reject) in
 the same transaction; the row stays, `:rejected`). `bulk` is `true` on each
 row of a [bulk rejection](account-administration.md#reject-many-registrations-at-once)
-(#2515), and absent on one rejected on its own. An `erased` event has **no
+(#2515), and absent on one rejected on its own. `expired` is `true` on a
+row the site's
+[expiry](account-administration.md#turn-away-unconfirmed-registrations-automatically)
+turned away (#2515), and absent otherwise; such an event has no person (the
+system rejected it), always has `outcome` `kept` (the expiry never erases)
+and names the applicant as its target. An `erased` event has **no
 target**: it is recorded after the erasure, and a target would only point at
 an account that no longer identifies anyone. The person is still the admin who
 rejected, not the system actor that ran the erasure. Neither the queued row
 nor any approval writes a `role_granted` as well. Changing any of the
-Registrations settings (either approval switch, or what rejecting does to the
-account) is `org_setting_changed` with `setting` `site_registration`.
+Registrations settings (closing registration, either approval switch, or what
+rejecting does to the account) is `org_setting_changed` with `setting`
+`site_registration`. A refusal by a closed site has no event of its own;
+its single sign-on refusals are in the server log.
 
 For `ip_auto_blocked`, `reason` is `miss_threshold` or `bait_path`, `count` is
 the threshold that was crossed, and `window_minutes` and `block_minutes` are the
@@ -743,12 +886,19 @@ also records `invitation_accepted` (#2575), with the invitee as the person, the
 invitation as the target, `outcome` (`joined`, `raised` or `already_member`),
 `role` (the tier they now hold) and `via` (`link` for the mailed link, `sso`
 when a single sign-on for an address with no account honoured it, #2450), so
-an accept that changed nothing still shows in the log. When an admin changes a member's tier
+an accept that changed nothing still shows in the log. When that invitation
+named a custom role the member doesn't have, the event also has `custom_role`
+`not_applied` (#3180): the role was not given, and the event doesn't say which
+it was. The key is absent otherwise. When an admin changes a member's tier
 or custom role, or removes them, the invitation still pending for that
 person's address on that site is retired (`Invitation` `:retire`, #2452) and
 recorded as `invitation_revoked`, with that admin as the person and the
 invitation's tier as `role`, beside the `role_granted` or `role_revoked` of
-the change itself. Adding the address directly with **Add or invite** retires
+the change itself. Removing a member's last membership can leave a rejected
+registration on the site
+([Remove someone and keep them out](account-administration.md#remove-someone-and-keep-them-out));
+only the `role_revoked` is recorded, no `registration_rejected`, since nobody
+decided a registration. Adding the address directly with **Add or invite** retires
 its pending invitation the same way, recorded as `invitation_revoked` with the
 admin who added it as the person (#2575).
 When the invitee had a waiting or rejected registration on
@@ -772,6 +922,71 @@ to one, take it over the same way (#2594) and record the same events, with
 `via` `password_reset` or `magic_link`, in the log of the site the request
 came from (the default site when it names none). A reset or a magic link on a
 confirmed account removes nothing and records none of these.
+
+### One-button upgrades
+
+A platform admin can ask for the installation to be upgraded, and a program
+outside the app, the updater, does the work and reports back ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). The request, the report
+the updater's actor, its credential and the three
+[endpoints it calls](api.md#updater-endpoints) exist; the button, the page
+that creates a credential and the updater itself do not yet, so nothing
+writes these events on a deployed site until they do.
+
+Six events cover the request and the report, all in the
+[instance log](#the-instance-log):
+
+- `upgrade_requested` and `upgrade_request_cancelled` name the platform
+  admin who asked or withdrew. The request's own row names no one, so these
+  events are the only record of who it was, and erasing that account clears
+  the name from them like any other event.
+- `upgrade_request_claimed`, `upgrade_request_closed`,
+  `upgrade_request_expired` and `upgrade_report_received` have no person.
+  The first, second and fourth carry `credential_id`, the id of the
+  updater's credential, so a forged report can be traced to the credential
+  that sent it.
+
+Nothing is recorded when the updater polls for an open request, when a page
+reads one, or when a claim is repeated under the same claim id. A report
+carries no free text and no log lines, so neither does its event.
+
+Three more cover the credential the updater presents, also in the instance
+log:
+
+- `updater_credential_minted` and `updater_credential_revoked` name the
+  platform admin who created or revoked it. A second revoke of the same
+  credential records nothing. A first revoke also ends the open
+  request that credential claimed, if it claimed one, and that is recorded
+  as `upgrade_request_expired` with `reason` `credential_revoked`, in the
+  same transaction, so the two events are written together or not at all.
+- `updater_credential_network_refused` has no person. It is written when a
+  credential that is still live, and bound to its own networks, is presented
+  from outside them: someone holds the token who is not where the updater
+  runs. It is noted at most once per credential per alert window on each
+  server, and raises no alert.
+
+Nothing is recorded when a credential authenticates: the updater polls, and
+an event per poll would bury the log. The credential's last use is kept on
+its own row instead, to the minute. Nothing is recorded either for a token
+that is unknown, malformed, revoked or expired: anyone on the internet can
+send one, so an event for each would let a stranger fill the log, as with
+an unknown API key.
+
+### Provenance signing keys
+
+`provenance_key_rotated` and `provenance_key_forgotten` are in the
+[instance log](#the-instance-log), because the keys sign for every site
+([provenance.md](provenance.md#key-rotation)).
+
+- Each is written in the same transaction as the change. If the event can't be
+  written, the key is not rotated or deleted.
+- From a shell on the server there is no person to name, so the event has none
+  and shows `Via: the server`. Find out who was on the server another way.
+- A key id is the fingerprint of a public key and no secret. On a row that was
+  changed outside Kiln it can be any text: the event then holds that text, cut to
+  200 characters, or leaves it out when it is blank.
+- A refused rotation or deletion records nothing. Nor does the first key Kiln
+  makes, or a key id added to `KILN_PROVENANCE_REVOKED_KEY_IDS`: that is a change
+  of the deployment's environment.
 
 ### API key live writes
 
@@ -862,12 +1077,12 @@ event is written once to the request's site instead (#3438), so the refusal
 is never lost; it names no other site, and the account is labelled only if
 it is a member there. A role change is written to the log of the
 membership's own site, whichever site the admin was viewing; a user's global
-role is written to the site the request ran on (`mix kiln.beta.round`, which
-has no request, writes its seats' role changes to the default site's).
+role is written to the site the request ran on (`mix kiln.beta.round` and
+`priv/repo/seeds.exs`, which have no request, write their role changes to the
+default site's).
 Invitation events likewise go to
 the invited site's log. Registration events go to the log of the site the registration
-waits on, which may be the default site for a sign-up on another site's host,
-whichever host the deciding admin was on. A canceled backup belongs to the
+is for, whichever host the deciding admin was on. A canceled backup belongs to the
 whole installation, not to a site, so `backup_canceled` goes to the
 [instance log](#the-instance-log), never a site's. A reused API key (`api_key_reuse_detected`) goes to the log
 of the key owner's site when the owner has exactly one active membership, and
@@ -922,13 +1137,13 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `audiences_changed` | `lib/kiln_cms/security/changes/record_audience_change.ex`, on `OrgMembership` `:create`, `:update` and `:change_audiences` (`lib/kiln_cms/accounts/org_membership.ex`); the billing recompute (`lib/kiln_cms/billing/entitlements.ex`) marks its writes with the Ash context `kiln_billing: true` | in txn; nothing when the set is unchanged, for a create with no audiences, or for an upsert that met the row already there; not on `:erase` |
 | `member_invited` | `Accounts.Invitation` `:invite` and `:resend` (`lib/kiln_cms/accounts/invitation.ex`), also reached through `:add_or_invite` | in txn; `role`, `resent`; tenant is the invitation's site |
 | `invitation_revoked` | `Accounts.Invitation` `:revoke`, and `:retire` (#2452, from `Changes.RetirePendingInvitation` on `OrgMembership` `:update` and `:destroy`, and from `Invitations.AddOrInvite` when a direct add supersedes the invitation, both as `SystemActor.new(:invitations)`) | in txn (for a direct add, just after the membership commits); `role` is the invitation's tier; for `:retire`, the person is the admin who made the membership change or the add, or none when system code made it |
-| `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); target is the invitation; a refused or rolled-back accept records nothing |
+| `invitation_accepted` | `KilnCMS.Accounts.Invitations.honour/4` (#2575), from `Invitation` `:accept_existing` (`Invitations.AcceptExisting`) and `User` `:register_with_invitation` and `:accept_invitation_with_password` (`Changes.AcceptInvitation`), and from single sign-on for an address with no account (#2450): a site's own provider (`KilnCMS.Accounts.SiteSso.Admission`) and the operator's (`User` `:register_with_sso`, `Changes.RegisterWithSso`) | in txn, after the membership and the consume; `outcome` is `joined`, `raised` or `already_member`; `role` is the tier the invitee now holds; `via` is `link` (the mailed token) or `sso` (a single sign-on); `custom_role` is `not_applied` when the outcome is `already_member` and the invitation named a custom role the member does not hold (#3180), and absent otherwise; target is the invitation; a refused or rolled-back accept records nothing |
 | `elevation_granted`, and `role_revoked` when cleared early or when a live admin grant is replaced by a lower one | `lib/kiln_cms/security/changes/record_elevation.ex`, on `User` and `OrgMembership` `:grant_temporary_role` | in txn; `minutes` until it lapses; `level`; `change: "grant_revoked"` on the `role_revoked` |
 | `api_key_created` | `Accounts.ApiKey` `:create` and `:rotate` (`lib/kiln_cms/accounts/api_key.ex`) | in txn; `name`, `scope` (the key's `access`), `live_writes` from `:create`, and `via: "rotate"` from `:rotate`; `cidrs`, the count of `allowed_cidrs`, from both; never the key, its hash or its networks |
 | `api_key_revoked` | `Accounts.ApiKey` `:revoke` and `:retire_rotated`; `:revoke` is also called by `Changes.ForgetPriorCredentials` (#2453) for each live key of an account an invitation takes over, with no person | in txn; only when the key was not already revoked; target is the key |
 | `api_key_live_write` | `lib/kiln_cms/cms/changes/record_api_key_live_write.ex` (`KilnCMS.CMS.Changes.RecordApiKeyLiveWrite`), on the taxonomy resources' `:create` and `:update` (`use KilnCMS.CMS.Taxonomy`, `lib/kiln_cms/cms/taxonomy.ex`: `Tag`, `Category`, `TagGroup`) and on `CMS.ContentLink` `:create_link`, `:update_link` and `:destroy_link` (`lib/kiln_cms/cms/content_link.ex`) | in txn, through `KilnCMS.Security.Changes.Record`; only when the actor is an API-key user. Has an atomic form for `Category`'s atomic `:update`, and declines it when the row was not loaded (a bulk update, as the `/mcp` `update_*` tools run), since `from_*` is read off the row |
 | `sso_config_changed` | `CMS.SiteSsoProvider` (every write, via the `audit: :sso_config` option of `use KilnCMS.CMS.OrgSettings`, `lib/kiln_cms/cms/site_sso_provider.ex`), and `CMS.SiteSsoDomain` `:add`, `:verify`, `:remove` (`lib/kiln_cms/cms/site_sso_domain.ex`) | in txn; never the issuer, client id, secret or domain |
-| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The security log's own retention setting is not one of them: it records `security_log_retention_changed`. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` |
+| `org_setting_changed` | `lib/kiln_cms/cms/org_settings.ex`: the `use KilnCMS.CMS.OrgSettings` macro adds `Changes.RecordOrgSetting` to every write of every settings resource, and `CMS.IpBlockRule` `:create`, `:destroy` (`lib/kiln_cms/cms/ip_block_rule.ex`) | in txn; names the setting, never a value. The security log's own retention setting is not one of them: it records `security_log_retention_changed`. Also `CMS.FormSubmission` `:rename_key` (`lib/kiln_cms/cms/form_submission/rename_key.ex`, #2344), in txn with the rewrite, as `setting` `form_entries` with the two keys |
 | `security_log_retention_changed` | `lib/kiln_cms/cms/changes/record_security_log_retention_change.ex`, on `CMS.SiteSecurityLog` `:save`, `:update` and `:destroy` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`), reached through `KilnCMS.Security.set_retention_days/2` from the security log page | in txn, for every write, a person's or one with no actor. The row as it stood is read and locked in the same transaction; if it cannot be read the write fails. A write that shortens the window in force also writes the site notice and, when the site has member admins, the platform notice, in the same transaction; if either cannot be written the write and its event roll back. The notices do not depend on the event: they are written when the event is skipped (an actor being erased) |
 | `ip_auto_blocked` | `lib/kiln_cms/security/scanner_guard.ex`, after the guard's `CMS.IpBlockRule` `:create` succeeds, via `Recorder.record_after_commit/2` | outside the transaction, off the request path; skipped when the guard is off, the cap is reached or a recent sign-in from the address exists |
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
@@ -942,8 +1157,9 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `sign_in_unlocked` | `sign_in_unlock.ex`: `redeem/2`, once the counter was cleared and then the token's atomic revoke succeeded (`AuthEvents.sign_in_unlocked/3`); also when the revoke failed for a reason other than a concurrent redeem, since the pause was lifted (#2511) | after commit; `was_locked` |
 | `sign_in_unlock_refused` | `sign_in_unlock.ex`: `redeem/2` on every refusal, including the loser of two concurrent redeems and a counter clear the store could not take (`unavailable`, #2511) (`AuthEvents.sign_in_unlock_refused/3`) | sampled, after commit; `reason` |
 | `sign_in_pause_lifted` | `lib/kiln_cms/accounts/admin_sign_in_unlock.ex`: the run of `User` `:lift_sign_in_pause`, once `AccountThrottle.unlock/1` succeeded (`AuthEvents.sign_in_pause_lifted/5`) | after commit; tenant is the site in the action context, of which the account is a member; `was_locked` |
-| `registration_confirmed` | `lib/kiln_cms/accounts/changes/announce_pending_registration.ex`, on every `User` update that confirms an unconfirmed account (`:confirm_new_user`, `:reset_password_with_token`, `:accept_invitation_with_password`, …): the applicant's `:pending` memberships read after the commit, one event per site | after commit, best effort (`record_after_commit/2`): a failed write never fails the confirmation |
-| `registration_queued`, `registration_approved`, `registration_rejected` | `lib/kiln_cms/security/changes/record_registration.ex`, on `OrgMembership` `:queue_registration` (from `Changes.QueueRegistration` inside `User` `:register_with_password`, and from `SiteSso.Admission` for a new site single sign-on account), `:approve_registration`, `:approve_registration_by_invitation` (from `Invitations.grant_membership/4` when an invitation is accepted, and from `Invitations.AddOrInvite`) and `:reject_registration` (also once per row from `KilnCMS.Accounts.Registrations.bulk_reject/3`, which sets `bulk`) (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; tenant is the membership's site |
+| `registration_confirmed` | `lib/kiln_cms/accounts/changes/announce_pending_registration.ex`, on every `User` update that confirms an unconfirmed account (`:confirm_new_user`, `:reset_password_with_token`, `:accept_invitation_with_password`, …): the applicant's `:pending` memberships read after the commit (on `:confirm_new_user`, after `Registrations.requeue_expired/1` has put expired rows back), one event per site. Also `KilnCMS.Accounts.Registrations.requeue_own/3`, behind `/account`'s **Ask to be considered again** (#2515), once for the re-queued row's site | after commit, best effort (`record_after_commit/2`): a failed write never fails the confirmation or the re-queue |
+| `member_registered` | `lib/kiln_cms/security/changes/record_registration.ex`, on `OrgMembership` `:register_member` (`lib/kiln_cms/accounts/org_membership.ex`), from `Changes.QueueRegistration` inside `User` `:register_with_password` and from `SiteSso.Admission` | in txn; `method`; tenant is the membership's site |
+| `registration_queued`, `registration_approved`, `registration_rejected` | `lib/kiln_cms/security/changes/record_registration.ex`, on `OrgMembership` `:queue_registration` (from `Changes.QueueRegistration` inside `User` `:register_with_password`, and from `SiteSso.Admission` for a site single sign-on account with no membership there), `:approve_registration`, `:approve_registration_by_invitation` (from `Invitations.grant_membership/4` when an invitation is accepted, and from `Invitations.AddOrInvite`), `:reject_registration` (also once per row from `KilnCMS.Accounts.Registrations.bulk_reject/3`, which sets `bulk`) and `:expire_registration` (once per row from `KilnCMS.Accounts.Registrations.expire_unconfirmed/2`, run by `KilnCMS.Accounts.Registrations.ExpiryWorker` as the `:registration_expiry` system actor; sets `expired`, `outcome` `kept`) and `:requeue_expired_registration` (`registration_queued` with `requeued`: from `KilnCMS.Accounts.Registrations.requeue_expired/1` as the `:registration_expiry` system actor, after `Changes.AnnouncePendingRegistration`'s `:confirm_new_user`, and from `Registrations.requeue_own/3` as the applicant) (`lib/kiln_cms/accounts/org_membership.ex`) | in txn; tenant is the membership's site |
 | `backup_canceled` | `KilnCMS.Security.Changes.Record` on `Backups.Run` `:cancel`, `:cancel_resume` and `:cancel_resend` (`lib/kiln_cms/backups/run.ex`), called from the Backups page | in txn, with the cancel: if the event cannot be written the backup is not canceled; `scope: :instance`, so it goes to the instance log (`KilnCMS.Security.InstanceEvent`) |
 | `backup_schedule_created`, `backup_schedule_changed`, `backup_schedule_deleted` | `KilnCMS.Security.Changes.Record` on `Backups.Schedule` `:create`, `:update` and `:destroy` (`lib/kiln_cms/backups/schedule.ex`; metadata from `KilnCMS.Backups.Schedule.Audit`), called from the Backups page's Schedule tab and a release console | in txn, with the write: if the event cannot be written the schedule does not change; `scope: :instance`; `changed` only when a field's value changed |
 | `backup_destination_created`, `backup_destination_changed`, `backup_destination_deleted`, `backup_destination_tested`, `backup_destination_adoptions_changed` | `KilnCMS.Security.Changes.Record` on `Backups.DestinationConfig` `:create`, `:update`, `:reorder` (as `backup_destination_changed`), `:destroy`, `:record_test_result` and `:adopt_directories` (`lib/kiln_cms/backups/destination_config.ex`; metadata from `KilnCMS.Backups.DestinationConfig.Audit`), called from the Backups page's Destinations tab and a release console | in txn, with the write: if the event cannot be written the destination does not change; `scope: :instance`; `backup_destination_changed` only when something changed. `backup_destination_tested` is written with the test's result once the adapter call has returned; the write runs as the `:backups` system actor, and the admin who pressed **Test** is the event's person |
@@ -963,14 +1179,34 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `second_factor_policy_changed` | `lib/kiln_cms/cms/changes/record_second_factor_policy_change.ex`, on `CMS.SiteSecondFactorPolicy` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) and on `:operator_override`, run by `KilnCMS.Release.second_factor_requirement_off/1` | in txn: if the event cannot be written the setting does not change. Only for a user actor (`via: "admin"`) or the override (`via: "console"`, no person); the row as it stood is read in the same transaction (`Changes.StampSecondFactorRequirement`), and if it cannot be read the write fails |
 | `second_factor_required` | `lib/kiln_cms/security/auth_events.ex`: `second_factor_required/4`, called by `KilnCMSWeb.SecondFactorGate.sign_in_destination/3` (every completed browser sign-in, `browser`, `not_enrolled`), `KilnCMSWeb.AuthController` (`passkey_host`) and `KilnCMSWeb.ApiAuthController.sign_in/2` (`api`) | after commit, once per sign-in; only when the request resolved a site |
 | `webhook_secret_rotated` | `CMS.WebhookEndpoint` `:rotate_secret` (`lib/kiln_cms/cms/webhook_endpoint.ex`), called by `KilnCMSWeb.WebhookLive` with the page's request context | in txn (a rotation that cannot be logged rolls back); `format`; never the secret or the URL |
+| `webhook_endpoint_changed` | `lib/kiln_cms/security/changes/record_webhook_endpoint_change.ex`, on `CMS.WebhookEndpoint` `:create`, `:update` and `:destroy` (`lib/kiln_cms/cms/webhook_endpoint.ex`), called by `KilnCMSWeb.WebhookLive` with the page's request context | in txn; an update only when the URL, `active` or the set of events changed; never the URL or the secret |
+| `role_field_grants_changed` | `lib/kiln_cms/security/changes/record_role_field_grants.ex`, on `Accounts.Role` `:create`, `:update` and `:destroy` (`lib/kiln_cms/accounts/role.ex`), called by `KilnCMSWeb.TeamLive` with the page's request context and by `KilnCMS.CMS.FieldGrantSync` (the import, with no IP address or user agent) | in txn, so an import's dry run leaves none; nothing when both maps are unchanged; tenant is the role's site |
+| `member_field_grants_changed` | `lib/kiln_cms/security/changes/record_member_field_grants.ex`, on `Accounts.OrgMembership` `:create`, `:update` and `:destroy` (`lib/kiln_cms/accounts/org_membership.ex`), called by `KilnCMSWeb.TeamLive` with the page's request context, and on `Accounts.User` `:manage_access` (`lib/kiln_cms/accounts/user.ex`) | in txn; nothing when both maps are unchanged, nor for a create that met the membership already there; tenant is the membership's site, and for an account the request's, else the default site |
+| `member_custom_role_changed` | `lib/kiln_cms/security/changes/record_member_custom_role.ex`, on `Accounts.OrgMembership` `:create`, `:update`, `:destroy`, `:approve_registration_by_invitation` and `:raise_role_by_invitation` (`lib/kiln_cms/accounts/org_membership.ex`), and `lib/kiln_cms/security/changes/record_custom_role_deletion.ex`, on `Accounts.Role` `:destroy` (`lib/kiln_cms/accounts/role.ex`), whose foreign key clears the role from its members | in txn (a change or a deletion that cannot be logged rolls back); the previous role is read from the row under its lock; nothing when the custom role is unchanged, nor for a create that met the membership already there; tenant is the membership's site |
 | `content_exported` | `lib/kiln_cms_web/controllers/content_export_controller.ex`: `stream/5` (through `record/3`), for `GET /editor/content/export.csv` and `export.json`, with the request's context | after commit, best effort, once the stream ends: finished, the client gone, or raised (the raise is caught, recorded and re-raised unchanged, so the download still ends unfinished). Rows are counted as each page is sent, so an aborted entry has the rows that left. A failed write is logged and counted, never a failed download. Not written for a refusal before the stream or a `HEAD`, and lost if the connection process is killed mid-stream |
+| `form_entries_exported` | `lib/kiln_cms_web/controllers/form_entries_export_controller.ex`, for `GET /editor/forms/:id/entries/export.csv`, with the request's context | after commit, best effort, once the download ends: finished, or the client gone. A failed write is logged and counted, never a failed download. Not written for a refusal or a `HEAD` |
+| `form_file_downloaded` | `lib/kiln_cms_web/controllers/form_file_download_controller.ex`, for `GET /editor/forms/:id/entries/:entry_id/files/:file_id`, with the request's context | after commit, best effort, once the file is read from its store and before it is sent. A failed write is logged and counted, never a failed download. Not written for a refusal, a missing file or a `HEAD` |
+| `governance_exported` | `lib/kiln_cms_web/controllers/governance_controller.ex`, for `GET /editor/governance/:type/:id/export.json` and `export.csv`, and `GET /editor/governance/health.csv`, with the request's context | after commit, best effort, once the answer is sent or breaks off. Not written for a refusal or a `HEAD` |
+| `translations_exported` | `lib/kiln_cms_web/controllers/translations_export_controller.ex`, for `GET /editor/translations/export.xlf`, with the request's context | after commit, best effort, once the answer is sent or breaks off. A failed write is logged and counted, never a failed download. Not written for a refusal or a `HEAD` |
+| `security_log_exported` | `lib/kiln_cms_web/controllers/security_log_export_controller.ex`, for `GET /editor/security-log/export.csv` (the site's log) and `GET /editor/instance-security-log/export.csv` (the instance log), with the request's context | after commit, best effort, once the download ends: finished, the client gone, or a read that raised (recorded and re-raised). Not written for a refusal or a `HEAD` |
+| `updater_credential_minted` | `KilnCMS.Security.Changes.Record` on `Security.UpdaterCredential` `:mint` (`lib/kiln_cms/security/updater_credential.ex`) | in txn, with the credential: if the event cannot be written no credential is stored; `scope: :instance` |
+| `updater_credential_revoked` | `KilnCMS.Security.Changes.Record` on `Security.UpdaterCredential` `:revoke` | in txn, with the revoke; only when the credential was not already revoked, judged on the locked row; `scope: :instance` |
+| `updater_credential_network_refused` | `lib/kiln_cms/security/updater_auth.ex`, called from `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes | after commit, off the request path; recorded at most once per credential per alert window on each server (`KilnCMSWeb.RateLimit`, per node); `scope: :instance`; `user: nil` |
+| `provenance_key_rotated` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:rotate` (`lib/kiln_cms/provenance/signing_key.ex`), called through `KilnCMS.Provenance.MlDsaKey.rotate/2` by `KilnCMSWeb.ContentSigningLive` with the page's request context and by `KilnCMS.Release.rotate_provenance_signing_key/1` as `SystemActor.new(:release_provenance_keys)` | in txn, with the new key and the old one's retirement: if the event cannot be written the old key stays active; `scope: :instance`; `via: release` and no person from a shell |
+| `provenance_key_forgotten` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:forget`, called through `KilnCMS.Provenance.MlDsaKey.forget/2` by the same page and by `KilnCMS.Release.forget_provenance_signing_key/1` | in txn, with the delete, judged on the locked row; `scope: :instance`; `via: release` and no person from a shell |
+| `upgrade_requested` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:request` (`lib/kiln_cms/security/upgrade_request.ex`) | in txn, with the request: if the event cannot be written no request is stored; `scope: :instance` |
+| `upgrade_request_cancelled` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:cancel` | in txn, with the cancel; `scope: :instance` |
+| `upgrade_request_claimed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:claim`, run with the updater's credential as the actor | in txn, with the claim; `scope: :instance`. Not written for a claim answered with the row as it stood (the same claim id again) |
+| `upgrade_request_expired` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:expire`, run by `KilnCMS.Security.UpgradeRequestSweepWorker` and by `:request` (`lib/kiln_cms/security/upgrade_request/changes/take_slot.ex`) before it inserts, both as `Security.upgrades_system/0`; and on `:release`, run only by `Security.UpdaterCredential` `:revoke` (`lib/kiln_cms/security/updater_credential/changes/revoke.ex`) as `Security.upgrades_system/0` | in txn, with the row's move to `expired`; from `:request`, in the new request's transaction; from `:revoke`, in the revoke's transaction, with `updater_credential_revoked`; `scope: :instance` |
+| `upgrade_request_closed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:close`, run only by `Security.UpgradeReport` `:report` (`lib/kiln_cms/security/upgrade_report/changes/receive.ex`) as `Security.upgrades_system/0` | in txn, with the report: the request's close, this event, the report and `upgrade_report_received` commit together or not at all; `scope: :instance` |
+| `upgrade_report_received` | `lib/kiln_cms/security/upgrade_report/changes/receive.ex`, on `Security.UpgradeReport` `:report`, through `Recorder.record/2` | in txn, with the report: if the event cannot be written the report is not stored; `scope: :instance` |
 | `form_entries_deleted` | `CMS.FormSubmission` `:prune_expired` (`lib/kiln_cms/cms/form_submission/prune_expired.ex`), run daily for every form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system actor, and `:erase_by_email` (`lib/kiln_cms/cms/form_submission/erase_by_email.ex`), called by `KilnCMSWeb.FormSettingsLive` | erasure: in txn with the delete (a delete that cannot be logged rolls back). Retention: one event per form per run, written after its batches of 1,000 (each its own transaction, #3813) with their sum, and also when a batch fails part-way, with what went before it; only when it deleted something. Never the address or entry data |
 | `form_entry_held_wrong_host` | `lib/kiln_cms/forms/wrong_host_hold.ex` (`KilnCMS.Forms.WrongHostHold.record/1`), called by `KilnCMS.Forms.submit/3` after it stores an entry whose `challenge` is `wrong_host` | after the entry is stored, best effort: a failure is logged and never reaches the visitor. A read for the form's existing event first; only when there is none, a transaction takes a per-form advisory lock, reads again and records, so concurrent first holds on any nodes record one. Never the submitter's address |
 
 `org_setting_changed` covers every resource built with `use
 KilnCMS.CMS.OrgSettings`, so a new settings resource cannot forget it:
 `CMS.FeedSettings`, `FormSpamSettings`, `SiteAiProvider`, `SiteBotBudgets`, `SiteBranding`,
-`SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
+`SiteChallengeSettings`, `SiteCodeInjection`, `SiteCompliance`, `SiteEditorialSettings`,
 `SiteEmbedSettings`, `SiteFormRedirects`, `SiteLinkCheck`, `SiteLocaleSettings`, `SiteMailRelay`,
 `SiteMeilisearch`, `SitePasswordPolicy`, `SiteRegistration`, `SiteRobots`, `SiteSafetyFields`, `SiteSecurityAlerts`,
 `SiteSecurityTxt`, `SiteSessionPolicy`, `SiteStorage`, `SiteVapidKey` and
@@ -997,7 +1233,7 @@ recorded as long as it names a user actor and a tenant.
 |---|---|---|
 | Plugin install or enable | Not applicable | Plugins are compiled into the release; there is no runtime path that installs or enables one, so there is nothing to hook. A change shows up as a deploy. |
 | The instance's first admin, created at `/setup` (`User` `:bootstrap_admin`) | Not recorded | The action creates the account with its role already set; it is not a role change through `:manage_access`, so no `role_granted` is written and no `new_admin` alert raised. It runs only while the instance has no admin at all (`KilnCMS.Accounts.Checks.NoAdminExists`), so there is no earlier admin to alert or to read the log. |
-| Accounts created by `priv/repo/seeds.exs` (`ADMIN_EMAIL`, `EDITOR_EMAIL`) | Not recorded | The seed script writes each account with `Ash.Seed`, which runs no action, so nothing records the role. It is the development and CI path for a fresh database, and refuses `MIX_ENV=prod` unless `ALLOW_PROD_SEEDS=confirm` and both passwords are overridden. Run against an instance that already has admins, a new `ADMIN_EMAIL` account appears with no event and no alert, so raise an account to admin there on **Accounts** (`/editor/accounts`, see [account-administration.md](account-administration.md)) instead, which is recorded. |
+| Accounts `priv/repo/seeds.exs` creates on a fresh database (`ADMIN_EMAIL`, `EDITOR_EMAIL`) | Not recorded | While the instance has no admin at all, the script writes both accounts with their roles already set, as `/setup` does: there is no earlier admin to alert or to read the log. On an instance that already has an admin, each account the script adds is recorded as `role_granted` in the default site's log, raised from `viewer` with no person, and a new admin raises the platform `new_admin` alert (#3320). The script never changes the role of an account that exists. |
 | The staging admin a scrub creates (`KilnCMS.Staging.Scrub`, `STAGING_ADMIN_EMAIL`) | Not recorded | The scrub writes the account with `Ash.Seed`, after it has anonymized every real account and purged both security logs and the pending alerts. The clone has no history left to add the event to and no one who could receive an alert. See [staging-environments.md](staging-environments.md). |
 | Remember-me sign-in | Not recorded | A valid remember-me cookie is turned into a session by the read plug (`store_in_session/2`), which never passes through `AuthController.complete_sign_in/4`. The original sign-in that issued the cookie is recorded. |
 | Failed magic-link, SSO and passkey sign-ins | Not recorded | Only the password action (`:sign_in_with_password`) and the second-factor prompt have an audit hook. The other strategies do not have a point where a refusal is observed. The successful ones are recorded (`sign_in` with `method`). A passkey refused *at the second-factor prompt* is recorded, as a wrong code is (#2247). |
@@ -1005,6 +1241,10 @@ recorded as long as it names a user actor and a tenant.
 | Temporary elevation lapsing | Not recorded | `OrgMembership` `:expire_role_grant` and `User` `:expire_role_grant` clear a dead column. Expiry is a comparison, not an act; `elevation_granted` already carried the end time (`minutes`). |
 | Erasing a user | Not recorded as an event | `User` `:anonymize` forces the role through a different action and writes no event, and the recorder refuses any event whose acting user is the one being erased. The erasure scrubs the log instead (below). |
 | Changing a member's type scopes, or an account's account-wide audiences | Not recorded | Only a changed role or changed audiences on a membership (`audiences_changed`, #3395) are. An `OrgMembership` `:update` that leaves `role` and `audiences` alone writes nothing, and neither does `User` `:manage_access` setting `User.audiences`, which no access check reads. |
+| A custom field rename that moves the grants naming the field | Not recorded | `KilnCMS.CMS.Changes.RenameFieldReferences` rewrites role, membership and account grants from the old name to the new as a system write in SQL. It is upkeep of a name: nobody may do more or less than before. That includes the copy of an account's own list it can put on a membership (#3903): the member's grants on the site are the same, but the list then shows as set on the member. |
+| A custom role's type scopes, name or description | Not recorded | `role_field_grants_changed` covers `field_grants` and `field_read_grants` only, not `editable_types` or `readable_types`. |
+| Webhook endpoints a staging scrub switches off (`KilnCMS.Staging.Scrub`) | Not recorded | The scrub updates them in SQL and purges the security log. |
+| A webhook endpoint Kiln switched off after repeated failures ([Auto-disable](webhooks.md#auto-disable)) | Not recorded | It is the delivery pipeline's doing, not a person's. The endpoint's row on **Webhooks** shows it, and one that was receiving security alerts raises a [silencing notice](security-alerts.md#silencing-notices). An admin switching it back on is recorded. |
 | Audiences cleared by erasure | Not recorded | `OrgMembership` `:erase` clears them without an event, as it lowers the role; the erasure scrubs the log instead (below). |
 | An invitation pruned | Not recorded | The daily `:prune_expired` sweep removes rows long past expiry, which no one decided. An accepted invitation is recorded as `invitation_accepted` (#2575), and one retired by a membership change or a direct add as `invitation_revoked`. |
 | A session signed out by an earlier "sign out everyone" when it is next used | Not recorded | A session that recorded no site (signed in before #2246) is caught later, on its next use on the site. `all_sessions_revoked` already records the decision; the late catch is its consequence. |
@@ -1014,6 +1254,12 @@ recorded as long as it names a user actor and a tenant.
 | An unlock request that mails nothing, or opening an unlock link | Not recorded | A request for an unknown, unpaused or non-member address is answered like any other and leaves no trace, so the log names no address that was not mailed. Opening the link only shows a button; mail scanners do it too. |
 | A content-list export refused before it streams (403 not an editor or a type you cannot author, 400 a bad selection, 413 over the row cap, 429 over the rate limit), or a `HEAD` request for one | Not recorded | No content left the server: the refusal comes before the first byte and `HEAD` answers with headers only. Only a download that started streaming writes `content_exported`. |
 | A content-list export whose connection process is killed or shut down mid-stream | Not recorded | The entry is written when the stream ends, by the process that streams it. A `:kill`, or a shutdown it does not trap (a node stopped during a deploy, for example), ends that process before it can write. A browser that goes away, a limit or a raised error is recorded. |
+| The analytics download (`/editor/analytics/export.json` and `.csv`) | Not recorded | It holds daily counts beside the titles of the content they are about: no visitor's data, no content body, and no search terms, which it leaves out because they can hold personal data. At most it names an item that has since been unpublished, by a title its editors can already see. |
+| The redirects download (`/editor/redirects/export.csv`) | Not recorded | A redirect is served to anyone who asks for the old address. The file holds paths, locales and target slugs, no content and no personal data; at most it holds the slug of a target that is a draft or in the trash. |
+| The field definitions download (`/editor/fields/export.json`) | Not recorded | It is the site's schema (names, types and settings of its custom fields), with no field's value and no personal data. Importing one in the console is recorded (`org_setting_changed`); `mix kiln.fields.import` is not. |
+| A person's export of their own account | Not recorded | It is their own data, asked for in their own session, which has its own sign-in event. |
+| The step log of a backup, downloaded from **Backups** | Not recorded | It is what the backup did, already on the page for platform admins, and none of what was backed up. Downloading a backup's file is recorded (`backup_downloaded`, in the [instance log](#the-instance-log)). |
+| Files written by a `mix kiln.*` export task on the server | Not recorded | Whoever can run one has the server and its database, and no request or signed-in person to name. |
 | Unknown host | Not recorded | No site to attribute it to; the event is skipped. |
 | A save of the admin allowlist refused because it would lock you out | Not recorded | Nothing changed. |
 | A save of the two-step sign-in requirement refused for a missing or wrong second factor, or `second_factor_requirement_off/1` on a site that requires nothing | Not recorded | Nothing changed. A refusal because the account's second-factor budget ran out records `sign_in_locked` with `scope: "settings"`, as turning two-step sign-in off does. |
@@ -1042,8 +1288,9 @@ or API key's name can be the person's own words. The event itself, its type and
 its time remain, so the log still shows that something happened. The instance
 log is scrubbed the same way, in the same sweep. It is
 idempotent, and it **fails closed**: a failure in any site (or in the instance
-log) is logged, the sweep continues, and the erasure then raises so it can be retried, rather than
-reporting a partial erasure as done.
+log) is logged, and the erasure then fails and rolls back, so it can be run
+again, rather than reporting a partial erasure as done
+([When an erasure fails](data-flows.md#when-an-erasure-fails)).
 
 **Staging.** `KilnCMS.Staging.Scrub` (`mix kiln.staging.scrub`, see
 [deploy-staging.md](deploy-staging.md)) deletes every row of `security_events`
@@ -1121,7 +1368,7 @@ person sees the usual error, so a credential change is never unrecorded.
 |---|---|
 | The **Security log** entry is missing from the sidebar | You are not an admin on this site. |
 | A canceled backup is not in the site's **Security log** | It is in the [instance log](#the-instance-log) (#2541), which only platform admins can read. |
-| "Only platform administrators can view the instance security log." | Your platform admin grant expired while the page was open. |
+| "Only platform administrators can view the instance security log." | Your platform admin role ended just as you filtered or loaded more. Normally the page closes by itself when the role ends. |
 | "You don't have permission to view or change this site's security log." | Your role was lowered while the page was open. Reload. |
 | "The log could not be loaded." | The read failed; try again, and check the application log. |
 | "No member of this site has that email address." | The **Who** filter matched no actor label in this site's log. Check the spelling, or that the person has an event on this site. |

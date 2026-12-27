@@ -212,11 +212,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
         />
 
         <.input
-          :if={length(@audiences) > 1}
+          :if={
+            length(@audiences) > 1 or
+              is_struct(@form[:audience].value, KilnCMS.Types.UnknownAtom)
+          }
           field={@form[:audience]}
           type="select"
           label={gettext("Audience")}
-          options={@audiences}
+          options={audience_options(@audiences, @form[:audience].value)}
         />
 
         <%!-- Shared-passphrase lock (#496). Plain inputs on the enclosing
@@ -609,23 +612,28 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
         <.input field={@form[:locale]} label={gettext("Locale")} />
         <%!-- The visible input edits local wall-clock time; the hidden
                 input carries the UTC instant (UtcDatetimeInput hook).
-                Keyed on editor_version so conflict reloads / restores
-                remount it from the fresh form (as rich text does). --%>
+                Keyed on its own dates_version so a conflict reload, a
+                restore or a peer's new date remounts it from the fresh form.
+                A reconnect starts that count again, so there the hook compares
+                the saved date with the one it knew (assets/js/utc_datetime.js). --%>
         <div
-          id={"scheduled-at-#{@editor_version}"}
+          id={"scheduled-at-v#{@dates_version.scheduled_at}"}
+          data-form-nonce={@form_nonce}
+          data-saved-value={to_string(@record.scheduled_at)}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"scheduled-at-local-#{@editor_version}"}
+            for={"scheduled-at-local-v#{@dates_version.scheduled_at}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Scheduled publish at")}
           </label>
           <input
             type="datetime-local"
-            id={"scheduled-at-local-#{@editor_version}"}
+            id={"scheduled-at-local-v#{@dates_version.scheduled_at}"}
             data-local-input
+            data-caret-field={@form[:scheduled_at].name}
             class="field-input"
             disabled={not @may_schedule?}
           />
@@ -653,20 +661,23 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 for something already live answers nothing. --%>
         <div
           :if={not @may_schedule? and @record.state in [:draft, :in_review]}
-          id={"proposed-publish-at-#{@editor_version}"}
+          id={"proposed-publish-at-v#{@dates_version.proposed_publish_at}"}
+          data-form-nonce={@form_nonce}
+          data-saved-value={to_string(@record.proposed_publish_at)}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"proposed-publish-at-local-#{@editor_version}"}
+            for={"proposed-publish-at-local-v#{@dates_version.proposed_publish_at}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Proposed publish date")}
           </label>
           <input
             type="datetime-local"
-            id={"proposed-publish-at-local-#{@editor_version}"}
+            id={"proposed-publish-at-local-v#{@dates_version.proposed_publish_at}"}
             data-local-input
+            data-caret-field={@form[:proposed_publish_at].name}
             class="field-input"
           />
           <input
@@ -698,7 +709,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             class="btn btn-sm btn-default mt-2"
             phx-click={
               JS.dispatch("kiln:set-utc",
-                to: "#scheduled-at-#{@editor_version}",
+                to: "#scheduled-at-v#{@dates_version.scheduled_at}",
                 detail: %{value: DateTime.to_iso8601(@record.proposed_publish_at)}
               )
             }
@@ -713,22 +724,27 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 current value, so a save leaves it untouched. On a draft it
                 does nothing until a publisher publishes, so it stays open. The
                 lock is in the wrapper's id because `phx-update="ignore"` would
-                otherwise keep a stale `disabled` once the record goes live. --%>
+                otherwise keep a stale `disabled` once the record goes live. In
+                the input's as well: under the same id the patch would move the
+                old one over, and half a date in it would go unnoticed. --%>
         <div
-          id={"unpublish-at-#{@editor_version}#{if @unpublish_locked?, do: "-locked"}"}
+          id={"unpublish-at-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
+          data-form-nonce={@form_nonce}
+          data-saved-value={to_string(@record.unpublish_at)}
           phx-hook="UtcDatetimeInput"
           phx-update="ignore"
         >
           <label
-            for={"unpublish-at-local-#{@editor_version}"}
+            for={"unpublish-at-local-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
             class="mb-1 block text-sm font-medium"
           >
             {gettext("Scheduled unpublish at")}
           </label>
           <input
             type="datetime-local"
-            id={"unpublish-at-local-#{@editor_version}"}
+            id={"unpublish-at-local-v#{@dates_version.unpublish_at}#{if @unpublish_locked?, do: "-locked"}"}
             data-local-input
+            data-caret-field={@form[:unpublish_at].name}
             class="field-input"
             disabled={@unpublish_locked?}
           />
@@ -1037,4 +1053,18 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
       {text, _field} -> [placeholder: text]
     end
   end
+
+  # The configured audiences, plus the stored one by its text when this
+  # release doesn't know it (#3508). Without it the browser would show the
+  # first option, `public`, as chosen, and the next save would write that.
+  defp audience_options(audiences, %KilnCMS.Types.UnknownAtom{value: value}),
+    do: audiences ++ [{value, value}]
+
+  defp audience_options(audiences, value) when is_binary(value) do
+    if Enum.any?(audiences, fn {_label, known} -> to_string(known) == value end),
+      do: audiences,
+      else: audiences ++ [{value, value}]
+  end
+
+  defp audience_options(audiences, _value), do: audiences
 end

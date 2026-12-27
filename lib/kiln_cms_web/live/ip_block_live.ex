@@ -222,7 +222,7 @@ defmodule KilnCMSWeb.IpBlockLive do
   # Ash's validation messages are English strings fixed in the resource, so they
   # are mapped here, keyed on field + message, to gettext sentences. A message
   # that is not one of ours (a new validation, a framework error) falls back to
-  # Ash's own text.
+  # the shared formatter, with the page's labels (#3865).
   defp error_message(%Ash.Error.Forbidden{} = error),
     do: ash_error_message(error, forbidden: forbidden_message())
 
@@ -246,14 +246,23 @@ defmodule KilnCMSWeb.IpBlockLive do
       {:cidr, "must not include loopback (127.0.0.0/8 or ::1)"} ->
         gettext("A range must not include loopback (127.0.0.0/8 or ::1).")
 
-      {:cidr, "is already blocked"} ->
+      # The identity is on `[:org_id, :cidr]`, and the database's error names its
+      # first key.
+      {field, "is already blocked"} when field in [:org_id, :cidr] ->
         gettext("That range is already blocked.")
 
       {:expires_at, "must be in the future"} ->
         gettext("The expiry must be in the future.")
 
       _other ->
-        Exception.message(error)
+        ash_error_message(error,
+          fallback: gettext("The block could not be saved."),
+          labels: %{
+            cidr: gettext("Address or range"),
+            note: gettext("Note"),
+            expires_at: gettext("Expires (UTC)")
+          }
+        )
     end
   end
 

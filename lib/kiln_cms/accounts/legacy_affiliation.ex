@@ -53,6 +53,7 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
   """
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Changes.KeepMemberSince
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.Accounts.RoleGrant
 
@@ -71,31 +72,47 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
 
   `opts`:
 
-    * `:audiences` — the membership's audiences (default: `user.audiences`);
+    * `:audiences` — the membership's audiences (default: `user.audiences`, or
+      none for an account a site membership was ever removed from: it is not a
+      pre-1.0 account, and what the column still holds was taken away);
     * every other option (`:actor`, `:authorize?`, …) is passed to each write, so
       `OrgMembership`'s policies decide who may make them.
   """
   @spec ensure_default_membership(map(), keyword()) ::
           {:ok, OrgMembership.t()} | {:error, term()}
-  def ensure_default_membership(%{id: user_id} = user, opts \\ []) do
+  def ensure_default_membership(user, opts \\ [])
+
+  def ensure_default_membership(%{role: %KilnCMS.Types.UnknownAtom{}}, _opts) do
+    # A role a newer release wrote (#3508) is no tier here, and is not carried
+    # as one: writing `:viewer` in its place would affiliate the account, and
+    # the newer release would then find a viewer where it had set something
+    # else. The caller's write fails, with a reason, until someone chooses a
+    # role for the account.
+    {:error,
+     Ash.Error.to_error_class(
+       Ash.Error.Changes.InvalidAttribute.exception(
+         field: :role,
+         message: "is not a tier this release of Kiln knows, so it can't be carried to a site"
+       )
+     )}
+  end
+
+  def ensure_default_membership(%{id: user_id} = user, opts) do
     {audiences, write_opts} = Keyword.pop(opts, :audiences)
 
     # Marks both writes as a carry, not a grant: the audit events say
     # `via: "legacy_carry"`, and the security alerts (#2245) do not report an
     # account keeping the tier it already held as a new admin.
-    write_opts =
-      Keyword.update(
-        write_opts,
-        :context,
-        %{kiln_legacy_carry: true},
-        &Map.put(&1, :kiln_legacy_carry, true)
-      )
+    # The account held this tier on the default site since it was created, so
+    # the row starts then (`Changes.KeepMemberSince`).
+    carry = %{:kiln_legacy_carry => true, KeepMemberSince.context_key() => user.inserted_at}
+    write_opts = Keyword.update(write_opts, :context, carry, &Map.merge(&1, carry))
 
     attrs = %{
       organization_id: Accounts.default_org_id(),
       user_id: user_id,
       role: user.role,
-      audiences: list(audiences || Map.get(user, :audiences))
+      audiences: list(audiences || carried_audiences(user))
     }
 
     upsert = [upsert?: true, upsert_identity: :unique_membership, upsert_fields: []]
@@ -123,6 +140,19 @@ defmodule KilnCMS.Accounts.LegacyAffiliation do
       {:ok, membership}
     end
   end
+
+  defp carried_audiences(%{id: id, audiences: [_ | _] = audiences}) do
+    # authorize?: false — the account being carried; only decides what the
+    # row holds. Unreadable carries nothing.
+    case Accounts.get_user(id, load: [:removed_from_site?], authorize?: false) do
+      # Only the audiences this release knows (#3508): the others open
+      # nothing here, and input naming one is refused.
+      {:ok, %{removed_from_site?: false}} -> Enum.filter(audiences, &is_atom/1)
+      _removed_or_unreadable -> []
+    end
+  end
+
+  defp carried_audiences(_user), do: []
 
   defp list(value) when is_list(value), do: value
   defp list(_value), do: []

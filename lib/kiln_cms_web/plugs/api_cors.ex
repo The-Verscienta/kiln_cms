@@ -8,7 +8,8 @@ defmodule KilnCMSWeb.Plugs.ApiCORS do
   plug could answer it. Handling CORS here, ahead of routing, lets Corsica reply
   to (and halt) preflight requests, and adds the response headers to actual
   cross-origin reads. Non-API paths pass through untouched so browser pages keep
-  their same-origin posture.
+  their same-origin posture, and so does `/api/updater` (ADR 0121): the
+  updater is a program on the host, so no origin is granted anything there.
 
   Allowed origins are resolved per request by `KilnCMSWeb.CORS` from runtime
   config; see that module and `config/runtime.exs`.
@@ -59,6 +60,9 @@ defmodule KilnCMSWeb.Plugs.ApiCORS do
   def init(_opts), do: []
 
   @impl true
+  # The updater's routes (ADR 0121) are called by a program on the host,
+  # never by a page: no origin is allowed, and a preflight gets no answer.
+  def call(%Plug.Conn{path_info: ["api", "updater" | _]} = conn, _opts), do: conn
   def call(%Plug.Conn{path_info: ["api" | _]} = conn, _opts), do: Corsica.call(conn, @corsica)
   def call(%Plug.Conn{path_info: ["gql" | _]} = conn, _opts), do: Corsica.call(conn, @corsica)
   def call(conn, _opts), do: conn

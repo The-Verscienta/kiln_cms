@@ -80,6 +80,19 @@ defmodule KilnCMSWeb.RoleDisplay do
   def role_options, do: Enum.map(RoleGrant.tiers(), &{role_label(&1), &1})
 
   @doc """
+  `role_options/0` for a select that edits `stored`: the tiers, plus the stored
+  value by its text when this release does not know it (#3508). Without it the
+  browser would show the first tier as chosen, and a save of anything else on
+  the form would write that. The column refuses the unknown value as input, so
+  it can only be kept or replaced.
+  """
+  @spec role_options(term()) :: [{String.t(), atom() | String.t()}]
+  def role_options(%KilnCMS.Types.UnknownAtom{value: value}),
+    do: role_options() ++ [{value, value}]
+
+  def role_options(_stored), do: role_options()
+
+  @doc """
   The account's **platform** tier: `RoleGrant.effective_role/1` on the user, and
   — while the user's own grant is live — the standing `role` it returns to.
   """

@@ -12,6 +12,10 @@
   [#2846](https://github.com/The-Verscienta/kiln_cms/issues/2846): the
   importer may rewrite its own Interrupted row once, and the rewrites of a
   finished row are locked (see "Amendment").
+  Amended 2026-12-24 by
+  [#3448](https://github.com/The-Verscienta/kiln_cms/issues/3448): a
+  re-send's write takes the same lock and merges (see the second
+  "Amendment").
 - **References** — [#2415](https://github.com/The-Verscienta/kiln_cms/issues/2415),
   [#2217](https://github.com/The-Verscienta/kiln_cms/issues/2217) and its pull
   request [#2414](https://github.com/The-Verscienta/kiln_cms/pull/2414);
@@ -199,3 +203,61 @@ artifact is wrong.
 unlocked `:mark_pruned` and never re-evaluates. Nothing in the schema
 changed, so a rolling deploy and a rollback are both safe; a row rewritten
 before a rollback stays as rewritten.
+
+## Amendment (2026-12-24, #3448): a re-send's outcomes are merged into the row, under the same lock
+
+`:record_resend` (#2949) was the one write to a finished row that still sent
+`artifacts` computed from a struct read earlier. A re-send works for as long
+as its uploads take. Retention skips a backup with a work directory, but only
+in its own `BACKUP_DIR`: a node with another directory that adopted this one,
+or a pass that checked just before the re-send made its work directory, could
+mark a file `pruned` meanwhile. The re-send's next write then put the old
+artifacts back. History then showed a deleted copy as
+present, and a restore or a delete would have trusted it.
+
+**The write locks the row and merges.** The action keeps its guards (a
+`succeeded` run, on the re-send's own chain), then locks the row, and
+`Run.Changes.MergeResend` takes from the caller only what is newer than the
+row as locked:
+
+- Per file and destination key, the outcome with the newer `at` wins.
+- A `pruned` mark gives way only to an `ok` whose upload began after it: a
+  file sent again after its delete is there (ADR 0071). A later attempt that
+  failed put nothing back, so the mark stays. On a tie, or when either entry
+  has no `at`, the mark stays: `at` has a precision of one second.
+- Keys and files only the row has stay. A re-send adds no files.
+- `verified` only goes from true to false.
+- A media set's parts are merged first, and the set's own entry follows from
+  them: `pruned` once every part is, otherwise what the remaining parts add up
+  to. A set with some parts marked is therefore not itself marked, as
+  `:mark_pruned` leaves it. Presence, Verify and downloads judge the parts;
+  History's destination chips show the set's own entry.
+
+**An outcome's `at` is when that file's upload began**, not when the pass over
+all files ended. A pass can take hours, and an `ok` stamped at its end would
+have been newer than a mark made in the middle of it. A file skipped because
+an earlier attempt sent it keeps that attempt's outcome and time.
+
+**`state.json` may lack a mark.** A step writes it before the Run (#2538), so
+the next step starts from artifacts without it. The merge at each write is
+what keeps the mark, not the state a step carries.
+
+**Accepted gaps.**
+
+- A file retention deletes between two attempts of one step is not sent
+  again: `state.json` lists it as sent. The file is shown as pruned, while
+  the destination's own entry on the run counts it as reached.
+- Retention marks what it deleted when its pass ends. A file it deleted, that
+  was then sent again before the pass ended, stays marked although the copy
+  is there. So does one deleted while its new upload was already running.
+  That errs on the safe side.
+- The two times can come from different nodes. If the clock of the node that
+  ran retention is behind by more than the time between the upload and the
+  delete, its mark looks older than the upload and is replaced. Likewise a
+  re-send's `ok` stamped earlier than the failure it follows, by a clock
+  that is behind, leaves the file shown as failed; the destination's own
+  entry says it was reached.
+
+**Mixed versions.** Nothing in the schema changed, so a rolling deploy and a
+rollback are both safe. A re-send that runs on a node of the previous release
+still writes its artifacts whole until that node is replaced.

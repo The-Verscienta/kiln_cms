@@ -13,6 +13,7 @@ defmodule KilnCMS.Security.ScannerGuardTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.CrawlerVerification
+  alias KilnCMS.CrawlerVerification.InFlight
   alias KilnCMS.CrawlerVerification.Ranges
   alias KilnCMS.Security
   alias KilnCMS.Security.Cidr
@@ -203,6 +204,10 @@ defmodule KilnCMS.Security.ScannerGuardTest do
       eventually(fn ->
         CrawlerVerification.check(engine, ip) == {:unverified, :forward_error}
       end)
+
+      # The result is readable before the lookup has recorded that the
+      # resolver answered (#2840); its claim is released last.
+      eventually(fn -> not InFlight.in_flight?(ip) end)
     end
 
     host
@@ -809,13 +814,30 @@ defmodule KilnCMS.Security.ScannerGuardTest do
 
     # Read as `:error`: exempt only while this node's own resolver fails. In
     # an outage of the vendor's zone alone the canary is answered, and it counts.
-    test "a forward error for a name that is not a crawl host is exempt while the resolver fails",
+    # `failing_resolver/0` clears the health state, as if the lookup's own PTR
+    # answer had aged out of the health window.
+    test "a forward error for a name that is not a crawl host is exempt while the resolver " <>
+           "fails, once its own PTR answer has aged out",
          %{ip: ip} do
       forward_error(:yandex, ip, "lame-N.yandex.net")
       failing_resolver()
 
       miss(10, "/gone", ua: @yandexbot, ip: ip)
       assert rules() == []
+    end
+
+    # #2840: that lookup's PTR query was answered, so the resolver answers.
+    test "a forward error for a name that is not a crawl host counts at once, " <>
+           "though the canary had found the resolver failing",
+         %{ip: ip} do
+      failing_resolver()
+      forward_error(:yandex, ip, "lame-N.yandex.net")
+
+      miss(3, "/gone", ua: @yandexbot, ip: ip)
+      assert rules() == []
+      miss(1, "/gone", ua: @yandexbot, ip: ip)
+      assert [event] = events()
+      assert event.metadata["reason"] == "miss_threshold"
     end
 
     test "bait paths count for a forward error in a documented crawl host", %{ip: ip} do

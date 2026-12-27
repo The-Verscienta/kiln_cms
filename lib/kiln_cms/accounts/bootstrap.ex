@@ -51,11 +51,17 @@ defmodule KilnCMS.Accounts.Bootstrap do
   """
   @spec bootstrapped?() :: boolean()
   def bootstrapped? do
+    # A role this release does not know counts as an admin (#3508): after a
+    # rollback every admin may hold one, and "no admin yet" would open the
+    # wizard to whoever asks first. Such an account has no access here, so
+    # the way back in is a role chosen from `bin/kiln_cms remote`.
+    tiers = KilnCMS.Accounts.RoleGrant.tiers()
+
     # authorize?: false — pre-auth, and it also runs inside the policy check
     # that gates `/setup`, where there is no actor. It must never be refused:
     # a filtered read would answer "no admin yet" and re-open the wizard.
     User
-    |> Ash.Query.filter(role == :admin)
+    |> Ash.Query.filter(role == :admin or role not in ^tiers)
     |> Ash.Query.limit(1)
     |> Ash.Query.select([:id])
     |> Ash.read!(authorize?: false)

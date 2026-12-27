@@ -15,6 +15,10 @@ defmodule KilnCMS.Accounts.Changes.RaiseRoleByInvitation do
       refused with `:not_higher`, before anything is written. A live temporary
       grant (`granted_role`) is not the standing tier and is not compared:
       it expires, and the invitation is a lasting decision;
+    * with `self_registered_only?` (an invitation no standing platform admin
+      sent), a row that is no longer an untouched self-registration is refused
+      with `:not_higher` too: a site admin's link never undoes a platform
+      admin's decision (#2451, ADR 0118);
     * otherwise `role` is forced to the invited tier, and `role_id` to the
       invitation's custom role when it names one (the row's own is kept when
       it does not). Every other axis (audiences, type scopes, field grants)
@@ -37,13 +41,13 @@ defmodule KilnCMS.Accounts.Changes.RaiseRoleByInvitation do
     Ash.Changeset.before_action(changeset, &raise_role(&1, context))
   end
 
-  defp raise_role(%{data: %{status: :active, role: standing}} = changeset, context) do
+  defp raise_role(%{data: %{status: :active, role: standing} = row} = changeset, context) do
     invited = Ash.Changeset.get_argument(changeset, :role)
 
-    if RoleGrant.elevation?(invited, standing) do
+    if RoleGrant.elevation?(invited, standing) and may_raise?(row, changeset) do
       changeset
       |> Ash.Changeset.force_change_attributes(
-        Map.merge(%{role: invited}, custom_role(changeset))
+        Map.merge(%{role: invited, self_registered: false}, custom_role(changeset))
       )
       |> ClearRedundantRoleGrant.change([], context)
     else
@@ -52,6 +56,9 @@ defmodule KilnCMS.Accounts.Changes.RaiseRoleByInvitation do
   end
 
   defp raise_role(changeset, _context), do: refuse(changeset, :invalid)
+
+  defp may_raise?(row, changeset),
+    do: row.self_registered or not Ash.Changeset.get_argument(changeset, :self_registered_only?)
 
   defp custom_role(changeset) do
     case Ash.Changeset.get_argument(changeset, :role_id) do
