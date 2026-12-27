@@ -161,6 +161,17 @@ defmodule KilnCMS.Security.AlertMail do
       else: "<p>Turned off: #{escape(kinds)}.</p>"
   end
 
+  # More than one means the settings were saved again since the first (#4017):
+  # say the new ones don't work either, which a bare count would not.
+  defp details(%{phase: "summary", kind: "form_check_unusable"} = data) do
+    "<p>Between #{escape(data.window.started_at)} and #{escape(data.window.ends_at)} (UTC), " <>
+      "this site's human-verification settings were saved again after the first alert and " <>
+      "still couldn't be used. Unless they have been fixed since, entries to its forms that " <>
+      "ask for the check are still being held in Spam. Open Human verification " <>
+      "(/editor/human-verification) to check them; the security log says why each time " <>
+      "(Human-verification settings can't be used).</p>"
+  end
+
   defp details(%{phase: "summary"} = data) do
     "<p>#{data.count} in the window from #{escape(data.window.started_at)} " <>
       "to #{escape(data.window.ends_at)} (UTC). The first was alerted on its own.</p>"
@@ -195,9 +206,53 @@ defmodule KilnCMS.Security.AlertMail do
       "log lists every form (Form entry held: verified on another host).</p>"
   end
 
+  # A site's own human-verification settings that can't be used (#4017): what
+  # is wrong, what it does to entries, and where to fix it.
+  defp details(%{kind: "form_check_unusable"} = data) do
+    metadata = get_in(data, [:event, :metadata]) || %{}
+
+    form =
+      case metadata["form_slug"] do
+        slug when is_binary(slug) -> "the form #{escape(slug)}"
+        _gone -> "a form"
+      end
+
+    "<p>At #{escape(data.occurred_at)} (UTC), a submission to #{form} couldn't be checked: " <>
+      "#{unusable_reason(metadata["reason"])}</p>" <>
+      "<p>Until this is fixed, every form on this site that asks for a human-verification " <>
+      "check holds its entries in Spam, even when the visitor completed the check, and refuses " <>
+      "submissions with a file. Held entries are deleted with the rest of Spam, so review them " <>
+      "on each form's Entries tab before then. You are " <>
+      "told again only if the settings are changed and saved and still can't be used (within " <>
+      "the same 15 minutes, as a summary), or once the security log has deleted its event.</p>"
+  end
+
   defp details(data) do
     "<p>At #{escape(data.occurred_at)} (UTC).</p>"
   end
+
+  defp unusable_reason("secret_unreadable"),
+    do:
+      "the saved secret key can't be read, for example because the server's SECRET_KEY_BASE " <>
+        "changed. Enter the secret key again under Human verification " <>
+        "(/editor/human-verification)."
+
+  defp unusable_reason("secret_refused"),
+    do:
+      "the provider refuses the saved secret key. Copy the secret key from your account with " <>
+        "the provider and enter it again under Human verification (/editor/human-verification)."
+
+  defp unusable_reason("provider_gone"),
+    do:
+      "the provider this site chose is no longer available here. Choose another one and enter " <>
+        "its keys, or remove the site's keys to use the server's own, under Human verification " <>
+        "(/editor/human-verification); or ask whoever runs the server to bring the provider " <>
+        "back. Until then a form that requires a file is closed."
+
+  defp unusable_reason(_newer),
+    do:
+      "the site's own human-verification settings can't be used. Open Human verification " <>
+        "(/editor/human-verification) to see why."
 
   defp footer(%{channel: "platform"}, _mutable?),
     do: "You get this because you are a platform administrator. Platform alerts cannot be muted."

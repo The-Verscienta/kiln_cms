@@ -308,6 +308,9 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:form_file_downloaded), do: gettext("Form entry file downloaded")
 
+  def type_label(:form_check_unusable),
+    do: gettext("Human-verification settings can't be used")
+
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
 
@@ -828,6 +831,15 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:ip_block_refused, "source", "scanner_guard"),
     do: gettext("scanner guard")
+
+  def metadata_value_label(:form_check_unusable, "reason", "secret_unreadable"),
+    do: gettext("the saved secret key can't be read")
+
+  def metadata_value_label(:form_check_unusable, "reason", "secret_refused"),
+    do: gettext("the provider refuses the secret key")
+
+  def metadata_value_label(:form_check_unusable, "reason", "provider_gone"),
+    do: gettext("the provider is no longer available")
 
   def metadata_value_label(_type, _key, value), do: to_string(value)
 end

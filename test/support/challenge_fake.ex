@@ -12,6 +12,7 @@ defmodule KilnCMS.ChallengeFake do
       hostname check then refuses unless it is off
     * `"host:<name>"` → the same, for `<name>`
     * `"down"` → `{:error, {:unavailable, :transport}}`
+    * `"not-configured"` → `{:error, {:unavailable, :not_configured}}`
     * `"slow"` → sleeps past any deadline a test sets
     * `"crash"` → raises
 
@@ -57,6 +58,8 @@ defmodule KilnCMS.ChallengeFake do
   defp answer("wrong-host", opts), do: solved_on("evil.example.net", opts)
   defp answer("host:" <> host, opts), do: solved_on(host, opts)
   defp answer("down", _opts), do: {:error, {:unavailable, :transport}}
+
+  defp answer("not-configured", _opts), do: {:error, {:unavailable, :not_configured}}
 
   defp answer("slow", _opts) do
     Process.sleep(5_000)

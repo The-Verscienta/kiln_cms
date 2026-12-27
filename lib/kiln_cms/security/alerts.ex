@@ -35,6 +35,7 @@ defmodule KilnCMS.Security.Alerts do
   | `registration_pending` | site | an applicant waiting on the site confirmed their address, or the site's own single sign-on queued an account (#2515). Webhooks only: the site's standing admins already get the registration notice by bell and email (`KilnCMS.Notifications.Registrations`), so the alert adds no bell row or email of its own (`KilnCMS.Security.Changes.DeliverAlert`) |
   | `backup_host_key_changed` | platform | an SFTP backup server offered a host key other than the one trusted (#2222); raised from the instance log, not by `classify/2`, with one alert window per destination (#3201) |
   | `form_held_wrong_host` | site | a form's first entry held because its human-verification check was completed on a host the form does not accept (#2503): once per form, not per entry |
+  | `form_check_unusable` | site | a form submission that couldn't be checked, so was held (or refused, with a file), because the site's own human-verification settings can't be used (#4017): once per site since they were last saved, not per form or entry |
   | `sign_in_velocity` | platform | failed password sign-ins on many different addresses across the installation in one window (`KilnCMS.Accounts.SignInVelocity`); raised from the instance log by `KilnCMS.Security.SignInVelocityAlert`, at most hourly, not by `classify/2` |
 
   `api_key_rate_limited` is its own kind, not part of `api_key_abuse`: an
@@ -85,6 +86,7 @@ defmodule KilnCMS.Security.Alerts do
     :sso_config_changed,
     :blocked_ip,
     :form_held_wrong_host,
+    :form_check_unusable,
     :registration_pending
   ]
 
@@ -146,6 +148,7 @@ defmodule KilnCMS.Security.Alerts do
           | :sso_config_changed
           | :blocked_ip
           | :form_held_wrong_host
+          | :form_check_unusable
           | :registration_pending
           | :platform_role_changed
           | :new_api_key
@@ -251,6 +254,7 @@ defmodule KilnCMS.Security.Alerts do
     api_key_rate_limited: [:api_key_rate_limited],
     blocked_ip: [:ip_block_refused],
     form_held_wrong_host: [:form_entry_held_wrong_host],
+    form_check_unusable: [:form_check_unusable],
     registration_pending: [:registration_confirmed, :registration_queued]
   }
 
@@ -419,6 +423,11 @@ defmodule KilnCMS.Security.Alerts do
   # is a form's first wrong-host hold.
   defp do_classify(:form_entry_held_wrong_host, _metadata, _event, _context),
     do: [{:form_held_wrong_host, :site}]
+
+  # Recorded once per site since its settings were last saved
+  # (`KilnCMS.Challenge.UnusableSettings`).
+  defp do_classify(:form_check_unusable, _metadata, _event, _context),
+    do: [{:form_check_unusable, :site}]
 
   defp do_classify(:org_setting_changed, metadata, _event, _context) do
     if meta(metadata, "setting") == "site_mail_relay",

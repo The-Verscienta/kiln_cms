@@ -2527,7 +2527,11 @@ public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
   - *Unusable settings hold.* An unreadable row, a provider that is gone, or a
     secret that doesn't decrypt or that Turnstile refuses, holds every entry. It
     never becomes "not required" or the operator's keys. A wrong reCAPTCHA
-    secret refuses everyone instead, as for the operator.
+    secret refuses everyone instead, as for the operator. Except for the
+    unreadable row, which passes by itself, the site's admins get one
+    `form_check_unusable` alert per save of the settings (#4017), so entries
+    aren't pruned from Spam unseen. Its event names the reason and the form,
+    never a key or anything of the submission.
   - *Cache.* The mode, provider and site key (all public) are cached for five
     minutes and dropped on every node by a save. The secret is never cached. A
     page drawn while the row can't be read is `private, no-store`, so a shared

@@ -189,7 +189,13 @@ defmodule KilnCMS.Security.Event do
     :member_registered,
     # A file attached to a form entry downloaded by an admin (part of #2263).
     # The target is the file's row; never its name, nor the entry's data.
-    :form_file_downloaded
+    :form_file_downloaded,
+    # A form submission that couldn't be checked (so held, or refused when it
+    # has a file), because the site's own human-verification settings can't be
+    # used (#4017): once per site since
+    # those settings were last saved (`KilnCMS.Challenge.UnusableSettings`).
+    # No person, no address: the target is the form it was noticed on.
+    :form_check_unusable
   ]
 
   # The only metadata keys each type may carry. None names a person: who is in
@@ -379,7 +385,12 @@ defmodule KilnCMS.Security.Event do
     # reported (anyone can solve a check on a site of their own choosing).
     form_entry_held_wrong_host: ~w(form_id form_slug),
     # Ids only: a file's name can be a person's.
-    form_file_downloaded: ~w(form_id entry_id file_id)
+    form_file_downloaded: ~w(form_id entry_id file_id),
+    # `reason`: "secret_unreadable", "secret_refused" or "provider_gone".
+    # `form_id` / `form_slug`: the form it was noticed on; every form on the
+    # site that asks for the check is affected. Never the keys or the provider's
+    # answer, nor anything of the submission.
+    form_check_unusable: ~w(reason form_id form_slug)
   }
 
   @max_metadata_keys 8
@@ -480,6 +491,17 @@ defmodule KilnCMS.Security.Event do
       prepare build(limit: 1)
     end
 
+    # Whether the site has a `:form_check_unusable` event since `since`, when
+    # its human-verification settings were last saved (#4017): the once-per-save
+    # check before recording one. At most one row.
+    read :form_check_unusable_since do
+      argument :since, :utc_datetime_usec, allow_nil?: false
+
+      filter expr(type == :form_check_unusable and inserted_at >= ^arg(:since))
+
+      prepare build(limit: 1)
+    end
+
     # The retention prune's read: events strictly older than the cutoff.
     read :older_than do
       argument :cutoff, :utc_datetime_usec, allow_nil?: false
@@ -533,11 +555,18 @@ defmodule KilnCMS.Security.Event do
                       :sign_in_from_ip,
                       :for_alert,
                       :alert_window,
-                      :form_wrong_host_hold
+                      :form_wrong_host_hold,
+                      :form_check_unusable_since
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor,
-                    subsystem: :security, action: [:by_actor, :older_than, :form_wrong_host_hold]}
+                    subsystem: :security,
+                    action: [
+                      :by_actor,
+                      :older_than,
+                      :form_wrong_host_hold,
+                      :form_check_unusable_since
+                    ]}
 
       # Security alerts (#2245): the event an alert names, and a closed
       # window's events for its summary.
