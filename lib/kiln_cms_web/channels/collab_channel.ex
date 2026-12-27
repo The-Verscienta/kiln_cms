@@ -194,6 +194,13 @@ defmodule KilnCMSWeb.CollabChannel do
       match?({:deny, _}, SocketEventBudget.charge(@event_bucket, socket)) ->
         {:error, %{reason: "over budget"}}
 
+      # A connection the site's admin allowlist refused (#3941, see
+      # `KilnCMSWeb.CollabSocket`): no join is looked at, whatever its topic.
+      # The reason is a contract with `NETWORK_REFUSED` in
+      # assets/js/collab_join.js, which reloads the page on it.
+      socket.assigns[:allowlist_refused?] == true ->
+        {:error, %{reason: "network refused"}}
+
       not Crdt.enabled?() ->
         {:error, %{reason: "collab disabled"}}
 

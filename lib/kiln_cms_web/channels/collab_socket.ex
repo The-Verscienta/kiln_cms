@@ -50,6 +50,21 @@ defmodule KilnCMSWeb.CollabSocket do
     * `KilnCMSWeb.CollabChannel`'s periodic re-check repeats the session check,
       for a revocation no broadcast reached.
 
+  ## Refused by the admin allowlist (#3941)
+
+  A browser is never told why a WebSocket handshake failed, so a page refused
+  by the site's admin allowlist could not tell that from a dropped line, and
+  fell back to editing alone without saying so. So the allowlist, which is
+  judged last, once everything else here has passed, does not fail the
+  handshake: the connection opens **refused** (`:allowlist_refused?`) and
+  `KilnCMSWeb.CollabChannel` answers its every join with "network refused"
+  before it looks anything up. The page then reloads, and the HTTP gate judges it
+  (`assets/js/collab_refusal.js`).
+
+  A refused connection never reaches a document, subscribes to nothing of the
+  session's, and is closed after 10 seconds. Only the holder of a valid token on
+  a live session ever gets one: every other refusal still fails the handshake.
+
   `id/1` stays per user, so per-user eviction still reaches the socket.
 
   A token minted before #2490 has no `"j"`: it is still accepted, with the
@@ -80,7 +95,7 @@ defmodule KilnCMSWeb.CollabSocket do
          :ok <- KilnCMSWeb.SocketJoinBudget.charge(:collab_join, connect_info),
          {:ok, claims} <-
            Phoenix.Token.verify(KilnCMSWeb.Endpoint, "collab", token, max_age: @max_age),
-         {user_id, verified?, session_jti} = claims(claims),
+         {user_id, verified?, session_jti, stamp} = claims(claims),
          # The struct match matters: a `not_found_error?: false` interface would
          # return `{:ok, nil}`, and an anonymous actor reads published content.
          {:ok, %{} = actor} <- fetch_actor(user_id),
@@ -94,22 +109,28 @@ defmodule KilnCMSWeb.CollabSocket do
          # passkey-only account past its deadline whose token came from a
          # session that never passed the passkey. The channel's periodic
          # re-check closes a socket that crosses the deadline.
-         false <- refused?(actor, org.id, verified?),
-         # The admin allowlist (#2248): the console's own socket. After the
-         # site is resolved, so an unserved host is refused (and alerted) there
-         # first; the address is kept for the channel's periodic re-check.
-         {:ok, client_ip} <- KilnCMSWeb.AdminAllowlist.check_connect(:collab, connect_info) do
-      # After every refusal above, never before: see the moduledoc on why a
-      # refused connect must leave no subscription behind.
-      subscribe_session(session_jti)
+         false <- refused?(actor, org.id, verified?) do
+      socket = socket |> assign(:actor, actor) |> assign(:org, org)
 
-      {:ok,
-       socket
-       |> assign(:actor, actor)
-       |> assign(:org, org)
-       |> assign(:client_ip, client_ip)
-       |> assign(:second_factor_verified?, verified?)
-       |> assign(:session_jti, session_jti)}
+      # The admin allowlist (#2248): the console's own socket. After the
+      # site is resolved, so an unserved host is refused (and alerted) there
+      # first; the address is kept for the channel's periodic re-check.
+      case KilnCMSWeb.AdminAllowlist.check_connect(:collab, connect_info, stamp) do
+        {:ok, client_ip} ->
+          # After every refusal, never before: see the moduledoc on why a
+          # refused connect must leave no subscription behind.
+          subscribe_session(session_jti)
+
+          {:ok,
+           socket
+           |> assign(:client_ip, client_ip)
+           |> assign(:second_factor_verified?, verified?)
+           |> assign(:session_jti, session_jti)}
+
+        :error ->
+          close_refused()
+          {:ok, assign(socket, :allowlist_refused?, true)}
+      end
     else
       _refused -> :error
     end
@@ -124,36 +145,42 @@ defmodule KilnCMSWeb.CollabSocket do
   (`KilnCMSWeb.SecondFactorGate.session_verified?/1`), which a passkey-only
   account past its deadline needs (#2247).
 
+  `stamp` is the page's admin allowlist stamp (`KilnCMSWeb.AdminAllowlist`,
+  "`/ws/collab`", #3941): it vouches for the socket for five minutes where the
+  socket cannot see the client.
+
   There is no clause without a session: a page that cannot name its session
   gets no token, and edits on its own.
   """
-  @spec token(KilnCMS.Accounts.User.t(), boolean(), String.t()) :: String.t()
-  def token(user, second_factor_verified?, session_jti) when is_binary(session_jti) do
+  @spec token(KilnCMS.Accounts.User.t(), boolean(), String.t(), map() | nil) :: String.t()
+  def token(user, second_factor_verified?, session_jti, stamp \\ nil)
+      when is_binary(session_jti) do
     # Signed, not encrypted, so the jti is readable in the page's DOM. That
     # is deliberate: a node still running the previous release must be able
     # to verify this token during a rolling deploy, and a jti authenticates
     # nothing on its own — every use of one checks the row's subject against
-    # the account that presents it.
+    # the account that presents it. The stamp's address is the reader's own.
     Phoenix.Token.sign(KilnCMSWeb.Endpoint, "collab", %{
       "u" => user.id,
       "sf" => second_factor_verified? == true,
-      "j" => session_jti
+      "j" => session_jti,
+      "a" => stamp
     })
   end
 
-  defp claims(%{"u" => user_id, "sf" => verified?, "j" => jti}) when is_binary(jti),
-    do: {user_id, verified? == true, jti}
+  defp claims(%{"u" => user_id, "sf" => verified?, "j" => jti} = claims) when is_binary(jti),
+    do: {user_id, verified? == true, jti, claims["a"]}
 
   # Legacy tokens, minted before #2490 with no session (and before #2247 with
   # the id alone, no second factor shown): accepted, per user as they always
   # were, for this release only — they live a day, so none survives the next
   # upgrade. Remove both clauses in the next release (#2490 follow-up).
   defp claims(%{"u" => user_id, "sf" => verified?} = claims) when not is_map_key(claims, "j"),
-    do: legacy({user_id, verified? == true, nil})
+    do: legacy({user_id, verified? == true, nil, nil})
 
-  defp claims(user_id) when is_binary(user_id), do: legacy({user_id, false, nil})
+  defp claims(user_id) when is_binary(user_id), do: legacy({user_id, false, nil, nil})
 
-  defp claims(_malformed), do: {nil, false, nil}
+  defp claims(_malformed), do: {nil, false, nil, nil}
 
   defp legacy(claims) do
     Logger.info("Collab socket connect with a legacy collab token (no session)")
@@ -220,6 +247,19 @@ defmodule KilnCMSWeb.CollabSocket do
 
   defp subscribe_session(session_jti),
     do: KilnCMSWeb.Endpoint.subscribe(SessionEviction.session_socket_topic(session_jti))
+
+  # Long enough for the page to join, hear the reason and leave.
+  @refused_close_ms :timer.seconds(10)
+
+  # The socket's own process, as in `subscribe_session/1`, and the message
+  # `KilnCMSWeb.SocketReauth.close_connection/1` closes a connection with.
+  defp close_refused do
+    Process.send_after(
+      self(),
+      %Phoenix.Socket.Broadcast{topic: "socket_disconnect", event: "disconnect", payload: %{}},
+      @refused_close_ms
+    )
+  end
 
   @doc """
   Whether a collab connection of `actor` is refused on `org_id`: the site

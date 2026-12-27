@@ -88,6 +88,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_BILLING_WEBHOOK_PURGE_CRON KILN_BILLING_WEBHOOK_EVENT_RETENTION_DAYS
             KILN_BILLING_RECONCILE_CRON KILN_MEDIA_DERIVE_SWEEP_CRON KILN_FORM_FILE_SWEEP_CRON
             KILN_DOCUMENT_EVENT_PRUNE_CRON KILN_DOCUMENT_EVENT_RETENTION_DAYS
+            KILN_ADMIN_ALLOWLIST_LAPSE_CRON
             KILN_MEDIA_ROOT MEDIA_DIR S3_PUBLIC_BASE_URL
             PORT POOL_SIZE SMTP_PORT S3_ENDPOINT_HOST S3_ENDPOINT_SCHEME S3_ENDPOINT_PORT
             AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
@@ -2359,6 +2360,20 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
              ] == "false"
 
       assert eval(%{})[:kiln_cms][:registration_expiry_cron] == nil
+    end
+  end
+
+  describe "KILN_ADMIN_ALLOWLIST_LAPSE_CRON (#3941)" do
+    test "sets the lapse sweep's schedule, false included" do
+      assert eval(%{"KILN_ADMIN_ALLOWLIST_LAPSE_CRON" => "*/15 * * * *"})[:kiln_cms][
+               :admin_allowlist_lapse_cron
+             ] == "*/15 * * * *"
+
+      assert eval(%{"KILN_ADMIN_ALLOWLIST_LAPSE_CRON" => "false"})[:kiln_cms][
+               :admin_allowlist_lapse_cron
+             ] == "false"
+
+      assert eval(%{})[:kiln_cms][:admin_allowlist_lapse_cron] == nil
     end
   end
 end

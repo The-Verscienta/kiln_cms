@@ -1,8 +1,9 @@
 defmodule KilnCMS.CMS.Changes.DiscardPendingAdminAllowlist do
   @moduledoc """
   The body of `SiteAdminAllowlist`'s `:discard_pending` (#2494): drop a
-  pending list and keep the active one. Idempotent: with nothing pending (or
-  a list that has lapsed) it clears the columns and records nothing.
+  pending list and keep the active one. Idempotent: with nothing pending it
+  records nothing. A list that had already lapsed is recorded as lapsed, not
+  as this admin's discard (`LapsePendingAdminAllowlist.record/3`, #3941).
 
   Discarding a live pending list is a person's decision about the list, so it
   records `admin_allowlist_changed` in the transaction with `state:
@@ -13,6 +14,7 @@ defmodule KilnCMS.CMS.Changes.DiscardPendingAdminAllowlist do
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts.User
+  alias KilnCMS.CMS.Changes.LapsePendingAdminAllowlist
   alias KilnCMS.CMS.Changes.RecordAdminAllowlistChange
   alias KilnCMS.CMS.SiteAdminAllowlist
   alias KilnCMS.Security.Changes.Record
@@ -47,13 +49,13 @@ defmodule KilnCMS.CMS.Changes.DiscardPendingAdminAllowlist do
   end
 
   # `changeset.data` is the row as `get_and_lock_for_update` re-read it.
+  # One reading of the clock: a list is either discarded or lapsed.
   defp discard(changeset) do
+    now = DateTime.utc_now()
+
     changeset
-    |> Ash.Changeset.force_change_attributes(%{
-      pending_cidrs: nil,
-      pending_restrict_sign_in: nil,
-      pending_at: nil
-    })
-    |> Ash.Changeset.set_context(%{@dropped => SiteAdminAllowlist.pending(changeset.data)})
+    |> Ash.Changeset.force_change_attributes(SiteAdminAllowlist.no_pending())
+    |> Ash.Changeset.set_context(%{@dropped => SiteAdminAllowlist.pending(changeset.data, now)})
+    |> LapsePendingAdminAllowlist.record(changeset.data, now)
   end
 end

@@ -17,6 +17,7 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
   alias KilnCMS.CMS.SiteAdminAllowlist
   alias KilnCMS.Security
   alias KilnCMS.Security.AdminAllowlist
+  alias KilnCMS.Security.AdminAllowlistLapseWorker
 
   @me {203, 0, 113, 7}
 
@@ -487,7 +488,13 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       row
     end
 
+    # The live connection's address is the request's unless the context has one.
     defp confirm(site, actor, context, pending_at \\ :row) do
+      context =
+        if context[:client_ip],
+          do: Map.put_new(context, :socket_ip, context.client_ip),
+          else: context
+
       row = row!(site)
       at = if pending_at == :row, do: row.pending_at || DateTime.utc_now(), else: pending_at
 
@@ -558,12 +565,16 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       assert is_nil(row.pending_at) and is_nil(row.pending_cidrs)
     end
 
-    test "splitting a range into its halves counts as narrowing (each entry needs one cover)",
+    test "splitting a range into its halves applies at once: nobody loses access (#3941)",
          %{site: site, admin: admin} do
       {:ok, _} = save(["203.0.112.0/23"], admin, site)
       assert {:ok, row} = hold(%{cidrs: ["203.0.112.0/24", @a]}, admin, site)
+      assert is_nil(row.pending_at)
+      assert row.cidrs == ["203.0.112.0/24", @a]
+
+      # One address short of the whole is held.
+      assert {:ok, row} = hold(%{cidrs: ["203.0.112.0/24", "203.0.113.0/25"]}, admin, site)
       assert row.pending_at
-      assert row.cidrs == ["203.0.112.0/23"]
     end
 
     test "turning \"Also restrict sign-in\" on is held; turning it off is not", %{
@@ -621,8 +632,89 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       assert [msg] = confirm_errors(error)
       assert msg =~ "no pending list"
       assert stored(site) == []
-      # No event for a lapse.
       assert events(site, :admin_allowlist_confirmed) == []
+      # A refused confirm writes nothing; the sweep or the next write records it.
+      assert lapses(site) == []
+    end
+
+    test "confirm needs the live connection's address, and checks it (#3941)", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+
+      for {socket_ip, message} <- [
+            {nil, "live connection was not given"},
+            {{198, 51, 100, 7}, "the address of your live connection"}
+          ] do
+        assert {:error, error} =
+                 confirm(site, admin, %{client_ip: @me, socket_ip: socket_ip})
+
+        assert [msg] = confirm_errors(error)
+        assert msg =~ message
+      end
+
+      assert stored(site) == []
+      assert {:ok, _} = confirm(site, admin, %{client_ip: @me, socket_ip: :unseen})
+      assert stored(site) == [@a]
+    end
+
+    test "a pending list judged against another active list is refused (#3941)", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a, @b], admin, site)
+
+      for {sql, value} <- [
+            {"cidrs = $1", [@a]},
+            {"restrict_sign_in = $1", false},
+            # A release without the column stores no hash.
+            {"pending_active_hash = $1", nil},
+            # And leaves the hash of the list before when it replaces one.
+            {"pending_at = $1", DateTime.utc_now()}
+          ] do
+        {:ok, _} = save([@a, @b], admin, site)
+        {:ok, held} = hold(%{cidrs: [@a]}, admin, site)
+        assert SiteAdminAllowlist.judged_against_active?(held)
+
+        KilnCMS.Repo.query!("UPDATE site_admin_allowlist SET #{sql} WHERE org_id = $2", [
+          value,
+          Ecto.UUID.dump!(site.id)
+        ])
+
+        active = stored(site)
+        assert {:error, error} = confirm(site, admin, %{client_ip: @me})
+        assert [msg] = confirm_errors(error)
+        assert msg =~ "Save the new list again"
+        assert stored(site) == active
+      end
+    end
+
+    test "the hash ignores the order of the active list, and reads nothing else into it" do
+      at = DateTime.utc_now()
+      hash = SiteAdminAllowlist.active_hash([@a, @b], true, at)
+
+      assert hash == SiteAdminAllowlist.active_hash([@b, @a], true, at)
+      refute hash == SiteAdminAllowlist.active_hash([@a, @b], false, at)
+      refute hash == SiteAdminAllowlist.active_hash([@a], true, at)
+      refute hash == SiteAdminAllowlist.active_hash([@a, @b], true, DateTime.add(at, 1))
+    end
+
+    test "a save says whether it ended a list still waiting (#3941)", %{site: site, admin: admin} do
+      {:ok, first} = hold(%{cidrs: [@a]}, admin, site)
+      refute SiteAdminAllowlist.dropped_pending?(first)
+
+      {:ok, second} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+      assert SiteAdminAllowlist.dropped_pending?(second)
+
+      {:ok, off} = hold(%{cidrs: []}, admin, site)
+      assert SiteAdminAllowlist.dropped_pending?(off)
+
+      # One that had lapsed was not waiting any more.
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+      lapse!(site)
+      {:ok, after_lapse} = hold(%{cidrs: [@a]}, admin, site)
+      refute SiteAdminAllowlist.dropped_pending?(after_lapse)
     end
 
     test "any org admin may confirm from an admitted address; it applies and is recorded", %{
@@ -777,6 +869,115 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
                )
 
       assert row.cidrs == [] and is_nil(row.pending_at)
+    end
+  end
+
+  describe "a lapse is recorded once (#3941)" do
+    defp lapses(site) do
+      site
+      |> events(:admin_allowlist_changed)
+      |> Enum.filter(&(&1.metadata["state"] == "lapsed"))
+    end
+
+    test "the sweep records it, clears the columns and leaves the active list", %{
+      site: site,
+      admin: admin
+    } do
+      {:ok, _} = save([@a], admin, site)
+      {:ok, _} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+
+      waiting = org("aal-waiting")
+      {:ok, _} = hold(%{cidrs: [@a]}, member!(user(:viewer), waiting, :admin), waiting)
+
+      # Still waiting: nothing to record.
+      assert AdminAllowlistLapseWorker.sweep() == :ok
+      assert row!(site).pending_cidrs == ["203.0.113.0/25"]
+
+      lapse!(site)
+      assert AdminAllowlistLapseWorker.sweep() == :ok
+      assert AdminAllowlistLapseWorker.sweep() == :ok
+
+      row = row!(site)
+      assert row.cidrs == [@a]
+
+      assert Map.take(row, Map.keys(SiteAdminAllowlist.no_pending())) ==
+               SiteAdminAllowlist.no_pending()
+
+      assert [event] = lapses(site)
+      assert is_nil(event.actor_id)
+
+      assert normalise_metadata(event) == %{
+               "state" => "lapsed",
+               "count" => 1,
+               "added" => 1,
+               "removed" => 1,
+               "sign_in" => "restricted"
+             }
+
+      # Another site's list, still waiting, is untouched.
+      assert row!(waiting).pending_cidrs == [@a]
+      assert lapses(waiting) == []
+    end
+
+    test "a save, a discard and the operator's override record a lapse they clear", %{
+      site: site,
+      admin: admin
+    } do
+      operator = KilnCMS.SystemActor.new(:operator)
+
+      writes = [
+        fn -> hold(%{cidrs: ["203.0.113.0/26"]}, admin, site) end,
+        fn -> hold(%{cidrs: ["203.0.0.0/16"]}, admin, site) end,
+        fn -> discard(site, admin) end,
+        fn ->
+          CMS.override_site_admin_allowlist(row!(site), %{clear: true},
+            actor: operator,
+            tenant: site.id
+          )
+        end
+      ]
+
+      for {write, count} <- Enum.with_index(writes, 1) do
+        {:ok, _} = save([@a], admin, site)
+        {:ok, _} = hold(%{cidrs: ["203.0.113.0/25"]}, admin, site)
+        lapse!(site)
+
+        assert {:ok, _} = write.()
+        assert length(lapses(site)) == count
+
+        # The sweep finds nothing left to record.
+        assert AdminAllowlistLapseWorker.sweep() == :ok
+        assert length(lapses(site)) == count
+      end
+
+      discarded =
+        site
+        |> events(:admin_allowlist_changed)
+        |> Enum.filter(&(&1.metadata["state"] == "discarded"))
+
+      assert discarded == []
+    end
+
+    test "nobody but the system may list or lapse", %{site: site, admin: admin} do
+      {:ok, _} = hold(%{cidrs: [@a]}, admin, site)
+      lapse!(site)
+
+      for actor <- [admin, user(:admin), nil, KilnCMS.SystemActor.new(:operator)] do
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 CMS.lapse_site_admin_allowlist_pending(row!(site),
+                   actor: actor,
+                   tenant: site.id
+                 )
+
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 CMS.list_lapsed_site_admin_allowlists(DateTime.utc_now(),
+                   actor: actor,
+                   authorize_with: :error
+                 )
+      end
+
+      assert row!(site).pending_cidrs == [@a]
+      assert lapses(site) == []
     end
   end
 

@@ -241,13 +241,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   # Whether this session passed a second factor at sign-in, for the collab
   # token (#2247): a passkey-only account past its site's deadline needs it.
+  # And the page's admin allowlist stamp, for the same token (#3941).
   defp assign_second_factor_verified(socket, session),
     do:
-      assign(
-        socket,
-        :second_factor_verified?,
-        KilnCMSWeb.SecondFactorGate.session_verified?(session)
-      )
+      socket
+      |> assign(:second_factor_verified?, KilnCMSWeb.SecondFactorGate.session_verified?(session))
+      |> assign(:allowlist_stamp, KilnCMSWeb.AdminAllowlist.page_stamp(session))
 
   # Where a writer refused a type lands (#2371): the access-denied page, which
   # stays on screen and says what is missing. An editor holds the role and
@@ -815,7 +814,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       collab_token(
         actor,
         socket.assigns[:second_factor_verified?],
-        socket.assigns[:current_session_jti]
+        socket.assigns[:current_session_jti],
+        socket.assigns[:allowlist_stamp]
       )
     )
     # Set when this tab's rich-text blocks could not join the room and edit on
@@ -2386,9 +2386,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # `:current_session_jti`: the socket lives no longer than the session. A
   # mount that cannot name its session gets no token and edits on its own,
   # rather than a token no sign-out could reach.
-  defp collab_token(actor, second_factor_verified?, session_jti) do
+  #
+  # `stamp` is the address the admin allowlist admitted this page from (#3941),
+  # for a socket that cannot see the client itself.
+  defp collab_token(actor, second_factor_verified?, session_jti, stamp) do
     if KilnCMS.Collab.Crdt.enabled?() and is_binary(session_jti) do
-      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified? == true, session_jti)
+      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified? == true, session_jti, stamp)
     end
   end
 
@@ -10260,6 +10263,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         id={"#{@kind}-editor"}
         phx-hook="UnsavedGuard"
         data-dirty={to_string(@save_state != :saved or @settings_dirty? or @inline_dirty != %{})}
+        data-conflict={to_string(@conflict == true)}
+        data-synced={to_string(@save_state == :synced)}
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
         data-reloads={@reloads}
         class="space-y-6"

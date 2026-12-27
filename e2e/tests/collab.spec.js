@@ -290,4 +290,128 @@ test.describe("live collaborative editing", () => {
       if (id) await deleteContentById(page, "page", id);
     }
   });
+
+  // #3941: the admin allowlist refuses the collab connection. The server
+  // answers every join of such a connection with this error; the test answers
+  // in its place, since the e2e site has no allowlist to be outside of. A frame
+  // is `[join_ref, ref, topic, event, payload]`.
+  const refuseJoins = ws =>
+    ws.onMessage(message => {
+      const [joinRef, ref, topic, event] = JSON.parse(message.toString());
+      if (event !== "phx_join") return;
+      const response = {reason: "network refused"};
+      ws.send(JSON.stringify([joinRef, ref, topic, "phx_reply", {status: "error", response}]));
+    });
+
+  const editorLoads = page => {
+    const loads = [];
+    page.on("request", request => {
+      if (request.isNavigationRequest() && /\/editor\//.test(request.url())) {
+        loads.push(new URL(request.url()).pathname);
+      }
+    });
+    return loads;
+  };
+
+  const REFUSED_PAGE = "/editor/collaboration-refused";
+  const REFUSED_TITLE = "Editing together isn't available from this network";
+
+  test("a refused collab connection reloads once, then settles on a page that says so", async ({
+    page,
+  }) => {
+    const errors = collectPageErrors(page);
+    await signInAsAdmin(page);
+    const collabWas = await setCollab(page, true);
+    let id;
+
+    try {
+      id = await newDraftPage(page);
+      await addBlock(page, "rich_text");
+      const editor = page.locator(EDITOR_SELECTOR).first();
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await page.keyboard.type("Before");
+      await save(page);
+
+      await page.routeWebSocket(/\/ws\/collab\//, refuseJoins);
+      const loads = editorLoads(page);
+      const document = new URL(page.url()).pathname;
+      await page.goto(document);
+
+      await expect(page).toHaveURL(REFUSED_PAGE);
+      await expect(page.getByRole("heading", {name: REFUSED_TITLE})).toBeVisible();
+      // The visit, the one reload, and the page it settles on.
+      expect(loads).toEqual([document, document, REFUSED_PAGE]);
+
+      // It stays there.
+      await page.waitForTimeout(1500);
+      expect(loads).toHaveLength(3);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.unrouteAll({behavior: "ignoreErrors"});
+      await page.goto("/editor");
+      await setCollab(page, collabWas);
+      if (id) await deleteContentById(page, "page", id);
+    }
+  });
+
+  test("text the room never got is saved before a refused tab reloads", async ({page}) => {
+    const errors = collectPageErrors(page);
+    await signInAsAdmin(page);
+    const collabWas = await setCollab(page, true);
+    let id;
+
+    try {
+      id = await newDraftPage(page);
+      await addBlock(page, "rich_text");
+      const editor = page.locator(EDITOR_SELECTOR).first();
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await page.keyboard.type("Before");
+      await save(page);
+
+      // The room as it is, until `cut()`: from then on what this page types goes
+      // nowhere, and the connection it makes next is refused.
+      let refusing = false;
+      let open = null;
+      await page.routeWebSocket(/\/ws\/collab\//, ws => {
+        if (refusing) return refuseJoins(ws);
+        open = ws;
+        const server = ws.connectToServer();
+        ws.onMessage(message => refusing || server.send(message));
+      });
+      await page.reload();
+      await expectDocText(editor, "Before");
+      await expect.poll(() => open !== null).toBe(true);
+
+      const dialogs = [];
+      page.on("dialog", dialog => {
+        dialogs.push(dialog.type());
+        dialog.accept().catch(() => {});
+      });
+      const loads = editorLoads(page);
+
+      refusing = true;
+      await typeAtEnd(page, editor, " and after");
+      await open.close();
+
+      await expect(page).toHaveURL(REFUSED_PAGE, {timeout: 20_000});
+      expect(loads.at(-1)).toBe(REFUSED_PAGE);
+      // Nothing was left unsaved, so the browser had nothing to ask about.
+      expect(dialogs).toEqual([]);
+
+      // Without collaboration the editor shows what was saved.
+      await page.unrouteAll({behavior: "ignoreErrors"});
+      await page.goto("/editor");
+      await setCollab(page, false);
+      await page.goto(loads[0]);
+      await expect(page.locator(EDITOR_SELECTOR).first()).toHaveText("Before and after");
+      expect(errors).toEqual([]);
+    } finally {
+      await page.unrouteAll({behavior: "ignoreErrors"});
+      await page.goto("/editor");
+      await setCollab(page, collabWas);
+      if (id) await deleteContentById(page, "page", id);
+    }
+  });
 });

@@ -884,6 +884,10 @@ defmodule KilnCMSWeb.Router do
     # list (this scope's `:admin_allowlist`); admin-gated by the action's policy.
     post "/editor/admin-allowlist/confirm", AdminAllowlistController, :confirm
 
+    # Where a tab settles when the allowlist refuses its collaboration
+    # connection again after a reload (#3941). A static 403 page.
+    get "/editor/collaboration-refused", AdminAllowlistController, :collaboration_refused
+
     # Self-service data export (#212). Controller route (file download), gated by
     # the signed-in user loaded in `:browser`; the controller scopes the payload
     # to `current_user`.

@@ -73,7 +73,7 @@ defmodule KilnCMS.CMS.Changes.RecordAdminAllowlistChange do
 
   @doc """
   The metadata of an allowlist event (#2494 shares it with
-  `admin_allowlist_confirmed`): `state`, then the counts of the list `after`
+  `admin_allowlist_confirmed`, #3941 with a lapse): `state`, then the counts of the list `after`
   against `before`, and whether it gates sign-in. Counts only, never entries.
   """
   @spec describe(String.t(), [String.t()], [String.t()], boolean() | nil) :: map()
