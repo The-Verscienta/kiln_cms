@@ -42,8 +42,9 @@ defmodule KilnCMSWeb.DraftWriteKeyRotationTest do
     {key, Ash.Resource.get_metadata(key, :plaintext_api_key)}
   end
 
-  defp rotate(authorization) do
-    conn = build_conn() |> put_req_header("accept", "application/json")
+  defp rotate(authorization, ip \\ {127, 0, 0, 1}) do
+    conn =
+      build_conn() |> Map.put(:remote_ip, ip) |> put_req_header("accept", "application/json")
 
     conn =
       if authorization,
@@ -118,6 +119,14 @@ defmodule KilnCMSWeb.DraftWriteKeyRotationTest do
   defp reuse_events do
     KilnCMS.Security.list_events!(
       %{type: :api_key_reuse_detected},
+      actor: user(:admin),
+      tenant: Accounts.default_org_id()
+    )
+  end
+
+  defp network_refusals do
+    KilnCMS.Security.list_events!(
+      %{type: :api_key_network_refused},
       actor: user(:admin),
       tenant: Accounts.default_org_id()
     )
@@ -347,6 +356,70 @@ defmodule KilnCMSWeb.DraftWriteKeyRotationTest do
 
       assert :ok = ApiKeyReuse.check(forged)
       assert [_live] = live_in(ctx.key.id)
+    end
+  end
+
+  # Owner's decision on #3942: a key's networks (#2494) limit where it works,
+  # not where its reuse counts.
+  describe "reuse of a rotated-away key bound to its own networks" do
+    @inside {198, 51, 100, 20}
+    @outside {203, 0, 113, 9}
+
+    setup do
+      SecurityAlerts.enable()
+
+      {:ok, key} =
+        Accounts.mint_api_key(
+          user(:viewer).id,
+          "svc",
+          days(7),
+          %{
+            access: :draft_write,
+            rotatable_until: days(90),
+            allowed_cidrs: ["198.51.100.0/24"]
+          },
+          actor: user(:admin)
+        )
+
+      secret = Ash.Resource.get_metadata(key, :plaintext_api_key)
+      {conn, %{"data" => %{"id" => new_id}}} = rotate("Bearer #{secret}", @inside)
+      assert conn.status == 201
+
+      %{key: key, secret: secret, new_id: new_id}
+    end
+
+    test "from outside them it still burns the lineage, and the event has the address", ctx do
+      age(ctx.new_id)
+
+      {conn, body} = rotate("Bearer #{ctx.secret}", @outside)
+      {invalid, invalid_body} = rotate("Bearer kiln_deadbeef_00", @outside)
+
+      assert conn.status == 401
+      assert {conn.status, body} == {invalid.status, invalid_body}
+      assert [] = live_in(ctx.key.id)
+
+      assert [event] = reuse_events()
+      assert event.target_id == ctx.key.id
+      assert event.ip == "203.0.113.9"
+      assert event.metadata == %{"name" => "svc", "revoked" => 1}
+      assert network_refusals() == []
+
+      # And the platform admins are alerted, as for any other reuse.
+      SecurityAlerts.deliver()
+      drain_oban()
+      mails = sent_mail()
+      assert mails != []
+      assert Enum.all?(mails, &(&1.subject =~ "A rotated API key was used again"))
+    end
+
+    test "from outside them within the grace period burns nothing", ctx do
+      {conn, _} = rotate("Bearer #{ctx.secret}", @outside)
+
+      assert conn.status == 401
+      assert [%{id: id}] = live_in(ctx.key.id)
+      assert id == ctx.new_id
+      assert reuse_events() == []
+      assert network_refusals() == []
     end
   end
 

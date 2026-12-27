@@ -990,13 +990,25 @@ opt-in: a key with no networks works from anywhere.
   `POST /api/keys/rotate` and the `/ws/bridge` connect. A refused key has not
   authenticated: no actor is set, it is not noted as used, and it cannot
   rotate.
-- **Fails closed.** An address that can't be seen is refused, such as on a
-  bridge socket behind Fly.io or App Platform without `CLIENT_IP_HEADER`.
+- **Fails closed on an unknown address.** An address that can't be seen is
+  refused, such as on a bridge socket whose request carried no platform header
+  while `CLIENT_IP_HEADER` is honoured. A proxy's address is not unknown: with
+  neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect, a key whose
+  networks include the proxy is accepted from anywhere. The form that creates
+  the key warns about it (#3942).
 - **Says nothing.** The refusal is what an unknown key gets, the same status,
   content type and body, so whoever holds a stolen key can't tell that it is still live.
 - **Recorded, not alerted.** `api_key_network_refused` goes to the security
   log of the owner's site, with the address and the key's name, once per key
-  per 15 minutes. It raises no alert.
+  per 15 minutes. It raises no alert, by decision (ADR 0019, #3942): the key
+  was refused, so nothing got in.
+- **Reuse counts from anywhere.** A rotated-away key presented to
+  `POST /api/keys/rotate` after the 120-second grace period revokes its whole
+  chain and alerts the platform admins, also from outside the key's networks
+  (#3942). The networks limit where a key works; reuse shows that a second
+  party holds the secret, and an unexpected address makes that likelier. The
+  cost, accepted: whoever holds a retired secret can end the chain from any
+  address, once, and a person mints a new key.
 - **Can't be loosened.** No action changes the networks of a key, and a key
   that rotates itself passes them on unchanged.
 - **Residual risks.** (1) The address is the one Kiln resolves, so the limit

@@ -277,8 +277,12 @@ How the header is used:
 - **An API key bound to its own networks is judged on this address too.**
   Where Kiln sees only the proxy's address (Render, or Fly, Railway and
   DigitalOcean with `CLIENT_IP_HEADER` unset or refused), such a key is
-  refused from everywhere, with the answer an invalid key gets. Get the
-  client address right before you bind a key.
+  refused from everywhere, with the answer an invalid key gets, unless its
+  networks include the proxy's own address: then it is accepted from anywhere.
+  Get the client address right before you bind a key. The form that creates
+  the key warns when the admin's own connection arrives with a forwarding
+  header and neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` is set and
+  honoured. On Render, leave a key's networks empty.
 
 **Render** documents neither a proxy range nor a header of its own, so a
 Render deployment keeps one shared bucket per deployment, and Kiln logs a

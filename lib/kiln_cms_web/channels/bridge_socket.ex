@@ -313,9 +313,10 @@ defmodule KilnCMSWeb.BridgeSocket do
 
   # A key bound to its own networks (#2494, `KilnCMS.Security.ApiKeyNetwork`),
   # judged at connect on the address the socket can vouch for
-  # (`ClientIp.socket_client/2`, ADR 0115). `nil` when it cannot see the
-  # client, which refuses a bound key: on Fly.io or App Platform that needs
-  # `CLIENT_IP_HEADER`, as the admin allowlist does.
+  # (`ClientIp.socket_client/2`, ADR 0115). `nil` when it knows it cannot see
+  # the client, which refuses a bound key. With neither `CLIENT_IP_HEADER` nor
+  # `TRUSTED_PROXIES` in effect it is the peer, as over HTTP: behind a proxy,
+  # the proxy's own address.
   defp check_network(actor, connect_info) do
     peer =
       case Map.get(connect_info, :peer_data) do

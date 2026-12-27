@@ -29,6 +29,15 @@ defmodule KilnCMSWeb.ApiKeyLive do
   (`KilnCMS.Security.ApiKeyNetwork`). The list marks a bound key with how many
   networks it has.
 
+  While the form names networks and the page's connection arrived with a
+  forwarding header no trusted proxy vouches for
+  (`KilnCMSWeb.Plugs.ClientIp.from_socket/1`), the form warns that the key
+  would be judged on the proxy's address (#3942). It only warns: the header may
+  be the visitor's own, and the setting may be about to change. Two cases
+  are not noticed: a proxy that sends only the RFC 7239 `Forwarded:` header,
+  which a socket never sees, and a `TRUSTED_PROXIES` that does not parse, which
+  counts as set.
+
   A key whose scope this release does not know (minted by a newer release,
   #2604) lists as "Unrecognized scope" and "Not accepted": it does not sign in
   here, would sign in again on a release that knows the scope, and can be
@@ -42,6 +51,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
   alias KilnCMS.Accounts
   alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.ConsoleOriginComponents
+  alias KilnCMSWeb.Plugs.ClientIp
 
   import KilnCMSWeb.RoleDisplay, only: [role_label: 1]
 
@@ -53,6 +63,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
     actor = socket.assigns.current_user
 
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
+      {_client_ip, untrusted?} = ClientIp.from_socket(socket)
+
       {:ok,
        socket
        |> assign(:actor, actor)
@@ -61,7 +73,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
        |> assign(:rotation_windows, rotation_windows())
        |> assign_users(actor)
        |> assign(:new_key, nil)
-       |> assign(:mint_access, :read)
+       |> assign_form(%{})
+       |> assign(:untrusted_forwarding?, untrusted?)
        # Minting is refused while the console shares an origin (ADR 0093);
        # revoking is not (`KilnCMS.Accounts.ConsoleOrigin.power_reducing/0`).
        |> ConsoleOriginComponents.gate_events(~w(mint))
@@ -87,6 +100,9 @@ defmodule KilnCMSWeb.ApiKeyLive do
     access = access_scope(params["access"])
     expires_at = DateTime.add(DateTime.utc_now(), duration_days(days, access), :day)
 
+    # A refused mint leaves the form as it was sent; a successful one empties it.
+    socket = assign_form(socket, params)
+
     attrs = %{
       access: access,
       rotatable_until: rotatable_until(params["rotate_days"], access),
@@ -102,7 +118,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
         {:noreply,
          socket
          |> assign(:new_key, Ash.Resource.get_metadata(key, :plaintext_api_key))
-         |> assign(:mint_access, :read)
+         |> assign_form(%{})
          |> load_keys()
          |> put_flash(:info, gettext("API key created — copy it now, it won't be shown again."))}
 
@@ -111,17 +127,15 @@ defmodule KilnCMSWeb.ApiKeyLive do
     end
   end
 
-  # Which scope the form has chosen, so the Live writes option shows only
-  # for Read + write. Changes nothing but what the form shows; the mint
-  # re-checks the scope itself.
+  # Changes nothing but what the form shows; the mint re-checks it all itself.
   def handle_event("mint_form_changed", params, socket),
-    do: {:noreply, assign(socket, :mint_access, access_scope(params["access"]))}
+    do: {:noreply, assign_form(socket, params)}
 
-  def handle_event("mint", _params, socket),
+  def handle_event("mint", params, socket),
     do:
       {:noreply,
        put_flash(
-         socket,
+         assign_form(socket, params),
          :error,
          gettext("Choose which user the key acts as, and give it a name.")
        )}
@@ -143,6 +157,28 @@ defmodule KilnCMSWeb.ApiKeyLive do
 
     {:noreply, socket}
   end
+
+  # What the form holds, bound back to every field. The Live writes option and
+  # the proxy warning come and go as the form changes, and each such patch sets
+  # a field that is not focused to its rendered value: an unbound one would
+  # silently go back to its default, so a key could be minted for another
+  # account or without its networks (#3942).
+  defp assign_form(socket, params) do
+    values =
+      if is_map(params),
+        do: for({name, value} <- params, is_binary(value), into: %{}, do: {name, value}),
+        else: %{}
+
+    socket
+    |> assign(:mint_values, values)
+    # The Live writes option shows only for Read + write.
+    |> assign(:mint_access, access_scope(values["access"]))
+    # The proxy warning shows only while the form names networks.
+    |> assign(:binds_networks?, networks(values["allowed_cidrs"]) != [])
+  end
+
+  defp chosen?(values, field, option, default),
+    do: Map.get(values, field, to_string(default)) == to_string(option)
 
   # The key's networks (#2494), as typed: one per line (commas and spaces
   # separate too). The mint normalises and checks each entry.
@@ -364,6 +400,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
               <input
                 type="text"
                 name="name"
+                value={@mint_values["name"]}
                 required
                 placeholder={gettext("e.g. marketing-site")}
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
@@ -382,10 +419,18 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 aria-describedby="new-api-key-owner-hint"
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
               >
-                <option value="" disabled selected={!@actor_listed?}>
+                <option
+                  value=""
+                  disabled
+                  selected={!@actor_listed? and @mint_values["user_id"] in [nil, ""]}
+                >
                   {gettext("Choose a user…")}
                 </option>
-                <option :for={user <- @users} value={user.id} selected={user.id == @actor.id}>
+                <option
+                  :for={user <- @users}
+                  value={user.id}
+                  selected={chosen?(@mint_values, "user_id", user.id, @actor.id)}
+                >
                   {owner_label(user, @actor)}
                 </option>
               </select>
@@ -401,7 +446,13 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 name="days"
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
               >
-                <option :for={{label, days} <- @durations} value={days}>{label}</option>
+                <option
+                  :for={{label, days} <- @durations}
+                  value={days}
+                  selected={chosen?(@mint_values, "days", days, 30)}
+                >
+                  {label}
+                </option>
               </select>
             </label>
             <label class="text-sm">
@@ -410,8 +461,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 name="access"
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
               >
-                <%!-- Bound to `@mint_access`, so after a mint the select and the
-                      Live writes option below show the same scope. --%>
+                <%!-- Bound to `@mint_access`, so the select and the Live writes
+                      option below always show the same scope. --%>
                 <option value="read" selected={@mint_access == :read}>
                   {gettext("Read-only (delivery)")}
                 </option>
@@ -430,6 +481,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                   id="new-api-key-live-writes"
                   name="live_writes"
                   value="true"
+                  checked={@mint_values["live_writes"] == "true"}
                   aria-describedby="new-api-key-live-writes-hint"
                   class="mt-0.5 size-4 rounded border border-base-content/30 accent-primary"
                 />
@@ -456,7 +508,13 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 aria-describedby="new-api-key-rotation-hint"
                 class="w-full rounded border border-base-content/30 px-2 py-1.5 text-sm"
               >
-                <option :for={{label, days} <- @rotation_windows} value={days}>{label}</option>
+                <option
+                  :for={{label, days} <- @rotation_windows}
+                  value={days}
+                  selected={chosen?(@mint_values, "rotate_days", days, 0)}
+                >
+                  {label}
+                </option>
               </select>
               <span id="new-api-key-rotation-hint" class="mt-1 block text-xs text-base-content/60">
                 {gettext(
@@ -464,22 +522,58 @@ defmodule KilnCMSWeb.ApiKeyLive do
                 )}
               </span>
             </label>
-            <label class="text-sm sm:col-span-2">
-              <span class="mb-1 block font-medium">{gettext("Allowed networks (optional)")}</span>
-              <textarea
-                id="new-api-key-networks"
-                name="allowed_cidrs"
-                rows="3"
-                placeholder="203.0.113.7&#10;198.51.100.0/24"
-                aria-describedby="new-api-key-networks-hint"
-                class="w-full rounded border border-base-content/30 px-2 py-1.5 font-mono text-sm"
-              ></textarea>
-              <span id="new-api-key-networks-hint" class="mt-1 block text-xs text-base-content/70">
-                {gettext(
-                  "One IPv4 or IPv6 address or range per line, such as the server that will call the API. From anywhere else the key is refused as if it were invalid. Leave empty to allow any network. It can't be changed later: mint a new key instead."
-                )}
-              </span>
-            </label>
+            <div class="sm:col-span-2">
+              <label class="block text-sm">
+                <span class="mb-1 block font-medium">{gettext("Allowed networks (optional)")}</span>
+                <textarea
+                  id="new-api-key-networks"
+                  name="allowed_cidrs"
+                  rows="3"
+                  placeholder="203.0.113.7&#10;198.51.100.0/24"
+                  aria-describedby="new-api-key-networks-hint"
+                  class="w-full rounded border border-base-content/30 px-2 py-1.5 font-mono text-sm"
+                >{Phoenix.HTML.Form.normalize_value("textarea", @mint_values["allowed_cidrs"])}</textarea>
+                <span id="new-api-key-networks-hint" class="mt-1 block text-xs text-base-content/70">
+                  {gettext(
+                    "One IPv4 or IPv6 address or range per line, such as the server that will call the API. From anywhere else the key is refused as if it were invalid. Leave empty to allow any network. It can't be changed later: mint a new key instead."
+                  )}
+                </span>
+              </label>
+              <%!-- The live region is always there, so a screen reader hears the
+                    warning when typing a network brings it up. --%>
+              <div role="status">
+                <div
+                  :if={@untrusted_forwarding? and @binds_networks?}
+                  id="new-api-key-proxy-warning"
+                  class="mt-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning-ink"
+                >
+                  <p class="font-medium">{gettext("Kiln may not see the caller's real address.")}</p>
+                  <p class="mt-1">
+                    {gettext(
+                      "Your connection to this page arrived with a forwarding header, but neither TRUSTED_PROXIES nor CLIENT_IP_HEADER is in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
+                    )}
+                  </p>
+                  <p class="mt-1">
+                    {gettext(
+                      "On Fly.io, Railway or DigitalOcean App Platform, set CLIENT_IP_HEADER. Behind your own proxy, set TRUSTED_PROXIES. If your host supports neither, leave the networks empty."
+                    )}
+                  </p>
+                  <p class="mt-1">
+                    <a
+                      id="new-api-key-proxy-guide-link"
+                      href={docs_url("deploy-platforms.md#client-addresses-and-rate-limiting")}
+                      target="_blank"
+                      rel="noopener"
+                      class="link inline-flex items-center gap-1 font-medium"
+                    >
+                      {gettext("Client addresses and rate limiting")}
+                      <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+                      <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+                    </a>
+                  </p>
+                </div>
+              </div>
+            </div>
             <div class="flex items-end">
               <.button type="submit" variant="primary" disabled={@origin_refusal != nil}>
                 {gettext("Create key")}

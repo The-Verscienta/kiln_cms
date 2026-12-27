@@ -3628,13 +3628,24 @@ for example "1 network"; hover over it to read them. **Last used** says
 
 **The networks can't be changed later.** If the app moves, create a new key
 with the new networks, give it to the app, and click **Revoke** on the old
-one. A drafts-only key that rotates itself keeps its networks.
+one. A drafts-only key that rotates itself keeps its networks. If the *old*
+key is sent for rotation again later, Kiln revokes the whole chain and alerts
+the platform admins, even when it was sent from outside those networks
+([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)).
 
 **Behind a proxy, check the address first.** Kiln compares the networks with
 the address it resolves for the request. If neither `TRUSTED_PROXIES` nor
 `CLIENT_IP_HEADER` is set, every request seems to come from the proxy, and a
-bound key is refused everywhere
+bound key is refused everywhere, or accepted from anywhere if its networks
+include the proxy's own address
 ([Client addresses and rate limiting](deploy-platforms.md#client-addresses-and-rate-limiting)).
+When you enter networks and Kiln notices this, the form says "Kiln may not see
+the caller's real address." You can still create the key. The form judges your
+own connection to the page, so API calls that take another path may differ. It
+also can't notice a proxy that sends only the `Forwarded` header, or a
+`TRUSTED_PROXIES` value that isn't a valid list of ranges. No warning doesn't
+prove the setting is right. If your host supports neither setting, as on
+Render, leave the networks empty.
 
 **What a refused caller sees.** From any other address the key gets the answer
 a made-up key gets, so nobody who stole it learns why it fails:

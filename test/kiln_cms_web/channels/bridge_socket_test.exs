@@ -1006,6 +1006,31 @@ defmodule KilnCMSWeb.BridgeSocketTest do
       assert [[%{"surface" => "bridge"}]] = rows
     end
 
+    test "an IPv4-mapped client is judged as IPv4, an IPv6 one on the IPv6 entries (#3942)",
+         %{} do
+      admin = user(:admin)
+      post = draft(admin)
+      {_key, plaintext} = bound_key(admin)
+
+      # ::ffff:198.51.100.4, ::ffff:203.0.113.4, 2001:db8::1
+      assert {:ok, _state} =
+               connect_from(post, plaintext, peer({0, 0, 0, 0, 0, 0xFFFF, 0xC633, 0x6404}))
+
+      assert :error = connect_from(post, plaintext, peer({0, 0, 0, 0, 0, 0xFFFF, 0xCB00, 0x7104}))
+      assert :error = connect_from(post, plaintext, peer({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}))
+    end
+
+    # With no client-address setting the peer is all there is, as over HTTP: a
+    # forwarding header is never believed, whatever it claims (#3942).
+    test "an untrusted forwarding header does not admit a key from outside", %{} do
+      admin = user(:admin)
+      post = draft(admin)
+      {_key, plaintext} = bound_key(admin)
+
+      proxied = %{peer({10, 0, 0, 5}) | x_headers: [{"x-forwarded-for", "198.51.100.4"}]}
+      assert :error = connect_from(post, plaintext, proxied)
+    end
+
     test "a refused connect does not note the key as used", %{} do
       admin = user(:admin)
       post = draft(admin)

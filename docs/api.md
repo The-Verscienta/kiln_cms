@@ -808,10 +808,17 @@ curl -s 'http://localhost:4000/api/json/posts' \
   ([security-events.md](security-events.md)). The address checked is the one
   the server resolves for the request, so behind a proxy set
   `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` first
-  ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting)).
-  The bridge socket checks the address it can see: on Fly.io or DigitalOcean
-  App Platform without `CLIENT_IP_HEADER` set and honoured it cannot see the
-  client, and a bound key is refused there. A release older than this one
+  ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting));
+  the create form warns when the admin's connection carries a forwarding header
+  and neither is set and honoured. An IPv4 client that arrives as an IPv4-mapped IPv6 address
+  (`::ffff:198.51.100.20`) is matched as IPv4. The networks limit where a key
+  works, not where its misuse counts: a **rotated-away** key sent to
+  `POST /api/keys/rotate` from outside them, more than 120 seconds after the
+  rotation, still revokes its whole chain and alerts the platform admins
+  (#3942).
+  The bridge socket checks the address it can see. Without `CLIENT_IP_HEADER`
+  or `TRUSTED_PROXIES` in effect that is the proxy's, as on the other surfaces,
+  so a bound key is refused unless its networks include the proxy. A release older than this one
   ignores the ranges, so rolling back lets a bound key in from anywhere.
 - Works on JSON:API (`/api/json`), GraphQL (`POST /gql`) and MCP (`/mcp`).
   The GraphQL subscription WebSocket (`/ws/gql`) takes a user JWT only and
