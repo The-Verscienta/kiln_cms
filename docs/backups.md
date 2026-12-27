@@ -886,7 +886,11 @@ from M backup(s)".
 
 Retention on a stored destination emits the same two events, with metadata
 `%{scope: :destination, destination: "dest:<id>", reason: reason}`
-([Retention on a destination](#retention-on-a-destination)). Until #2487 they
+([Retention on a destination](#retention-on-a-destination)). It is skipped when
+the destination can't be listed. That includes a file with a backup's name
+whose size a WebDAV or S3 server doesn't tell, and, on a server directory,
+SFTP or WebDAV, a link or a folder with such a name (#3838): move it away,
+and the next backup prunes there again. Until #2487 they
 were local only; a handler that should count only the local directory
 matches on `scope: :local`. With the metrics exporter on, they are counted
 as `kiln_cms_backups_retention_skipped_count` and
@@ -7453,6 +7457,13 @@ disabled ones included. A backup found there is:
   of the destinations doesn't tell its file sizes. Such copies may be backups
   of two different sites, made in the same second and sent to different
   places, so check both before you delete either.
+
+A destination **can't be scanned** while it holds a file with a backup's name
+whose size it doesn't tell, or a link or folder with such a name. Nothing found
+only there is added: without that file, half a backup would look like a whole
+one. The message names the file. rclone is the exception: it tells when a size
+is unknown, so a backup held only there is added, and the unknown sizes count
+as 0 bytes. rclone also skips links without saying so.
 
 One rescan adds at most 500 backups, taking the newest of each destination in
 turn, and says how many are left. Each destination has 2 minutes and all of

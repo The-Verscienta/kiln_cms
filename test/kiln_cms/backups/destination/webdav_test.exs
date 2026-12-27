@@ -607,7 +607,7 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       FakeWebdav.put_file(fake, "#{@base}/db/#{@db}.partial", "data")
       FakeWebdav.put_file(fake, "#{@base}/db/notes.txt", "data")
       FakeWebdav.put_file(fake, "#{@base}/db/sub/kiln-db-20261211-000000.dump", "data")
-      FakeWebdav.mkdir(fake, "#{@base}/db/kiln-db-20261212-000000.dump")
+      FakeWebdav.mkdir(fake, "#{@base}/db/old-backups")
       FakeWebdav.put_file(fake, "#{@base}/kiln-db-20261213-000000.dump", "data")
 
       assert {:ok, [%{subdir: "db", name: @db, bytes: 4}]} = Webdav.list(config())
@@ -658,20 +658,58 @@ defmodule KilnCMS.Backups.Destination.WebdavTest do
       assert {:ok, [%{name: @db}]} = Webdav.list(config())
     end
 
-    test "a file without a size is left out; one without a time has none" do
-      fake = fake()
-      FakeWebdav.put_file(fake, "#{@base}/db/#{@db}", "data", nil)
-
-      extra = fn p ->
-        "<#{p}response><#{p}href>#{@base}/db/kiln-db-20261211-000000.dump</#{p}href>" <>
-          "<#{p}propstat><#{p}prop><#{p}getcontentlength>many</#{p}getcontentlength>" <>
-          "<#{p}resourcetype/></#{p}prop><#{p}status>HTTP/1.1 200 OK</#{p}status>" <>
-          "</#{p}propstat></#{p}response>"
-      end
-
-      FakeWebdav.inject(fake, :propfind, {:extra, extra}, path: "#{@base}/db")
-
+    test "a file without a time has none" do
+      FakeWebdav.put_file(fake(), "#{@base}/db/#{@db}", "data", nil)
       assert {:ok, [%{name: @db, mtime: nil}]} = Webdav.list(config())
+    end
+
+    # Left out, it would leave a backup judged by its other files (#3838).
+    test "a backup's file without a size fails the listing; another tool's doesn't" do
+      name = "kiln-db-20261211-000000.dump"
+
+      for length <- ["", "<LENGTH>many</LENGTH>", "<LENGTH>-1</LENGTH>"] do
+        fake = fake()
+        FakeWebdav.put_file(fake, "#{@base}/db/#{@db}", "data")
+
+        extra = fn file ->
+          fn p ->
+            "<#{p}response><#{p}href>#{@base}/db/#{file}</#{p}href><#{p}propstat><#{p}prop>" <>
+              String.replace(length, "LENGTH", "#{p}getcontentlength") <>
+              "<#{p}resourcetype/></#{p}prop><#{p}status>HTTP/1.1 200 OK</#{p}status>" <>
+              "</#{p}propstat></#{p}response>"
+          end
+        end
+
+        FakeWebdav.inject(fake, :propfind, {:extra, extra.("notes.txt")}, path: "#{@base}/db")
+        assert {:ok, [%{name: @db}]} = Webdav.list(config())
+
+        FakeWebdav.inject(fake, :propfind, {:extra, extra.(name)}, path: "#{@base}/db")
+        assert {:error, {:permanent, message}} = Webdav.list(config())
+        assert message == "the server doesn't tell the size of db/#{name}"
+      end
+    end
+
+    test "a folder with a backup's name fails the listing" do
+      fake = fake()
+      FakeWebdav.mkdir(fake, "#{@base}/db/#{@db}")
+
+      assert {:error, {:permanent, message}} = Webdav.list(config())
+      assert message == "db/#{@db} on the server is a folder, not a file"
+    end
+
+    # Such a server never held a copy of Kiln's: a send can't check its size.
+    test "a server that never tells a size takes no copy and lists none, but deletes one",
+         %{tmp_dir: dir} do
+      fake = fake(sizes: false)
+
+      assert {:error, message} = put(file!(dir, 10))
+      assert text(message) =~ "didn't say how large"
+      assert Webdav.list(config()) == {:ok, []}
+
+      FakeWebdav.put_file(fake, "#{@base}/db/#{@db}", "data")
+      assert {:error, {:permanent, _}} = Webdav.list(config())
+      assert Webdav.delete(config(), %{subdir: "db", name: @db}) == :ok
+      assert Webdav.list(config()) == {:ok, []}
     end
 
     test "an oversized answer is cut off, not buffered" do

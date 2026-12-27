@@ -352,8 +352,10 @@ defmodule KilnCMS.Backups.Destination.S3 do
         if(token, do: [{"continuation-token", token}], else: [])
 
     with {:ok, %{body: body}} <- Client.call(client, :list_objects, :get, "", query),
-         {:ok, objects, next} <- listing(body) do
-      acc = acc ++ Enum.flat_map(objects, &entry(&1, subdir, prefix))
+         {:ok, objects, next} <- listing(body),
+         files = Enum.flat_map(objects, &entry(&1, subdir, prefix)),
+         :ok <- sized(files) do
+      acc = acc ++ files
       if next, do: list_subdir(client, subdir, next, acc, page + 1), else: {:ok, acc}
     end
   end
@@ -368,10 +370,23 @@ defmodule KilnCMS.Backups.Destination.S3 do
   # Only a whole backup file directly in `<prefix>/<subdir>/`.
   defp entry(%{key: key, size: size, last_modified: modified}, subdir, prefix) do
     with ^prefix <> name <- key,
-         true <- size >= 0 and RemotePath.listed_name?(name) do
+         true <- RemotePath.listed_name?(name) do
       [%{subdir: subdir, name: name, bytes: size, mtime: mtime(modified)}]
     else
       _ -> []
+    end
+  end
+
+  # A size the store left out (-1, `Xml.list_objects/1`) fails the listing:
+  # without that file its backup would be judged by the rest, and a rescan
+  # would record half of it as whole (#3838).
+  defp sized(files) do
+    case Enum.find(files, &(&1.bytes < 0)) do
+      nil ->
+        :ok
+
+      %{subdir: subdir, name: name} ->
+        {:error, {:permanent, "the bucket listing doesn't tell the size of #{subdir}/#{name}"}}
     end
   end
 

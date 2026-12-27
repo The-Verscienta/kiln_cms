@@ -538,9 +538,9 @@ defmodule KilnCMS.Backups.Destination.Local do
     end
   end
 
-  # A file deleted since the listing, or that is no regular file, is left out.
-  # Any other error fails the listing: a set shown without one of its files
-  # would be judged by the rest (a rescan records it for good, #3838).
+  # A file deleted since the listing is left out. A link, a directory or any
+  # other error fails the listing: a set shown without one of its files would
+  # be judged by the rest (a rescan records it for good, #3838).
   defp entry(path, subdir, name, {:ok, entries}) do
     case File.lstat(Path.join(path, name), time: :posix) do
       {:ok, %File.Stat{type: :regular} = stat} ->
@@ -554,7 +554,7 @@ defmodule KilnCMS.Backups.Destination.Local do
         {:cont, {:ok, [entry | entries]}}
 
       {:ok, _not_regular} ->
-        {:cont, {:ok, entries}}
+        {:halt, {:error, "#{Path.join(path, name)} is not a regular file"}}
 
       {:error, :enoent} ->
         {:cont, {:ok, entries}}

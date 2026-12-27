@@ -151,9 +151,16 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
       File.write!(remote(server, "db/" <> @db), "x")
       File.write!(remote(server, "db/" <> @db <> ".partial"), "x")
       File.write!(remote(server, "db/notes.txt"), "x")
-      File.mkdir_p!(remote(server, "db/kiln-db-20260102-000000.dump"))
+      File.mkdir_p!(remote(server, "db/old-backups"))
 
       assert {:ok, [%{name: @db}]} = Sftp.list(config(server))
+    end
+
+    test "a folder with a backup's name fails the listing", %{server: server} do
+      File.mkdir_p!(remote(server, "db/" <> @db))
+
+      assert {:error, {:permanent, message}} = Sftp.list(config(server))
+      assert message == "db/#{@db} on the server is not a regular file"
     end
 
     test "a missing subdirectory is an empty listing", %{server: server} do
@@ -385,7 +392,7 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
       refute File.exists?(Path.join(tmp, "x"))
     end
 
-    test "a linked backup file is left out of the listing, and not read or deleted", %{
+    test "a linked backup file fails the listing, and is not read or deleted", %{
       server: server,
       tmp_dir: tmp
     } do
@@ -395,7 +402,9 @@ defmodule KilnCMS.Backups.Destination.SftpTest do
       File.ln_s!(target, remote(server, "db/" <> @db))
       config = config(server)
 
-      assert {:ok, []} = Sftp.list(config)
+      assert {:error, {:permanent, message}} = Sftp.list(config)
+      assert message =~ "db/#{@db}"
+      assert message =~ "symbolic link"
 
       assert {:error, {:permanent, _}} =
                Sftp.get(config, %{subdir: "db", name: @db}, Path.join(tmp, "x"))
