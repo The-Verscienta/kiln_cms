@@ -1,5 +1,7 @@
 # Content Editor Modernization — Scope
 
+**Status: design proposal.** Check the [editorial workflow](editorial-workflow.md) and [roadmap](../ROADMAP.md) before scheduling a theme.
+
 > **Track:** UX overhaul of `KilnCMSWeb.ContentEditorLive` (the primary content
 > authoring surface). Sibling to, but distinct from, the 2026-07 content-editor
 > reliability audit (all 5 themes shipped; it was never written up as a

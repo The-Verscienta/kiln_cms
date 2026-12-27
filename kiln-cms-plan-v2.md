@@ -1,4 +1,7 @@
 # Kiln
+
+**Status: historical design.** For the next major release see the [release lifecycle](docs/release-lifecycle.md).
+
 ## A Typed, Addressable Content Tree for Elixir/Phoenix
 
 *One declarative definition. Recursive structure. Kiln-fired performance, correctness, and leverage.*

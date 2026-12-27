@@ -204,12 +204,14 @@ defmodule KilnCMSWeb.ApiSpecsTest do
       described =
         for {path, item} <- spec["paths"],
             {_method, %{"parameters" => parameters}} <- item,
-            %{"name" => "custom_where"} = parameter <- parameters,
+            %{"name" => name} = parameter when name in ["custom_where", "custom_where[]"] <-
+              parameters,
             do: {path, parameter}
 
       assert "/api/json/posts" in Enum.map(described, &elem(&1, 0))
 
       for {path, parameter} <- described do
+        assert parameter["name"] == "custom_where", path
         assert parameter["description"] =~ "custom_where[0][name]=price", path
         assert %{"type" => "array", "items" => %{"type" => "object"}} = parameter["schema"]
       end

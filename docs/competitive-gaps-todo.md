@@ -1,20 +1,14 @@
-# Competitive Gaps — Todo
+# Competitive gaps — historical assessment
 
-Feature gaps identified when comparing Kiln to Strapi, Payload, Craft CMS, and
-Directus. Each item is a place where those platforms currently offer something
-Kiln does not. Ordered roughly by impact on adoption. This is a backlog, not a
-commitment — some gaps are deliberate design choices (see notes).
+**Status: historical comparison · Reviewed 2026-12-18.** The original
+priorities describe the mid-2026 assessment. Both #333 and #334 closed
+without a commitment to sandboxed plugins or a managed hosting service.
 
-> **Reconciled against the tracker on 2026-08-28.** Five of the seven gaps have
-> closed since this list was written. Only **#333** (sandboxed runtime code) and
-> the control-plane half of **#334** are still open, and both are parked by
-> choice rather than by effort. Newer evaluator-facing gaps are tracked as their
-> own issues, not here — see [What replaced this list](#what-replaced-this-list).
-
-> Ecosystem/community/hiring reality (Elixir being niche) is intentionally
-> omitted — it's a market condition, not a buildable feature.
-
----
+Use the [dated product comparison](cms-comparison.md) for vendor capabilities.
+For a selection decision, evaluate [migration and independent operation](adoption-strategy.md),
+[upgrade burden](release-lifecycle.md), [support and ownership costs](sustainability.md)
+and [delivery measurements](benchmarks.md). Track new findings on the
+[roadmap](../ROADMAP.md).
 
 ## 1. Write-capable headless APIs — [#330](https://github.com/The-Verscienta/kiln_cms/issues/330) `P0` ✅ SHIPPED
 
@@ -60,7 +54,7 @@ hard-blocked on this write surface.
       distributed, **compile-time** plugins — Mix dependencies on `kiln_plugin`, or vendored into `projects/` when they need the core (#1909) — installers, not a code-execution
       sandbox.
 
-**What #333 now tracks** is the genuinely different project the above ruled out:
+**What #333 considered** is the genuinely different project the above ruled out:
 **sandboxed runtime-code extension points**. Threat model and extension-point
 surface first, then an isolation mechanism (out-of-process plugins behind a
 narrow RPC/port protocol, restricted BEAM nodes with a capability broker, or a
@@ -77,9 +71,8 @@ marketplace let users extend a live instance without a rebuild.
 
 ## 3. Managed cloud / hosting offering — [#334](https://github.com/The-Verscienta/kiln_cms/issues/334) `P2` — partly shipped
 
-- [ ] Scope a hosted/SaaS control plane (or a one-click deploy template) as an
-      alternative to self-hosted Docker/Coolify only. **Still open** — a large
-      effort *and* a business decision, not just engineering.
+- The control plane was deferred. [#1529](https://github.com/The-Verscienta/kiln_cms/issues/1529)
+  covers deployment templates for self-hosters separately.
 - [x] Staging/preview-environment tooling — shipped as the actionable slice of
       this gap (#382): one-command ephemeral staging via `scripts/staging.sh`
       (dump → restore → migrate → **scrub**) plus a
@@ -204,10 +197,8 @@ action needed:
 
 ## What replaced this list
 
-This list compared Kiln to Strapi, Payload, Craft and Directus in mid-2026, and
-it did its job — five of its seven gaps are closed. It is **not** the live
-backlog. Newer evaluator-facing gaps were filed as individual issues in August
-2026 and are tracked there, not here:
+These were follow-up questions raised in 2026. The left column records
+the original gap. Use the linked decisions and release notes for outcomes.
 
 | Gap | Issue |
 |---|---|
@@ -217,7 +208,6 @@ backlog. Newer evaluator-facing gaps were filed as individual issues in August
 | Public site has no theme system | [#1318](https://github.com/The-Verscienta/kiln_cms/issues/1318) |
 | Field-level localization (document-per-locale only today) | [#1327](https://github.com/The-Verscienta/kiln_cms/issues/1327) |
 | Co-editing is dev-only but docs read as shipped | [#1324](https://github.com/The-Verscienta/kiln_cms/issues/1324) — **resolved by labelling**, not by shipping; graduating it is Theme F of [content-editor-modernization.md](content-editor-modernization.md) |
-| Content organization is the 2005 model: one category, flat tags, no hierarchy, a flat list | [#1593](https://github.com/The-Verscienta/kiln_cms/issues/1593)–[#1597](https://github.com/The-Verscienta/kiln_cms/issues/1597) — assessed in [content-organization-plan.md](content-organization-plan.md). **Closed**: the faceted list with saved views (#1593), references as `ContentLink` edges (#1594), derived organization at `/editor/organize` (#1596), and the content tree — model, parent picker, `[ancestors]` paths, structure view and orphan detection (#1597, decision D21). The taxonomy collapse (#1595) is deferred to **v2.0.0** by decision, and [#1890](https://github.com/The-Verscienta/kiln_cms/issues/1890) tracks recording derivedness rather than inferring it. |
+| Content organization is the 2005 model: one category, flat tags, no hierarchy, a flat list | [#1593](https://github.com/The-Verscienta/kiln_cms/issues/1593)–[#1597](https://github.com/The-Verscienta/kiln_cms/issues/1597) — assessed in [content-organization-plan.md](content-organization-plan.md). **Closed**: the faceted list with saved views (#1593), references as `ContentLink` edges (#1594), derived organization at `/editor/organize` (#1596), and the content tree — model, parent picker, `[ancestors]` paths, structure view and orphan detection (#1597, decision D21). The taxonomy collapse (#1595) is deferred to **v2.0.0** by decision, and [#1890](https://github.com/The-Verscienta/kiln_cms/issues/1890) closed after work on recording derivedness. |
 
-Before adding a row here, check whether it belongs on an issue instead. A
-checklist in a doc drifts silently; an issue does not.
+File new findings in the [issue tracker](https://github.com/The-Verscienta/kiln_cms/issues).

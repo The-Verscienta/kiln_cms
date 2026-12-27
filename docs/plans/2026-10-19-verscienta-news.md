@@ -1,5 +1,7 @@
 # Plan: Verscienta News on Kiln
 
+**Status: pilot design.** The [delivery guide](../right-everywhere-provably.md) distinguishes shipped feed features from proposals.
+
 Written 2026-10-19 against Kiln v1.5.0, revised the same day with the owner's
 answers to the open questions. Like [path-forward.md](../path-forward.md),
 this page is a plan, not a status board: issues win when the two disagree.

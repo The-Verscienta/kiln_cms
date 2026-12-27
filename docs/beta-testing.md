@@ -1,9 +1,8 @@
 # Beta user testing: editor UX feedback before v1
 
-This is the Phase 9 "Beta user testing" work ([#59]). The goal of the beta
-program is to put the **editor UI** in front of real authors and capture
-structured feedback *before* we cut v1 — while changing the editing flows is
-still cheap.
+**Status: historical.** The v1 beta ([#59]) is closed. See the
+[beta results](benchmarks.md#editor-page-building-and-beta-feedback) and
+[current pilot plan](adoption-strategy.md). The original protocol follows.
 
 We are not testing the headless APIs here (those have their own contract tests
 and [`docs/api.md`](api.md)). The beta is about the human-facing editor that
@@ -342,16 +341,17 @@ prioritized backlog.
   even when the block itself is correct — file it as usability.
 
 ### 3. Prioritize
-Sort the `beta` backlog with this rubric (top wins). The priority labels are the
-ones this repo actually has — **`P0`, `P1`, `P2`, and nothing below**:
+Use the [roadmap priorities](../ROADMAP.md) for every open finding.
+The reporter supplies severity. Triage assigns exactly one priority and
+records any separate disposition, such as `wontfix`. Unlabelled means
+awaiting triage.
 
 | Label | Trigger |
 |---|---|
-| **`P0` — now** | Any **S1** blocker on a core flow (create / edit / submit / upload, and publish for an admin), or data-loss risk |
-| **`P1` — this milestone** | **S2** on a core flow, **or** any finding reported by ≥2 testers |
-| **`P2` — before v1** | **S2** on a secondary flow, or a missing feature multiple testers reached for |
-| *(no priority label)* — backlog | **S3** annoyances and single-tester nits. There is no `P3` label; leaving it unlabelled *is* the backlog state |
-| **`wontfix`** | **S4** cosmetics and out-of-scope requests — still record them |
+| **P0** | Any S1 blocker on a core flow (create, edit, submit, upload or admin publish), or risk of lost work |
+| **P1** | S2 on a core flow, or a finding reported by two or more testers |
+| **P2** | S2 on a secondary flow, or a missing capability multiple testers reached for |
+| **P3** | S3 annoyances, S4 polish and minor single-tester findings |
 
 Weight **frequency** alongside severity: a recurring S3 can outrank a one-off S2
 if it blocks everyone's flow.
@@ -366,8 +366,7 @@ if it blocks everyone's flow.
    distribution, Scenario A times, what changed. Repeat until a round clears
    [the v1 bar](#the-v1-bar).
 
-[#59] stays open until that bar is cleared — it tracks the *program*, not this
-document.
+For later rounds, record findings on the current pilot issue and link follow-up fixes.
 
 ---
 

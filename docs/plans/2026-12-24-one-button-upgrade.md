@@ -1,8 +1,11 @@
 # Plan: one-button upgrades and automatic security patches
 
+**Status: implementation underway.** Upgrade requests and reports (#4066)
+and the updater endpoints (#4072) have landed.
+
 Written 2026-12-24, against `main` at 0ba084cfe (after v1.18.1). Like the
 other pages in `docs/plans/`, this is a plan and not a status board. Where it
-and the issues disagree, the issues win. No code exists for any of it yet.
+and the issues disagree, the issues win.
 
 The choice behind the design is argued in
 [ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md).
