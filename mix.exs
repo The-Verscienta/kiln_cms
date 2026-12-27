@@ -401,6 +401,12 @@ defmodule KilnCMS.MixProject do
       "docs/design-system.md": [title: "Design system"],
       "docs/frontend-assets.md": [],
       # Design notes & decision records
+      "ROADMAP.md": [],
+      "docs/planning-index.md": [],
+      "docs/architecture.md": [],
+      "docs/adoption-strategy.md": [],
+      "docs/sustainability.md": [],
+      "docs/release-lifecycle.md": [],
       "docs/advanced-analytics-plan.md": [],
       "docs/collaborative-editing-spike.md": [],
       "docs/content-editor-modernization.md": [],
@@ -622,6 +628,12 @@ defmodule KilnCMS.MixProject do
         "docs/frontend-assets.md"
       ],
       "Design notes & decision records": [
+        "ROADMAP.md",
+        "docs/planning-index.md",
+        "docs/architecture.md",
+        "docs/adoption-strategy.md",
+        "docs/sustainability.md",
+        "docs/release-lifecycle.md",
         "docs/advanced-analytics-plan.md",
         "docs/collaborative-editing-spike.md",
         "docs/content-editor-modernization.md",

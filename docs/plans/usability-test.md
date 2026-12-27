@@ -1,5 +1,7 @@
 # Usability testing: Kiln CMS
 
+**Status: walkthrough estimates.** Use the [adoption protocol](../adoption-strategy.md) for independent participant data.
+
 Two test plans, each followed by the results of its first round:
 
 1. [The public site (kilncms.dev)](#part-1-the-public-site-kilncmsdev): can a first-time visitor understand the product and find a way in?

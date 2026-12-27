@@ -5,8 +5,8 @@
 > :collab_prototype`, which is on only in `config/dev.exs` and
 > `config/test.exs` (`config/prod.exs` pins it off). A production build refuses `/ws/collab` joins, so editors
 > get presence, soft field locks and a conflict banner — not live co-editing.
-> Whether to finish and enable it is
-> [#1324](https://github.com/The-Verscienta/kiln_cms/issues/1324).
+> [#1324](https://github.com/The-Verscienta/kiln_cms/issues/1324) clarified the
+> prototype status. Enabling it in production remains a separate decision.
 
 **Issue:** #61 ([Stretch] Real-time collaborative editing — CRDT research).
 **Status:** research spike / feasibility doc — the prototype it recommended was

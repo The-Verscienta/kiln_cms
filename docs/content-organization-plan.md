@@ -9,9 +9,8 @@ milestone: collapsing `Category` and `Tag` removes two covered resources, which
 the 1.0 contract allows only in a major, so §9's timing question was answered by
 deferring rather than by rushing it.
 
-One follow-up is live: [#1890](https://github.com/The-Verscienta/kiln_cms/issues/1890) — record whether a slug or alias was
-*derived* instead of inferring it by re-deriving. Two of D21's slices had to work
-around that inference, and §4 and §7 both say where.
+The follow-up on recording derived paths [#1890](https://github.com/The-Verscienta/kiln_cms/issues/1890)
+closed. See [#2118](https://github.com/The-Verscienta/kiln_cms/pull/2118) for the alias change.
 
 This is the design record for issues
 [#1593](https://github.com/The-Verscienta/kiln_cms/issues/1593)–[#1597](https://github.com/The-Verscienta/kiln_cms/issues/1597),

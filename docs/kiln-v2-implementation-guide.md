@@ -1,17 +1,15 @@
 # Kiln v2 — Step-by-Step Implementation Guide
 
-> Companion to `kiln-cms-plan-v2.md` (the architecture/vision doc). That doc says
-> **what** Kiln v2 is and **why**. This doc says **how** to get there from the
-> codebase as it stands today, in shippable increments, without a big-bang rewrite.
-
----
+**Status: historical implementation record · Reviewed 2026-12-18.**
+The typed tree, block DSL and published artifacts shipped. The opening
+comparison describes the starting point. See the [architecture index](architecture.md)
+and [overlay contract](overlay-contract.md) for current behavior, including
+the legacy write bridge removed in 1.0. Co-editing remains experimental.
 
 ## 0. Read this first — where we are vs. where v2 points
 
-KilnCMS already ships a substantial, production-shaped CMS. Several v2 ideas are
-**already partly built**; others are **genuinely new** and reshape the core. The
-guide's job is to evolve the former and introduce the latter behind seams, so the
-app stays green the whole way.
+Read “Today” below as the pre-implementation baseline for phases A–J.
+The companion [design](../kiln-cms-plan-v2.md) uses v2 as a project name.
 
 ### Gap analysis
 
