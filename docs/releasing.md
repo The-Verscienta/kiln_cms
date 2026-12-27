@@ -1338,7 +1338,10 @@ From 1.0 every schema change follows this policy (#1716):
    release reads from its first request: its backfill may run inside the
    migration, batched and safe to rerun, because a later job would leave
    the new code reading an empty column until it ran
-   (`20261215011047_backfill_form_submission_limit_email`, #3843).
+   (`20261215011047_backfill_form_submission_limit_email`, #3843). So may a
+   rewrite that removes a credential from stored text, which should not wait
+   for someone to run it (`20261227093012_mask_retraction_lost_excerpts`,
+   #2795).
 3. **Contract.** Drop, rename or tighten only in a **later** release, once no
    release that could still be running reads the old shape. That is at least
    the release after the one that stopped reading it.

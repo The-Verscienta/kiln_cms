@@ -96,8 +96,12 @@ apart, carries `endpoint_id`.
   A database dump, backup or staging clone carries every URL, and
   `KilnCMS.Staging.Scrub` deactivates endpoints without replacing their URLs.
   #2794 tracks encrypting them and scrubbing them on clones.
-- `retraction_lost` notifications written before #2793 still hold the full URL
-  in their excerpt.
+- `retraction_lost` notifications written before #2793 held the full URL in
+  their excerpt. A data migration masks them
+  (`20261227093012_mask_retraction_lost_excerpts`, #2795). It carries a copy
+  of the masking rule, so a later change to `display_url/1` does not reach
+  what it wrote. Database backups taken before it still hold those URLs, and
+  a node left running a release before v1.10.0 can store another after it.
 - Two endpoints on one host can look identical on the page; an admin tells
   them apart by Reveal or by their events, the JSON export by `endpoint_id`.
 - A delivery is always posted to the endpoint's **current** URL

@@ -182,9 +182,11 @@ the console.
   `401` an unknown key gets, so the answer says nothing about the key, plus a
   throttled `api_key_network_refused` (no alert kind of its own).
 - **The bridge socket checks once, at connect**, with
-  `ClientIp.socket_client/2`. Where the socket cannot see the client (Fly.io or
-  App Platform without `CLIENT_IP_HEADER` honoured) a bound key is refused: it
-  fails closed.
+  `ClientIp.socket_client/2`. An address the socket cannot see (no platform
+  header on the request while `CLIENT_IP_HEADER` is honoured) refuses a bound
+  key: it fails closed. With neither `CLIENT_IP_HEADER` nor `TRUSTED_PROXIES`
+  in effect the address is the peer's, as over HTTP: behind a proxy a bound key
+  is refused unless its networks include the proxy (corrected in #3942).
 - **Rolling back fails open.** An older release does not know the column, so a
   bound key works from anywhere again. The upgrade notes say so; an operator
   who relies on the binding should revoke such keys before rolling back.
