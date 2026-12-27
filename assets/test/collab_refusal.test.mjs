@@ -4,6 +4,7 @@ import {test} from "node:test"
 import assert from "node:assert/strict"
 
 import {
+  GIVE_UP_MS,
   lastingStorage,
   refusalHandler,
   RELOAD_MEMORY_MS,
@@ -58,6 +59,11 @@ function page({storage = fakeStorage(), clock = fakeClock(), unshared = false, u
     unsaved: () => state.unsaved,
     held: () => state.held,
     freeze: on => (state.frozen = on),
+    onAsked: callback => {
+      state.ask = callback
+      return () => (state.ask = null)
+    },
+    stop: () => calls.push("stop"),
     now: clock.now,
     timers: clock.timers,
   })
@@ -167,8 +173,27 @@ test("a person who stays on the page goes on editing on their own", () => {
   const {handler, calls, state, clock} = page()
   handler.refused()
   assert.equal(state.frozen, true)
+  state.ask()
   clock.advance(STAYED_MS)
   assert.deepEqual(calls, ["reload", "detach"])
+  assert.equal(state.frozen, false)
+  assert.equal(state.ask, null)
+
+  // The load they called off is not called off again under their typing.
+  clock.advance(GIVE_UP_MS)
+  assert.deepEqual(calls, ["reload", "detach"])
+})
+
+test("a slow server does not count as staying", () => {
+  const {handler, calls, state, clock} = page()
+  handler.refused()
+  clock.advance(GIVE_UP_MS - 1)
+  assert.deepEqual(calls, ["reload"])
+  assert.equal(state.frozen, true)
+
+  // Nothing came: the load is called off before the page takes typing again.
+  clock.advance(1)
+  assert.deepEqual(calls, ["reload", "stop", "detach"])
   assert.equal(state.frozen, false)
 })
 

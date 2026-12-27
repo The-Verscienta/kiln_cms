@@ -37,6 +37,7 @@ import {
   noteRendered,
   trackText,
 } from "./form_unsaved"
+import {mayGo} from "./leaving"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -312,7 +313,7 @@ const Hooks = {
   UnsavedGuard: {
     mounted() {
       this.beforeUnload = e => {
-        if (this.dirty()) {
+        if (this.dirty() && !mayGo()) {
           e.preventDefault()
           e.returnValue = ""
         }

@@ -414,4 +414,130 @@ test.describe("live collaborative editing", () => {
       if (id) await deleteContentById(page, "page", id);
     }
   });
+
+  // Two editors on one saved draft, the admin on `page` and the editor on the
+  // peer. `run` gets the tab the room elected to save for everybody and the
+  // other one, whose collab line `cut()` drops for good: what it makes next is
+  // refused.
+  async function withRefusableCoEditor({page, browser}, run) {
+    await signInAsAdmin(page);
+    const collabWas = await setCollab(page, true);
+    let id;
+    const peer = await newGuardedContext(browser);
+
+    try {
+      id = await newDraftPage(page);
+      await addBlock(page, "rich_text");
+      const first = page.locator(EDITOR_SELECTOR).first();
+      await expect(first).toBeVisible();
+      await first.click();
+      await page.keyboard.type("Alpha");
+      await save(page);
+
+      const tabs = [];
+      for (const tab of [page, peer.page]) {
+        let refusing = false;
+        let open = null;
+        await tab.routeWebSocket(/\/ws\/collab\//, ws => {
+          if (refusing) return refuseJoins(ws);
+          open = ws;
+          const server = ws.connectToServer();
+          ws.onMessage(message => refusing || server.send(message));
+        });
+        tabs.push({
+          page: tab,
+          editor: tab.locator(EDITOR_SELECTOR).first(),
+          title: tab.locator('input[name$="[title]"]'),
+          form: tab.locator("#page-editor"),
+          host: tab.locator('[phx-hook="RichText"]').first(),
+          cut: async () => {
+            refusing = true;
+            await open.close();
+          },
+        });
+      }
+      await page.reload();
+      await signInAsEditor(peer.page);
+      const document = new URL(page.url()).pathname;
+      await peer.page.goto(document);
+
+      const elected = () =>
+        Promise.all(tabs.map(({host}) => host.getAttribute("data-collab-persister")));
+      await expect.poll(async () => (await elected()).sort().join(",")).toBe("false,true");
+      const saver = tabs[(await elected()).indexOf("true")];
+      const other = tabs.find(tab => tab !== saver);
+      for (const {editor} of tabs) await expectDocText(editor, "Alpha");
+
+      await run({saver, other, document});
+    } finally {
+      await peer.page.unrouteAll({behavior: "ignoreErrors"});
+      await peer.context.close();
+      await page.unrouteAll({behavior: "ignoreErrors"});
+      await page.goto("/editor");
+      await setCollab(page, collabWas);
+      if (id) await deleteContentById(page, "page", id);
+    }
+  }
+
+  // Answers every question the browser or the page asks, and keeps a list.
+  function answerDialogs(page, answer) {
+    const dialogs = [];
+    page.on("dialog", dialog => {
+      dialogs.push(dialog.type());
+      dialog[answer]().catch(() => {});
+    });
+    return dialogs;
+  }
+
+  test("a refused tab whose text another editor saves reloads without a question", async ({
+    page,
+    browser,
+  }) => {
+    await withRefusableCoEditor({page, browser}, async ({saver, other, document}) => {
+      await typeAtEnd(other.page, other.editor, " and more");
+      await expectDocText(saver.editor, "Alpha and more");
+      // Dirty by its own account, and nothing in it is at risk.
+      await expect(other.form).toHaveAttribute("data-synced", "true");
+      await expect(other.form).toHaveAttribute("data-dirty", "true");
+
+      // A person who leaves by themselves is still asked.
+      const dialogs = answerDialogs(other.page, "dismiss");
+      await other.page.locator("a[data-phx-link][href='/editor']").first().click();
+      await expect.poll(() => dialogs).toEqual(["confirm"]);
+      expect(new URL(other.page.url()).pathname).toBe(document);
+
+      await other.cut();
+      await expect(other.page).toHaveURL(REFUSED_PAGE, {timeout: 20_000});
+      expect(dialogs).toEqual(["confirm"]);
+      await expectDocText(saver.editor, "Alpha and more");
+    });
+  });
+
+  test("a refused tab saves a title only it has, with the room's text beside it", async ({
+    page,
+    browser,
+  }) => {
+    await withRefusableCoEditor({page, browser}, async ({saver, other, document}) => {
+      // Text the refused tab never typed, so its form never pushed it. Saved
+      // and taken in there first: a save it had not seen is a conflict instead
+      // (collab_persister_test.exs).
+      const seen = await other.host.getAttribute("data-record-version");
+      await typeAtEnd(saver.page, saver.editor, " from the room");
+      await expect(other.host).not.toHaveAttribute("data-record-version", seen);
+      await expectDocText(other.editor, "Alpha from the room");
+      await other.title.fill("Only in the refused tab");
+      await expect(other.form).toHaveAttribute("data-dirty", "true");
+      await expect(other.form).toHaveAttribute("data-synced", "false");
+
+      const dialogs = answerDialogs(other.page, "accept");
+      await other.cut();
+
+      await expect(other.page).toHaveURL(REFUSED_PAGE, {timeout: 20_000});
+      // Saved by then, so there was nothing to ask about.
+      expect(dialogs).toEqual([]);
+      await saver.page.goto(document);
+      await expect(saver.title).toHaveValue("Only in the refused tab");
+      await expectDocText(saver.editor, "Alpha from the room");
+    });
+  });
 });

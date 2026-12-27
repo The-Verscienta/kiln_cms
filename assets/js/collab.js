@@ -42,6 +42,7 @@ import {
 import {awaitJoin} from "./collab_join.js"
 import {lastingStorage, refusalHandler, REFUSED_PAGE, trackedUpdates} from "./collab_refusal.js"
 import {hasUnsaved} from "./form_unsaved.js"
+import {letGoWhen} from "./leaving.js"
 
 // Re-exported for debugging/verification consoles (a second in-page client
 // can build its own Y.Doc + awareness against the same channel protocol).
@@ -97,28 +98,60 @@ const detach = () => {
 const editorForms = () => Array.from(document.querySelectorAll("form[data-dirty]"))
 
 // Keep typing out of a page that is on its way out: nothing would save it.
-const swallow = event => event.preventDefault()
-const freeze = on =>
-  ["beforeinput", "keydown", "paste", "drop"].forEach(type =>
+// Keys pressed elsewhere, and the browser's own shortcuts, go on working: a
+// slow server can take a while.
+const EDITABLE = "input, textarea, select, [contenteditable]"
+const swallow = event => {
+  if (event.type === "keydown") {
+    if (event.metaKey || event.ctrlKey || !event.target.closest?.(EDITABLE)) return
+  }
+  event.preventDefault()
+}
+let leaving = false
+const freeze = on => {
+  leaving = on
+  ;["beforeinput", "keydown", "cut", "paste", "drop"].forEach(type =>
     on
       ? document.addEventListener(type, swallow, {capture: true})
       : document.removeEventListener(type, swallow, {capture: true})
   )
+}
+
+// Calls back when the browser asks the person whether to leave. Added when the
+// page goes, so it runs after `UnsavedGuard`, which decides. A browser asks
+// nobody on a page the person never touched.
+const onAsked = callback => {
+  const asked = event => {
+    if (event.defaultPrevented && navigator.userActivation?.hasBeenActive !== false) callback()
+  }
+  window.addEventListener("beforeunload", asked)
+  return () => window.removeEventListener("beforeunload", asked)
+}
+
+const unshared = () => Object.values(docs).some(({updates}) => updates.any())
+// Not `data-synced`, which stays dirty for as long as another editor saves this
+// page's text for it: waiting would change nothing.
+const unsaved = () =>
+  editorForms().some(
+    form => (form.dataset.dirty === "true" && form.dataset.synced !== "true") || hasUnsaved(form)
+  )
+const held = () => editorForms().some(form => form.dataset.conflict === "true")
+
+// Only the refusal's own reload goes without the question, and only when there
+// is nothing to lose by then.
+letGoWhen(() => leaving && !unshared() && !unsaved() && !held())
 
 const refusal = refusalHandler({
   storage: lastingStorage(),
   reload: () => window.location.reload(),
   leave: () => window.location.replace(REFUSED_PAGE),
-  unshared: () => Object.values(docs).some(({updates}) => updates.any()),
+  unshared,
   detach,
   freeze,
-  // Not `data-synced`, which stays dirty for as long as another editor saves
-  // this page's text for it: waiting would change nothing.
-  unsaved: () =>
-    editorForms().some(
-      form => (form.dataset.dirty === "true" && form.dataset.synced !== "true") || hasUnsaved(form)
-    ),
-  held: () => editorForms().some(form => form.dataset.conflict === "true"),
+  onAsked,
+  stop: () => window.stop(),
+  unsaved,
+  held,
 })
 
 const toBase64 = bytes => {
