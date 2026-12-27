@@ -25,7 +25,8 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
   caller's write was already authorized for, selecting two columns, none of it
   leaving the changeset). A read that fails or finds no row fails the write
   closed. A row trashed or deleted since the request read it is a not-found over
-  the APIs, as it is for a writer nothing is hidden from (#4030).
+  the APIs and MCP, as it is for a writer nothing is hidden from (#4030), and
+  nothing else is said of the write (#4070).
 
   A write that changes an entry's type gets back what the old type hid as well;
   `Changes.LeaveOldTypeFields`, next, then decides what the entry takes along.
@@ -105,10 +106,7 @@ defmodule KilnCMS.CMS.Changes.RestoreHiddenFields do
         %{changeset | data: patch(changeset.data, row, hidden)}
 
       {:ok, nil} ->
-        Ash.Changeset.add_error(
-          changeset,
-          ReportWriteConflict.not_found(changeset) || unchecked()
-        )
+        ReportWriteConflict.refuse_gone(changeset, unchecked())
 
       _unreadable ->
         Ash.Changeset.add_error(changeset, unchecked())

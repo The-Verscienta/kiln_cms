@@ -21,7 +21,7 @@ defmodule KilnCMS.CMS.Changes.RefuseTrashed do
   holds, which was loaded before the trash, so the race this exists for
   would pass it (see the comment on `:autosave` in `KilnCMS.CMS.Content`).
   A miss raises `Ash.Error.Changes.StaleRecord`, which the editors already
-  read as "this content changed elsewhere" and the APIs answer as
+  read as "this content changed elsewhere" and the APIs and MCP answer as
   not-found (`KilnCMS.CMS.Changes.ReportWriteConflict` reports a conflict only
   for a record that is not in the trash). A background job (`KilnCMS.Search.EmbeddingWorker`, the oEmbed
   `ResolveWorker`) caught in the read-to-write race sees the same error and

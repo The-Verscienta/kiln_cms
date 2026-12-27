@@ -243,6 +243,77 @@ defmodule KilnCMS.CMS.FieldValueLockRaceTest do
     assert row(high).custom_fields == %{}
   end
 
+  # The write waited, and the record went away meanwhile (#4070): whoever asked
+  # over an API or MCP is told what an unknown id is told.
+  test "an API or MCP update of a record trashed behind a rename is not found", ctx do
+    for {surface, not_found} <- [
+          {%{kiln_surface: :mcp}, Ash.Error.Query.NotFound},
+          {%{kiln_api_surface: :graphql}, Ash.Error.Query.NotFound},
+          {%{kiln_api_surface: :json_api}, AshJsonApi.Error.NotFound}
+        ],
+        {set, expected} <- [
+          {"archived_at = now()", not_found},
+          {"lock_version = lock_version", StaleRecord}
+        ] do
+      field = field!(%{name: unique("subtitle")}, ctx.opts)
+      [low, high] = posts!([%{field.name => "Low"}, %{}], ctx.opts)
+      opts = Keyword.put(ctx.opts, :context, surface)
+
+      blocker = block(low)
+
+      renaming =
+        hold(blocker, fn ->
+          CMS.update_field_definition(field, %{name: unique("tagline")}, ctx.opts)
+        end)
+
+      patching = waiting(fn -> bulk_update([high], %{field.name => "Late"}, opts) end)
+
+      unboxed(fn ->
+        Repo.query!("UPDATE posts SET #{set} WHERE id = $1", [Ecto.UUID.dump!(high.id)])
+      end)
+
+      release(blocker)
+      assert {:ok, _renamed} = Task.await(renaming, 10_000)
+
+      assert %Ash.BulkResult{status: :error, errors: [error]} = Task.await(patching, 10_000)
+      assert [%^expected{}] = Ash.Error.to_error_class(error).errors
+      assert row(high).custom_fields == %{}
+    end
+  end
+
+  # Giving up the wait must leave a transaction that can still read the record.
+  test "nor is one trashed while the write waited in vain", ctx do
+    for {set, expected} <- [
+          {"archived_at = now()", Ash.Error.Query.NotFound},
+          {"lock_version = lock_version", StaleRecord}
+        ] do
+      field = field!(%{name: unique("subtitle")}, ctx.opts)
+      [low, high] = posts!([%{field.name => "Low"}, %{}], ctx.opts)
+      context = %{kiln_surface: :mcp, field_value_lock_timeout: 2_000}
+      opts = Keyword.put(ctx.opts, :context, context)
+
+      blocker = block(low)
+
+      renaming =
+        hold(blocker, fn ->
+          CMS.update_field_definition(field, %{name: unique("tagline")}, ctx.opts)
+        end)
+
+      patching = waiting(fn -> bulk_update([high], %{field.name => "Late"}, opts) end)
+
+      unboxed(fn ->
+        Repo.query!("UPDATE posts SET #{set} WHERE id = $1", [Ecto.UUID.dump!(high.id)])
+      end)
+
+      assert %Ash.BulkResult{status: :error, errors: [error]} = Task.await(patching, 10_000)
+      release(blocker)
+      assert {:ok, _renamed} = Task.await(renaming, 10_000)
+
+      assert [%^expected{}] = Ash.Error.to_error_class(error).errors
+      assert row(high).custom_fields == %{}
+    end
+  end
+
   # A bulk write takes the locks on its unique values before its records' own
   # hooks run. Holding one while it waits for the rename would hold up a save
   # that has nothing to do with the renamed field.
