@@ -13,7 +13,7 @@ defmodule KilnCMS.Backups.RescanTest do
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Rescan, Retention}
   alias KilnCMS.Security
-  alias KilnCMS.Test.{BackupDestinations, BackupSchedules, MuteDestinations}
+  alias KilnCMS.Test.{BackupDestinations, BackupSchedules, FakeWebdav, MuteDestinations}
 
   @moduletag :capture_log
   @moduletag :tmp_dir
@@ -390,6 +390,69 @@ defmodule KilnCMS.Backups.RescanTest do
             %{name: "Lying", kind: "chatty_test", settings: %{}},
             actor: admin
           )
+    end
+  end
+
+  # One file of a set the store says too little about: recorded without it,
+  # the rest would pass for a whole backup, for good.
+  describe "a set with a file the listing can't vouch for" do
+    @dav "/dav/files/alice"
+
+    for {what, missing} <- [{"media archive", :media}, {"dump", :db}] do
+      test "WebDAV: no size for the #{what}: reported, nothing recorded", %{admin: admin} do
+        fake = FakeWebdav.start(dav_root: @dav)
+        base = @dav <> "/Backups"
+        old = DateTime.add(DateTime.utc_now(), -30, :day)
+
+        Backups.create_backup_destination!(
+          %{
+            name: "cloud",
+            kind: "webdav",
+            settings: %{"url" => "https://dav.test" <> base, "username" => "alice"},
+            secrets: %{"password" => "app-password-123"}
+          },
+          actor: admin
+        )
+
+        files = %{db: "db/#{dump(@a)}", media: "media/kiln-media-#{@a}.tar.gz"}
+        {unsized, sized} = Map.pop!(files, unquote(missing))
+        for {_kind, file} <- sized, do: FakeWebdav.put_file(fake, "#{base}/#{file}", "x", old)
+        FakeWebdav.mkdir(fake, "#{base}/#{Path.dirname(unsized)}")
+
+        extra = fn p ->
+          "<#{p}response><#{p}href>#{base}/#{unsized}</#{p}href><#{p}propstat><#{p}prop>" <>
+            "<#{p}resourcetype/></#{p}prop><#{p}status>HTTP/1.1 200 OK</#{p}status>" <>
+            "</#{p}propstat></#{p}response>"
+        end
+
+        FakeWebdav.inject(fake, :propfind, {:extra, extra},
+          path: "#{base}/#{Path.dirname(unsized)}"
+        )
+
+        assert {:ok, %{registered: []} = result} = Backups.rescan(admin)
+        assert %{state: :failed, error: error} = store(result, "cloud")
+        assert error =~ "doesn't tell the size of #{unsized}"
+        assert stamps() == []
+
+        # Once the server tells it, the whole set is recorded.
+        FakeWebdav.put_file(fake, "#{base}/#{unsized}", "x", old)
+        assert {:ok, %{registered: [set]}} = Backups.rescan(admin)
+        assert set.components == [:db, :media]
+      end
+    end
+
+    test "a media archive that is a link: reported, nothing recorded",
+         %{admin: admin, sites: sites} = context do
+      nas = site!(context, "nas")
+      put!(nas.path, dump(@a))
+      archive = "kiln-media-#{@a}.tar.gz"
+      File.write!(Path.join(sites, "elsewhere.tar.gz"), "media")
+      File.ln_s!(Path.join(sites, "elsewhere.tar.gz"), Path.join([nas.path, "media", archive]))
+
+      assert {:ok, %{registered: []} = result} = Backups.rescan(admin)
+      assert %{state: :failed, error: error} = store(result, "nas")
+      assert error =~ "#{archive} is not a regular file"
+      assert stamps() == []
     end
   end
 

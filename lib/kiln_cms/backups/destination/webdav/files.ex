@@ -389,19 +389,31 @@ defmodule KilnCMS.Backups.Destination.Webdav.Files do
   end
 
   @doc """
-  The whole backup files in `subdir`: not folders, with a size, and with
-  names a listing may answer (`RemotePath.listed_name?/1`). A missing
-  `subdir` is none.
+  The whole backup files in `subdir`: those with names a listing may answer
+  (`RemotePath.listed_name?/1`). A missing `subdir` is none.
+
+  One of them without a size, or that is a folder, fails the listing. Left
+  out, its backup would be judged by its other files: a rescan would record
+  half of it as whole, for good (#3838).
   """
   @spec list(Client.t(), Target.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def list(client, target, subdir) do
     with {:ok, entries} <- entries(client, target, subdir) do
-      {:ok,
-       for %{collection?: false, bytes: bytes, name: name, mtime: mtime} <- entries,
-           is_integer(bytes) and RemotePath.listed_name?(name) do
-         %{subdir: subdir, name: name, bytes: bytes, mtime: mtime}
-       end
-       |> Enum.sort_by(& &1.name)}
+      files = Enum.filter(entries, &RemotePath.listed_name?(&1.name))
+
+      case Enum.find(files, &(&1.collection? or is_nil(&1.bytes))) do
+        nil ->
+          {:ok,
+           files
+           |> Enum.map(&%{subdir: subdir, name: &1.name, bytes: &1.bytes, mtime: &1.mtime})
+           |> Enum.sort_by(& &1.name)}
+
+        %{collection?: true, name: name} ->
+          {:error, {:permanent, "#{subdir}/#{name} on the server is a folder, not a file"}}
+
+        %{name: name} ->
+          {:error, {:permanent, "the server doesn't tell the size of #{subdir}/#{name}"}}
+      end
     end
   end
 

@@ -47,6 +47,8 @@ defmodule KilnCMS.Test.FakeWebdav do
       dav_root: dav_root,
       above_root: Keyword.get(opts, :above_root, 404),
       host: Keyword.get(opts, :host, "dav.test"),
+      # `false`: no `getcontentlength` for any file.
+      sizes: Keyword.get(opts, :sizes, true),
       tree: tree,
       injections: [],
       log: []
@@ -409,9 +411,8 @@ defmodule KilnCMS.Test.FakeWebdav do
            "<#{p}getcontentlength/>"}
 
         :file ->
-          {"<#{pp}resourcetype/>" <>
-             "<#{pp}getcontentlength>#{byte_size(node.body)}</#{pp}getcontentlength>" <> modified,
-           ""}
+          size = "<#{pp}getcontentlength>#{byte_size(node.body)}</#{pp}getcontentlength>"
+          {"<#{pp}resourcetype/>" <> if(state.sizes, do: size, else: "") <> modified, ""}
       end
 
     missing =
