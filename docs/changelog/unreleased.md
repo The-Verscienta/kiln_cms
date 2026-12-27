@@ -873,3 +873,12 @@ carries the reasoning.
   - **Installs.** CI and the image build hold to the committed lockfiles, and npm runs no install scripts.
   - **npm advisories.** Dependabot groups its pull requests for them, and opens no routine npm updates.
   - **Actions.** Every GitHub Action, GitHub's own included, is pinned to a commit, and a test fails on one that isn't.
+
+<a id="ash-3-43-advisories"></a>
+
+- **`ash` 3.42.1 → 3.43.0 and `ash_json_api` 1.8.0 → 1.9.0 fix seven upstream advisories.** They were published on 2026-12-26 and concern fields hidden by field policies, filter input, and filter checks that name the actor.
+  - **`ash`:** [GHSA-387c-69m2-f84c](https://github.com/ash-project/ash/security/advisories/GHSA-387c-69m2-f84c) (high), [GHSA-pjjf-9wr5-2qg4](https://github.com/ash-project/ash/security/advisories/GHSA-pjjf-9wr5-2qg4), [GHSA-35qg-5ggg-xq97](https://github.com/ash-project/ash/security/advisories/GHSA-35qg-5ggg-xq97), [GHSA-5hwm-3jc5-p5wq](https://github.com/ash-project/ash/security/advisories/GHSA-5hwm-3jc5-p5wq), [GHSA-6g69-v6gw-9j92](https://github.com/ash-project/ash/security/advisories/GHSA-6g69-v6gw-9j92), [GHSA-pcf2-cch2-ff94](https://github.com/ash-project/ash/security/advisories/GHSA-pcf2-cch2-ff94).
+  - **`ash_json_api`:** [GHSA-6f3x-5xr2-7x23](https://github.com/ash-project/ash_json_api/security/advisories/GHSA-6f3x-5xr2-7x23).
+  - **The OpenAPI document** now lists the length and range limits the API already applied, the `meta`, `links` and `jsonapi` members of a response, and an array parameter under the name a request uses (`tag_ids[]`). If you generate a client from it, generate it again.
+  - **JSON:API paging.** An empty page past the last or before the first record now links back to the records it came from.
+  - No migration and no new setting.
