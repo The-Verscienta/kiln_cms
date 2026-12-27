@@ -60,11 +60,19 @@ defmodule KilnCMSWeb.TrashLive do
   ]
 
   # An Empty trash of this site still waiting for its backup, or running.
+  # None shown when the jobs can't be read: a second request is then refused
+  # by `Operations.request/3` itself.
   defp emptying(org_id) do
-    Enum.find_value(Operations.in_flight(org_id), fn
-      %{operation: :empty_trash, ref: ref} -> %{ref: ref, status: :waiting, attempt: 1}
-      _other -> nil
-    end)
+    case Operations.in_flight(org_id) do
+      {:ok, ops} ->
+        Enum.find_value(ops, fn
+          %{operation: :empty_trash, ref: ref} -> %{ref: ref, status: :waiting, attempt: 1}
+          _other -> nil
+        end)
+
+      :error ->
+        nil
+    end
   end
 
   # (Re)load the first page of soft-deleted records.
@@ -266,16 +274,33 @@ defmodule KilnCMSWeb.TrashLive do
     |> put_flash(:info, emptied_flash(totals))
   end
 
-  defp operation_event(socket, %{status: :failed, operation_failed: true}) do
+  # The end of an earlier one, whose killed job was swept while the one asked
+  # for since waits (#3852): the page still shows that one.
+  defp operation_event(
+         %{assigns: %{emptying: %{ref: current}}} = socket,
+         %{status: :failed, ref: ref}
+       )
+       when ref != current,
+       do: socket
+
+  # `backup_held` is missing only from a server on an earlier release, which
+  # had no other sentence.
+  defp operation_event(socket, %{status: :failed, operation_failed: true} = event) do
+    flash =
+      if Map.get(event, :backup_held, true),
+        do:
+          gettext(
+            "Emptying the trash stopped part-way. The backup taken before it is kept until a platform admin releases it."
+          ),
+        else:
+          gettext(
+            "Emptying the trash stopped part-way, and no backup is kept for it. Check what is left before you ask again."
+          )
+
     socket
     |> assign(:emptying, nil)
     |> load_items()
-    |> put_flash(
-      :error,
-      gettext(
-        "Emptying the trash stopped part-way. The backup taken before it is kept until a platform admin releases it."
-      )
-    )
+    |> put_flash(:error, flash)
   end
 
   defp operation_event(socket, %{status: :failed, message: message}) do

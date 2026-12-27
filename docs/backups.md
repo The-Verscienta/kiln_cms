@@ -9690,6 +9690,7 @@ change, never a path. Nothing was deleted. The usual causes:
 |---|---|
 | a backup failure (`pg_dump` missing, no space, …) | Fix it as for any backup ([In-app backups](#in-app-backups-484)), then try again. |
 | three operations are already waiting for a backup | Try again when one has finished. |
+| the database couldn't be read | Try again. Kiln couldn't tell whether the same operation is already waiting, so it queued nothing, and a form stays open. |
 | "already in progress" | That Empty trash, or that form's delete, is already waiting. |
 | three backups were taken for it and none could be held | Look at the Backups page and the server log for why. |
 | the backup took longer than 2 hours | Try again once backups are quicker, or take one yourself first: a backup that finished within `BACKUP_BEFORE_<OP>_REUSE_MINUTES` is held instead of a new one. |
@@ -9703,6 +9704,11 @@ only its failure is let through, with a warning in the log.
 the deletion itself failed after the backup was held. Some of it may be
 deleted. The backup is kept until a platform admin
 [releases its hold](#release-a-hold).
+
+If it adds "and no backup is kept for it", the deletion ran without a held
+backup (backups were off for it, or `BACKUP_BEFORE_ALLOW_FAILURE` let it
+through), so there is no hold to release. Check what is left before you ask
+again.
 
 #### How it runs
 
@@ -9735,7 +9741,10 @@ hold. Closing the page doesn't stop it.
   deleted anything, so nothing was deleted. Ask again.", and **a form it
   closed is opened again** (#3840), as the admin who asked, when all of
   these hold:
-  - no other delete of that form is queued or running;
+  - no other delete of that form is queued or running. One asked for after
+    the first was killed takes over: if it doesn't delete the form either,
+    it opens it again. If the database can't say, the form stays closed
+    until the next sweep has asked again;
   - that admin is still an admin of the site (and their account exists,
     isn't erased, and isn't held after a restore);
   - the form still exists and is inactive;
@@ -9749,6 +9758,10 @@ hold. Closing the page doesn't stop it.
   becomes `operation_failed` with the error `swept:killed` at once.
   With `KILN_BACKUP_HOLD_SWEEP_CRON=false`, nothing reopens the form. Its
   hold, if it had one, is ended by the sweep as usual.
+
+  A sweep handles killed jobs for up to a minute, oldest first. One that
+  runs out of time leaves the rest to the next, which goes on where it
+  stopped, so jobs it can't settle never keep newer ones waiting.
 
 The per-item **Purge** in the trash, and the nightly purge of old trash, still
 delete without a backup. None of this is in JSON:API, GraphQL or MCP: neither

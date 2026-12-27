@@ -344,7 +344,7 @@ defmodule KilnCMS.Backups.Before do
 
   def describe({:enqueue, _kind}), do: "The operation couldn't be queued. Try again."
 
-  def describe({what, _kind}) when what in [:read_actor, :read_site, :read_holds] do
+  def describe({what, _kind}) when what in [:read_actor, :read_site, :read_holds, :read_jobs] do
     "The database couldn't be read when the operation was about to start, so nothing was " <>
       "deleted. Try again."
   end
