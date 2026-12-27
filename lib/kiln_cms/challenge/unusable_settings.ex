@@ -70,6 +70,8 @@ defmodule KilnCMS.Challenge.UnusableSettings do
   the check hears only when something is posted to it all the same.
 
   Best effort: a failure is logged and never reaches the visitor.
+  That holds only for a caller outside a transaction, as `KilnCMS.Forms.submit/3`
+  is: inside one, a failure here would roll back the caller's work with it.
   """
 
   require Logger
@@ -85,8 +87,8 @@ defmodule KilnCMS.Challenge.UnusableSettings do
   Record that a check of `form`, begun at `checked_at`, found its site's settings
   unusable for `reason`, unless the site has an event since they were last saved.
 
-  `:recorded`, `:already_recorded` (or being recorded now), `:changed` when those are no longer the
-  settings in force, or `:error` (logged).
+  `:recorded`, `:already_recorded` (or being recorded now), `:changed` when those
+  are no longer the settings in force, or `:error` (logged).
   """
   @spec record(map(), SiteSettings.unusable(), DateTime.t()) ::
           :recorded | :already_recorded | :changed | :error
@@ -99,7 +101,10 @@ defmodule KilnCMS.Challenge.UnusableSettings do
   catch
     # A connection that can't be had exits rather than raises. The visitor's
     # entry is not stored yet, so nothing here may take the request with it.
-    :exit, reason -> failed(reason)
+    # Only the checkout's inner reason is logged: its arguments carry the query's
+    # parameters (#3314).
+    :exit, {reason, {DBConnection.Holder, :checkout, _args}} -> failed(exit_text(reason))
+    :exit, reason -> failed(exit_text(reason))
   end
 
   def record(_form, _reason, _checked_at),
@@ -168,6 +173,8 @@ defmodule KilnCMS.Challenge.UnusableSettings do
     end
   end
 
+  defp exit_text(reason), do: Exception.format_exit(reason)
+
   defp failed(error) do
     Logger.warning(
       "Could not record a site's unusable human-verification settings as a security event: " <>
@@ -178,5 +185,6 @@ defmodule KilnCMS.Challenge.UnusableSettings do
   end
 
   defp error_term(%{__exception__: true} = error), do: error
+  defp error_term(text) when is_binary(text), do: RuntimeError.exception(text)
   defp error_term(other), do: RuntimeError.exception(inspect(other))
 end
