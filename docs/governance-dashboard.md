@@ -92,6 +92,9 @@ history (#338) together per content item. Admin-only.
     this is not part of *What readers saw*. The page draws the newest 50 checks
     and says how many there are in all. Each look is one anonymous request from
     Kiln's server, so it says what the page showed Kiln, not what readers saw.
+    When a withdrawal ends as **Still shown**, the site's admins get a notice
+    that opens this page
+    ([webhooks.md](webhooks.md#when-a-withdrawn-page-is-still-shown)).
     The results and how to set it up are in
     [webhooks.md](webhooks.md#check-that-the-page-really-changed).
   - **Export trail (JSON / CSV)** — downloadable compliance records of the

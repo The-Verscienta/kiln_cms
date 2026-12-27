@@ -2314,8 +2314,10 @@ defmodule KilnCMS.Accounts.User do
 
     # Webhook health: email me when a webhook on a site I administer stops
     # getting its deliveries through, or is switched off for it
-    # (`KilnCMS.Webhooks.HealthNotice`). Mutes the email only — the bell row is
-    # always written. One flag for every site the account administers.
+    # (`KilnCMS.Webhooks.HealthNotice`), or when a page still showed an item
+    # after it was withdrawn (`KilnCMS.Readback.StillShownNotice`, #3980). Mutes
+    # the email only — the bell row is always written. One flag for every site
+    # the account administers.
     attribute :notify_on_webhook_failure, :boolean do
       default true
       allow_nil? false

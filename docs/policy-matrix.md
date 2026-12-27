@@ -2373,6 +2373,7 @@ document, drafts included — so they are simply editor-and-up.
 | `mark_read`, `mark_unread` | ✅ | ❌ | ❌ |
 | `notify` (create) | ❌ | ❌ | ⚙️ actor-less only |
 | `unread_about` (the notifier's duplicate check, #1785) | ❌ | ❌ | ⚙️ actor-less only |
+| `about_check` (the notifier's duplicate check for one read-back check, #3980) | ❌ | ❌ | ⚙️ actor-less only |
 | `forget_actor`, `forget_recipient` (erasure: blank the actor on others' rows; delete the erased account's own, #2514) | ❌ | ❌ | ⚙️ actor-less only |
 | `refresh` (replace a collapsing unread row's `title`, `excerpt` and `details`, #2229) | ❌ | ❌ | ⚙️ actor-less only |
 
@@ -2409,6 +2410,14 @@ document, and writes nothing if so (#1785). It answers about a recipient who is
 not the caller, so it is actor-less only. The self-only read policy names its
 three actions rather than `action_type(:read)`, so a read added later matches
 no policy and is refused until it gets one.
+
+`about_check` is `unread_about` for a notice about one read-back check (#3980):
+whether the recipient already has the row about that check, read or not, so a
+job that runs twice writes it once
+(`KilnCMS.Notifications.record_once_per_check!/2`). Marking such a notice read
+when a newer check opens or verifies
+(`KilnCMS.Notifications.mark_still_shown_read/4`) is done as the recipient, as
+for a backup notice.
 
 An actor-less *read* (of the three self-only reads) is fail-closed for free: `^actor(:id)` templates to `nil`,
 the filter reduces to `user_id == NULL`, and no row satisfies it.
@@ -2474,6 +2483,13 @@ switches the target off. What the pages then showed is written by the
 webhook pipeline's system actor alone, and no person can write or delete a
 result. The `prune_readback_checks` AshOban trigger runs under the
 `AshObanInteraction` bypass.
+
+When a withdrawal's check ends with the page still showing the document,
+`KilnCMS.Readback.StillShownWorker` tells the same admins of the check's site as
+hear of a failing webhook (`KilnCMS.Webhooks.HealthNotice.recipients/1`, #3980).
+It reads the check as `Webhooks.system/0` and the site as `Accounts.system/0`,
+both with `authorize_with: :error`, so a refused read fails the job instead of
+passing for "no check". `User.notify_on_webhook_failure` mutes the email only.
 
 ## The API-key axis
 

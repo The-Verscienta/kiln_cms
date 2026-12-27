@@ -49,7 +49,8 @@ defmodule KilnCMSWeb.WebhookLive do
   """
   use KilnCMSWeb, :live_view
 
-  import KilnCMSWeb.WebhookLive.ReadbackTargets, only: [readback_targets: 1]
+  import KilnCMSWeb.WebhookLive.ReadbackTargets,
+    only: [readback_targets: 1, focus_after_removal: 1]
 
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS
@@ -69,6 +70,7 @@ defmodule KilnCMSWeb.WebhookLive do
      |> assign(:edit, nil)
      |> assign(:readback_edit, nil)
      |> assign(:readback_openings, 0)
+     |> assign(:readback_removed, nil)
      |> assign(:content_types, CMS.ContentTypes.options(socket.assigns.current_org))
      |> assign(:revealed, MapSet.new())
      |> assign(:rotated, MapSet.new())
@@ -489,7 +491,8 @@ defmodule KilnCMSWeb.WebhookLive do
        case CMS.destroy_readback_target(target, actor: actor, tenant: org) do
          :ok ->
            socket
-           |> assign(:readback_edit, nil)
+           |> update(:readback_edit, &unless_editing(&1, target))
+           |> assign(:readback_removed, target)
            |> load_endpoints()
            |> put_flash(:info, gettext("Page address removed."))
 
@@ -498,6 +501,11 @@ defmodule KilnCMSWeb.WebhookLive do
        end
      end)}
   end
+
+  # The removed address's form goes with it. Another's stays open, with what was
+  # typed in it: closing it would hand the focus to that form's own button.
+  defp unless_editing(%{target_id: id}, %{id: id}), do: nil
+  defp unless_editing(edit, _target), do: edit
 
   defp switch_readback(socket, target, active?) do
     %{actor: actor, current_org: org} = socket.assigns
@@ -995,6 +1003,7 @@ defmodule KilnCMSWeb.WebhookLive do
       page_title={@page_title}
       active={:webhooks}
     >
+      <.focus_after_removal target={@readback_removed} />
       <div class="space-y-8">
         <div>
           <Layouts.console_crumb

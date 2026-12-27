@@ -56,6 +56,16 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
         {gettext(
           "After this endpoint answers a webhook, Kiln can request the page it feeds and check that the change is there. Saving an address allows those requests. Results are on the item's governance page."
         )}
+        <a
+          href={docs_url("webhooks.md#check-that-the-page-really-changed")}
+          target="_blank"
+          rel="noopener"
+          class="link inline-flex items-center gap-1 font-medium text-primary-ink"
+        >
+          {gettext("How page checks work")}
+          <.icon name="hero-arrow-top-right-on-square" class="size-3.5" />
+          <span class="sr-only">{gettext("(opens in a new tab)")}</span>
+        </a>
       </p>
 
       <.target_form
@@ -153,6 +163,27 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
         </li>
       </ul>
     </section>
+    """
+  end
+
+  attr :target, :any, required: true, doc: "the `ReadbackTarget` removed last, or nil"
+
+  @doc """
+  Moves the focus to the endpoint's Page checks heading once one of its
+  addresses is removed (#3980): the button that had it went with the row.
+
+  Drawn only after a removal that went through, and once for the page rather
+  than in the endpoint's section, which comes and goes with the endpoint's own
+  form and would take the focus again each time.
+  """
+  def focus_after_removal(assigns) do
+    ~H"""
+    <span
+      :if={@target}
+      id={"readback-removed-#{@target.id}"}
+      phx-mounted={JS.focus(to: "#readback-#{@target.endpoint_id}-title")}
+      hidden
+    ></span>
     """
   end
 
