@@ -179,8 +179,15 @@ defmodule KilnCMSWeb.OpenApi do
     parameters =
       Enum.map(operation.parameters, fn
         %OpenApiSpex.Parameter{name: name} = parameter
-        when name in [:custom_where, "custom_where"] ->
-          %{parameter | description: String.trim(@custom_where_description)}
+        when name in [:custom_where, "custom_where", "custom_where[]"] ->
+          # AshJsonApi 1.9 names every array parameter `name[]`. That is right for
+          # an array of values (`tag_ids[]`), but a condition is an object and
+          # needs an index, so this one keeps its plain name.
+          %{
+            parameter
+            | name: :custom_where,
+              description: String.trim(@custom_where_description)
+          }
 
         other ->
           other

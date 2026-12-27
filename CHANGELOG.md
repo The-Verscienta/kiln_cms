@@ -446,6 +446,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A release image isn't published while its dependency audit fails, and the audit runs every night.**
   It covers every Mix and npm lockfile; npm install scripts are off, and every GitHub Action is pinned to a commit.
   ([#3908](https://github.com/The-Verscienta/kiln_cms/issues/3908) · [#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [#3911](https://github.com/The-Verscienta/kiln_cms/issues/3911) · [long form](docs/changelog/unreleased.md#dependency-audit-release-gate))
+- **`ash` 3.42.1 → 3.43.0 and `ash_json_api` 1.8.0 → 1.9.0 fix seven upstream advisories (one high).**
+  Array parameters are now written `tag_ids[]` in the OpenAPI document, as requests already spell them. No migration and no new setting.
+  ([long form](docs/changelog/unreleased.md#ash-3-43-advisories))
 
 ## [1.18.1] - 2026-12-23
 
