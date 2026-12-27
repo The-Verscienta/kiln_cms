@@ -472,7 +472,8 @@ const Hooks = {
       this._assistRef && this.removeHandleEvent(this._assistRef)
       // Collab prototype: drop this block's claim on the shared Y.Doc (the
       // channel is left once the last block releases it).
-      this.collab && this.collab.release()
+      const room = this.collab || this._leftRoom
+      room && room.release()
     },
   },
   // The content editor's sticky action bar. Each rich-text block's formatting

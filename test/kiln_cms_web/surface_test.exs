@@ -28,7 +28,7 @@ defmodule KilnCMSWeb.SurfaceTest do
     /editor/backups/destinations /editor/backups/download /editor/backups/log
     /editor/backups/runs/:id/log.txt /editor/backups/schedules /editor/backups/settings
     /editor/backups/setup
-    /editor/billing /editor/bot-budgets /editor/branding /editor/calendar /editor/code-injection
+    /editor/billing /editor/bot-budgets /editor/branding /editor/calendar /editor/code-injection /editor/collaboration-refused
     /editor/compliance /editor/configure /editor/content-signing
     /editor/content/:type/:id /editor/content/:type/new
     /editor/content/export.csv /editor/content/export.json

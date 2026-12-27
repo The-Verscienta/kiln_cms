@@ -91,6 +91,8 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
     do: lv |> form("#admin-allowlist-form", allowlist: %{"cidrs" => text}) |> render_submit()
 
   @held "Saved, but not applied yet"
+  @dropped "The new list that was waiting for confirmation was dropped, not applied."
+  @replaces "It replaces the list that was waiting for confirmation."
 
   # Confirms the site's pending list as another admin of it, from `@me`
   # (#2494): what the Confirm button's POST does.
@@ -102,7 +104,7 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       CMS.confirm_site_admin_allowlist(row, %{pending_at: row.pending_at},
         actor: admin,
         tenant: site.id,
-        context: %{client_ip: @me}
+        context: %{client_ip: @me, socket_ip: @me}
       )
 
     row
@@ -263,6 +265,7 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       html = lv |> element("#admin-allowlist-turn-off") |> render_click()
 
       assert html =~ "Admin allowlist turned off."
+      assert html =~ @dropped
       assert stored(site) == []
       refute has_element?(lv, "#admin-allowlist-pending")
     end
@@ -458,6 +461,78 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
 
       assert has_element?(lv, ~s(#admin-allowlist-confirm-form input[name="_csrf_token"]))
       refute has_element?(lv, "#admin-allowlist-confirm[disabled]")
+    end
+
+    test "a save that ends a pending list says so; one that ends none does not (#3941)", %{
+      conn: conn,
+      site: site
+    } do
+      {:ok, lv, _html} = open(conn, site)
+
+      html = submit(lv, "203.0.113.0/24")
+      assert html =~ @held
+      refute html =~ @replaces
+
+      html = submit(lv, "203.0.113.0/25")
+      assert html =~ @held
+      assert html =~ @replaces
+
+      confirm!(site)
+
+      html = submit(lv, "203.0.113.0/24")
+      refute html =~ @dropped
+      refute html =~ @held
+
+      # Narrow, then widen: the widening save applies and drops the held one.
+      submit(lv, "203.0.113.0/25")
+      html = submit(lv, "203.0.0.0/16")
+      assert html =~ @dropped
+      assert stored(site) == ["203.0.0.0/16"]
+    end
+
+    test "the Confirm form carries this admin's token for this list (#3941)", %{
+      conn: conn,
+      site: site
+    } do
+      admin = user_of(site, :admin)
+
+      conn = conn |> from(site, @me) |> log_in(admin)
+
+      {:ok, row} =
+        CMS.save_site_admin_allowlist(%{cidrs: ["203.0.113.0/24"]},
+          actor: user_of(site, :admin),
+          tenant: site.id,
+          context: %{client_ip: @me}
+        )
+
+      token = fn html ->
+        html
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("#admin-allowlist-live-address")
+        |> LazyHTML.attribute("value")
+        |> List.first()
+      end
+
+      # The page before its socket connects has seen no live address: no token,
+      # and no button that would only be refused.
+      dead = conn |> get(~p"/editor/admin-allowlist") |> html_response(200)
+      assert token.(dead) in [nil, ""]
+
+      assert dead
+             |> LazyHTML.from_document()
+             |> LazyHTML.query("#admin-allowlist-confirm[disabled]")
+             |> Enum.count() == 1
+
+      {:ok, lv, _html} = live(conn, ~p"/editor/admin-allowlist")
+      signed = lv |> render() |> token.()
+
+      assert {:ok, @me} =
+               KilnCMSWeb.AdminAllowlistConfirmation.verify(
+                 signed,
+                 admin.id,
+                 site.id,
+                 row.pending_at
+               )
     end
 
     test "Discard drops the new list and keeps the current one", %{conn: conn, site: site} do

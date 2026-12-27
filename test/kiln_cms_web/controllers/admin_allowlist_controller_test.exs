@@ -12,6 +12,7 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
   alias KilnCMS.Security
+  alias KilnCMSWeb.AdminAllowlistConfirmation, as: Confirmation
 
   @password "password1234!"
   @me {203, 0, 113, 7}
@@ -81,11 +82,19 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
     row
   end
 
-  defp confirm(conn, site, address, user, pending_at) do
+  # What the page's form posts. `:live` is the address of the page's live
+  # connection (the request's unless given), `:token` replaces its whole token.
+  defp confirm(conn, site, address, user, pending_at, opts \\ []) do
+    token =
+      Keyword.get_lazy(opts, :token, fn ->
+        user && Confirmation.sign(user.id, site.id, pending_at, Keyword.get(opts, :live, address))
+      end)
+
     conn
     |> from(site, address, user)
     |> post(~p"/editor/admin-allowlist/confirm", %{
-      "pending_at" => DateTime.to_iso8601(pending_at)
+      "pending_at" => DateTime.to_iso8601(pending_at),
+      "live_address" => token
     })
   end
 
@@ -168,6 +177,108 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
 
     assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "changed after you loaded"
     assert row(site).cidrs == []
+  end
+
+  describe "the live connection's address (#3941)" do
+    @unchecked "check the address of this page"
+
+    test "a missing, forged, expired or mangled token is refused", %{conn: conn, site: site} do
+      held = hold!(site, ["203.0.113.0/24"])
+      admin = member(site, :admin)
+      good = Confirmation.sign(admin.id, site.id, held.pending_at, @me)
+
+      expired =
+        Confirmation.sign(admin.id, site.id, held.pending_at, @me,
+          signed_at: System.system_time(:second) - 601
+        )
+
+      for token <- [nil, "", "forged", good <> "x", %{"a" => "b"}, expired] do
+        conn = confirm(conn, site, @me, admin, held.pending_at, token: token)
+
+        assert redirected_to(conn) == "/editor/admin-allowlist"
+        assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ @unchecked
+      end
+
+      assert row(site).cidrs == []
+      assert row(site).pending_cidrs == ["203.0.113.0/24"]
+      assert confirmed_events(site) == []
+
+      # The control: the same request with the page's own token goes through.
+      conn = confirm(conn, site, @me, admin, held.pending_at, token: good)
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "confirmed"
+    end
+
+    test "another admin's, another site's and another list's token are refused", %{
+      conn: conn,
+      site: site
+    } do
+      held = hold!(site, ["203.0.113.0/24"])
+      admin = member(site, :admin)
+      earlier = DateTime.add(held.pending_at, -1, :microsecond)
+
+      for token <- [
+            Confirmation.sign(member(site, :admin).id, site.id, held.pending_at, @me),
+            Confirmation.sign(admin.id, org("aalctl-b").id, held.pending_at, @me),
+            Confirmation.sign(admin.id, site.id, earlier, @me)
+          ] do
+        conn = confirm(conn, site, @me, admin, held.pending_at, token: token)
+        assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ @unchecked
+      end
+
+      assert row(site).cidrs == []
+    end
+
+    test "a live connection the new list leaves out is refused, naming it", %{
+      conn: conn,
+      site: site
+    } do
+      held = hold!(site, ["203.0.113.0/24"])
+      v6 = {0x2001, 0xDB8, 0, 0, 0, 0, 0, 9}
+
+      conn = confirm(conn, site, @me, member(site, :admin), held.pending_at, live: v6)
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "2001:db8::9"
+      assert row(site).cidrs == []
+    end
+
+    test "a socket that cannot see its client says so, and the request decides", %{
+      conn: conn,
+      site: site
+    } do
+      held = hold!(site, ["203.0.113.0/24"])
+      conn = confirm(conn, site, @me, member(site, :admin), held.pending_at, live: nil)
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "confirmed"
+      assert row(site).cidrs == ["203.0.113.0/24"]
+    end
+  end
+
+  test "when the current list changed since, it says to save again (#3941)", %{
+    conn: conn,
+    site: site
+  } do
+    held = hold!(site, ["203.0.113.0/24"])
+
+    KilnCMS.Repo.query!(
+      "UPDATE site_admin_allowlist SET restrict_sign_in = false WHERE org_id = $1",
+      [Ecto.UUID.dump!(site.id)]
+    )
+
+    conn = confirm(conn, site, @me, member(site, :admin), held.pending_at)
+
+    assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Save the new list again"
+    assert row(site).cidrs == []
+  end
+
+  test "the page a refused collaboration connection settles on is a 403 of its own (#3941)", %{
+    conn: conn,
+    site: site
+  } do
+    for user <- [nil, member(site, :editor)] do
+      html = conn |> from(site, @me, user) |> get(~p"/editor/collaboration-refused")
+      assert html_response(html, 403) =~ "Editing together isn&#39;t available from this network"
+      assert get_resp_header(html, "cache-control") |> Enum.join() =~ "no-store"
+    end
   end
 
   test "with nothing pending it says so", %{conn: conn, site: site} do

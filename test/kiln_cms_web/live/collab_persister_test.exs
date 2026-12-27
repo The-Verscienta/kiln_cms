@@ -168,6 +168,37 @@ defmodule KilnCMSWeb.CollabPersisterTest do
   # It used to keep counting, so with the lowest id it stayed the persister:
   # the room's peers stood down for a tab whose form holds none of the room's
   # text, and nobody saved it. It stays in the roster.
+  # #3941: a tab the admin allowlist refuses leaves the room and saves its own
+  # text. When the persister saved since, that text is held, and the page must
+  # be able to tell (`assets/js/collab_refusal.js` reads both attributes).
+  test "a co-editor that leaves the room after the persister saved is held, and says so", %{
+    conn: conn
+  } do
+    {low, high} = two_editors()
+    page = CMS.create_page!(%{title: "Original", slug: slug()}, actor: low)
+
+    {:ok, lv_low, _} = conn |> log_in(low) |> live(~p"/editor/content/page/#{page.id}")
+    {:ok, lv_high, _} = build_conn() |> log_in(high) |> live(~p"/editor/content/page/#{page.id}")
+    await(lv_low, &(&1 =~ "2 editing"))
+    await(lv_high, &(&1 =~ "2 editing"))
+
+    lv_high |> form("#page-editor", form: %{title: "From high"}) |> render_change()
+    await(lv_high, fn _html -> has_element?(lv_high, ~s(#page-editor[data-synced="true"])) end)
+    assert has_element?(lv_high, ~s(#page-editor[data-conflict="false"]))
+
+    lv_low |> form("#page-editor", form: %{title: "From low"}) |> render_change()
+    send(lv_low.pid, :autosave)
+    await(lv_low, &(&1 =~ "Saved"))
+
+    render_hook(lv_high, "collab_unavailable", %{})
+    lv_high |> form("#page-editor", form: %{title: "From high, alone"}) |> render_change()
+    send(lv_high.pid, :autosave)
+
+    await(lv_high, fn _html -> has_element?(lv_high, ~s(#page-editor[data-conflict="true"])) end)
+    assert has_element?(lv_high, ~s(#page-editor[data-dirty="true"][data-synced="false"]))
+    assert CMS.get_page!(page.id, actor: low).title == "From low"
+  end
+
   test "a solo tab with the lowest id hands persistence to the room", %{conn: conn} do
     {low, high} = two_editors()
     page = CMS.create_page!(%{title: "Fallback", slug: slug()}, actor: low)

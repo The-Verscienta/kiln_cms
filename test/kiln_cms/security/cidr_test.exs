@@ -423,4 +423,43 @@ defmodule KilnCMS.Security.CidrTest do
       end
     end
   end
+
+  describe "union_covers?/2 (#3941)" do
+    test "adjacent, overlapping, unordered and nested ranges cover together" do
+      assert Cidr.union_covers?(["203.0.113.0/24", "203.0.112.0/24"], "203.0.112.0/23")
+
+      assert Cidr.union_covers?(
+               ["203.0.112.0/23", "203.0.113.0/24", "203.0.114.0/23"],
+               "203.0.112.0/22"
+             )
+
+      assert Cidr.union_covers?(["203.0.0.0/16"], "203.0.113.0/24")
+      assert Cidr.union_covers?(["2001:db8:0:1::/64", "2001:db8::/64"], "2001:db8::/63")
+    end
+
+    test "a gap of one address, at either end or inside, is not covered" do
+      refute Cidr.union_covers?(["203.0.113.0/31", "203.0.113.2/32"], "203.0.113.0/30")
+      refute Cidr.union_covers?(["203.0.113.1/32", "203.0.113.2/31"], "203.0.113.0/30")
+
+      refute Cidr.union_covers?(
+               ["203.0.113.0/32", "203.0.113.2/31"],
+               "203.0.113.0/30"
+             )
+
+      refute Cidr.union_covers?(["2001:db8::/64"], "2001:db8::/63")
+      refute Cidr.union_covers?([], "203.0.113.0/24")
+    end
+
+    test "IPv4-mapped IPv6 is the IPv4 range it means; the families don't mix otherwise" do
+      assert Cidr.union_covers?(["::ffff:203.0.113.0/121", "203.0.113.128/25"], "203.0.113.0/24")
+      assert Cidr.union_covers?(["203.0.113.0/24"], "::ffff:203.0.113.0/120")
+      refute Cidr.union_covers?(["2000::/8"], "203.0.113.0/24")
+      refute Cidr.union_covers?(["203.0.113.0/24"], "2001:db8::/64")
+    end
+
+    test "entries that don't parse cover nothing" do
+      refute Cidr.union_covers?(["garbage"], "203.0.113.0/24")
+      assert Cidr.union_covers?(["garbage", "203.0.113.0/24"], "203.0.113.0/24")
+    end
+  end
 end

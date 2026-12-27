@@ -260,3 +260,14 @@ end
 with {:ok, days} <- Env.integer_in("KILN_DOCUMENT_EVENT_RETENTION_DAYS", 0, 36_500) do
   config :kiln_cms, :document_event_retention_days, days
 end
+
+# ## Admin allowlists that lapse unconfirmed (#3941)
+#
+# When a changed admin allowlist nobody confirmed within its 10 minutes is
+# recorded as lapsed in the site's security log
+# (`KilnCMS.Security.AdminAllowlistLapseWorker`). Every 5 minutes by default;
+# `false` turns it off, and a lapse is then recorded only when the list is
+# next saved.
+if cron = System.get_env("KILN_ADMIN_ALLOWLIST_LAPSE_CRON") do
+  config :kiln_cms, :admin_allowlist_lapse_cron, cron
+end

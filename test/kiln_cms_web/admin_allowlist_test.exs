@@ -914,12 +914,16 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
       {token, jti} = KilnCMS.CollabTokenFixtures.collab_token_and_jti(admin_of(site))
 
-      assert :error =
+      # Let through to be told why (#3941): marked refused, so no topic can be
+      # joined, and closed on its own a moment later.
+      assert {:ok, refused} =
                CollabSocket.connect(
                  %{"token" => token},
                  %Phoenix.Socket{},
                  collab_info(site, an_outside_address())
                )
+
+      assert refused.assigns.allowlist_refused?
 
       assert_received {:refused, %{count: 1}, %{surface: :collab, reason: :not_listed}}
 
@@ -957,6 +961,49 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert Gate.check_connect(:collab, collab_info(site, {203, 0, 113, 50})) == :error
     end
 
+    test "there, a fresh stamp from the page vouches for it, for its own site only (#3941)", %{
+      site: site
+    } do
+      restore_env(:client_ip_header)
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+      info = collab_info(site, {172, 16, 0, 9})
+      now = System.system_time(:second)
+      admitted = %{org_id: site.id, ip: {203, 0, 113, 50}, at: now}
+
+      assert Gate.check_connect(:collab, info, admitted) == {:ok, {203, 0, 113, 50}}
+
+      for stamp <- [
+            nil,
+            %{admitted | at: now - 301},
+            %{admitted | org_id: org("aalw-b").id},
+            %{admitted | ip: {198, 51, 100, 50}}
+          ] do
+        assert Gate.check_connect(:collab, info, stamp) == :error
+      end
+
+      # Through the socket, from the token the editor's page mints.
+      user = admin_of(site)
+      jti = KilnCMS.CollabTokenFixtures.session!(user)
+
+      for {stamp, refused?} <- [{admitted, false}, {%{admitted | at: now - 301}, true}] do
+        token = CollabSocket.token(user, false, jti, stamp)
+
+        assert {:ok, socket} =
+                 CollabSocket.connect(%{"token" => token}, %Phoenix.Socket{}, info)
+
+        assert Map.get(socket.assigns, :allowlist_refused?, false) == refused?
+      end
+    end
+
+    test "a stamp never outweighs an address the socket sees (#3941)", %{site: site} do
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+
+      stamp = %{org_id: site.id, ip: {203, 0, 113, 50}, at: System.system_time(:second)}
+
+      assert Gate.check_connect(:collab, collab_info(site, an_outside_address()), stamp) == :error
+    end
+
     # #2494: on Fly the peer is the proxy; the endpoint's copy of
     # `fly-client-ip` is the client.
     defp via_fly_copy(site, client),
@@ -977,7 +1024,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
       assert socket.assigns.client_ip == {203, 0, 113, 50}
 
-      assert :error =
+      assert {:ok, %{assigns: %{allowlist_refused?: true}}} =
                CollabSocket.connect(
                  %{"token" => token},
                  %Phoenix.Socket{},

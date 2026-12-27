@@ -1351,6 +1351,9 @@ defmodule KilnCMS.CMS do
       # #2494: a narrowing save waits for one of these.
       define :confirm_site_admin_allowlist, action: :confirm_pending
       define :discard_site_admin_allowlist_pending, action: :discard_pending
+      # #3941: the lapse sweep's, the system actor's alone.
+      define :list_lapsed_site_admin_allowlists, action: :lapsed_pending, args: [:saved_by]
+      define :lapse_site_admin_allowlist_pending, action: :lapse_pending
     end
 
     # Per-class delivery ceilings by user agent (#2243). Delivery reads the row

@@ -822,7 +822,7 @@ async function mountCollab(hook, {token, topic, fragment}) {
 
   const handle = acquireDoc(topic, token)
   hook.collab = handle
-  const {firstPeer, solo} = await handle.whenReady
+  const {firstPeer, solo, refused} = await handle.whenReady
   if (hook._destroyed) return
 
   // The room can't be reached (#2772): a refused or timed-out join, or a
@@ -830,19 +830,12 @@ async function mountCollab(hook, {token, topic, fragment}) {
   // the same `rich_text_body` save path as with collaboration off — and leave
   // the room, so a join that succeeds later can't bind a second copy of the
   // text. Nothing was typed before this point: the block had no editor.
-  if (solo) {
-    handle.release()
-    hook.collab = null
-    // Remembered for a socket rejoin, whose new LiveView must hear it again
-    // (`settle`, #3387).
-    hook._fellBack = true
-    // Before the editor exists, so the server hears it ahead of any body push:
-    // this session must save its own text rather than stand down for a
-    // persister that reads the room (`collab_unavailable` in the LiveView).
-    hook.pushEvent("collab_unavailable", {})
-    const notice = hook.el.querySelector("[data-collab-unavailable]")
-    if (notice) notice.hidden = false
-    mountSolo(hook)
+  if (solo) return fallBack(hook, handle)
+
+  // The admin allowlist refused the connection (#3941) and the page is being
+  // reloaded. It mounts an editor only if the person keeps the page.
+  if (refused) {
+    handle.onDetached(() => hook._destroyed || fallBack(hook, handle))
     return
   }
 
@@ -876,6 +869,38 @@ async function mountCollab(hook, {token, topic, fragment}) {
   // (emitUpdate: true), which both syncs it into the CRDT and refreshes the
   // HTML mirror.
   if (seed) hook.editor.commands.setContent(seed, {emitUpdate: true})
+
+  // Taken out of the room with the editor in use (#3941). It stays bound to
+  // this page's copy of the document, which nobody else hears of any more, and
+  // saves through the form from here on.
+  handle.onDetached(({unshared}) => {
+    if (hook._destroyed) return
+    hook.collab = null
+    hook._leftRoom = handle
+    announceSolo(hook)
+    // `_remoteBehind`: others' words this form never took (#3462), which its
+    // next save would otherwise write over.
+    if (unshared || hook._remoteBehind) hook.pushUnshared()
+  })
+}
+
+function fallBack(hook, handle) {
+  handle.release()
+  hook.collab = null
+  // Before the editor exists, so the server hears it ahead of any body push.
+  announceSolo(hook)
+  mountSolo(hook)
+}
+
+// This session must save its own text rather than stand down for a persister
+// that reads the room (`collab_unavailable` in the LiveView). Remembered for a
+// socket rejoin, whose new LiveView must hear it again (`settle`, #3387).
+function announceSolo(hook) {
+  hook._fellBack = true
+  // Refused while the LiveView is away too; `settle` says it then.
+  hook.pushEvent("collab_unavailable", {}).catch(() => {})
+  const notice = hook.el.querySelector("[data-collab-unavailable]")
+  if (notice) notice.hidden = false
 }
 
 // In-context editing (#354): mount TipTap directly into a rendered-page region.
@@ -1082,6 +1107,12 @@ function buildEditor(hook, extensions, content = null, {isRemote = () => false} 
   // the words are in the shared document, but the form lacks them.
   hook.sendAgain = () => (hook.unsavedText() || hook._refused) && pushBody({resent: true})
   hook.unsavedText = () => !hook.collab && hook._edits !== hook._saved
+  // Text the room never got (#3941). It may have been counted as saved, by a
+  // form that left the saving to the room's persister.
+  hook.pushUnshared = () => {
+    hook._edits++
+    pushBody()
+  }
   // By a form with nothing unsaved. Not while LiveView holds its patches back:
   // it would still look the way it did before the change.
   const noteSaved = () => {

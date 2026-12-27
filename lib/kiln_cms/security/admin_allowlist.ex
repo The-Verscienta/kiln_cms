@@ -301,9 +301,11 @@ defmodule KilnCMS.Security.AdminAllowlist do
     * turning the list off (`new` is `[]`) never narrows;
     * turning it on (`active` is `[]`) always does;
     * so does turning "Also restrict sign-in" on while the list is on;
-    * otherwise it narrows when some active entry is not inside a new one
-      (`KilnCMS.Security.Cidr.covers?/2`). An active entry that does not parse
-      admits nobody, so it needs no cover.
+    * otherwise it narrows when the new entries, taken together, leave out
+      some address of an active one (`KilnCMS.Security.Cidr.union_covers?/2`,
+      #3941): splitting a range into its halves does not narrow. An active
+      entry that does not parse admits nobody, so it needs no cover. IPv4 and
+      IPv6 never cover each other, so such a change counts as narrowing.
   """
   @spec narrowing?({[String.t()], boolean()}, {[String.t()], boolean()}) :: boolean()
   def narrowing?({_active, _active_restrict?}, {[], _new_restrict?}), do: false
@@ -315,6 +317,6 @@ defmodule KilnCMS.Security.AdminAllowlist do
 
     active
     |> Enum.flat_map(&parsed/1)
-    |> Enum.any?(fn entry -> not Enum.any?(parsed_new, &Cidr.covers?(&1, entry)) end)
+    |> Enum.any?(&(not Cidr.union_covers?(parsed_new, &1)))
   end
 end
