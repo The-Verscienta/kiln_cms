@@ -164,6 +164,54 @@ defmodule KilnCMS.Security.Cidr do
 
   def covers?(_outer, _inner), do: false
 
+  @doc """
+  Do the ranges `outers`, taken together, hold every address of `inner`?
+  `covers?/2` asks one range at a time; this also counts ranges that only
+  cover `inner` between them, whether they sit side by side or overlap
+  (#3941). Same family only, for `covers?/2`'s reason. An unparseable entry of
+  `outers` covers nothing, and an unparseable `inner` is covered by nothing.
+
+      iex> KilnCMS.Security.Cidr.union_covers?(["10.1.0.0/17", "10.1.128.0/17"], "10.1.0.0/16")
+      true
+
+      iex> KilnCMS.Security.Cidr.union_covers?(["10.1.0.0/17", "10.1.192.0/18"], "10.1.0.0/16")
+      false
+  """
+  @spec union_covers?([String.t() | t()], String.t() | t()) :: boolean()
+  def union_covers?(outers, inner) when is_list(outers) do
+    case parsed(inner) do
+      {:ok, {family, _, _} = inner} ->
+        {first, last} = bounds(inner)
+
+        outers
+        |> Enum.flat_map(&bounds_in(&1, family))
+        |> Enum.sort()
+        |> reaches?(first, last)
+
+      {:error, :invalid} ->
+        false
+    end
+  end
+
+  defp bounds_in(cidr, family) do
+    case parsed(cidr) do
+      {:ok, {^family, _, _} = cidr} -> [bounds(cidr)]
+      _other_family_or_invalid -> []
+    end
+  end
+
+  # Walks the sorted ranges, moving `next` (the first address not yet covered)
+  # past each one that starts at or before it. A range that starts later leaves
+  # a gap, and so do all the ones after it.
+  defp reaches?(_ranges, next, last) when next > last, do: true
+
+  defp reaches?([{from, to} | rest], next, last) when from <= next,
+    do: reaches?(rest, max(next, to + 1), last)
+
+  defp reaches?(_gap_or_none, _next, _last), do: false
+
+  defp bounds({family, net, prefix}), do: {net, net + (1 <<< (@bits[family] - prefix)) - 1}
+
   defp parsed({_, _, _} = cidr), do: {:ok, cidr}
   defp parsed(text), do: parse(text)
 

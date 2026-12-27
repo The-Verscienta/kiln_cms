@@ -18,6 +18,28 @@
         role="alert"
         class="w-full rounded-2xl border border-base-content/10 bg-base-200/40 p-6 sm:p-10"
       >
+        <%= if @reason == :live_connection do %>
+          <p class="text-sm font-medium uppercase tracking-[0.2em] text-base-content/70">
+            {gettext("Network not allowed")}
+          </p>
+          <h1 class="mt-3 text-2xl font-semibold tracking-tight text-balance">
+            {gettext("Editing together isn't available from this network")}
+          </h1>
+          <p class="mt-3 text-base leading-7 text-base-content/70">
+            {gettext(
+              "This page can reach the console, but its live connection for editing together comes from an address this site's administrators haven't approved, or one Kiln can't check right now. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
+            )}
+          </p>
+          <p class="mt-6 text-sm">
+            <a
+              id="collaboration-refused-console"
+              href={~p"/editor"}
+              class="font-medium underline underline-offset-4"
+            >
+              {gettext("Back to the console")}
+            </a>
+          </p>
+        <% end %>
         <%= if @reason == :unavailable do %>
           <h1 class="text-2xl font-semibold tracking-tight text-balance">
             {gettext("Temporarily unavailable")}
@@ -25,7 +47,8 @@
           <p class="mt-3 text-base leading-7 text-base-content/70">
             {gettext("Sign-in is temporarily unavailable. Try again in a minute.")}
           </p>
-        <% else %>
+        <% end %>
+        <%= if @reason == :not_listed do %>
           <p class="text-sm font-medium uppercase tracking-[0.2em] text-base-content/70">
             {gettext("Network not allowed")}
           </p>

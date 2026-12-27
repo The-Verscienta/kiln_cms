@@ -126,6 +126,9 @@ Every summary line below that was shortened links to its own entry there.
 - **API clients that validate against the OpenAPI document strictly: after a rollback to this release, `state` and `audience` can answer a value outside the documented list.**
   Accounts and records holding such a value then need an admin; a role chosen or an audience dropped here is not put back by rolling forward. No migration.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#roles-audiences-and-states-upgrade))
+- **If a script confirms an admin allowlist, pass `socket_ip` as well as `client_ip`. Save any list that is waiting for confirmation again after the upgrade.**
+  Lists that lapsed under an earlier release are recorded in the security log at the first run after the upgrade. One expand-only migration.
+  ([#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirmation-upgrade))
 
 ### Added
 
@@ -198,6 +201,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A platform admin can rotate the ML-DSA-65 key Kiln generated, at Configure → Outbound → Content signing or from a shell, and what the old key signed keeps verifying.**
   Save the new public key outside the database. Rotating doesn't revoke: if the key leaked, also list its id in `KILN_PROVENANCE_REVOKED_KEY_IDS`. No migration.
   ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-key-rotation))
+- **Kiln tells a site's admins when a withdrawn page is still shown.**
+  When a page check ends "Still shown" after a withdrawal, they get a notification, and an email if they have webhook failure emails on.
+  ([#3980](https://github.com/The-Verscienta/kiln_cms/issues/3980) · [long form](docs/changelog/unreleased.md#withdrawn-page-still-shown))
 
 ### Changed
 
@@ -260,6 +266,12 @@ Every summary line below that was shortened links to its own entry there.
 - **The security log shows more stored values as words, and every metadata key has a label.**
   A two-step sign-in requirement changed from the server console reads "the server operator"; the two-step sign-in page uses the log's wording. The CSV is unchanged.
   ([#3943](https://github.com/The-Verscienta/kiln_cms/issues/3943) · [long form](docs/changelog/unreleased.md#security-log-value-labels))
+- **Confirming a new admin allowlist also checks your page's live connection and that the current list hasn't changed; a list that lapses is recorded; and a refused collaboration connection reloads the page.**
+  Splitting a range into parts that cover the same addresses no longer needs a confirmation.
+  ([#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirmation))
+- **The releasing guide describes how a security fix is built privately and released.**
+  A fix stays in the advisory's private fork until its release and advisory are ready, then all of it goes public in one window.
+  ([#3920](https://github.com/The-Verscienta/kiln_cms/issues/3920) · [long form](docs/changelog/unreleased.md#security-releases-guide))
 
 ### Fixed
 
@@ -440,6 +452,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A retention pass on an SFTP destination looks up a path with accented folder names once, not for every file.**
   A folder renamed during the pass is found again, and a missing folder never reads as "nothing to prune".
   ([#3765](https://github.com/The-Verscienta/kiln_cms/issues/3765) · [long form](docs/changelog/unreleased.md#sftp-retention-one-lookup))
+- **A form whose delete was interrupted opens again when a second delete doesn't go through either, and a failed deletion no longer says a backup is kept when none is.**
+  Kiln also refuses the request when it can't read which operations are already waiting.
+  ([#3852](https://github.com/The-Verscienta/kiln_cms/issues/3852) · [long form](docs/changelog/unreleased.md#pre-operation-backup-edge-cases))
 
 ### Security
 

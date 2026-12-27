@@ -1963,6 +1963,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "(opens in a new tab)"
 msgstr "(s'ouvre dans un nouvel onglet)"
@@ -3266,6 +3267,11 @@ msgstr "Un nombre entier d’étoiles, de 1 au maximum, pour présélectionner c
 #, elixir-autogen, elixir-format
 msgid "A whole number. For a count, a quantity, a rank or a year."
 msgstr "Un nombre entier. Pour un décompte, une quantité, un rang ou une année."
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "A withdrawn page was still shown"
+msgstr "Une page retirée était encore affichée"
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
@@ -5880,6 +5886,7 @@ msgstr "Retour à la configuration"
 msgid "Back to sign in"
 msgstr "Retour à la connexion"
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
 msgid "Back to the console"
@@ -10496,6 +10503,11 @@ msgstr "Suppression du formulaire %{name}"
 
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
+msgid "Deleting the form failed, and no backup is kept for it. Check what is left before you ask again."
+msgstr "La suppression du formulaire a échoué et aucune sauvegarde n'est conservée pour cette opération. Vérifiez ce qu'il reste avant de la redemander."
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
 msgid "Deleting the form failed. The backup taken before it is kept until a platform admin releases it."
 msgstr "La suppression du formulaire a échoué. La sauvegarde faite avant est conservée jusqu'à ce qu'un administrateur de la plateforme la libère."
 
@@ -11587,6 +11599,11 @@ msgstr "Modification sur place"
 msgid "Editing the linked records"
 msgstr "Modification des enregistrements liés"
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "Editing together isn't available from this network"
+msgstr "L'édition à plusieurs n'est pas disponible depuis ce réseau"
+
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
 msgid "Editing, review and delivery in one application you run yourself."
@@ -11968,6 +11985,11 @@ msgstr "Le vidage de la corbeille attend une sauvegarde de la base de données. 
 #, elixir-autogen, elixir-format
 msgid "Emptying the trash after a backup. This page updates when it's done; you can leave it."
 msgstr "Vidage de la corbeille après une sauvegarde. Cette page se met à jour une fois l'opération terminée ; vous pouvez la quitter."
+
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "Emptying the trash stopped part-way, and no backup is kept for it. Check what is left before you ask again."
+msgstr "Le vidage de la corbeille s'est arrêté en cours de route et aucune sauvegarde n'est conservée pour cette opération. Vérifiez ce qu'il reste avant de le redemander."
 
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
@@ -14933,6 +14955,11 @@ msgstr "Fréquence"
 msgid "How often an event repeats, such as every Tuesday. Use it alongside a date & time range, which says when it starts."
 msgstr "La fréquence de répétition d'un événement, par exemple chaque mardi. À utiliser avec un intervalle de date et heure, qui indique le début."
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "How page checks work"
+msgstr "Comment fonctionnent les vérifications de page"
+
 #: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -15899,6 +15926,11 @@ msgstr "Elle gère des réglages valables pour toute l’installation : seul un 
 msgid "It may belong to a different site, or your registration here may still be waiting for approval. If you meant to use another account, sign out and sign in with that one."
 msgstr "Il appartient peut-être à un autre site, ou votre inscription ici attend encore d’être approuvée. Si vous vouliez utiliser un autre compte, déconnectez-vous et connectez-vous avec celui-ci."
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "It replaces the list that was waiting for confirmation."
+msgstr "Elle remplace la liste qui attendait une confirmation."
+
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "It was never known whether the endpoint answered the webhook, so the page was not looked at."
@@ -16344,6 +16376,11 @@ msgstr "Kiln conserve aussi une clé qu’il a générée, qui ne signe pas tant
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
 msgstr "Kiln ne voit pas votre adresse réelle."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln couldn't check the address of this page's live connection. Reload the page, then confirm again."
+msgstr "Kiln n'a pas pu vérifier l'adresse de la connexion en direct de cette page. Rechargez la page, puis confirmez à nouveau."
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -30323,6 +30360,11 @@ msgstr "La date et l'heure actuelles"
 msgid "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses."
 msgstr "La liste actuelle s'applique jusqu'à ce que quelqu'un confirme la nouvelle depuis un réseau qui y figure. Si personne ne le fait avant %{time} UTC, elle expire."
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The current list changed after the new one was saved, or Kiln was being upgraded at the time. Save the new list again, then confirm it."
+msgstr "La liste actuelle a changé après l'enregistrement de la nouvelle, ou Kiln était en cours de mise à niveau à ce moment-là. Enregistrez à nouveau la nouvelle liste, puis confirmez-la."
+
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "The custom role you picked was not applied."
@@ -31024,6 +31066,11 @@ msgstr "La nouvelle clé de sauvegarde"
 msgid "The new key"
 msgstr "La nouvelle clé"
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The new list doesn't include %{ip}, the address of this page's live connection, so confirming it would lock you out of the console. Discard it, then save a list with both of your addresses."
+msgstr "La nouvelle liste ne contient pas %{ip}, l'adresse de la connexion en direct de cette page : la confirmer vous bloquerait l'accès à la console. Abandonnez-la, puis enregistrez une liste avec vos deux adresses."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your address %{ip}, so you can't confirm it from here."
@@ -31033,6 +31080,11 @@ msgstr "La nouvelle liste n'inclut pas votre adresse %{ip} : vous ne pouvez pas 
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your current address, %{ip}, so it can't be confirmed from here. Confirm it from a network on the list, or discard it."
 msgstr "La nouvelle liste n'inclut pas votre adresse actuelle, %{ip} : elle ne peut pas être confirmée d'ici. Confirmez-la depuis un réseau de la liste, ou abandonnez-la."
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new list that was waiting for confirmation was dropped, not applied."
+msgstr "La nouvelle liste qui attendait une confirmation a été abandonnée, sans être appliquée."
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
@@ -31134,6 +31186,11 @@ msgstr "La page porte le marqueur de retrait"
 #, elixir-autogen, elixir-format
 msgid "The page did not answer in time."
 msgstr "La page n'a pas répondu à temps."
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "The page fed by %{endpoint} still showed it when Kiln last looked, on %{time} UTC."
+msgstr "La page alimentée par %{endpoint} l'affichait encore quand Kiln l'a consultée pour la dernière fois, le %{time} UTC."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
@@ -32969,6 +33026,11 @@ msgstr "Cet article est réservé aux membres"
 #, elixir-autogen, elixir-format
 msgid "This opens on %{host}, where you sign in again."
 msgstr "Cela s'ouvre sur %{host}, où vous vous reconnectez."
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "This page can reach the console, but its live connection for editing together comes from an address this site's administrators haven't approved, or one Kiln can't check right now. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
+msgstr "Cette page peut accéder à la console, mais sa connexion en direct pour l'édition à plusieurs provient d'une adresse que les administrateurs de ce site n'ont pas approuvée, ou que Kiln ne peut pas vérifier pour le moment. Les réseaux avec IPv4 et IPv6 peuvent utiliser une adresse différente pour chacun. Demandez à un administrateur du site d'ajouter les deux à la liste d'adresses d'administration."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -35638,8 +35700,8 @@ msgstr "Endpoints de webhook"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "Webhook failures — email me when a webhook on a site I administer stops delivering, or is switched off"
-msgstr "Échecs de webhooks — m'envoyer un e-mail quand un webhook d'un site que j'administre cesse de livrer ou est désactivé"
+msgid "Webhook failures — email me when a webhook on a site I administer stops delivering or is switched off, or when a page still shows an item after it was withdrawn"
+msgstr "Échecs de webhooks — m'envoyer un e-mail quand un webhook d'un site que j'administre cesse de livrer ou est désactivé, ou quand une page affiche encore un élément après son retrait"
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
@@ -39418,6 +39480,11 @@ msgstr "jamais activée"
 #, elixir-autogen, elixir-format
 msgid "new list discarded"
 msgstr "nouvelle liste abandonnée"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "new list lapsed unconfirmed"
+msgstr "nouvelle liste expirée sans confirmation"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

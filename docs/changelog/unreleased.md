@@ -149,6 +149,14 @@ carries the reasoning.
   - **Content exports** leave out records in an unknown state.
   - No migration. See *A column that grants access* under [New values in an atom column](../releasing.md#new-values-in-an-atom-column).
 
+<a id="admin-allowlist-confirmation-upgrade"></a>
+
+- **If a script confirms an admin allowlist, pass `socket_ip` as well as `client_ip` (#3941).** `CMS.confirm_site_admin_allowlist/3` is refused without it. Both go in the call's `context`. Give the address of an admin's live connection: the same as `client_ip`, unless your admins have both IPv4 and IPv6. The [admin allowlist guide](../admin-allowlist.md) has a complete script.
+  - **A list waiting for confirmation during the upgrade can't be confirmed afterwards.** Save it again. The current list keeps applying until then.
+  - **Lists that lapsed under an earlier release** are recorded as lapsed at the first run of the new job, with that run's date.
+  - **Rolling deploy.** A node on the previous release still confirms without the new checks and records no lapse.
+  - New variable `KILN_ADMIN_ALLOWLIST_LAPSE_CRON` (default `*/5 * * * *`; `false` turns the job off). One expand-only migration, `admin_allowlist_pending_active_hash`, adds a nullable column.
+
 ## Added
 
 <a id="editor-changes-list"></a>
@@ -378,6 +386,16 @@ carries the reasoning.
   - **The sweep** now leaves a store alone for the rest of a run after it refused three deletes in a row.
   - No migration. [What to set up first](#form-file-field-upgrade).
 
+<a id="withdrawn-page-still-shown"></a>
+
+- **Kiln tells a site's admins when a withdrawn page is still shown (#3980).** Before, nobody was told when a page check ended "Still shown": you had to go and look, on the item's governance page for instance.
+  - **Who hears about it.** The admins who hear about the site's webhook failures get a notification. Those with the webhook failure emails switched on, which is the default, also get an email. That switch now covers both, and its label says so.
+  - **When.** Once per check, when Kiln has stopped looking and the last answer still showed the item. A check that ended "No usable answer" or "Can't tell" sends nothing.
+  - **What it says.** What Kiln saw and when it last looked. The email names the endpoint with its address masked and leaves out the item's title.
+  - **When it clears.** A newer check of the same item on the same endpoint marks older unread notices read. Nothing is sent if the item is published again first.
+  - **Page checks panel.** Removing an address moves the keyboard focus to the panel's heading and keeps a form you have open for another address. The panel links to the guide.
+  - No migration and no new setting. See [When a withdrawn page is still shown](../webhooks.md#when-a-withdrawn-page-is-still-shown).
+
 ## Changed
 
 <a id="toolchain-otp-29-2"></a>
@@ -505,6 +523,26 @@ carries the reasoning.
 - **The security log shows more stored values as words, and every metadata key has a label (#3943).** An admin allowlist event's `state`, a refused API key's `surface`, and who two-step sign-in is required for now read as words instead of stored values. `requeued`, `expired`, `entry_id` and `file_id` have labels of their own.
   - **Two-step sign-in.** A requirement changed from the server console reads "the server operator" in the log (it was "server console"). The two-step sign-in page takes its wording from the log, so the two can't drift. On that page, a previous choice this release doesn't know is shown as stored instead of being left out.
   - **The CSV is unchanged:** it carries values as stored. See [The security log](../security-events.md).
+
+<a id="admin-allowlist-confirmation"></a>
+
+- **Confirming a new admin allowlist checks more, and a refused collaboration connection reloads the page (#3941).**
+  - **Your live connection is checked too.** On a network with IPv4 and IPv6, a new list can admit the page and lock out its live connection. The page already disabled its button for that; now the server checks both addresses when you confirm, and a refusal names the one the list leaves out.
+  - **The current list must be the one the new list was compared with.** Otherwise you are asked to save again.
+  - **Saving says what became of a list that was waiting:** replaced, or dropped and not applied.
+  - **A list nobody confirms in 10 minutes is recorded** as "new list lapsed unconfirmed" in the security log, once, within about 5 minutes.
+  - **Entries count together.** Replacing a range with parts that cover the same addresses applies at once.
+  - **Collaborative editing.** When the allowlist refuses the connection, the page reloads instead of letting you edit on alone. Unsaved text gets up to 10 seconds to be saved first; if someone else saved meanwhile, the page stays until you have dealt with the conflict banner. If the page loads but the connection is refused again, the tab says that editing together isn't available from this network and stops reloading.
+  - **Where the live connection can't see your address** (a missing platform header, for example), editing together now works on the address the page was loaded from, for 5 minutes at a time, as other console pages do. It was refused before.
+  - See [Admin allowlist](../admin-allowlist.md) and the amendment of 2026-12-26 in [ADR 0019](../decisions/0019-the-admin-allowlist-fails-closed-and-only-the-operator-lifts-it-from-outside.md). [What to do when you upgrade](#admin-allowlist-confirmation-upgrade).
+
+<a id="security-releases-guide"></a>
+
+- **The releasing guide describes how a security fix is built privately and released (#3920).** [Security releases](../releasing.md#security-releases) takes a maintainer from the draft advisory to the published notice.
+  - **Before the window.** The fix is built and reviewed in the advisory's private fork. No CI runs there, so the guide lists the checks to run by hand. The release, the backports and the advisory's public text are prepared before anything is pushed.
+  - **The window.** One order for the pull request, tags, images, advisory and GitHub releases, with what to do when a check is red.
+  - **If it gets out early.** What to save, publish and ship first.
+  - **Policy.** The security policy and the contributing guide say that a security fix lands on `main` together with its release, and that a fix is offered in the private advisory, not in a pull request.
 
 ## Fixed
 
@@ -861,6 +899,16 @@ carries the reasoning.
 <a id="sftp-retention-one-lookup"></a>
 
 - **A retention pass on an SFTP destination looks up its base path once (#3765).** A path with accented or other non-ASCII folder names was resolved against the server (which spelling, composed or decomposed, the folder has) again for every list and every delete. The pass now asks once and remembers the answer for that pass only. If a folder is renamed while the pass runs, the next delete notices the base is gone, asks once more and carries on there; a file is never counted as deleted because its folder went missing. WebDAV destinations still look the path up per call.
+
+<a id="pre-operation-backup-edge-cases"></a>
+
+- **Remaining gaps in backups before Empty trash and form deletes (#3852).**
+  - **A second delete of a form.** A form is closed while its delete waits for a backup. If that job was killed and an admin asked again before the sweep ran, the second job didn't know the form had been open, so when it didn't delete the form either, the form stayed closed. It now knows, unless someone changed the form in between. A delete request and every reopen of a form also take one lock, so a form isn't opened again while a delete of it is queued.
+  - **What the page says.** "The backup taken before it is kept until a platform admin releases it" showed for every deletion that failed part-way. When no backup is held, Forms and Trash now say so and ask you to check what is left.
+  - **A database that doesn't answer.** Kiln took jobs it couldn't read for "nothing is waiting". The request is now refused and the form stays open; a form closed by an interrupted delete is opened by a later sweep.
+  - **Many interrupted jobs.** The sweep looked at the oldest 100 each time, so jobs it couldn't settle could keep newer ones waiting. It now goes through all of them, for up to a minute, and the next sweep goes on where it stopped.
+  - **The pre-migrate log.** In the detail of an unknown failure, a credential of any type now shows as `***`, as does the argument after a command's credential option. A binary that isn't text shows only its size.
+  - No migration and no new environment variable. See [Backups before an editor operation](../backups.md#backups-before-an-editor-operation).
 
 ## Security
 

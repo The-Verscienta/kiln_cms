@@ -7,7 +7,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 
-import {awaitJoin, JOIN_DEADLINE_MS} from "../js/collab_join.js"
+import {awaitJoin, JOIN_DEADLINE_MS, NETWORK_REFUSED} from "../js/collab_join.js"
 
 // The slice of phoenix.js's Push the join uses: `receive(status, cb)` chains,
 // and the test fires a status by hand. Every hook stays registered, the way
@@ -199,4 +199,36 @@ test("a solo outcome is not overturned by a join that answers late", async () =>
 
   assert.deepEqual(await outcome(joined), {solo: "timeout"})
   assert.equal(oks.length, 1)
+})
+
+test("an allowlist refusal is not a solo fallback, and is heard on a rejoin too (#3941)", async () => {
+  const run = () => {
+    const chan = fakeChannel()
+    const heard = []
+    const joined = awaitJoin({
+      chan,
+      socket: fakeSocket(),
+      onOk: () => ({firstPeer: true}),
+      onRefused: () => heard.push("refused"),
+    })
+    return {chan, heard, joined}
+  }
+
+  const first = run()
+  first.chan.fire("error", {reason: NETWORK_REFUSED})
+  assert.deepEqual(await first.joined, {refused: true})
+  assert.deepEqual(first.heard, ["refused"])
+
+  // Joined, then refused when the connection came back.
+  const later = run()
+  later.chan.fire("ok", {})
+  assert.deepEqual(await later.joined, {firstPeer: true})
+  later.chan.fire("error", {reason: NETWORK_REFUSED})
+  assert.deepEqual(later.heard, ["refused"])
+
+  // Any other refusal still ends in the block's own editor.
+  const other = run()
+  other.chan.fire("error", {reason: "unauthorized"})
+  assert.deepEqual(await other.joined, {solo: "unauthorized"})
+  assert.deepEqual(other.heard, [])
 })

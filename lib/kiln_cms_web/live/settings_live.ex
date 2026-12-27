@@ -1396,7 +1396,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   type="checkbox"
                   label={
                     gettext(
-                      "Webhook failures — email me when a webhook on a site I administer stops delivering, or is switched off"
+                      "Webhook failures — email me when a webhook on a site I administer stops delivering or is switched off, or when a page still shows an item after it was withdrawn"
                     )
                   }
                 />

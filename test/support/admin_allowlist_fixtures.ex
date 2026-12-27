@@ -15,9 +15,19 @@ defmodule KilnCMS.AdminAllowlistFixtures do
   def apply_admin_allowlist(attrs, opts) do
     with {:ok, row} <- CMS.save_site_admin_allowlist(attrs, opts) do
       if row.pending_at,
-        do: CMS.confirm_site_admin_allowlist(row, %{pending_at: row.pending_at}, opts),
+        do: CMS.confirm_site_admin_allowlist(row, %{pending_at: row.pending_at}, live(opts)),
         else: {:ok, row}
     end
+  end
+
+  # A confirm needs the live connection's address as well (#3941): the save's,
+  # unless the context names one.
+  defp live(opts) do
+    Keyword.update(opts, :context, %{}, fn context ->
+      if context[:client_ip],
+        do: Map.put_new(context, :socket_ip, context.client_ip),
+        else: context
+    end)
   end
 
   @doc "`apply_admin_allowlist/2`, raising on an error."

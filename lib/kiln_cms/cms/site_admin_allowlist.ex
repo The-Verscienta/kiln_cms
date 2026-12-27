@@ -53,7 +53,8 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
       :restrict_sign_in,
       :pending_cidrs,
       :pending_restrict_sign_in,
-      :pending_at
+      :pending_at,
+      :pending_active_hash
     ],
     save_changes: [
       KilnCMS.CMS.Changes.NormalizeAdminAllowlist,
@@ -63,7 +64,12 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
     read: :admin,
     audit: {:change, KilnCMS.CMS.Changes.RecordAdminAllowlistChange},
     admin_columns: [:cidrs, :restrict_sign_in, :updated_at],
-    system_actions: [read: [:admin_allowlist, :operator], operator_override: :operator]
+    system_actions: [
+      read: [:admin_allowlist, :operator],
+      lapsed_pending: :admin_allowlist,
+      lapse_pending: :admin_allowlist,
+      operator_override: :operator
+    ]
 
   @max_entries 100
   @pending_window_seconds 600
@@ -80,7 +86,8 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
   The row's pending list (#2494) while it can still be confirmed at `now`:
   `%{cidrs: [...], restrict_sign_in: boolean, expires_at: DateTime}`, or `nil`
   when there is none or it has lapsed. Lapsing is decided here, on read: no
-  job reverts anything, because nothing was ever applied.
+  job reverts anything, because nothing was ever applied. (The lapse sweep,
+  #3941, only records it and clears the columns.)
   """
   @spec pending(struct() | nil, DateTime.t()) ::
           %{cidrs: [String.t()], restrict_sign_in: boolean(), expires_at: DateTime.t()} | nil
@@ -101,7 +108,103 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
 
   def pending(_row, _now), do: nil
 
+  @doc """
+  The row's pending list once its time has run out at `now` (#3941), as
+  `%{cidrs: [...], restrict_sign_in: boolean}`: one nobody confirmed or
+  discarded, whose columns are still to be cleared. `nil` when there is none
+  or it can still be confirmed.
+  """
+  @spec lapsed(struct() | nil, DateTime.t()) ::
+          %{cidrs: [String.t()], restrict_sign_in: boolean()} | nil
+  def lapsed(row, now \\ DateTime.utc_now())
+
+  def lapsed(%{pending_at: %DateTime{}, pending_cidrs: cidrs} = row, now) when is_list(cidrs) do
+    if is_nil(pending(row, now)),
+      do: %{cidrs: cidrs, restrict_sign_in: Map.get(row, :pending_restrict_sign_in) != false}
+  end
+
+  def lapsed(_row, _now), do: nil
+
+  @doc "Every pending column set to nil: what a write that ends a pending list stores."
+  @spec no_pending() :: %{atom() => nil}
+  def no_pending do
+    %{
+      pending_cidrs: nil,
+      pending_restrict_sign_in: nil,
+      pending_at: nil,
+      pending_active_hash: nil
+    }
+  end
+
+  @doc """
+  The fingerprint of the active setting a pending list was judged against
+  (#3941): the active entries in any order, whether they gate sign-in, and the
+  pending list's own `pending_at`.
+
+  `pending_at` ties the hash to one pending list. A node still running a
+  release without the column replaces the pending list and leaves the hash of
+  the one before it in the row; that hash must not vouch for the new list.
+  """
+  @spec active_hash([String.t()] | nil, boolean() | nil, DateTime.t()) :: String.t()
+  def active_hash(cidrs, restrict_sign_in, %DateTime{} = pending_at) do
+    fields = [
+      "admin-allowlist-active-v1",
+      if(restrict_sign_in == false, do: "open", else: "restricted"),
+      pending_at |> DateTime.to_unix(:microsecond) |> Integer.to_string()
+      | cidrs |> List.wrap() |> Enum.uniq() |> Enum.sort()
+    ]
+
+    :sha256 |> :crypto.hash(Enum.join(fields, "\n")) |> Base.encode16(case: :lower)
+  end
+
+  @doc """
+  Is the active setting still the one the row's pending list was judged
+  against? `false` when the row holds no hash: a pending list saved by a
+  release that did not store one is never taken as a match.
+  """
+  @spec judged_against_active?(struct()) :: boolean()
+  def judged_against_active?(%{pending_active_hash: hash, pending_at: %DateTime{} = at} = row)
+      when is_binary(hash),
+      do: Plug.Crypto.secure_compare(hash, active_hash(row.cidrs, row.restrict_sign_in, at))
+
+  def judged_against_active?(_row), do: false
+
+  # Set on the record a `:save` returns, for the page's flash (#3941).
+  @dropped_key :admin_allowlist_dropped_pending?
+
+  @doc false
+  def put_dropped_pending(record), do: Ash.Resource.put_metadata(record, @dropped_key, true)
+
+  @doc """
+  Did the `:save` that returned this record end a pending list that could
+  still have been confirmed, by applying at once or by replacing it (#3941)?
+  """
+  @spec dropped_pending?(struct()) :: boolean()
+  def dropped_pending?(record), do: Ash.Resource.get_metadata(record, @dropped_key) == true
+
   actions do
+    # #3941: every site's pending list whose time ran out, for the lapse sweep
+    # (`KilnCMS.Security.AdminAllowlistLapseWorker`). Cross-site by nature, so
+    # a sanctioned `multitenancy :bypass` read, the system's alone (policies).
+    read :lapsed_pending do
+      description "Pending lists saved at or before a time, on every site (the lapse sweep)."
+      multitenancy :bypass
+      argument :saved_by, :utc_datetime_usec, allow_nil?: false
+      filter expr(not is_nil(pending_cidrs) and pending_at <= ^arg(:saved_by))
+      prepare build(sort: [pending_at: :asc])
+    end
+
+    # #3941: clear a pending list whose time ran out and record that it lapsed.
+    # Locked, so whichever write ends the list first is the one that records it.
+    update :lapse_pending do
+      description "Clear a pending list nobody confirmed in time, and record the lapse."
+      accept []
+      require_atomic? false
+
+      change get_and_lock_for_update()
+      change KilnCMS.CMS.Changes.LapsePendingAdminAllowlist
+    end
+
     update :operator_override do
       description "Widen or empty the list from the server (KilnCMS.Release.admin_allowlist/1)."
       accept []
@@ -162,6 +265,13 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
                     subsystem: [:operator], action: [:operator_override]}
     end
 
+    # The lapse sweep's two actions (#3941), refused to every person: the read
+    # crosses sites, and a lapse is nobody's decision. ANDed like the one above.
+    policy action([:lapsed_pending, :lapse_pending]) do
+      authorize_if {KilnCMS.Checks.SystemActor,
+                    subsystem: [:admin_allowlist], action: [:lapsed_pending, :lapse_pending]}
+    end
+
     # Off is `save(cidrs: [])`: one path, one audit trail.
     policy action(:destroy) do
       forbid_if always()
@@ -193,9 +303,9 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
     # sign-in setting it would apply, and when it was saved. The gates never
     # read these; `pending/2` says whether they are still live (10 minutes).
     # Written only by the changes: `DeferNarrowingAdminAllowlist` on a save,
-    # cleared by a confirm, a discard, an applied save or the operator's
-    # override. A release that does not know them enforces the active list,
-    # which is what this one enforces too.
+    # cleared by a confirm, a discard, an applied save, the operator's override
+    # or the lapse sweep (#3941). A release that does not know them enforces the
+    # active list, which is what this one enforces too.
     attribute :pending_cidrs, {:array, :string} do
       public? true
       writable? false
@@ -210,6 +320,15 @@ defmodule KilnCMS.CMS.SiteAdminAllowlist do
     attribute :pending_at, :utc_datetime_usec do
       public? true
       writable? false
+    end
+
+    # What the active list was when the pending one was saved (`active_hash/3`,
+    # #3941). A confirm is refused unless it still matches, and when it is nil:
+    # a pending list saved by a release without this column.
+    attribute :pending_active_hash, :string do
+      public? false
+      writable? false
+      constraints max_length: 64
     end
   end
 end

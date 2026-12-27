@@ -1963,6 +1963,7 @@ msgstr ""
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "(opens in a new tab)"
 msgstr ""
@@ -3265,6 +3266,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A whole number. For a count, a quantity, a rank or a year."
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "A withdrawn page was still shown"
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -5880,6 +5886,7 @@ msgstr ""
 msgid "Back to sign in"
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
 #: lib/kiln_cms_web/controllers/page_html/access_denied.html.heex
 #, elixir-autogen, elixir-format
 msgid "Back to the console"
@@ -10496,6 +10503,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
+msgid "Deleting the form failed, and no backup is kept for it. Check what is left before you ask again."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
 msgid "Deleting the form failed. The backup taken before it is kept until a platform admin releases it."
 msgstr ""
 
@@ -11587,6 +11599,11 @@ msgstr ""
 msgid "Editing the linked records"
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "Editing together isn't available from this network"
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
 msgid "Editing, review and delivery in one application you run yourself."
@@ -11967,6 +11984,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/trash_live.ex
 #, elixir-autogen, elixir-format
 msgid "Emptying the trash after a backup. This page updates when it's done; you can leave it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/trash_live.ex
+#, elixir-autogen, elixir-format
+msgid "Emptying the trash stopped part-way, and no backup is kept for it. Check what is left before you ask again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/trash_live.ex
@@ -14933,6 +14955,11 @@ msgstr ""
 msgid "How often an event repeats, such as every Tuesday. Use it alongside a date & time range, which says when it starts."
 msgstr ""
 
+#: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
+#, elixir-autogen, elixir-format
+msgid "How page checks work"
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_signing_live.ex
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -15899,6 +15926,11 @@ msgstr ""
 msgid "It may belong to a different site, or your registration here may still be waiting for approval. If you meant to use another account, sign out and sign in with that one."
 msgstr ""
 
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "It replaces the list that was waiting for confirmation."
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "It was never known whether the endpoint answered the webhook, so the page was not looked at."
@@ -16343,6 +16375,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln couldn't check the address of this page's live connection. Reload the page, then confirm again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
@@ -30323,6 +30360,11 @@ msgstr ""
 msgid "The current list applies until someone confirms the new one from a network on it. If nobody does by %{time} UTC, it lapses."
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The current list changed after the new one was saved, or Kiln was being upgraded at the time. Save the new list again, then confirm it."
+msgstr ""
+
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
 msgid "The custom role you picked was not applied."
@@ -31024,6 +31066,11 @@ msgstr ""
 msgid "The new key"
 msgstr ""
 
+#: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
+#, elixir-autogen, elixir-format
+msgid "The new list doesn't include %{ip}, the address of this page's live connection, so confirming it would lock you out of the console. Discard it, then save a list with both of your addresses."
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your address %{ip}, so you can't confirm it from here."
@@ -31032,6 +31079,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
 #, elixir-autogen, elixir-format
 msgid "The new list doesn't include your current address, %{ip}, so it can't be confirmed from here. Confirm it from a network on the list, or discard it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The new list that was waiting for confirmation was dropped, not applied."
 msgstr ""
 
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
@@ -31133,6 +31185,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "The page did not answer in time."
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "The page fed by %{endpoint} still showed it when Kiln last looked, on %{time} UTC."
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -32968,6 +33025,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/two_factor_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "This opens on %{host}, where you sign in again."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "This page can reach the console, but its live connection for editing together comes from an address this site's administrators haven't approved, or one Kiln can't check right now. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
 msgstr ""
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
@@ -35638,7 +35700,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
-msgid "Webhook failures — email me when a webhook on a site I administer stops delivering, or is switched off"
+msgid "Webhook failures — email me when a webhook on a site I administer stops delivering or is switched off, or when a page still shows an item after it was withdrawn"
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -39417,6 +39479,11 @@ msgstr ""
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "new list discarded"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "new list lapsed unconfirmed"
 msgstr ""
 
 #: lib/kiln_cms_web/security_log.ex

@@ -1175,6 +1175,13 @@ config :kiln_cms, :backup_hold_sweep_cron, "*/5 * * * *"
 # `false` disables it. Down here for the same reason as the lines above.
 config :kiln_cms, :upgrade_request_sweep_cron, "*/5 * * * *"
 
+# When admin allowlists nobody confirmed in time are recorded as lapsed
+# (#3941, `KilnCMS.Security.AdminAllowlistLapseWorker`). One read, and it only
+# records: a lapsed list can't be confirmed and was never enforced. `false`
+# (or KILN_ADMIN_ALLOWLIST_LAPSE_CRON) disables it. Down here for the same
+# reason as the lines above.
+config :kiln_cms, :admin_allowlist_lapse_cron, "*/5 * * * *"
+
 # How long a pending upgrade request stays open before it expires, in
 # seconds (ADR 0121, `KilnCMS.Security.UpgradeRequest.pending_ttl_s/0`). An
 # hour. Read as 60 below a minute and as 86_400 above 24 hours. A claimed

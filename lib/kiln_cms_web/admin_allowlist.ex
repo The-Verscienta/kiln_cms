@@ -75,11 +75,14 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
   ## `/ws/collab`
 
-  `check_connect/2` from the socket's `connect`. A raw socket has no LiveView
-  session and so no stamp: it is judged on the socket's own address (on
-  Fly.io and App Platform, the endpoint's copy of the platform header; see
-  "Which address"), and where the socket cannot see the client a connect is
-  refused while a list is on. `KilnCMSWeb.CollabChannel` judges the same address again
+  `check_connect/3` from the socket's `connect`. A raw socket has no LiveView
+  session, so the editor's page puts its stamp in the signed token it mints
+  for the socket (#3941). The connect is judged on the socket's own address
+  whenever the socket can see the client (on Fly.io and App Platform, the
+  endpoint's copy of the platform header; see "Which address"), and otherwise
+  on that stamp, for the site it was made for and only while it is fresh, as a
+  page's own join is. With neither, a connect is refused while a list is on.
+  `KilnCMSWeb.CollabChannel` judges the same address again
   at every re-authorization, so a list change closes an open room within
   `KilnCMSWeb.SocketReauth`'s window.
   """
@@ -284,8 +287,11 @@ defmodule KilnCMSWeb.AdminAllowlist do
   # saw the client too (both are checked), and only while it is fresh when the
   # stamp is all there is. A stamp from before the age limit was introduced
   # carries no time and is stale.
-  defp vouching_ip(session, org_id, nil = _socket_ip) do
-    case stamp(session) do
+  defp vouching_ip(session, org_id, nil = _socket_ip), do: fresh_ip(stamp(session), org_id)
+  defp vouching_ip(session, org_id, _socket_ip), do: stamped_ip(session, org_id)
+
+  defp fresh_ip(stamp, org_id) do
+    case stamp do
       %{org_id: ^org_id, ip: ip, at: at} when is_integer(at) ->
         if System.system_time(:second) - at <= @stamp_max_age_seconds, do: ip
 
@@ -294,7 +300,13 @@ defmodule KilnCMSWeb.AdminAllowlist do
     end
   end
 
-  defp vouching_ip(session, org_id, _socket_ip), do: stamped_ip(session, org_id)
+  @doc """
+  The stamp of a page, for the token of a raw socket the page opens
+  (`KilnCMSWeb.CollabSocket.token/4`, #3941): the address the HTTP gate admitted,
+  for which site and when. `nil` when there is none.
+  """
+  @spec page_stamp(map()) :: map() | nil
+  def page_stamp(session), do: stamp(session)
 
   defp watch(socket, org_id, ips, surface) do
     Phoenix.PubSub.subscribe(KilnCMS.PubSub, AdminAllowlist.topic(org_id))
@@ -326,10 +338,12 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
   @doc """
   `{:ok, address}` to let a raw socket's connect go on (the address the
-  socket's later re-checks use), `:error` to refuse it. See "`/ws/collab`".
+  socket's later re-checks use), `:error` to refuse it. `stamp` is the opening
+  page's (`page_stamp/1`), from a token the server signed; it counts only where
+  the socket cannot see the client. See "`/ws/collab`".
   """
-  @spec check_connect(atom(), map()) :: {:ok, :inet.ip_address() | nil} | :error
-  def check_connect(surface, connect_info) when is_map(connect_info) do
+  @spec check_connect(atom(), map(), map() | nil) :: {:ok, :inet.ip_address() | nil} | :error
+  def check_connect(surface, connect_info, stamp \\ nil) when is_map(connect_info) do
     peer =
       case Map.get(connect_info, :peer_data) do
         %{address: address} -> address
@@ -340,7 +354,7 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
     case KilnCMSWeb.Tenant.fetch_org_from_connect_info(connect_info) do
       {:ok, org} ->
-        judge_connect(surface, connect_info, org.id, ip)
+        judge_connect(surface, connect_info, org.id, ip || fresh_ip(stamp, org.id))
 
       _error_or_unavailable ->
         count_refusal(surface, :unavailable)

@@ -3,7 +3,13 @@
 - **Status**: accepted (2026-12-17). Replaces item 3 of #2494 (a collab
   token carrying the page's allowlist stamp). It narrows where the
   [admin allowlist](../admin-allowlist.md) relies on its LiveView stamp, and
-  it reuses the `CLIENT_IP_HEADER` trust rule of #1548 unchanged.
+  it reuses the `CLIENT_IP_HEADER` trust rule of #1548 unchanged. Amended
+  2026-12-26 by [#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941):
+  the collab token carries the stamp after all, for a handshake without the
+  copy, and a refused collaboration connection reloads the page instead of
+  falling back to solo editing
+  ([ADR 0019](0019-the-admin-allowlist-fails-closed-and-only-the-operator-lifts-it-from-outside.md),
+  "Amendment (2026-12-26, #3941)"). The decision below is unchanged.
 - **References**: [#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494)
   (admin allowlist follow-ups); [#1548](https://github.com/The-Verscienta/kiln_cms/issues/1548)
   (`CLIENT_IP_HEADER`); [#2248](https://github.com/The-Verscienta/kiln_cms/issues/2248)

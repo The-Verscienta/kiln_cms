@@ -241,13 +241,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   # Whether this session passed a second factor at sign-in, for the collab
   # token (#2247): a passkey-only account past its site's deadline needs it.
+  # And the page's admin allowlist stamp, for the same token (#3941).
   defp assign_second_factor_verified(socket, session),
     do:
-      assign(
-        socket,
-        :second_factor_verified?,
-        KilnCMSWeb.SecondFactorGate.session_verified?(session)
-      )
+      socket
+      |> assign(:second_factor_verified?, KilnCMSWeb.SecondFactorGate.session_verified?(session))
+      |> assign(:allowlist_stamp, KilnCMSWeb.AdminAllowlist.page_stamp(session))
 
   # Where a writer refused a type lands (#2371): the access-denied page, which
   # stays on screen and says what is missing. An editor holds the role and
@@ -815,13 +814,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
       collab_token(
         actor,
         socket.assigns[:second_factor_verified?],
-        socket.assigns[:current_session_jti]
+        socket.assigns[:current_session_jti],
+        socket.assigns[:allowlist_stamp]
       )
     )
     # Set when this tab's rich-text blocks could not join the room and edit on
     # their own (#2772): the session then saves its own text, as with
     # collaboration off (`Session.collab_active?/1`).
     |> assign(:collab_solo?, false)
+    |> assign(:synced_own?, false)
     # From `record.id`, not the route param: the channel rebuilds the doc
     # key from the record it resolves, and a differently-cased id in the
     # URL would otherwise name the same document under a different key
@@ -2386,9 +2387,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # `:current_session_jti`: the socket lives no longer than the session. A
   # mount that cannot name its session gets no token and edits on its own,
   # rather than a token no sign-out could reach.
-  defp collab_token(actor, second_factor_verified?, session_jti) do
+  #
+  # `stamp` is the address the admin allowlist admitted this page from (#3941),
+  # for a socket that cannot see the client itself.
+  defp collab_token(actor, second_factor_verified?, session_jti, stamp) do
     if KilnCMS.Collab.Crdt.enabled?() and is_binary(session_jti) do
-      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified? == true, session_jti)
+      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified? == true, session_jti, stamp)
     end
   end
 
@@ -4431,7 +4435,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("collab_unavailable", _params, socket) do
     %{kind: kind, record: record, actor: actor} = socket.assigns
     if record, do: Presence.mark_solo(self(), kind, record.id, actor.id)
-    {:noreply, assign(socket, :collab_solo?, true)}
+    socket = assign(socket, :collab_solo?, true)
+
+    # What this session left to the persister is its own to save now (#3941): a
+    # title typed before has no autosave scheduled, and nothing else would
+    # schedule one. If someone saved since, the save meets the lock and the
+    # conflict banner says so.
+    {:noreply, if(socket.assigns.save_state == :synced, do: mark_dirty(socket), else: socket)}
   end
 
   # Somebody published this document while a collab room was open (#1061). The
@@ -8709,7 +8719,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:rich_bodies, rich_bodies)
     |> assign(:form, AshPhoenix.Form.validate(socket.assigns.form, params))
     |> broadcast_preview_and_refresh()
-    |> mark_dirty()
+    |> mark_dirty(:room_text)
   end
 
   # The form generation a change or Save was posted under (`_form_version`,
@@ -10260,6 +10270,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
         id={"#{@kind}-editor"}
         phx-hook="UnsavedGuard"
         data-dirty={to_string(@save_state != :saved or @settings_dirty? or @inline_dirty != %{})}
+        data-conflict={to_string(@conflict == true)}
+        data-synced={
+          to_string(
+            @save_state == :synced and not @synced_own? and not @settings_dirty? and
+              @inline_dirty == %{}
+          )
+        }
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
         data-reloads={@reloads}
         class="space-y-6"

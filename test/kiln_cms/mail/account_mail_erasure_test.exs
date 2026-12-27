@@ -184,6 +184,19 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       end)
     end
 
+    test "a still-shown notice (#3980)", %{site: site} do
+      person = user(:admin)
+
+      assert_named(person, fn ->
+        Senders.SendStillShown.deliver(person, site, %{
+          document_type: "page",
+          document_id: Ecto.UUID.generate(),
+          endpoint: "https://hooks.example.com/***",
+          looked_at: DateTime.utc_now()
+        })
+      end)
+    end
+
     test "the sign-in unlock", %{site: site} do
       person = user()
       assert_named(person, fn -> Senders.SendSignInUnlock.deliver(person, "tok", site) end)

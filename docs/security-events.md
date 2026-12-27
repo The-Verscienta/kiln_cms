@@ -67,8 +67,9 @@ the last column of the CSV (see [Download the log as CSV](#download-the-log-as-c
     administrators**, **Everyone**. That page takes its wording from the log,
     so the two always agree.
   - `state` on `admin_allowlist_changed` and `admin_allowlist_confirmed`:
-    "on", "off", "new list waiting for confirmation" (`pending`) and "new
-    list discarded" (`discarded`). A `form_entries_exported` event's `state`
+    "on", "off", "new list waiting for confirmation" (`pending`), "new
+    list discarded" (`discarded`) and "new list lapsed unconfirmed"
+    (`lapsed`). A `form_entries_exported` event's `state`
     is the status its download was filtered by, and is shown as stored.
   - `surface` on `api_key_network_refused`: "API" (`api`), "key rotation"
     (`rotate`) and "live preview connection" (`bridge`). Other types'
@@ -433,7 +434,7 @@ a type may carry only the keys below; anything else is dropped.
 | `all_sessions_revoked` | Everyone signed out | An admin used [Sign out everyone](account-administration.md#sign-everyone-out); the target is the site (target type `organization`) | `count`, `except_self` |
 | `all_sessions_revoked_by_platform` | Everyone signed out on every site | A platform admin's [Sign everyone out on every site](account-administration.md#sign-everyone-out-on-every-site) reached this site: something signed out was bound to it (#3487). One per site reached, written after the sign-out commits, best effort. No person, no IP address and no user agent: who ran it is in the [instance log](#the-instance-log)'s `all_sessions_revoked_everywhere`, which only platform admins read. The target is the site (target type `organization`). Raises no security alert | `count` (this site's browser sessions and app tokens signed out; `0` when only a remember-me cookie or a two-factor hold was) |
 | `admin_access_refused` | Refused outside the admin allowlist | A request, page connection or collaboration connect from an address the site's [admin allowlist](admin-allowlist.md) does not list was refused. No person (the gate runs before anyone is known); the address is the event's IP. Sampled: see below | `surface` |
-| `admin_allowlist_changed` | Admin allowlist changed | An admin saved the site's [admin allowlist](admin-allowlist.md), including turning it off. The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
+| `admin_allowlist_changed` | Admin allowlist changed | An admin saved the site's [admin allowlist](admin-allowlist.md), including turning it off, or a list waiting for confirmation lapsed (no person). The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
 | `admin_allowlist_confirmed` | Admin allowlist confirmed | An admin confirmed a list that was waiting for confirmation, from an address it admits, and it now applies ([admin-allowlist.md](admin-allowlist.md#confirming-a-change-that-narrows-the-list)). The person is the confirming admin, who may not be the one who saved it. The target is the list (target type `site_admin_allowlist`) | `state`, `count`, `added`, `removed`, `sign_in` |
 | `admin_allowlist_overridden` | Admin allowlist changed from the server | An operator widened or cleared the list with [`KilnCMS.Release.admin_allowlist/1`](admin-allowlist.md#recovering-from-a-lock-out). No person and no IP address; the target is the site (target type `organization`) | `change`, `count` |
 | `sign_in_unlock_requested` | Sign-in unlock link sent | An [unlock link](account-administration.md#lift-a-sign-in-pause-by-email) was mailed to a paused account, asked for on `/sign-in/unlock` or through [`POST /api/auth/recovery`](api.md#start-an-account-recovery-from-your-app). Only once the mail is queued: a request that sends nothing records nothing. The person is the account mailed | `surface` |
@@ -730,9 +731,10 @@ is not an event; it is only counted (see
 
 For `admin_allowlist_changed`, `state` is `on` or `off` after the save,
 `pending` for a save that narrows the list and waits for confirmation (#2494;
-`count`, `added`, `removed` and `sign_in` then describe the waiting list), or
-`discarded` for an admin dropping a waiting list (the counts describe the list
-dropped). `count` is the number of entries after it, `added` and `removed` how many entries the
+`count`, `added`, `removed` and `sign_in` then describe the waiting list),
+`discarded` for an admin dropping a waiting list, or `lapsed` for a waiting
+list nobody confirmed within 10 minutes (#3941). For the last two the counts
+describe the list dropped, and a lapse has no person and no IP address. `count` is the number of entries after it, `added` and `removed` how many entries the
 save added and removed, and `sign_in` whether the list also gates sign-in
 after it (`restricted` or `open`, "Also restrict sign-in", #2493; absent on
 events from before that setting). The entries themselves are never recorded: an allowlist
@@ -741,7 +743,10 @@ records for its whole retention. The page shows the current entries. This
 event replaces `org_setting_changed` for this setting, so a save is still
 exactly one event. `admin_allowlist_confirmed` carries the same keys, with
 `state` `on`, `added` and `removed` counted against the list it replaced. A
-waiting list that lapses after 10 minutes records nothing. For `admin_allowlist_overridden`, `change` is `cleared` or
+waiting list that lapses is recorded once, when the sweep finds it (every 5
+minutes, `KILN_ADMIN_ALLOWLIST_LAPSE_CRON`) or when a save, a discard or the
+server override clears it first, so the event's time is a little after the
+lapse. For `admin_allowlist_overridden`, `change` is `cleared` or
 `added` and `count` the number of entries after the change.
 
 For `second_factor_policy_changed`, `required_for` is who the requirement
@@ -1149,8 +1154,8 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `session_idle_expired` | `lib/kiln_cms/accounts/idle_timeout.ex`: `check/3`, once the expiring UPDATE matched the row (a racing tab that kept the session awake records nothing). Reached from `KilnCMSWeb.Plugs.IdleTimeout` (requests, remember-me), `KilnCMSWeb.IdleSession` (open pages) and, through `check_row/3`, `KilnCMSWeb.CollabSocket.session_refused?/3` (the collab connect and `KilnCMSWeb.CollabChannel`'s re-check) | after commit; tenant is the site the request was on; target type `session`, no target id |
 | `all_sessions_revoked` | `lib/kiln_cms/accounts/sign_out_all.ex`: `run/3`, the `:sign_out_all` action of `CMS.SiteSessionPolicy` | in txn, with the revocation and the watermark: if the event cannot be written nothing is signed out |
 | `socket_session_ended` | `lib/kiln_cms_web/graphql_socket.ex`: `record_session_ended/1`, when the signed-in socket's own re-check (`SocketSession.verdict/2`) returns `:signed_out` and closes the socket | sampled, after commit, in the socket process (outside any transaction); tenant is the site the socket connected to; the user id is captured at connect and the row resolved fresh at emit (an account anonymized mid-socket is not logged with a stale email); target type `session`, no target id; no jti (it would leak the session id into an event that names the session only by type); `surface: "gql"` |
-| `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/2`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
-| `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails |
+| `admin_access_refused` | `KilnCMSWeb.AdminAllowlist.record_refusal/4`, called from `lib/kiln_cms_web/plugs/admin_allowlist.ex` (`surface` `http` or `api`) and from `lib/kiln_cms_web/admin_allowlist.ex`: the LiveView `on_mount` (`live`) and `check_connect/3`, from the collab socket's `connect/3` in `lib/kiln_cms_web/channels/collab_socket.ex` (`collab`) | sampled, after commit; only for an address not on the list, never for a list that could not be read |
+| `admin_allowlist_changed` | `lib/kiln_cms/cms/changes/record_admin_allowlist_change.ex`, on `CMS.SiteAdminAllowlist` `:save` and `:update` (the `audit: {:change, ...}` option of `use KilnCMS.CMS.OrgSettings`) | in txn; only when the actor is a user. The previous list is read in the same transaction; if it cannot be read the save fails. A lapse (`state` `lapsed`, #3941) is written by `lapse_pending_admin_allowlist.ex` under the row's lock, with no actor: on `:lapse_pending`, run by `KilnCMS.Security.AdminAllowlistLapseWorker`, and on a `:save`, `:discard_pending` or `:operator_override` that clears a list already lapsed |
 | `admin_allowlist_confirmed` | `lib/kiln_cms/cms/changes/confirm_pending_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:confirm_pending`, run by `KilnCMSWeb.AdminAllowlistController` (`POST /editor/admin-allowlist/confirm`) | in txn; only when the actor is a user. The discard (`:discard_pending`, `discard_pending_admin_allowlist.ex`) records `admin_allowlist_changed` the same way, only when a live pending list was dropped |
 | `admin_allowlist_overridden` | `lib/kiln_cms/cms/changes/operator_override_admin_allowlist.ex`, on `CMS.SiteAdminAllowlist` `:operator_override`, run by `KilnCMS.Release.admin_allowlist/1` | in txn: if the event cannot be written the list does not change |
 | `sign_in_unlock_requested` | `lib/kiln_cms/accounts/sign_in_unlock.ex`: the request's background task, via `AuthEvents.sign_in_unlock_requested/2`, once `SendSignInUnlock` has queued the mail | after commit, off the request path; tenant is the site the request was made on; `surface: "browser"`, or `"api"` when `KilnCMS.Accounts.RecoveryRequest` put `recovery_surface: "api"` in the context |

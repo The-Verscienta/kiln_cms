@@ -452,6 +452,29 @@ defmodule KilnCMSWeb.CollabChannelTest do
       assert_receive {:EXIT, ^channel, {:shutdown, :unauthorized}}, 2_000
     end
 
+    test "a connection the allowlist refuses is told so at every join, and joins nothing (#3941)",
+         %{actor: actor, page: page} do
+      apply_admin_allowlist!(%{cidrs: ["198.51.100.0/24"]},
+        actor: actor,
+        tenant: KilnCMS.Accounts.default_org_id(),
+        context: %{client_ip: {198, 51, 100, 1}}
+      )
+
+      assert {:ok, socket} =
+               connect(CollabSocket, %{"token" => token(actor)},
+                 connect_info: %{
+                   peer_data: %{address: {203, 0, 113, 50}, port: 1, ssl_cert: nil},
+                   x_headers: []
+                 }
+               )
+
+      # The same answer for a document that exists and one that doesn't.
+      for topic <- [topic(page), "collab:page:#{Ash.UUID.generate()}", "collab:nonsense"] do
+        assert {:error, %{reason: "network refused"}} =
+                 subscribe_and_join(socket, topic, %{"vsn" => @schema_vsn})
+      end
+    end
+
     test "a room whose authorization still holds survives its checks and keeps relaying",
          %{actor: actor, page: page} do
       # The negative control, and not a formality: a mechanism that closed every

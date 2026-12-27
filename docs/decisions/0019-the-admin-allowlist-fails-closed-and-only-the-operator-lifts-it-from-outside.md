@@ -5,7 +5,10 @@
   "Also restrict sign-in" setting, see "Amendment"); amended 2026-12-18 by
   [#2494](https://github.com/The-Verscienta/kiln_cms/issues/2494) (a narrowing
   save waits for a confirmation, and an API key can be bound to its own
-  networks, see "Amendment (2026-12-18, #2494)").
+  networks, see "Amendment (2026-12-18, #2494)"); amended 2026-12-26 by
+  [#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) (what a
+  confirmation checks, a recorded lapse, and what a refused collaboration
+  connection does, see "Amendment (2026-12-26, #3941)").
 - **References** — [#2248](https://github.com/The-Verscienta/kiln_cms/issues/2248),
   following [#2242](https://github.com/The-Verscienta/kiln_cms/issues/2242)
   (the block list) and
@@ -185,6 +188,70 @@ the console.
 - **Rolling back fails open.** An older release does not know the column, so a
   bound key works from anywhere again. The upgrade notes say so; an operator
   who relies on the binding should revoke such keys before rolling back.
+
+## Amendment (2026-12-26, #3941): a stricter confirmation, a recorded lapse, a reload for collaboration
+
+- **Narrowing is judged on what the entries cover together.** The rule above
+  (each active entry inside one new entry) held a split range for a
+  confirmation it did not need. `Cidr.union_covers?/2` walks the new entries in
+  order across the active range; any gap, and any doubt, is narrowing.
+- **A confirmation checks the live connection too.** The confirming request
+  sees its own address only, and the console judges a page on its socket's
+  address as well: on a network with IPv4 and IPv6 a confirmed list could admit
+  the first and lock out the second. The page's own process signs what it saw
+  (`KilnCMSWeb.AdminAllowlistConfirmation`), bound to the person, the site and
+  the pending list's `pending_at`, for as long as a pending list lives. A
+  missing, expired, forged or borrowed token refuses the confirm. A socket that
+  cannot see its client signs that, and the request's address decides alone, as
+  it does for the gate. A script passes `socket_ip` itself.
+- **A confirmation applies only over the list it was judged against.**
+  `pending_active_hash` holds a hash of the active entries, the sign-in
+  setting and `pending_at`. A mismatch refuses, and so does an empty column: a
+  list saved by a release without it has to be saved again. The hash includes
+  `pending_at` because such a release replaces the pending list and leaves the
+  column as it was.
+- **A lapse is recorded.** Lapsing is still decided on read. A sweep every 5
+  minutes (`KilnCMS.Security.AdminAllowlistLapseWorker`) clears the columns
+  under the row's lock and records `admin_allowlist_changed` with `state:
+  "lapsed"` and no actor. A save, a discard or the operator's override that
+  finds a lapsed list records it in the same way, so whichever comes first
+  records it, once.
+- **A refused collaboration connection reloads the page, on every refusal**
+  (owner, 2026-12-26, option (a)). This replaces the ruling of 2026-11-29,
+  which reloaded only for a stale stamp and otherwise fell back to editing
+  alone. That fallback hid the reason: the person went on typing in a console
+  the list no longer admitted them to, with only a notice that the others were
+  not there. "Every" includes a list that could not be read, which `/live`
+  treats the same way.
+  - The connect is accepted only to carry the reason, because a handshake that
+    is refused outright looks to a browser like a network fault. Every join
+    answers `network refused`, nothing is served, and the socket closes itself
+    after 10 seconds.
+  - **It does not loop.** The reload can be admitted while the socket is
+    refused again. The tab remembers its reload in `sessionStorage` for 5
+    minutes, and a second refusal in that time goes to
+    `/editor/collaboration-refused`, which reloads nothing. A browser that
+    keeps no storage goes there at once.
+  - **It saves text first.** Text the room never confirmed goes into the
+    page's own form, and unsaved changes get up to 10 seconds to be saved.
+    After that the browser's own "unsaved changes" question decides. It is
+    skipped for this reload alone, and only when all the page holds is text the
+    room confirmed and another editor saves. While it goes, the page takes no
+    typing, however slow the server is. When another editor saved meanwhile, the optimistic lock refuses the save and the
+    page stays, behind the conflict banner, until the person settles it:
+    writing over the other's text, or leaving with this one's unsaved, is not
+    the page's to choose. The room does not get
+    that text, so its next checkpoint can write over the save, which then
+    stays in the version history: the known race of a tab that edits alone
+    (#3387), not a new one.
+  - **A socket that cannot see its client uses the page's stamp**, carried in
+    the collab token, under the rule `/live` has: for the same site, for five
+    minutes. Without it, such a deployment (a proxy that sends only
+    `Forwarded:`, a request without the platform's header) would go to the
+    refusal page on every document, where it used to edit alone. A socket that
+    does see its client never consults the stamp. This builds item 3 of #2494,
+    which [ADR 0115](0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md)
+    had set aside.
 
 ## Considered and rejected
 

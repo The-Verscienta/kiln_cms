@@ -28,6 +28,10 @@
 // single-user editor and leaves the room, rather than seeding the shared doc
 // and merging the room's real state on a later join, which would duplicate
 // the document.
+//
+// One failure is not a solo fallback: a connection the site's admin allowlist
+// refuses, at first or on a reconnect, reloads the page (#3941, see
+// collab_refusal.js).
 import {Socket} from "phoenix"
 import * as Y from "yjs"
 import {
@@ -36,6 +40,9 @@ import {
   encodeAwarenessUpdate,
 } from "y-protocols/awareness"
 import {awaitJoin} from "./collab_join.js"
+import {lastingStorage, refusalHandler, REFUSED_PAGE, trackedUpdates} from "./collab_refusal.js"
+import {hasUnsaved} from "./form_unsaved.js"
+import {letGoWhen} from "./leaving.js"
 
 // Re-exported for debugging/verification consoles (a second in-page client
 // can build its own Y.Doc + awareness against the same channel protocol).
@@ -67,7 +74,85 @@ let socket = null
 let latestToken = null
 // Topics whose join failed on this page (see acquireDoc).
 const soloTopics = new Set()
+// Set once this page has left its rooms for good (`detach`): the socket is
+// closed, so a document opened later would wait on a join nobody answers.
+let left = false
 const docs = {} // topic -> {doc, chan, whenReady, refs}
+
+// Take every block on the page out of its room for good: nothing more is sent,
+// and each block is told, with whether the room lacks some of this page's text.
+// The documents stay, because the mounted editors are bound to them.
+const detach = () => {
+  left = true
+  Object.entries(docs).forEach(([topic, entry]) => {
+    const unshared = entry.updates.any()
+    delete docs[topic]
+    entry.doc.off("update", entry.pushLocal)
+    entry.awareness.off("update", entry.pushAwareness)
+    entry.chan.leave()
+    entry.detached = {unshared}
+    entry.onDetached.forEach(callback => callback(entry.detached))
+  })
+}
+
+const editorForms = () => Array.from(document.querySelectorAll("form[data-dirty]"))
+
+// Keep typing out of a page that is on its way out: nothing would save it.
+// Keys pressed elsewhere, and the browser's own shortcuts, go on working: a
+// slow server can take a while.
+const EDITABLE = "input, textarea, select, [contenteditable]"
+const swallow = event => {
+  if (event.type === "keydown") {
+    if (event.metaKey || event.ctrlKey || !event.target.closest?.(EDITABLE)) return
+  }
+  event.preventDefault()
+}
+let leaving = false
+const freeze = on => {
+  leaving = on
+  ;["beforeinput", "keydown", "cut", "paste", "drop"].forEach(type =>
+    on
+      ? document.addEventListener(type, swallow, {capture: true})
+      : document.removeEventListener(type, swallow, {capture: true})
+  )
+}
+
+// Calls back when the browser asks the person whether to leave. Added when the
+// page goes, so it runs after `UnsavedGuard`, which decides. A browser asks
+// nobody on a page the person never touched.
+const onAsked = callback => {
+  const asked = event => {
+    if (event.defaultPrevented && navigator.userActivation?.hasBeenActive !== false) callback()
+  }
+  window.addEventListener("beforeunload", asked)
+  return () => window.removeEventListener("beforeunload", asked)
+}
+
+const unshared = () => Object.values(docs).some(({updates}) => updates.any())
+// Not `data-synced`, which stays dirty for as long as another editor saves this
+// page's text for it: waiting would change nothing.
+const unsaved = () =>
+  editorForms().some(
+    form => (form.dataset.dirty === "true" && form.dataset.synced !== "true") || hasUnsaved(form)
+  )
+const held = () => editorForms().some(form => form.dataset.conflict === "true")
+
+// Only the refusal's own reload goes without the question, and only when there
+// is nothing to lose by then.
+letGoWhen(() => leaving && !unshared() && !unsaved() && !held())
+
+const refusal = refusalHandler({
+  storage: lastingStorage(),
+  reload: () => window.location.reload(),
+  leave: () => window.location.replace(REFUSED_PAGE),
+  unshared,
+  detach,
+  freeze,
+  onAsked,
+  stop: () => window.stop(),
+  unsaved,
+  held,
+})
 
 const toBase64 = bytes => {
   let bin = ""
@@ -88,16 +173,17 @@ const collabSocket = token => {
 
 // Acquire the shared doc for `topic` (creating + joining on first use).
 // Returns {doc, whenReady, release}: `whenReady` resolves to {firstPeer}
-// once the server state has been applied, or to {solo} when the room can't be
-// reached; `release` drops this user of the doc and leaves the channel when
-// nobody on the page needs it anymore.
+// once the server state has been applied, to {solo} when the room can't be
+// reached, or to {refused} when the allowlist sends the page away (#3941);
+// `release` drops this user of the doc and leaves the channel when nobody on
+// the page needs it anymore.
 //
 // A topic that fell back to solo stays solo for the life of the page: a block
 // mounted later (a new block, a remount after a reorder) must not join a room
 // whose other blocks on this page are saving on their own. Reloading the page
 // tries the room again.
 export function acquireDoc(topic, token) {
-  if (soloTopics.has(topic) && !docs[topic]) {
+  if ((left || soloTopics.has(topic)) && !docs[topic]) {
     return {
       doc: null,
       awareness: null,
@@ -110,10 +196,11 @@ export function acquireDoc(topic, token) {
     const doc = new Y.Doc()
     const sock = collabSocket(token)
     const chan = sock.channel(topic, {vsn: SCHEMA_VSN})
+    const updates = trackedUpdates(chan)
 
     const pushLocal = (update, origin) => {
       if (origin === REMOTE_ORIGIN) return
-      chan.push("update", {update: toBase64(update)})
+      updates.push({update: toBase64(update)})
     }
     doc.on("update", pushLocal)
     chan.on("update", ({update}) => Y.applyUpdate(doc, fromBase64(update), REMOTE_ORIGIN))
@@ -177,9 +264,15 @@ export function acquireDoc(topic, token) {
     const whenReady = awaitJoin({
       chan,
       socket: sock,
+      onRefused: () => {
+        // phoenix.js would knock again on a backoff.
+        sock.disconnect()
+        refusal.refused()
+      },
       // Runs on every join that succeeds, the first and each rejoin after a
       // reconnect (phoenix.js keeps the join push's hooks).
       onOk: ({state, peers}) => {
+        refusal.joined()
         const remote = fromBase64(state)
         Y.applyUpdate(doc, remote, REMOTE_ORIGIN)
         // Sync step 2: whatever this doc has that the room's state doesn't
@@ -187,7 +280,8 @@ export function acquireDoc(topic, token) {
         // the connection, anything typed while disconnected — goes back now.
         // Empty (two bytes) on a fresh doc and after a clean handshake.
         const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(remote))
-        if (missing.length > 2) chan.push("update", {update: toBase64(missing)})
+        updates.restart()
+        if (missing.length > 2) updates.push({update: toBase64(missing)})
         if (peers > 1) chan.push("awareness_request", {})
         return {firstPeer: peers === 1}
       },
@@ -196,7 +290,17 @@ export function acquireDoc(topic, token) {
       return outcome
     })
 
-    docs[topic] = {doc, chan, awareness, whenReady, refs: 0, pushLocal, pushAwareness}
+    docs[topic] = {
+      doc,
+      chan,
+      updates,
+      awareness,
+      whenReady,
+      refs: 0,
+      pushLocal,
+      pushAwareness,
+      onDetached: new Set(),
+    }
   }
 
   const entry = docs[topic]
@@ -206,6 +310,10 @@ export function acquireDoc(topic, token) {
     doc: entry.doc,
     awareness: entry.awareness,
     whenReady: entry.whenReady,
+    // `callback({unshared})` when the page is taken out of the room (#3941), at
+    // once if it already was.
+    onDetached: callback =>
+      entry.detached ? callback(entry.detached) : entry.onDetached.add(callback),
     release() {
       if (--entry.refs > 0) return
       // Announce the departure so remote carets disappear immediately (a
@@ -216,7 +324,7 @@ export function acquireDoc(topic, token) {
       entry.doc.off("update", entry.pushLocal)
       entry.chan.leave()
       entry.doc.destroy()
-      delete docs[topic]
+      if (docs[topic] === entry) delete docs[topic]
     },
   }
 }

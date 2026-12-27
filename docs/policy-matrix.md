@@ -316,7 +316,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Security.UpdaterCredential` | `live_by_token_hash`, `live_by_id`, `touch_last_used` **only** | `live_by_token_hash`, `live_by_id`, `touch_last_used`: `:upgrades` | The updater's credential ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). `KilnCMS.Security.UpdaterAuth`, called by `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes, looks a presented token up by its hash (`live_by_token_hash`, which answers only a credential that is neither revoked nor expired on the database's clock, without its hash) and notes that it was used (`touch_last_used`, a filtered atomic update that writes at most once a minute per credential). Both run as `Security.upgrades_system/0`, because the caller has no actor yet: the lookup is what makes one. `Security.UpgradeRequest` `:claim` asks the same judgement by id (`live_by_id`) once it holds the request's lock, also as `Security.upgrades_system/0` and with `authorize_with: :error`: the updater actor may not read credentials, its own included. The lookup passes `authorize_with: :error`, so a refused read raises and the request fails instead of reading as an unknown token. `mint`, `revoke`, `read` and `list` are a signed-in platform admin's. |
 | `CMS.FeedSettings` | `read` **only** | `read`: `:feeds` | `KilnCMS.Feeds` resolves a site's syndication policy for anonymous feed readers (#1659). A refused read would be "no row", the operator config, cached for the TTL, which can turn full content on for a site that switched it off, so the read fails closed to `Feeds.unavailable/0`, uncached. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteCompliance` | `read` **only** | `read`: `:compliance` | `Compliance.Settings` resolves a site's claim-checking rules and publish gate for the editor panel and the publish path (#1659). Fails closed to `Settings.unavailable/0`, uncached, for the same reason as `FeedSettings`. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
-| `CMS.SiteAdminAllowlist` | `read`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction, and so does the check whether the save narrows the list and must wait for confirmation (#2494), with the row locked. `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
+| `CMS.SiteAdminAllowlist` | `read`, `lapsed_pending`, `lapse_pending`, `operator_override` **only** | `read`: `:admin_allowlist`, `:operator` · `lapsed_pending`, `lapse_pending`: `:admin_allowlist` · `operator_override`: `:operator` | The admin allowlist (#2248). The gates (`Security.AdminAllowlist`, on every console and sign-in request, LiveView join and collab connect) read a site's list as the `:admin_allowlist` actor and cache it; the read passes `authorize_with: :error`, so a refused read is an infrastructure failure that fails closed (503, uncached) rather than reading as "no list". The save's audit change reads the previous list as the same actor, in the transaction, and so does the check whether the save narrows the list and must wait for confirmation (#2494), with the row locked. The lapse sweep (`Security.AdminAllowlistLapseWorker`, #3941) lists every site's pending lists whose 10 minutes are up (`lapsed_pending`, a sanctioned cross-site read) and clears each under its row's lock, recording the lapse (`lapse_pending`, which changes nothing on a list still waiting). `:operator` is `KilnCMS.Release.admin_allowlist/1`, the way back in when a list has locked the admins out: it lists, and runs `operator_override`, which can only add an entry to a list that is on or empty it, and records `admin_allowlist_overridden`. An org admin is refused `operator_override`; saving the list stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteSecondFactorPolicy` | `read`, `operator_override` **only** | `read`: `:accounts`, `:operator` · `operator_override`: `:operator` | The two-step sign-in requirement (#2247). `Accounts.TwoFactorRequirement` reads a site's policy as `:accounts` (cached; `authorize_with: :error`, so a refused read fails open, is logged and is not cached, rather than reading as "no row"), and a save's `Changes.StampSecondFactorRequirement` reads the row as it stood, in the transaction, to keep each tier's "required since" stamp. `:operator` is `KilnCMS.Release.second_factor_requirement_off/1`, the way back in when no administrator can pass the requirement: it reads the row and runs `operator_override`, which can only set the requirement to off, and records `second_factor_policy_changed` with `via: console`. An org admin is refused `operator_override`; saving the policy stays an admin act and needs the admin's own verified second factor. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SitePasswordPolicy` | `read`, `for_orgs`, `all_orgs` **only** | `read`, `for_orgs`, `all_orgs`: `:accounts` | The breached-password check (`Accounts.PasswordPolicy`, #2240) reads the site's off / warn / block stance while a registration, a reset or a first-run setup is under way, none of which has an admin actor. A refused read is `authorize_with: :error`, so it fails open to `warn` and is logged, rather than reading as "no row" and handing the decision to the operator default. `for_orgs` and `all_orgs` (#2408) are `multitenancy :bypass` reads of the rows of the sites an account administers (all sites for a platform admin), so a password is held to the strictest policy across them; a second policy admits them to the `:accounts` system actor alone, so a site admin cannot read another site's row through them. Saving the row stays an admin act. Granted through `OrgSettings`' `system_actions:`. |
 | `CMS.SiteRegistration` | `read` **only** | `read`: `:registrations` | Registration approval (#2251). `Changes.QueueRegistration` reads whether a self-registration on this site waits for an admin (`Accounts.RegistrationPolicy`) while the registration is under way, which has no admin actor. `Changes.RefuseClosedRegistration` reads whether the site takes registrations at all (`registration_closed`) the same way, ahead of it in the same action, and `Changes.RefuseClosedConfirmation` reads it for each site an unconfirmed account signed up on while that account confirms, resets its password or follows a magic link; none of them has an actor. `Billing.Validations.RegistrationApproved` and `Billing.Entitlements` read it with the approval switch before a paid membership would give a first membership, and `Changes.RequeueExpiredRegistration` before a registration goes back on the waiting list. `SiteSso.Admission` reads the single sign-on switch and `registration_closed` the same way, and `Changes.RevokeLegacyTier` reads the default site's setting when a membership is removed (ADR 0118), counting a refused read as "requires approval". A refused read is `authorize_with: :error` and fails **closed**: the registration is refused with a retryable error and nothing is created, because "no approval needed" is the direction that lets an unreviewed account in, and "open" the one a closed site meant to prevent; a confirmation refused this way keeps its link. Saving the row stays an admin act, and changing `expire_unconfirmed_after_days` takes a **standing** one (#2515, `CMS.Validations.RegistrationExpiryStandingAdmin`): a temporary site or platform admin is refused a change to it on `save`, `update` and `destroy`, though they may save the other switches with it unchanged. Granted through `OrgSettings`' `system_actions:`. |
@@ -1922,6 +1922,7 @@ actor's `read`, and rejects as the `:registration_expiry` system actor
 | `read` | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `save`, `update` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `confirm_pending`, `discard_pending` (#2494) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `lapsed_pending`, `lapse_pending` (#3941) | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | `operator_override` | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | `destroy` | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -1934,7 +1935,10 @@ pending (`DeferNarrowingAdminAllowlist`) and the gates keep reading the old
 one until `confirm_pending`, which any org admin may run and which refuses an
 address the pending list does not admit, a list that has lapsed (10 minutes)
 and one that is not the list the confirmer was shown. `discard_pending` drops
-it. `operator_override` carries a second policy
+it. `confirm_pending` also refuses without the address of the confirmer's live
+connection, and when the active list is not the one the pending list was judged
+against (#3941). `lapsed_pending` and `lapse_pending` carry a second policy that
+admits only the `:admin_allowlist` system actor. `operator_override` carries a second policy
 that admits only the `:operator` system actor; policies are ANDed, so an org
 admin (who passes the write policy) is still refused. It can add one entry to a
 list that is on, or empty the list, and nothing else. `destroy` is
@@ -2373,6 +2377,7 @@ document, drafts included — so they are simply editor-and-up.
 | `mark_read`, `mark_unread` | ✅ | ❌ | ❌ |
 | `notify` (create) | ❌ | ❌ | ⚙️ actor-less only |
 | `unread_about` (the notifier's duplicate check, #1785) | ❌ | ❌ | ⚙️ actor-less only |
+| `about_check` (the notifier's duplicate check for one read-back check, #3980) | ❌ | ❌ | ⚙️ actor-less only |
 | `forget_actor`, `forget_recipient` (erasure: blank the actor on others' rows; delete the erased account's own, #2514) | ❌ | ❌ | ⚙️ actor-less only |
 | `refresh` (replace a collapsing unread row's `title`, `excerpt` and `details`, #2229) | ❌ | ❌ | ⚙️ actor-less only |
 
@@ -2409,6 +2414,14 @@ document, and writes nothing if so (#1785). It answers about a recipient who is
 not the caller, so it is actor-less only. The self-only read policy names its
 three actions rather than `action_type(:read)`, so a read added later matches
 no policy and is refused until it gets one.
+
+`about_check` is `unread_about` for a notice about one read-back check (#3980):
+whether the recipient already has the row about that check, read or not, so a
+job that runs twice writes it once
+(`KilnCMS.Notifications.record_once_per_check!/2`). Marking such a notice read
+when a newer check opens or verifies
+(`KilnCMS.Notifications.mark_still_shown_read/4`) is done as the recipient, as
+for a backup notice.
 
 An actor-less *read* (of the three self-only reads) is fail-closed for free: `^actor(:id)` templates to `nil`,
 the filter reduces to `user_id == NULL`, and no row satisfies it.
@@ -2474,6 +2487,13 @@ switches the target off. What the pages then showed is written by the
 webhook pipeline's system actor alone, and no person can write or delete a
 result. The `prune_readback_checks` AshOban trigger runs under the
 `AshObanInteraction` bypass.
+
+When a withdrawal's check ends with the page still showing the document,
+`KilnCMS.Readback.StillShownWorker` tells the same admins of the check's site as
+hear of a failing webhook (`KilnCMS.Webhooks.HealthNotice.recipients/1`, #3980).
+It reads the check as `Webhooks.system/0` and the site as `Accounts.system/0`,
+both with `authorize_with: :error`, so a refused read fails the job instead of
+passing for "no check". `User.notify_on_webhook_failure` mutes the email only.
 
 ## The API-key axis
 

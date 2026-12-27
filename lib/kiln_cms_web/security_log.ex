@@ -810,6 +810,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_value_label(type, "state", "discarded") when type in @allowlist_types,
     do: gettext("new list discarded")
 
+  def metadata_value_label(type, "state", "lapsed") when type in @allowlist_types,
+    do: gettext("new list lapsed unconfirmed")
+
   # Where a key was refused outside its networks (#3943). Other types'
   # surfaces ("browser", "socket", "mcp", ...) are shown as stored.
   def metadata_value_label(:api_key_network_refused, "surface", "api"), do: gettext("API")

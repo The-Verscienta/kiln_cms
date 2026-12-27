@@ -28,6 +28,7 @@ function parts(page, host) {
     address: row.getByLabel("Page address", { exact: true }),
     condition: row.getByLabel("When an item is withdrawn"),
     save: row.getByRole("button", { name: /^Save/ }),
+    remove: row.getByRole("button", { name: /^Remove the page address/ }),
     cancel: row.locator("form[id*='-readback-']").getByRole("button", { name: "Cancel" }),
   };
 }
@@ -47,6 +48,7 @@ async function withEndpoint(page, host, run) {
   try {
     await run(ui);
   } finally {
+    page.removeAllListeners("dialog");
     page.on("dialog", dialog => dialog.accept());
     await ui.row.getByRole("button", { name: /^Delete webhook/ }).click();
     await expect(page.getByText(host)).toHaveCount(0);
@@ -114,6 +116,37 @@ test.describe("page checks on a webhook endpoint", () => {
       await ui.cancel.press("Enter");
       await expect(ui.form).toHaveCount(0);
       await expect(ui.add).toBeFocused();
+    });
+  });
+
+  test("removing an address leaves the focus at the heading", async ({ page }) => {
+    page.on("dialog", dialog => dialog.accept());
+
+    await withEndpoint(page, "192.88.99.44", async ui => {
+      for (let n = 0; n < 2; n++) {
+        await ui.add.press("Enter");
+        await expect(ui.type).toBeFocused();
+        await ui.address.fill(ADDRESS);
+        await ui.address.press("Enter");
+        await expect(ui.form).toHaveCount(0);
+        await expect(ui.remove).toHaveCount(n + 1);
+      }
+
+      // With the other address's form open, which keeps what was typed.
+      await ui.edit.nth(1).press("Enter");
+      await expect(ui.address).toBeFocused();
+      await ui.address.fill("https://192.88.99.40/typed/{slug}");
+      await ui.remove.first().press("Enter");
+      await expect(ui.remove).toHaveCount(1);
+      await expect(ui.heading).toBeFocused();
+      await expect(ui.address).toHaveValue("https://192.88.99.40/typed/{slug}");
+
+      // And again, for the last one, with its own form open.
+      await ui.address.focus();
+      await ui.remove.press("Enter");
+      await expect(ui.remove).toHaveCount(0);
+      await expect(ui.form).toHaveCount(0);
+      await expect(ui.heading).toBeFocused();
     });
   });
 

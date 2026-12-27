@@ -62,6 +62,7 @@ defmodule KilnCMS.Readback do
   alias KilnCMS.Propagation
   alias KilnCMS.Readback.Judge
   alias KilnCMS.Readback.OpenWorker
+  alias KilnCMS.Readback.StillShownNotice
   alias KilnCMS.Readback.Template
   alias KilnCMS.Webhooks
 
@@ -224,10 +225,28 @@ defmodule KilnCMS.Readback do
         open_check(opening, type, delivery, target, place, earlier)
       end
 
-      if place == :current, do: end_overtaken(type, transition.document_id, org_id)
+      if place == :current do
+        end_overtaken(type, transition.document_id, org_id)
+        # Last, since no check depends on it.
+        resolve_notices(opening, earlier, org_id)
+      end
     end
 
     :ok
+  end
+
+  # The admins may have been told that an earlier withdrawal's page still showed
+  # the document (#3980). Whether it does is the new checks' question now. Read
+  # back, not taken from the loop: a second run of this opening finds them all
+  # written already, by a first that may not have come this far.
+  defp resolve_notices(%{delivery_ids: ids}, earlier, org_id) do
+    if Enum.any?(earlier, &(&1.kind == :withdraw)) do
+      CMS.list_readback_checks!(
+        [query: Ash.Query.filter(ReadbackCheck, delivery_id in ^ids and state != :superseded)] ++
+          read_opts(org_id)
+      )
+      |> Enum.each(&StillShownNotice.resolve/1)
+    end
   end
 
   defp locate(%{kind: :withdraw, folded?: false} = transition, nil, type, org_id) do
@@ -602,6 +621,14 @@ defmodule KilnCMS.Readback do
       else: :moved_on
   end
 
+  @doc """
+  Whether `check`'s document is live again, as an anonymous reader would see it.
+  Raises when that cannot be read.
+  """
+  @spec live?(struct()) :: boolean()
+  def live?(check),
+    do: not is_nil(live_row(check.document_type, check.document_id, check.org_id))
+
   defp document_currency(%{kind: :withdraw}, nil), do: {:current, nil}
   defp document_currency(%{kind: :withdraw}, _live), do: :moved_on
   defp document_currency(_check, nil), do: :moved_on
@@ -865,6 +892,8 @@ defmodule KilnCMS.Readback do
         state: outcome,
         org_id: check.org_id
       })
+
+      if outcome == :verified, do: StillShownNotice.resolve(check)
     end)
 
     :ok

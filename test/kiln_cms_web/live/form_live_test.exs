@@ -492,6 +492,56 @@ defmodule KilnCMSWeb.FormLiveTest do
         worker: OperationWorker,
         args: %{"operation" => "delete_form", "form_id" => form.id, "was_active" => true}
       )
+
+      # An earlier delete's end doesn't end this one on the page (#3852).
+      event = %{
+        ref: Ash.UUID.generate(),
+        operation: :delete_form,
+        form_id: form.id,
+        status: :failed,
+        operation_failed: false,
+        backup_held: false,
+        reason: :killed,
+        message: "It was stopped."
+      }
+
+      send(lv.pid, {:backup_operation, event})
+      refute render(lv) =~ "It was stopped."
+      assert has_element?(lv, "#form-deleting-#{form.id}")
+
+      [%{args: %{"ref" => ref}}] = all_enqueued(worker: OperationWorker)
+      send(lv.pid, {:backup_operation, %{event | ref: ref}})
+      assert render(lv) =~ "It was stopped."
+      refute has_element?(lv, "#form-deleting-#{form.id}")
+    end
+
+    test "a delete that failed says a backup is kept only when one is (#3852)", %{conn: conn} do
+      admin = authed_user(:admin)
+      {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms")
+
+      event = %{
+        ref: Ash.UUID.generate(),
+        operation: :delete_form,
+        form_id: Ash.UUID.generate(),
+        status: :failed,
+        operation_failed: true,
+        reason: :killed_running,
+        message: "x"
+      }
+
+      kept = "is kept until a platform admin releases it"
+
+      send(lv.pid, {:backup_operation, Map.put(event, :backup_held, false)})
+      html = render(lv)
+      assert html =~ "Deleting the form failed, and no backup is kept for it"
+      refute html =~ kept
+
+      send(lv.pid, {:backup_operation, Map.put(event, :backup_held, true)})
+      assert render(lv) =~ kept
+
+      # From a server on an earlier release: no flag.
+      send(lv.pid, {:backup_operation, event})
+      assert render(lv) =~ kept
     end
 
     # A form with a closed message still answers publicly once the request

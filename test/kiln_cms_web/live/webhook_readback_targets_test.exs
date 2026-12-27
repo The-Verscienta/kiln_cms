@@ -130,6 +130,40 @@ defmodule KilnCMSWeb.WebhookReadbackTargetsTest do
       refute has_element?(lv, row)
     end
 
+    test "gets the focus at the heading after a removal, and only then", ctx do
+      target = target!(ctx.endpoint, ctx.admin)
+      gone = target!(endpoint!(ctx.admin, %{url: "https://gone.test/hook"}), ctx.admin)
+      lv = open!(ctx.conn)
+      marker = "[id^='readback-removed-']"
+      refute has_element?(lv, marker)
+
+      # Removed elsewhere meanwhile: this admin removed nothing.
+      CMS.destroy_readback_target!(gone, actor: ctx.admin)
+      render_click(lv, "remove_readback", %{"id" => gone.id})
+      refute has_element?(lv, marker)
+
+      lv |> element("#readback-remove-#{target.id}") |> render_click()
+      assert has_element?(lv, marker <> "[phx-mounted*='#readback-#{ctx.endpoint.id}-title']")
+    end
+
+    test "keeps another address's form open through a removal, not the removed one's", ctx do
+      target = target!(ctx.endpoint, ctx.admin)
+      other = target!(endpoint!(ctx.admin, %{url: "https://other.test/hook"}), ctx.admin)
+      lv = open!(ctx.conn)
+
+      lv |> element("#readback-edit-#{other.id}") |> render_click()
+      lv |> element("#readback-remove-#{target.id}") |> render_click()
+      assert has_element?(lv, "#edit-readback-#{other.id}")
+
+      lv |> element("#readback-remove-#{other.id}") |> render_click()
+      refute has_element?(lv, "[data-readback-form]")
+    end
+
+    test "is linked to the guide", ctx do
+      guide = "webhooks.md#check-that-the-page-really-changed"
+      assert has_element?(open!(ctx.conn), "#readback-#{ctx.endpoint.id} a[href$='#{guide}']")
+    end
+
     test "is told what is wrong with an address, in their own language", ctx do
       lv = ctx.conn |> open!() |> open_form(ctx.endpoint)
 

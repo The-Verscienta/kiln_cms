@@ -15,7 +15,7 @@ before it for security fixes only, and for a limited time.
 | The previous minor of the same major (e.g. `1.0.x`) | 🔒 for 90 days | Security fixes only, for 90 days from the release date of the minor that replaced it |
 | `0.x` (including `0.12.x`) | ❌ | Nothing from `1.0.0`'s release date: upgrade with `mix kiln.update --allow-major` |
 | Anything older | ❌ | Nothing: upgrade to a supported line |
-| `main` | Development | Fixes land here first; not a release |
+| `main` | Development | Fixes land here first, security fixes together with their release; not a release |
 
 **The 90 days are counted from the next minor's release date.** If `1.1.0` is
 released on 1 March, `1.0.x` gets security fixes until 30 May, and none after.
@@ -29,8 +29,10 @@ date:** `0.12.x` gets no fixes, security or otherwise. Upgrade a `0.x`
 project with `mix kiln.update --allow-major` after reading the 1.0 upgrade
 notes.
 
-**How a fix reaches a supported line.** It lands on `main` first. The latest
-minor gets a patch release. If that is not the previous minor's release, the
+**How a fix reaches a supported line.** It lands on `main` first. A security
+fix is built privately and lands on `main` together with its release
+([how](../docs/releasing.md#security-releases)). The latest minor gets a patch
+release. If that is not the previous minor's release, the
 fix is cherry-picked onto a short-lived branch cut from the previous minor's
 newest tag, tagged as its next patch, and the branch is deleted
 ([`docs/releasing.md`](../docs/releasing.md#patch-releases-and-backports) has
@@ -78,10 +80,10 @@ can discuss the issue, prepare a fix, and credit you when it's published.
 - **Acknowledgement** within 3 business days.
 - **An initial assessment** — severity, affected versions, whether we can
   reproduce it — within 10 business days.
-- **A fix on `main`** and a patch release for each
-  [supported line](#supported-versions) the problem affects, plus a published
-  GitHub Security Advisory with a CVE where warranted. The advisory lists the
-  patched version on each line. We'll credit you by the name or handle you ask for, or keep you
+- **A fix, built privately**, that lands on `main` together with a patch
+  release for each [supported line](#supported-versions) the problem
+  affects, plus a published GitHub Security Advisory with a CVE where
+  warranted. The advisory lists the patched version on each line. We'll credit you by the name or handle you ask for, or keep you
   anonymous if you prefer.
 - We ask for coordinated disclosure: please give us 90 days before publishing,
   or less if we ship a fix sooner and agree on a date with you.

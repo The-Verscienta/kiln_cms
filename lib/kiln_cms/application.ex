@@ -692,6 +692,10 @@ defmodule KilnCMS.Application do
      "config :kiln_cms, :upgrade_request_sweep_cron",
      "upgrade requests whose time ran out will NOT be marked expired, nor the event " <>
        "recorded, until the next request is made. See ADR 0121."},
+    {:admin_allowlist_lapse_cron, KilnCMS.Security.AdminAllowlistLapseWorker,
+     "KILN_ADMIN_ALLOWLIST_LAPSE_CRON",
+     "an admin allowlist that lapses unconfirmed will NOT be recorded in the site's " <>
+       "security log until the list is next saved. See #3941."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}
