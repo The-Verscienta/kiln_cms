@@ -181,6 +181,42 @@ defmodule KilnCMS.Backups.RescanTest do
       assert {:ok, %{registered: [%{stamp: @b}]}} = Backups.rescan(admin)
     end
 
+    # `restore.sh` refuses each of them beside an empty sidecar.
+    test "a set with an empty checksum sidecar is reported, and recorded once it is repaired",
+         %{admin: admin} = context do
+      nas = site!(context, "nas")
+      single = "kiln-media-#{@c}.tar.gz"
+      for file <- [part(@a, 1), part(@a, 2), dump(@b), single], do: put!(nas.path, file)
+
+      sidecars = [
+        Artifact.sidecar_name(:media, @a),
+        Artifact.sidecar_name(:db, @b),
+        Artifact.sidecar_name(:media, @c)
+      ]
+
+      for sidecar <- sidecars, do: put!(nas.path, sidecar, "")
+
+      assert {:ok, %{registered: []} = result} = Backups.rescan(admin)
+
+      assert Enum.map(result.not_recorded, &{&1.stamp, &1.reason, &1.detail}) ==
+               for(stamp <- [@c, @b, @a], do: {stamp, :incomplete, "empty checksum sidecar"})
+
+      assert stamps() == []
+
+      for sidecar <- sidecars, do: put!(nas.path, sidecar, "a line")
+      assert {:ok, %{registered: [_, _, _], not_recorded: []}} = Backups.rescan(admin)
+      assert Enum.sort(stamps()) == [@a, @b, @c]
+    end
+
+    test "an empty sidecar with nothing of its kind beside it says nothing about the set",
+         %{admin: admin} = context do
+      nas = site!(context, "nas")
+      put!(nas.path, dump(@a))
+      put!(nas.path, Artifact.sidecar_name(:media, @a), "")
+
+      assert {:ok, %{registered: [%{stamp: @a, components: [:db]}]}} = Backups.rescan(admin)
+    end
+
     test "a stamp in history is never modified", %{admin: admin} = context do
       nas = site!(context, "nas")
       put!(nas.path, dump(@a), "other content")
@@ -360,6 +396,21 @@ defmodule KilnCMS.Backups.RescanTest do
       assert {:ok, %{registered: [], not_recorded: [set]}} = Backups.rescan(admin)
       assert %{reason: :conflicting, detail: detail} = set
       assert detail =~ "doesn't tell its file sizes"
+    end
+
+    test "a sidecar whose size isn't told is not an empty one", %{admin: admin} do
+      old = System.os_time(:second) - 30 * 86_400
+      sidecar = Artifact.sidecar_name(:media, @a)
+
+      install_lying!(
+        admin,
+        for {name, bytes} <- [{part(@a, 1), 5}, {part(@a, 2), 5}, {sidecar, nil}] do
+          %{subdir: "media", name: name, bytes: bytes, mtime: old}
+        end
+      )
+
+      assert {:ok, %{registered: [%{stamp: @a}], not_recorded: []}} = Backups.rescan(admin)
+      assert stored(@a).status == :succeeded
     end
 
     test "one whose plugin was removed is a failure, not a clean result", %{admin: admin} do
