@@ -129,6 +129,12 @@ Every summary line below that was shortened links to its own entry there.
 - **If a script confirms an admin allowlist, pass `socket_ip` as well as `client_ip`. Save any list that is waiting for confirmation again after the upgrade.**
   Lists that lapsed under an earlier release are recorded in the security log at the first run after the upgrade. One expand-only migration.
   ([#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirmation-upgrade))
+- **A field sync file that uses the new sub-field and link-field inputs is refused by 1.18.x and older.**
+  After a rollback, the older release draws the default input and clears the choice the next time that field is saved. No migration.
+  ([#3944](https://github.com/The-Verscienta/kiln_cms/issues/3944) · [long form](docs/changelog/unreleased.md#row-editor-inputs-upgrade))
+- **After a rescan has added a backup from a destination, don't roll back past v1.14.0.**
+  Older releases can't read that entry in History. v1.14.0 to v1.18.1 can. No migration.
+  ([#3838](https://github.com/The-Verscienta/kiln_cms/issues/3838) · [long form](docs/changelog/unreleased.md#backup-rescan-rollback))
 
 ### Added
 
@@ -204,6 +210,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Kiln tells a site's admins when a withdrawn page is still shown.**
   When a page check ends "Still shown" after a withdrawal, they get a notification, and an email if they have webhook failure emails on.
   ([#3980](https://github.com/The-Verscienta/kiln_cms/issues/3980) · [long form](docs/changelog/unreleased.md#withdrawn-page-still-shown))
+- **Rescan finds backups on your destinations that aren't in History, and adds them.**
+  Select **Rescan** on the Backups page, or run `bin/backup rescan --destinations`. An added backup is never deleted automatically, and its entry can't be removed.
+  ([#3838](https://github.com/The-Verscienta/kiln_cms/issues/3838) · [long form](docs/changelog/unreleased.md#backup-rescan-destinations))
+- **More editor inputs inside rows, items and connections.**
+  A number with a minimum and a maximum can be a slider, an item's relationship a dropdown list, and a link field radio buttons, buttons or a several-lines box.
+  ([#3944](https://github.com/The-Verscienta/kiln_cms/issues/3944) · [long form](docs/changelog/unreleased.md#row-editor-inputs))
 
 ### Changed
 
@@ -455,6 +467,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A form whose delete was interrupted opens again when a second delete doesn't go through either, and a failed deletion no longer says a backup is kept when none is.**
   Kiln also refuses the request when it can't read which operations are already waiting.
   ([#3852](https://github.com/The-Verscienta/kiln_cms/issues/3852) · [long form](docs/changelog/unreleased.md#pre-operation-backup-edge-cases))
+- **An MCP content tool that loses a race to another write says so instead of "could not be found".**
+  Nothing was written: read the record again and retry. A trashed record is still not found.
+  ([#4070](https://github.com/The-Verscienta/kiln_cms/issues/4070) · [long form](docs/changelog/unreleased.md#mcp-write-conflict))
 
 ### Security
 

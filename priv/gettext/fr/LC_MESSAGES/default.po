@@ -131,6 +131,34 @@ msgid_plural "%{count} administrators have no authenticator app. A passkey doesn
 msgstr[0] "%{count} administrateur n'a pas d'application d'authentification. Une clé d'accès ne protège pas la connexion par mot de passe."
 msgstr[1] "%{count} administrateurs n'ont pas d'application d'authentification. Une clé d'accès ne protège pas la connexion par mot de passe."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} backup in this server's backup directory couldn't be imported. The server log says why."
+msgid_plural "%{count} backups in this server's backup directory couldn't be imported. The server log says why."
+msgstr[0] "%{count} sauvegarde du répertoire de sauvegarde de ce serveur n'a pas pu être importée. Le journal du serveur en indique la raison."
+msgstr[1] "%{count} sauvegardes du répertoire de sauvegarde de ce serveur n'ont pas pu être importées. Le journal du serveur en indique la raison."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} backup is less than a day old or still being read on this server. Rescan again later."
+msgid_plural "%{count} backups are less than a day old or still being read on this server. Rescan again later."
+msgstr[0] "%{count} sauvegarde a moins d'un jour ou est encore en cours de lecture sur ce serveur. Relancez la recherche plus tard."
+msgstr[1] "%{count} sauvegardes ont moins d'un jour ou sont encore en cours de lecture sur ce serveur. Relancez la recherche plus tard."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} backup on the destinations was already in history."
+msgid_plural "%{count} backups on the destinations were already in history."
+msgstr[0] "%{count} sauvegarde des destinations était déjà dans l'historique."
+msgstr[1] "%{count} sauvegardes des destinations étaient déjà dans l'historique."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} backup was skipped: its name has an impossible or future date."
+msgid_plural "%{count} backups were skipped: their names have an impossible or future date."
+msgstr[0] "%{count} sauvegarde a été ignorée : son nom contient une date impossible ou future."
+msgstr[1] "%{count} sauvegardes ont été ignorées : leurs noms contiennent une date impossible ou future."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} backup, the last on %{at}"
@@ -495,6 +523,13 @@ msgid "%{count} minute"
 msgid_plural "%{count} minutes"
 msgstr[0] "%{count} minute"
 msgstr[1] "%{count} minutes"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} more backup was found. Rescan again to add it."
+msgid_plural "%{count} more backups were found. Rescan again to add them."
+msgstr[0] "%{count} autre sauvegarde a été trouvée. Relancez la recherche pour l'ajouter."
+msgstr[1] "%{count} autres sauvegardes ont été trouvées. Relancez la recherche pour les ajouter."
 
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
@@ -2285,6 +2320,11 @@ msgstr "Un CSV avec les colonnes path, locale, target_type et target_slug. L'imp
 msgid "A JSON object or list, up to 64 KB. For structured data from another system that has no field of its own. Cannot be filtered or sorted."
 msgstr "Un objet ou une liste JSON, jusqu'à 64 Ko. Pour des données structurées d'un autre système qui n'ont pas de champ propre. Ne peut être ni filtré ni trié."
 
+#: lib/kiln_cms_web/live/backup_log_live.ex
+#, elixir-autogen, elixir-format
+msgid "A backup a rescan found on a destination. This installation didn't make it, so there is no log of how it was made."
+msgstr "Une sauvegarde qu'une recherche a trouvée sur une destination. Cette installation ne l'a pas créée : il n'y a donc pas de journal de sa création."
+
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
 msgid "A backup asked for while another runs waits for it; only one waits. A request of a different kind, or a resume of a different backup, is refused until the queue clears."
@@ -2904,6 +2944,16 @@ msgstr "Une requête provenant d'une adresse de la liste de blocage de ce site e
 msgid "A request whose Host header matches no organization is served the default organization's content, branding and analytics — including a bare hostname, an IP address, or a Host a caller made up. With one organization that is the same site either way. With more than one it is another tenant's."
 msgstr "Une requête dont l'en-tête Host ne correspond à aucune organisation reçoit le contenu, l'identité visuelle et les statistiques de l'organisation par défaut — y compris un nom d'hôte nu, une adresse IP ou un Host inventé par l'appelant. Avec une seule organisation, c'est le même site dans les deux cas. Avec plusieurs, c'est celui d'un autre locataire."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A rescan found this backup. This installation didn't make it, so it was not checked, and it is never deleted automatically. To delete it, delete its files on the destination."
+msgstr "Une recherche a trouvé cette sauvegarde. Cette installation ne l'a pas créée : elle n'a donc pas été vérifiée et n'est jamais supprimée automatiquement. Pour la supprimer, supprimez ses fichiers sur la destination."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "A rescan is already running. Wait for it to end, then try again."
+msgstr "Une recherche est déjà en cours. Attendez qu'elle se termine, puis réessayez."
+
 #: lib/kiln_cms_web/live/confirm_live.ex
 #, elixir-autogen, elixir-format
 msgid "A reset confirms the address too, and removes anything someone else set up on the account."
@@ -3429,8 +3479,18 @@ msgstr "À propos de Renvoyer"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
+msgid "About Rescan"
+msgstr "À propos de la recherche"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
 msgid "About Resume"
 msgstr "À propos de Reprendre"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "About backups found on a destination"
+msgstr "À propos des sauvegardes trouvées sur une destination"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -4204,6 +4264,11 @@ msgstr "Ajouté automatiquement après des erreurs 404 répétées ou des sondag
 msgid "Added to %{types} only — the next content type refused it."
 msgstr "Ajouté à %{types} seulement : le type de contenu suivant l'a refusé."
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Added to history"
+msgstr "Ajoutées à l'historique"
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Added to the release."
@@ -4637,6 +4702,11 @@ msgstr "Presque terminé"
 #, elixir-autogen, elixir-format
 msgid "Already a member? Sign in"
 msgstr "Déjà membre ? Connectez-vous"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Already in history"
+msgstr "Déjà dans l'historique"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -6155,6 +6225,11 @@ msgstr "Les sauvegardes du cron de l'hôte (scripts/backup.sh) sont à part : d�
 #, elixir-autogen, elixir-format
 msgid "Backups from other backup directories (%{count})"
 msgstr "Sauvegardes d'autres répertoires de sauvegarde (%{count})"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Backups rescanned"
+msgstr "Recherche de sauvegardes"
 
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
@@ -10649,9 +10724,15 @@ msgstr "Destination enregistrée."
 #: lib/kiln_cms_web/components/backup_components.ex
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
+#: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Destinations"
 msgstr "Destinations"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Destinations that failed"
+msgstr "Destinations en échec"
 
 #: lib/kiln_cms_web/live/menu_live.ex
 #, elixir-autogen, elixir-format
@@ -13441,6 +13522,11 @@ msgstr "Listes filtrables, métadonnées, relations et recherche sur tous les ty
 msgid "Filtering reference"
 msgstr "Référence du filtrage"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Find backups that aren't listed"
+msgstr "Trouver les sauvegardes non répertoriées"
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "Find existing content that covers the same ground."
@@ -13855,6 +13941,16 @@ msgstr "Formule"
 #, elixir-autogen, elixir-format
 msgid "Formula it writes:"
 msgstr "Formule générée :"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Found on a destination"
+msgstr "Trouvée sur une destination"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Found, not added"
+msgstr "Trouvées, non ajoutées"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -15338,6 +15434,11 @@ msgstr "Importez un fichier à la fois."
 msgid "Import result — %{filename}"
 msgstr "Résultat de l'import — %{filename}"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Imported"
+msgstr "Importée"
+
 #: lib/kiln_cms_web/live/content_editor/markdown_import.ex
 #, elixir-autogen, elixir-format
 msgid "Imported %{count} block from %{name}."
@@ -15354,6 +15455,11 @@ msgstr "%{name} importé dans la bibliothèque."
 #, elixir-autogen, elixir-format
 msgid "Imported %{name}: %{count} translations applied."
 msgstr "%{name} importé : %{count} traductions appliquées."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Imported from the server"
+msgstr "Importées du serveur"
 
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
@@ -17231,10 +17337,25 @@ msgstr "Logo"
 msgid "Long slug — search engines and shared links favor short URLs (≤ 6 words)."
 msgstr "Slug long — les moteurs de recherche et les liens partagés privilégient les URL courtes (≤ 6 mots)."
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Look for backups that aren't in history, in this server's backup directory and on every destination? A backup found on a destination is added for good: its history entry can't be removed, and it is never deleted automatically. If another site keeps its backups in the same place, those are added too."
+msgstr "Rechercher les sauvegardes absentes de l'historique, dans le répertoire de sauvegarde de ce serveur et sur toutes les destinations ? Une sauvegarde trouvée sur une destination est ajoutée définitivement : son entrée ne peut pas être retirée de l'historique et elle n'est jamais supprimée automatiquement. Si un autre site conserve ses sauvegardes au même endroit, elles seront ajoutées aussi."
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Look for it"
 msgstr "La rechercher"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Looking for backups. This can take up to 10 minutes; you can leave this page."
+msgstr "Recherche des sauvegardes. Cela peut prendre jusqu'à 10 minutes ; vous pouvez quitter cette page."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Looks in this server's backup directory and on every destination. It only reads the destinations. A backup less than a day old, or whose copies differ, is left out until a later rescan."
+msgstr "Cherche dans le répertoire de sauvegarde de ce serveur et sur toutes les destinations. Les destinations sont seulement lues. Une sauvegarde de moins d'un jour, ou dont les copies diffèrent, est laissée de côté jusqu'à une recherche ultérieure."
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
@@ -20894,6 +21015,11 @@ msgstr "Seul un administrateur de la plateforme peut télécharger les journaux 
 #, elixir-autogen, elixir-format
 msgid "Only a platform admin can re-send a backup."
 msgstr "Seul un administrateur de la plateforme peut renvoyer une sauvegarde."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only a platform admin can rescan for backups."
+msgstr "Seul un administrateur de la plateforme peut rechercher des sauvegardes."
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -24606,6 +24732,28 @@ msgstr "Obligatoire avec un contact. Les chercheurs considèrent le fichier comm
 #, elixir-autogen, elixir-format
 msgid "Requirement"
 msgstr "Exigence"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rescan"
+msgstr "Relancer la recherche"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rescan finished: %{count} backup was added to history."
+msgid_plural "Rescan finished: %{count} backups were added to history."
+msgstr[0] "Recherche terminée : %{count} sauvegarde a été ajoutée à l'historique."
+msgstr[1] "Recherche terminée : %{count} sauvegardes ont été ajoutées à l'historique."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rescan finished: no new backups were added."
+msgstr "Recherche terminée : aucune nouvelle sauvegarde n'a été ajoutée."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rescanning…"
+msgstr "Recherche en cours…"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
@@ -31420,6 +31568,11 @@ msgstr "L’avertissement obligatoire est absent. Ajoutez-le mot pour mot : « %
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
+msgid "The rescan failed, and nothing found on a destination was added. The server log says why."
+msgstr "La recherche a échoué et rien de ce qui a été trouvé sur une destination n'a été ajouté. Le journal du serveur en indique la raison."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
 msgid "The resume started meanwhile. Cancel it again to stop the backup."
 msgstr "La reprise a démarré entre-temps. Annulez à nouveau pour arrêter la sauvegarde."
 
@@ -31525,6 +31678,11 @@ msgstr "La section sous laquelle les éditeurs le voient"
 #, elixir-autogen, elixir-format
 msgid "The security alert settings could not be saved."
 msgstr "Les réglages des alertes de sécurité n'ont pas pu être enregistrés."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "The security log couldn't be written, so nothing found on a destination was added. Try again."
+msgstr "Le journal de sécurité n'a pas pu être écrit : rien de ce qui a été trouvé sur une destination n'a été ajouté. Réessayez."
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
@@ -33309,6 +33467,11 @@ msgstr "Ce serveur était trop occupé pour envoyer la requête."
 #, elixir-autogen, elixir-format
 msgid "This server's OpenSSL has no ML-KEM-768, so it can't encrypt backups: setting a backup key or recipient here stops it booting. It needs OpenSSL 3.5 or later."
 msgstr "L'OpenSSL de ce serveur n'a pas ML-KEM-768, il ne peut donc pas chiffrer les sauvegardes : définir ici une clé ou un destinataire l'empêche de démarrer. Il faut OpenSSL 3.5 ou ultérieur."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "This server's backup directory couldn't be read, so nothing found on a destination was added. The server log says why."
+msgstr "Le répertoire de sauvegarde de ce serveur n'a pas pu être lu : rien de ce qui a été trouvé sur une destination n'a été ajouté. Le journal du serveur en indique la raison."
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -38010,6 +38173,11 @@ msgstr "ne peut pas dépasser l'écart entre le minimum et le maximum"
 msgid "can't be processed — PDF metadata stripping isn't available on this server"
 msgstr "ne peut pas être traité — la suppression des métadonnées PDF n'est pas disponible sur ce serveur"
 
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "can't be scanned: this kind of destination can't list its files."
+msgstr "ne peut pas être analysée : ce type de destination ne peut pas lister ses fichiers."
+
 #: lib/kiln_cms/cms/changes/hold_entry_type.ex
 #, elixir-autogen, elixir-format
 msgid "can't be set: this entry's type has just changed. Load the entry again."
@@ -38260,6 +38428,11 @@ msgstr "n’a pas pu être vérifiée par rapport aux champs du type"
 #, elixir-autogen, elixir-format
 msgid "couldn't be saved"
 msgstr "n'a pas pu être enregistré"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "couldn't be scanned: %{error}"
+msgstr "n'a pas pu être analysée : %{error}"
 
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -39572,6 +39745,21 @@ msgstr "aucune pour l’instant"
 #, elixir-autogen, elixir-format
 msgid "not a supported file"
 msgstr "n'est pas un fichier pris en charge"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "not added, because it couldn't be written. The server log says why."
+msgstr "non ajoutée, car elle n'a pas pu être enregistrée. Le journal du serveur en indique la raison."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "not added, because it isn't complete: %{detail}"
+msgstr "non ajoutée, car elle n'est pas complète : %{detail}"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "not added, because its copies couldn't be matched: their files or sizes differ, or a destination doesn't tell the sizes. They may be backups of two different sites, so check before you delete either."
+msgstr "non ajoutée, car ses copies n'ont pas pu être rapprochées : leurs fichiers ou leurs tailles diffèrent, ou une destination n'indique pas les tailles. Il peut s'agir des sauvegardes de deux sites différents : vérifiez avant d'en supprimer une."
 
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format

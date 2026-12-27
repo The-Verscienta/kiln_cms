@@ -13,6 +13,17 @@ read for a plugin contract:
 Releases are tagged `kiln_plugin-vX.Y.Z` in the
 [KilnCMS repository](https://github.com/The-Verscienta/kiln_cms).
 
+## Unreleased
+
+### Changed
+
+- **`c:Kiln.BackupDestination.list/1` may answer `bytes: nil` for a file
+  whose size the store doesn't tell (kiln_cms#3838).** Never answer 0 for
+  that: a file of 0 bytes counts as empty, and KilnCMS then reports the
+  backup as incomplete when it rescans the destination. Additive: an adapter
+  that always tells the size needs no change, and earlier KilnCMS releases
+  accept `nil` too.
+
 ## 1.8.1
 
 ### Changed
