@@ -202,8 +202,8 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       form = "#link-field-form-new-#{ctx.group.id}"
       cards = "#{form}-widget"
 
-      ctx.lv |> form(form, link_field: %{label: "Unit", field_type: "float"}) |> render_change()
-      # A number in a row keeps the number input: no choice, no cards.
+      ctx.lv |> form(form, link_field: %{label: "Unit", field_type: "string"}) |> render_change()
+      # Short text has one input: no choice, no cards.
       refute has_element?(ctx.lv, cards)
 
       ctx.lv |> form(form, link_field: %{label: "Unit", field_type: "select"}) |> render_change()
@@ -223,6 +223,8 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       |> render_submit()
 
       assert [%{name: "unit", widget: "buttons"} = unit] = subs(ctx.group)
+      # #3944: the row names its input, as a field's own row does.
+      assert has_element?(ctx.lv, "#link-field-#{unit.id}-widget", "Buttons")
 
       {:ok, lv, _html} = ctx.conn |> log_in(ctx.admin) |> live(~p"/editor/fields")
       lv |> element("#link-field-#{unit.id} button[phx-click=link_edit]") |> render_click()
@@ -237,9 +239,41 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       render_async(lv, 2_000)
 
       assert [%{field_type: :string, widget: nil}] = subs(ctx.group)
+      refute has_element?(lv, "#link-field-#{unit.id}-widget")
     end
 
-    test "a link field's form offers no editor input", ctx do
+    # #3944: as on a field of the record, only once both ends are set.
+    test "a number sub-field offers the slider once it has both bounds", ctx do
+      ctx.lv |> element("#{panel(ctx.group)}-add") |> render_click()
+      form = "#link-field-form-new-#{ctx.group.id}"
+      cards = "#{form}-widget"
+      ctx.lv |> form(form, link_field: %{label: "Dose", field_type: "integer"}) |> render_change()
+      refute has_element?(ctx.lv, "#{cards} input[value=slider]")
+
+      ctx.lv
+      |> form(form,
+        link_field: %{label: "Dose", field_type: "integer", validation: %{min: "1", max: "9"}}
+      )
+      |> render_change()
+
+      assert has_element?(ctx.lv, "#{cards} input[type=radio][value=slider]")
+
+      ctx.lv
+      |> form(form,
+        link_field: %{
+          label: "Dose",
+          field_type: "integer",
+          validation: %{min: "1", max: "9"},
+          widget: "slider"
+        }
+      )
+      |> render_submit()
+
+      assert [%{name: "dose", widget: "slider"} = dose] = subs(ctx.group)
+      assert has_element?(ctx.lv, "#link-field-#{dose.id}-widget", "Slider")
+    end
+
+    test "a link field's select picks its editor input, and its row names it", ctx do
       reference =
         CMS.create_field_definition!(
           %{
@@ -263,8 +297,19 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       |> form(form, link_field: %{label: "Role", field_type: "select", options: "a\nb"})
       |> render_change()
 
-      assert has_element?(lv, form)
-      refute has_element?(lv, "#{form}-widget")
+      assert has_element?(lv, "#{form}-widget input[type=radio][value=radios]")
+
+      lv
+      |> form(form,
+        link_field: %{label: "Role", field_type: "select", options: "a\nb", widget: "radios"}
+      )
+      |> render_submit()
+
+      assert [%{name: "role", widget: "radios"} = role] =
+               CMS.get_field_definition!(reference.id, authorize?: false, load: [:link_fields])
+               |> FieldDefinition.link_fields()
+
+      assert has_element?(lv, "#link-field-#{role.id}-widget", "Radio buttons")
     end
 
     test "turning repeating rows into one row warns before saving", ctx do

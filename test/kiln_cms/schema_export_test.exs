@@ -825,6 +825,49 @@ defmodule KilnCMS.SchemaExportTest do
       refute Map.has_key?(member["properties"]["kind"], "x-kiln-widget")
     end
 
+    # #3944: a sub-field's slider and dropdown list, and a link field's input.
+    test "x-kiln-widget names a sub-field's slider and a link field's input",
+         %{actor: actor, org: org} do
+      opts = [actor: actor, tenant: org]
+      define = &CMS.create_field_definition!(Map.put_new(&1, :label, "L"), opts)
+
+      group = define.(%{content_type: :page, name: "doses", field_type: :group, multiple: true})
+
+      define.(%{
+        group_of_id: group.id,
+        name: "amount",
+        field_type: :integer,
+        validation: %{"min" => 0, "max" => 5},
+        widget: "slider"
+      })
+
+      reference =
+        define.(%{
+          content_type: :page,
+          name: "parts",
+          field_type: :reference,
+          target_type: "page",
+          multiple: true
+        })
+
+      define.(%{
+        link_of_id: reference.id,
+        name: "role",
+        field_type: :select,
+        options: ["a", "b"],
+        widget: "buttons"
+      })
+
+      define.(%{link_of_id: reference.id, name: "note", field_type: :string})
+
+      fields = custom_fields(org, "content_page")["properties"]
+      assert fields["doses"]["items"]["properties"]["amount"]["x-kiln-widget"] == "slider"
+
+      parts = Jason.encode!(fields["parts"])
+      assert parts =~ ~s("x-kiln-widget":"buttons")
+      assert length(String.split(parts, "x-kiln-widget")) == 2
+    end
+
     test "a stored widget the field no longer offers is not advertised",
          %{actor: actor, org: org} do
       CMS.create_field_definition!(

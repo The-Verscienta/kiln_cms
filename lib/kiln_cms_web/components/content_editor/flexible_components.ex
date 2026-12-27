@@ -656,6 +656,7 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleComponents do
             :if={@sub.field_type not in [:media, :reference]}
             sub={@sub}
             key={@key}
+            at={@address}
             name={@cell_name}
             value={cell_value(@item, @sub)}
             errors={@errors}

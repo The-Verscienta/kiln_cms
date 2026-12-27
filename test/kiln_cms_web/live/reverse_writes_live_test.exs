@@ -277,6 +277,41 @@ defmodule KilnCMSWeb.ReverseWritesLiveTest do
       assert has_element?(lv, "#{row(ctx, source)}-details", "12")
     end
 
+    # #3944: the same inputs as on the connecting side.
+    test "a detail set to radio buttons or several lines edits here too", ctx do
+      for attrs <- [
+            %{name: "role", field_type: :select, options: ~w(main side), widget: "radios"},
+            %{name: "note", field_type: :text, format: :plain, widget: "textarea"}
+          ] do
+        CMS.create_field_definition!(
+          Map.merge(attrs, %{link_of_id: field_id(ctx.field), label: "Detail"}),
+          actor: ctx.admin
+        )
+      end
+
+      item = %{"id" => ctx.target.id, "link" => %{"quantity" => 9}}
+      source = post!(ctx.admin, "Bread", %{ctx.field => [item]})
+      lv = open(ctx.admin, ctx.target)
+      lv |> element("#{row(ctx, source)}-edit-link") |> render_click()
+
+      draft = fn values ->
+        %{"_kiln_reverse_link" => %{"reverse-field-post-#{ctx.field}" => values}}
+      end
+
+      lv
+      |> element("#{row(ctx, source)}-link-form input[type=radio][value=side]")
+      |> render_change(draft.(%{"role" => "side"}))
+
+      lv
+      |> element("textarea#{row(ctx, source)}-link-note")
+      |> render_change(draft.(%{"note" => "one\ntwo"}))
+
+      lv |> element("#{row(ctx, source)}-link-save") |> render_click()
+
+      assert %{"quantity" => 9.0, "role" => "side", "note" => "one\ntwo"} =
+               link(source, ctx.field, ctx.target.id)
+    end
+
     test "on a published source the change waits in its working copy", ctx do
       item = %{"id" => ctx.target.id, "link" => %{"quantity" => 9}}
       source = post!(ctx.admin, "Bread", %{ctx.field => [item]}, publish: true)

@@ -501,6 +501,8 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # What an empty `:fallback` field inherits (#1327), on the inputs that can
   # show it: the scalar `<input>` and the plain textarea.
   attr :placeholder, :string, default: nil
+  # How a slider in a row or an item names its cell (`group_cell_input/1`).
+  attr :slider_target, :map, default: nil
 
   # A gallery media field (`multiple: true`): the picked images as an ordered
   # strip of thumbnails, each carried by a hidden `name[]` input so the order on
@@ -1502,21 +1504,26 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     """
   end
 
-  defp choice_group_class("buttons"),
+  @doc false
+  # Shared with a connection's row (`ReferencePicker.link_inputs/1`), as are
+  # the two below.
+  def choice_group_class("buttons"),
     do: "inline-flex max-w-full flex-wrap gap-0.5 rounded-md bg-base-200 p-0.5"
 
-  defp choice_group_class(_radios), do: "space-y-1"
+  def choice_group_class(_radios), do: "space-y-1"
 
+  @doc false
   # The buttons are labels over visually hidden radios: the checked one is
   # the raised segment, and keyboard focus rings the label it sits in.
-  defp choice_class("buttons"),
+  def choice_class("buttons"),
     do:
       "cursor-pointer select-none rounded px-3 py-1 text-sm font-medium text-base-content/70 transition-colors hover:text-base-content has-[:checked]:bg-base-100 has-[:checked]:text-base-content has-[:checked]:shadow-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary"
 
-  defp choice_class(_radios), do: "flex cursor-pointer items-center gap-2 text-sm"
+  def choice_class(_radios), do: "flex cursor-pointer items-center gap-2 text-sm"
 
-  defp choice_input_class("buttons"), do: "sr-only"
-  defp choice_input_class(_radios), do: "size-4 accent-primary"
+  @doc false
+  def choice_input_class("buttons"), do: "sr-only"
+  def choice_input_class(_radios), do: "size-4 accent-primary"
 
   # A multiple select as one checkbox per option (#2284). The boxes post
   # `name[]` behind the same blank sentinel as the tag picker, so an emptied
@@ -1613,8 +1620,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     """
   end
 
-  defp multi_line?(value) when is_binary(value), do: String.contains?(value, ["\n", "\r"])
-  defp multi_line?(_value), do: false
+  @doc false
+  # Text a one-line input would lose the line breaks of.
+  def multi_line?(value) when is_binary(value), do: String.contains?(value, ["\n", "\r"])
+  def multi_line?(_value), do: false
 
   defp rich_text_input(assigns) do
     ~H"""
@@ -1944,6 +1953,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :sub, :map, required: true
   attr :index, :any, default: nil
   attr :key, :string, default: nil
+  # That item's `_id` address, which a slider's buttons name (#3944). A group's
+  # cell is named by the group, the row's index and the sub-field instead.
+  attr :at, :string, default: nil
   attr :name, :string, required: true
   attr :value, :any, required: true
   attr :errors, :list, required: true
@@ -1984,12 +1996,35 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     assigns =
       assigns
       |> assign(:cell, definition)
+      |> assign(:target, slider_target(assigns))
       |> assign(:value, StringParams.input_value(definition, assigns.value))
 
     ~H"""
-    <.custom_field_input definition={@cell} name={@name} value={@value} errors={@errors} />
+    <.custom_field_input
+      definition={@cell}
+      name={@name}
+      value={@value}
+      errors={@errors}
+      slider_target={@target}
+    />
     """
   end
+
+  # How a cell's "Set a value" and "Clear" name it to the editor
+  # (`ContentEditorLive`, `number_field_set`): never by its input's name, which
+  # is a position on the wire.
+  defp slider_target(%{at: at, sub: sub}) when is_binary(at),
+    do: %{"phx-value-at" => at, "phx-value-field" => sub.name}
+
+  defp slider_target(%{group: group, index: nil, sub: sub}),
+    do: %{"phx-value-field" => group.name, "phx-value-sub" => sub.name}
+
+  defp slider_target(%{group: group, index: index, sub: sub}),
+    do: %{
+      "phx-value-field" => group.name,
+      "phx-value-sub" => sub.name,
+      "phx-value-index" => index
+    }
 
   defp cell_key(%{key: key}) when is_binary(key), do: key
   defp cell_key(assigns), do: group_cell_key(assigns.group, assigns.index, assigns.sub)
@@ -2300,11 +2335,21 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :value, :any, required: true
   attr :errors, :list, default: []
   attr :slider, :atom, required: true
+  # The `phx-value-*` that name a cell to the two buttons' events; nil on a
+  # field of the record, which its name is enough for.
+  attr :slider_target, :map, default: nil
   attr :number, :any, default: nil
   attr :min, :any, default: nil
   attr :max, :any, default: nil
 
   defp slider_custom_field_input(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :target,
+        assigns[:slider_target] || %{"phx-value-field" => assigns.definition.name}
+      )
+
     ~H"""
     <div>
       <label
@@ -2322,7 +2367,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           type="button"
           id={cf_id(@definition)}
           phx-click="number_field_set"
-          phx-value-field={@definition.name}
+          {@target}
           aria-describedby={@errors != [] && cf_errors_id(@definition)}
           class="btn btn-ghost btn-sm"
         >
@@ -2356,7 +2401,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           type="button"
           id={"#{cf_id(@definition)}-clear"}
           phx-click="number_field_clear"
-          phx-value-field={@definition.name}
+          {@target}
           aria-label={gettext("Clear %{field}", field: @definition.label)}
           class="btn btn-ghost btn-sm"
         >

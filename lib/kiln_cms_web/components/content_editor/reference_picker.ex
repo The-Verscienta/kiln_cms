@@ -178,9 +178,11 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMS.CMS.MediaItem
   alias KilnCMS.CMS.ReferenceSelection
+  alias KilnCMSWeb.ContentEditor.InspectorComponents
   alias KilnCMSWeb.ContentEditor.PlainField
   alias KilnCMSWeb.ContentEditor.ReferenceInline
   alias KilnCMSWeb.ContentEditor.ReferenceValues
+  alias KilnCMSWeb.ContentEditor.StringParams
   alias KilnCMSWeb.MediaComponents
 
   @page_size 20
@@ -228,6 +230,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:plans, nil)
      |> assign(:candidates, nil)
      |> assign(:candidates_read_at, nil)
+     |> assign(:shared_candidates, nil)
      |> assign(:filter, @no_filter)
      |> assign(:filter_options, nil)
      |> assign(:creating, nil)
@@ -241,6 +244,40 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> assign(:refusal, nil)
      |> assign(:announcement, "")}
   end
+
+  # One read of the dropdown's candidates for every picker of a field drawn in
+  # the same render (#3944): a flexible field's items each have a picker of
+  # their own, so a hundred items would otherwise read the same list a hundred
+  # times over, and hold a copy each. Only a list read in this very pass is
+  # shared; each picker still reads its own again on focus.
+  @impl true
+  def update_many(assigns_sockets) do
+    {sockets, _shared} =
+      Enum.map_reduce(assigns_sockets, %{}, fn {assigns, socket}, shared ->
+        # Read in this pass: a new picker, or one whose actor changed and so
+        # reads everything again (`forget_reads/2`).
+        fresh? =
+          socket.assigns.candidates == nil or
+            Map.get(socket.assigns, :actor) != Map.get(assigns, :actor)
+
+        key = candidates_key(assigns)
+        {:ok, socket} = update(assigns, assign(socket, :shared_candidates, shared[key]))
+        read = socket.assigns.candidates
+
+        shared = if key && fresh? && read, do: Map.put(shared, key, read), else: shared
+        {assign(socket, :shared_candidates, nil), shared}
+      end)
+
+    sockets
+  end
+
+  # What the list depends on beside the field. A picker without rows, or one
+  # that reports elsewhere, draws no dropdown and shares nothing.
+  defp candidates_key(%{definition: %{id: id}, actor: actor, tenant: tenant} = assigns)
+       when not is_map_key(assigns, :rows) and not is_map_key(assigns, :notify),
+       do: {id, actor, tenant, Map.get(assigns, :exclude, [])}
+
+  defp candidates_key(_assigns), do: nil
 
   @impl true
   # A record card reporting (#2283): its edits are unsaved or not, or it saved
@@ -307,11 +344,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         do: assign(socket, :summary, summary(socket.assigns)),
         else: socket
 
-    # The dropdown widget's options: read once, like `creatable` (#2284).
-    socket =
-      if socket.assigns.candidates == nil,
-        do: assign(socket, :candidates, candidates(socket)),
-        else: socket
+    socket = read_candidates_once(socket)
 
     # The type filter needs no read, so it shows from the start; the category
     # and tag options wait for the first open (#3224).
@@ -327,6 +360,13 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
      |> read_again(reread?)
      |> assign_inline()}
   end
+
+  # The dropdown widget's options: read once, like `creatable` (#2284), or taken
+  # from a picker of the same field drawn just before (`update_many/1`).
+  defp read_candidates_once(%{assigns: %{candidates: nil, shared_candidates: shared}} = socket),
+    do: assign(socket, :candidates, shared || candidates(socket))
+
+  defp read_candidates_once(socket), do: socket
 
   # Everything `update/2` reads once, as it was before the first read, and the
   # search's results.
@@ -2425,7 +2465,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         id={"#{@id}-#{field.name}"}
         field={field}
         name={"#{@name}[#{field.name}]"}
-        value={Map.get(@values, field.name)}
+        value={StringParams.input_value(field, Map.get(@values, field.name))}
         readonly={@readonly}
         change={@change}
         target={@target}
@@ -2462,7 +2502,31 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
     """
   end
 
+  # A select as its widget says (#3944): a dropdown, or one radio per option.
   defp link_input(%{field: %{field_type: :select}} = assigns) do
+    case FieldWidgets.effective(assigns.field) do
+      widget when widget in ["radios", "buttons"] ->
+        link_choice_input(assign(assigns, :widget, widget))
+
+      _dropdown ->
+        link_dropdown_input(assigns)
+    end
+  end
+
+  # Plain text is one line, or several when its widget says so (#3944). Text
+  # that already has line breaks opens on several either way: a one-line input
+  # would drop them on the next save. Rich text keeps the one-line input.
+  defp link_input(%{field: %{field_type: :text}} = assigns) do
+    if FieldWidgets.effective(assigns.field) == "textarea" or
+         (FieldWidgets.effective(assigns.field) == "single_line" and
+            InspectorComponents.multi_line?(assigns.value)),
+       do: link_textarea_input(assigns),
+       else: link_scalar_input(assigns)
+  end
+
+  defp link_input(assigns), do: link_scalar_input(assigns)
+
+  defp link_dropdown_input(assigns) do
     ~H"""
     <div>
       <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/60">
@@ -2489,7 +2553,83 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
     """
   end
 
-  defp link_input(assigns) do
+  # The radios of `InspectorComponents`' single select, at a row's size: the
+  # blank comes first, so nothing checked still posts the field, and a stored
+  # value that is no option any more keeps a radio of its own.
+  defp link_choice_input(assigns) do
+    current = to_string(assigns.value || assigns.field.default)
+    options = assigns.field.options || []
+    stray? = current != "" and current not in options
+
+    assigns =
+      assigns
+      |> assign(:current, current)
+      |> assign(:choices, if(stray?, do: options ++ [current], else: options))
+
+    ~H"""
+    <fieldset
+      id={@id}
+      role="radiogroup"
+      aria-labelledby={"#{@id}-label"}
+      aria-required={@field.required && "true"}
+      disabled={@readonly}
+      data-widget={@widget}
+      class="min-w-0"
+    >
+      <legend id={"#{@id}-label"} class="mb-0.5 block text-[11px] font-medium text-base-content/70">
+        {@field.label}<span :if={@field.required} class="text-error"> *</span>
+      </legend>
+      <input type="hidden" name={@name} value="" disabled={@readonly} />
+      <div class={InspectorComponents.choice_group_class(@widget)}>
+        <label
+          :for={{option, index} <- Enum.with_index(["" | @choices])}
+          for={"#{@id}-opt-#{index}"}
+          class={InspectorComponents.choice_class(@widget)}
+        >
+          <input
+            type="radio"
+            id={"#{@id}-opt-#{index}"}
+            name={@name}
+            value={option}
+            checked={@current == option}
+            disabled={@readonly}
+            phx-change={@change}
+            phx-target={@target}
+            class={InspectorComponents.choice_input_class(@widget)}
+          />
+          <span>
+            {if option == "",
+              do: gettext("— None —"),
+              else: FieldDefinition.option_label(@field, option)}
+          </span>
+        </label>
+      </div>
+    </fieldset>
+    """
+  end
+
+  defp link_textarea_input(assigns) do
+    ~H"""
+    <div class="sm:col-span-2">
+      <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/70">
+        {@field.label}<span :if={@field.required} class="text-error"> *</span>
+      </label>
+      <textarea
+        id={@id}
+        name={@name}
+        rows="2"
+        placeholder={@field.default}
+        title={@field.help_text}
+        disabled={@readonly}
+        phx-change={@change}
+        phx-target={@target}
+        class="field-input py-1 text-sm"
+      >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
+    </div>
+    """
+  end
+
+  defp link_scalar_input(assigns) do
     assigns = assign(assigns, :type, PlainField.input_type(assigns.field.field_type))
 
     ~H"""
