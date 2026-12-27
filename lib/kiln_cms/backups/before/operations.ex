@@ -21,7 +21,8 @@ defmodule KilnCMS.Backups.Before.Operations do
       may not run it here), `:busy` (#{3} operations are waiting for or
       running after a backup across the instance), `:in_flight` (the same
       operation is already queued for this site or this form),
-      `{:enqueue, reason}`, or a deletion's own error on the immediate path.
+      `{:read_jobs, kind}` or `{:read_holds, kind}` (whether one is, or what
+      an earlier one did, couldn't be read), `{:enqueue, reason}`, or a deletion's own error on the immediate path.
 
   ## Who may
 
@@ -45,6 +46,7 @@ defmodule KilnCMS.Backups.Before.Operations do
 
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.AfterCommit
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Before
   alias KilnCMS.Backups.Before.OperationWorker
@@ -59,6 +61,9 @@ defmodule KilnCMS.Backups.Before.Operations do
   @max_active 3
 
   @page_size 50
+
+  # The operation jobs couldn't be read, so nothing is decided on them.
+  @unreadable {:read_jobs, "database"}
 
   # The Oban states of a job that hasn't ended.
   @active_states ~w(available scheduled executing retryable)
@@ -136,56 +141,168 @@ defmodule KilnCMS.Backups.Before.Operations do
   # An active form keeps taking submissions while its backup is taken, and
   # deleting it deletes them all. So it stops taking them first; the job
   # opens it again if it isn't deleted (`was_active`).
+  #
+  # Under the form's lock, and in one transaction: a request that is refused
+  # leaves the form as it was, and no reopen (a sweep's, or a job's own end)
+  # can come between its close and its job (#3852).
   defp close_and_enqueue(form, org, actor, opts) do
     count = submissions(form, opts)
-    was_active = form.active == true
+    form_id = form.id
 
-    with :ok <- close(form, was_active, opts) do
-      :delete_form
-      |> enqueue(org, actor, %{form_id: form.id, detail: count, was_active: was_active})
-      |> reopen_unless_queued(form.id, was_active, org, actor)
+    locked =
+      with_form_lock(form_id, fn ->
+        with :ok <- admissible(:delete_form, org, form_id),
+             {:ok, earlier} <- earlier_delete(org.id, form_id),
+             {:ok, %{} = form} <- CMS.get_form(form_id, [not_found_error?: false] ++ opts),
+             was_active = form.active == true or inherited?(form, earlier),
+             :ok <- set_active(form, false, opts),
+             {:queued, ref} <-
+               insert(:delete_form, org, actor, %{
+                 form_id: form_id,
+                 detail: count,
+                 was_active: was_active
+               }) do
+          {:ok, {:queued, ref}}
+        else
+          {:ok, nil} -> {:ok, {:done, :gone}}
+          {:error, _reason} = error -> error
+        end
+      end)
+
+    with {:ok, result} <- locked, do: result
+  end
+
+  # A form an earlier delete closed, whose job was killed and that no sweep
+  # has handled yet: the sweep leaves it to this request's job, which must
+  # then open it again if it isn't deleted (#3852). Not when someone changed
+  # the form since: closed is then what they left it as.
+  defp inherited?(_form, nil), do: false
+  defp inherited?(form, %Oban.Job{} = earlier), do: not changed_since?(form, earlier)
+
+  # What serializes a form's delete request with every reopen of it: `fun`
+  # runs in a transaction that holds the form's advisory lock, and answers
+  # `{:ok, value}` to commit or `{:error, reason}` to roll back. The cache
+  # busts and notifications of its writes wait for the commit.
+  defp with_form_lock(form_id, fun) do
+    AfterCommit.deferring(fn -> Repo.transaction(fn -> locked(form_id, fun) end) end)
+    |> case do
+      # Ash rolls the whole transaction back itself when a write fails in the
+      # database, and answers the changeset.
+      {:error, %Ash.Changeset{} = failed} -> {:error, Ash.Error.to_error_class(failed.errors)}
+      result -> result
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("Form #{form_id}: its lock wasn't had (#{inspect(error.__struct__)})")
+      {:error, @unreadable}
+  end
+
+  defp locked(form_id, fun) do
+    Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      "kiln:backup_operation:form:#{form_id}"
+    ])
+
+    case fun.() do
+      {:ok, value} -> value
+      {:error, reason} -> Repo.rollback(reason)
     end
   end
 
-  defp reopen_unless_queued({:queued, _ref} = queued, _form_id, _was_active, _org, _actor),
-    do: queued
+  # Only inside `with_form_lock/2`, which is what lets it silence Ash's
+  # nested-hook warning (`AfterCommit.context/0`).
+  defp set_active(%{active: active}, active, _opts), do: :ok
 
-  defp reopen_unless_queued(error, form_id, was_active, org, actor) do
-    if was_active, do: reopen_form(form_id, org, actor)
-    error
-  end
+  defp set_active(form, active, opts) do
+    opts = [return_notifications?: true, context: AfterCommit.context()] ++ opts
 
-  defp close(_form, false, _opts), do: :ok
-
-  defp close(form, true, opts) do
-    case CMS.update_form(form, %{active: false}, opts) do
-      {:ok, _closed} -> :ok
+    case CMS.update_form(form, %{active: active}, opts) do
+      {:ok, _form, notifications} -> AfterCommit.run(fn -> Ash.Notifier.notify(notifications) end)
       {:error, error} -> {:error, error}
     end
   end
 
+  @typedoc """
+  What `reopen_form/4` did: `:opened`, or left it: `:open` already, `:gone`,
+  `:deleting` (another delete of it is queued or running) or `:changed`
+  (someone changed it since `:asked`).
+  """
+  @type reopened :: :opened | :open | :gone | :deleting | :changed
+
   @doc """
   Make form `form_id` active again as `actor`, after a delete that didn't
-  happen. `:ok`, `{:ok, :gone}` or `{:error, error}`.
-  """
-  @spec reopen_form(String.t(), struct(), struct()) :: :ok | {:ok, :gone} | {:error, term()}
-  def reopen_form(form_id, org, actor) do
-    opts = [actor: actor, tenant: org]
+  happen, unless another delete of it is queued or running. `opts`:
 
-    case CMS.get_form(form_id, Keyword.put(opts, :not_found_error?, false)) do
+    * `:ref`: the delete that didn't happen, which is not another one;
+    * `:asked`: its job; a form changed since then (`changed_since?/2`)
+      stays closed.
+
+  `{:ok, what}` (`t:reopened/0`); `{:error, :unreadable}` when the database
+  didn't answer (whether it may be opened, or the write itself), so it
+  wasn't opened (ask again); or `{:error, error}` when the write was refused.
+  """
+  @spec reopen_form(String.t(), struct(), struct(), keyword()) ::
+          {:ok, reopened()} | {:error, term()}
+  def reopen_form(form_id, org, actor, opts \\ []) do
+    result =
+      with_form_lock(form_id, fn ->
+        case other_delete?(org.id, form_id, opts[:ref]) do
+          {:ok, true} -> {:ok, :deleting}
+          {:ok, false} -> open(form_id, opts[:asked], actor: actor, tenant: org)
+          :error -> {:error, @unreadable}
+        end
+      end)
+
+    case result do
+      {:ok, what} -> {:ok, what}
+      # A write the form's own rules refuse is refused again next time.
+      {:error, %Ash.Error.Invalid{} = error} -> {:error, error}
+      {:error, %Ash.Error.Forbidden{} = error} -> {:error, error}
+      {:error, _no_answer} -> {:error, :unreadable}
+    end
+  end
+
+  defp open(form_id, asked, opts) do
+    case CMS.get_form(form_id, [not_found_error?: false] ++ opts) do
       {:ok, nil} ->
         {:ok, :gone}
 
-      {:ok, form} ->
-        case CMS.update_form(form, %{active: true}, opts) do
-          {:ok, _open} -> :ok
-          {:error, error} -> {:error, error}
-        end
+      {:ok, %{active: true}} ->
+        {:ok, :open}
 
-      {:error, error} ->
-        {:error, error}
+      {:ok, form} ->
+        if asked && changed_since?(form, asked),
+          do: {:ok, :changed},
+          else: opened(set_active(form, true, opts))
+
+      {:error, _error} ->
+        {:error, @unreadable}
     end
   end
+
+  defp opened(:ok), do: {:ok, :opened}
+  defp opened({:error, _error} = error), do: error
+
+  defp other_delete?(org_id, form_id, ref) do
+    with {:ok, ops} <- in_flight(org_id),
+         do: {:ok, Enum.any?(ops, &(&1.form_id == form_id and &1.ref != ref))}
+  end
+
+  # The request closes the form, then queues the job.
+  @skew_s 60
+
+  @doc """
+  Whether `form` was changed after `job`, its delete, was asked for: its
+  `updated_at` is more than a minute later than the job's `inserted_at` (the
+  request closes the form just before it queues the job). Unknown is
+  changed: the form then stays closed, which loses nothing.
+  """
+  @spec changed_since?(term(), term()) :: boolean()
+  def changed_since?(%{updated_at: %DateTime{} = updated}, %Oban.Job{
+        inserted_at: %DateTime{} = at
+      }),
+      do: DateTime.compare(updated, DateTime.add(at, @skew_s, :second)) == :gt
+
+  def changed_since?(_form, _job), do: true
 
   @doc """
   Whether form `form_id` has a submission stored after `since`, read as
@@ -215,35 +332,41 @@ defmodule KilnCMS.Backups.Before.Operations do
   defp skip_sentence(_operation, reason), do: reason
 
   defp enqueue(operation, org, actor, extra) do
-    cond do
-      busy?() ->
-        {:error, :busy}
+    with :ok <- admissible(operation, org, extra[:form_id]),
+         do: insert(operation, org, actor, extra)
+  end
 
-      in_flight?(org.id, operation, extra[:form_id]) ->
-        {:error, :in_flight}
+  # Whether the operation may be queued now. A question the database didn't
+  # answer refuses it.
+  defp admissible(operation, org, form_id) do
+    case in_flight?(org.id, operation, form_id) do
+      {:ok, true} -> {:error, :in_flight}
+      {:ok, false} -> if busy?(), do: {:error, :busy}, else: :ok
+      :error -> {:error, @unreadable}
+    end
+  end
 
-      true ->
-        ref = Ash.UUID.generate()
+  defp insert(operation, org, actor, extra) do
+    ref = Ash.UUID.generate()
 
-        args =
-          Map.merge(
-            # `marks`: its job stamps how it ended (`OperationWorker`), so the
-            # sweep can tell a killed one (`reopen_orphans/0`, #3840).
-            %{
-              operation: Atom.to_string(operation),
-              ref: ref,
-              org_id: org.id,
-              actor_id: actor.id,
-              marks: true
-            },
-            extra
-          )
+    args =
+      Map.merge(
+        # `marks`: its job stamps how it ended (`OperationWorker`), so the
+        # sweep can tell a killed one (`reopen_orphans/1`, #3840).
+        %{
+          operation: Atom.to_string(operation),
+          ref: ref,
+          org_id: org.id,
+          actor_id: actor.id,
+          marks: true
+        },
+        extra
+      )
 
-        case Oban.insert(OperationWorker.new(args)) do
-          {:ok, %Oban.Job{conflict?: true}} -> {:error, :in_flight}
-          {:ok, _job} -> {:queued, ref}
-          {:error, reason} -> {:error, {:enqueue, Backups.Before.Holds.kind(reason)}}
-        end
+    case Oban.insert(OperationWorker.new(args)) do
+      {:ok, %Oban.Job{conflict?: true}} -> {:error, :in_flight}
+      {:ok, _job} -> {:queued, ref}
+      {:error, reason} -> {:error, {:enqueue, Backups.Before.Holds.kind(reason)}}
     end
   end
 
@@ -278,26 +401,30 @@ defmodule KilnCMS.Backups.Before.Operations do
 
   @doc """
   The operations of `org_id` whose jobs haven't ended, oldest first:
-  `%{ref, operation, form_id}`. `[]` when they can't be read.
+  `{:ok, [%{ref, operation, form_id}]}`, or `:error` when they can't be
+  read, which is never "none": a caller about to delete or reopen
+  something must not go ahead on it.
   """
-  @spec in_flight(String.t()) :: [%{ref: String.t(), operation: operation(), form_id: term()}]
+  @spec in_flight(String.t()) ::
+          {:ok, [%{ref: String.t(), operation: operation(), form_id: term()}]} | :error
   def in_flight(org_id) when is_binary(org_id) do
-    org_id
-    |> active_jobs_query()
-    |> Repo.all()
-    |> Enum.flat_map(fn args ->
-      case OperationWorker.operation(args["operation"]) do
-        {:ok, operation} ->
-          [%{ref: args["ref"], operation: operation, form_id: args["form_id"]}]
+    {:ok,
+     org_id
+     |> active_jobs_query()
+     |> Repo.all()
+     |> Enum.flat_map(fn args ->
+       case OperationWorker.operation(args["operation"]) do
+         {:ok, operation} ->
+           [%{ref: args["ref"], operation: operation, form_id: args["form_id"]}]
 
-        :error ->
-          []
-      end
-    end)
+         :error ->
+           []
+       end
+     end)}
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
       Logger.warning("Couldn't read the operations in flight: #{inspect(error.__struct__)}")
-      []
+      :error
   end
 
   @typedoc "One operation waiting for or running after a backup, as `in_flight_all/0` lists it."
@@ -358,9 +485,12 @@ defmodule KilnCMS.Backups.Before.Operations do
   end
 
   defp in_flight?(org_id, operation, form_id) do
-    Enum.any?(in_flight(org_id), fn op ->
-      op.operation == operation and (operation == :empty_trash or op.form_id == form_id)
-    end)
+    with {:ok, ops} <- in_flight(org_id) do
+      {:ok,
+       Enum.any?(ops, fn op ->
+         op.operation == operation and (operation == :empty_trash or op.form_id == form_id)
+       end)}
+    end
   end
 
   defp count_active_jobs(org_id) do
@@ -388,7 +518,8 @@ defmodule KilnCMS.Backups.Before.Operations do
 
     case org_id do
       nil -> query
-      org_id -> from(j in query, where: fragment("?->>'org_id'", j.args) == ^org_id)
+      # `@>`, which the `args` GIN index answers.
+      org_id -> from(j in query, where: fragment("? @> ?", j.args, ^%{"org_id" => org_id}))
     end
   end
 
@@ -428,17 +559,14 @@ defmodule KilnCMS.Backups.Before.Operations do
   @doc """
   The dead jobs (`dead?/1`) whose own end never ran and that no sweep has
   handled: queued by this release (`marks`), with no `settled` in their
-  meta. Oldest first, at most `limit`.
+  meta. By id, at most `limit`, those after id `after_id` only: a page of
+  `KilnCMS.Backups.Before.Orphans`' pass.
   """
-  @spec unsettled_dead_jobs(pos_integer()) :: {:ok, [Oban.Job.t()]} | :error
-  def unsettled_dead_jobs(limit \\ 100) do
-    worker = inspect(OperationWorker)
-
+  @spec unsettled_dead_jobs(non_neg_integer(), pos_integer()) :: {:ok, [Oban.Job.t()]} | :error
+  def unsettled_dead_jobs(after_id \\ 0, limit \\ 100) do
     query =
-      from(j in Oban.Job,
-        where: j.worker == ^worker and j.queue == "backup_operations",
-        where: fragment("? @> ?", j.args, ^%{"marks" => true}),
-        where: fragment("?->'settled' IS NULL", j.meta),
+      from(j in unsettled_jobs(%{"marks" => true}),
+        where: j.id > ^after_id,
         where:
           j.state in ["discarded", "cancelled"] or
             (j.state == "executing" and j.attempted_at < ^dead_before()),
@@ -449,6 +577,80 @@ defmodule KilnCMS.Backups.Before.Operations do
     {:ok, Repo.all(query)}
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error] -> :error
+  end
+
+  defp unsettled_jobs(args) do
+    worker = inspect(OperationWorker)
+
+    from(j in Oban.Job,
+      where: j.worker == ^worker and j.queue == "backup_operations",
+      where: fragment("? @> ?", j.args, ^args),
+      where: fragment("?->'settled' IS NULL", j.meta)
+    )
+  end
+
+  # The newest delete of the form that closed it (`was_active`), is over,
+  # and that neither its own end nor a sweep has settled: `{:ok, job | nil}`.
+  # Asked once no delete of it is in flight, so an `executing` one is past
+  # its timeout. One that started deleting is none: nothing of it is undone,
+  # as `Orphans` decides.
+  defp earlier_delete(org_id, form_id) do
+    args = %{
+      "operation" => "delete_form",
+      "org_id" => org_id,
+      "form_id" => form_id,
+      "was_active" => true,
+      "marks" => true
+    }
+
+    query =
+      from(j in unsettled_jobs(args),
+        where: j.state in ["executing", "discarded", "cancelled"],
+        order_by: [desc: j.id],
+        limit: 1
+      )
+
+    case Repo.one(query) do
+      nil -> {:ok, nil}
+      job -> unless_started(job)
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("Couldn't read a form's earlier delete: #{inspect(error.__struct__)}")
+      {:error, @unreadable}
+  end
+
+  defp unless_started(%Oban.Job{} = job) do
+    case operation_holds(job.args["ref"]) do
+      {:ok, holds} -> {:ok, if(started?(job, holds), do: nil, else: job)}
+      :error -> {:error, {:read_holds, "database"}}
+    end
+  end
+
+  @doc false
+  # The holds of the operation `ref`, or `:error`.
+  @spec operation_holds(String.t()) :: {:ok, [struct()]} | :error
+  def operation_holds(ref) do
+    case Backups.list_backup_operation_holds_for_operation(ref,
+           actor: Backups.system(),
+           authorize_with: :error
+         ) do
+      {:ok, holds} -> {:ok, holds}
+      {:error, _error} -> :error
+    end
+  end
+
+  # The hold statuses that mean its operation started (or may have).
+  @started [:running, :operation_failed, :succeeded, :released]
+
+  @doc false
+  # Whether `job` started deleting, by its own mark or one of its holds.
+  @spec started?(Oban.Job.t(), [struct()]) :: boolean()
+  def started?(%Oban.Job{meta: meta}, holds) do
+    meta["started"] == true or
+      Enum.any?(holds, fn hold ->
+        hold.status in @started or not is_nil(hold.operation_started_at)
+      end)
   end
 
   @doc """
@@ -517,11 +719,11 @@ defmodule KilnCMS.Backups.Before.Operations do
 
   @doc """
   Reopen the forms whose delete job was killed before it deleted, and say
-  so on their sites' pages (#3840): `KilnCMS.Backups.Before.Orphans.run/0`,
+  so on their sites' pages (#3840): `KilnCMS.Backups.Before.Orphans.run/1`,
   run by `KilnCMS.Backups.OperationHoldSweepWorker`.
   """
-  @spec reopen_orphans() :: :ok
-  defdelegate reopen_orphans, to: KilnCMS.Backups.Before.Orphans, as: :run
+  @spec reopen_orphans(keyword()) :: :ok
+  defdelegate reopen_orphans(opts \\ []), to: KilnCMS.Backups.Before.Orphans, as: :run
 
   @doc false
   # Whether `actor` is an admin of `org` by its effective tier.

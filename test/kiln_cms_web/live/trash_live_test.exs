@@ -480,6 +480,63 @@ defmodule KilnCMSWeb.TrashLiveTest do
       assert render(lv) =~ "Permanently deleted 3"
     end
 
+    test "an earlier one's end doesn't end the one that waits now (#3852)", %{conn: conn} do
+      actor = authed_admin()
+      trashed(actor)
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+      confirm(lv)
+
+      event = %{
+        ref: Ash.UUID.generate(),
+        operation: :empty_trash,
+        form_id: nil,
+        status: :failed,
+        operation_failed: false,
+        backup_held: false,
+        reason: :killed,
+        message: "It was stopped."
+      }
+
+      send(lv.pid, {:backup_operation, event})
+      refute render(lv) =~ "It was stopped."
+      assert has_element?(lv, "#trash-emptying")
+
+      [%{args: %{"ref" => ref}}] = all_enqueued(worker: OperationWorker)
+      send(lv.pid, {:backup_operation, %{event | ref: ref}})
+      assert render(lv) =~ "It was stopped."
+      refute has_element?(lv, "#trash-emptying")
+    end
+
+    test "a deletion that failed says a backup is kept only when one is (#3852)",
+         %{conn: conn} do
+      actor = authed_admin()
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/editor/trash")
+
+      event = %{
+        ref: Ash.UUID.generate(),
+        operation: :empty_trash,
+        form_id: nil,
+        status: :failed,
+        operation_failed: true,
+        reason: "error",
+        message: "x"
+      }
+
+      kept = "is kept until a platform admin releases it"
+
+      send(lv.pid, {:backup_operation, Map.put(event, :backup_held, false)})
+      html = render(lv)
+      assert html =~ "stopped part-way, and no backup is kept for it"
+      refute html =~ kept
+
+      send(lv.pid, {:backup_operation, Map.put(event, :backup_held, true)})
+      assert render(lv) =~ kept
+
+      # From a server on an earlier release: no flag.
+      send(lv.pid, {:backup_operation, event})
+      assert render(lv) =~ kept
+    end
+
     test "an editor can't ask for it", %{conn: _conn} do
       editor = authed_admin(:editor)
       org = KilnCMS.Accounts.default_org()
