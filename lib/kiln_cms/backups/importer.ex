@@ -620,7 +620,7 @@ defmodule KilnCMS.Backups.Importer do
     interrupted? = entry.state == :interrupted
 
     empty? = Enum.any?(files, &(&1.bytes == 0))
-    problem = encryption_problem(files) || media_problem(files, media_sidecar?(sidecars, stamp))
+    problem = set_problem(files, media_sidecar?(sidecars, stamp))
 
     {status, error} = outcome(interrupted?, manifest, problem, empty?)
 
@@ -684,6 +684,13 @@ defmodule KilnCMS.Backups.Importer do
       }
     ]
   end
+
+  @doc false
+  # What is wrong with a stamp's data files (`%{kind, name, part}`), or `nil`:
+  # the check a rescan of the destinations shares (`KilnCMS.Backups.Rescan`).
+  @spec set_problem([map()], boolean()) :: String.t() | nil
+  def set_problem(files, media_sidecar?),
+    do: encryption_problem(files) || media_problem(files, media_sidecar?)
 
   # Plaintext and encrypted (`.age`, #3824) data files of one kind under one
   # stamp: two backups, not one, so neither is imported as the stamp's.

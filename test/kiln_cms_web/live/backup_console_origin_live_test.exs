@@ -232,6 +232,20 @@ defmodule KilnCMSWeb.BackupConsoleOriginLiveTest do
       assert has_element?(lv, "#backup-download-refused", "Back up now")
     end
 
+    test "Rescan is hidden, and refused at a click made before", %{conn: conn, admin: admin} do
+      lv = backups(conn, admin)
+      assert has_element?(lv, "#backup-rescan")
+      second_org!()
+
+      assert render_click(lv, "rescan", %{}) =~ @flash
+      refute has_element?(backups(conn, admin), "#backup-rescan")
+
+      refute Enum.any?(
+               Security.list_instance_events!(actor: admin),
+               &(&1.type == :backup_rescanned)
+             )
+    end
+
     @tag :pg_tools
     test "Back up now, Resume and Re-send are refused at the click, and nothing starts", %{
       conn: conn,

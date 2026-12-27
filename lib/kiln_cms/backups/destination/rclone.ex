@@ -350,7 +350,9 @@ defmodule KilnCMS.Backups.Destination.Rclone do
   end
 
   defp bytes(size) when is_integer(size) and size >= 0, do: size
-  defp bytes(_other), do: 0
+  # rclone says -1 for a size the remote doesn't tell. `nil`, not 0: retention
+  # reads both as "not complete", and a rescan (#3838) tells it from empty.
+  defp bytes(_other), do: nil
 
   defp mtime(value) when is_binary(value) do
     case DateTime.from_iso8601(value) do

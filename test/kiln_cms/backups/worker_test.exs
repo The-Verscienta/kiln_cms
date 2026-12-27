@@ -677,9 +677,12 @@ defmodule KilnCMS.Backups.WorkerTest do
           actor: Backups.system()
         )
 
-      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
-        run.id
-      ])
+      KilnCMS.Repo.query!(
+        "UPDATE backup_runs SET origin = 'elsewhere' WHERE id = $1::text::uuid",
+        [
+          run.id
+        ]
+      )
 
       assert :ok = BackupChain.run()
       assert File.exists?(partial)

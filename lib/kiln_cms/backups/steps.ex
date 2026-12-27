@@ -175,6 +175,7 @@ defmodule KilnCMS.Backups.Steps do
     Redact,
     Resend,
     Retention,
+    Run,
     RunDestination,
     Seal,
     StepWorker,
@@ -4931,8 +4932,8 @@ defmodule KilnCMS.Backups.Steps do
   defp real_stamp?(stamp), do: match?({:ok, _}, Artifact.parse_stamp(stamp))
 
   # Fails closed: when the rows can't be read, no stamped partial is swept.
-  # A row of an origin this release doesn't know (a foreign set a later
-  # release recorded, #2225) is left out, so that stamp's partials are left
+  # A foreign set's row (one a rescan found, #3838, or of an origin this
+  # release doesn't know, #2225) is left out, so that stamp's partials are left
   # alone: they are no run of this installation's to reclaim.
   defp row_stamps do
     case Backups.list_runs(
@@ -4943,8 +4944,8 @@ defmodule KilnCMS.Backups.Steps do
       {:ok, runs} ->
         {:ok,
          for(
-           %{origin: origin} = run <- runs,
-           not unknown_origin?(origin),
+           run <- runs,
+           not Run.foreign?(run),
            into: MapSet.new(),
            do: run.stamp
          )}
@@ -4954,9 +4955,6 @@ defmodule KilnCMS.Backups.Steps do
         :error
     end
   end
-
-  defp unknown_origin?(%KilnCMS.Types.UnknownAtom{}), do: true
-  defp unknown_origin?(_known), do: false
 
   # Every file of one stamp, as `Importer.classify/1` grouped them.
   defp stamp_paths(dir, files, partials, sidecars) do

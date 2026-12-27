@@ -13,8 +13,7 @@ What backups are, where they live and how retention decides are in
 
 It has no `restore` and no `unlock` yet (those are tracked in #2226 and
 #2239): `preflight` checks a backup before a restore and restores nothing, and
-restoring is still `scripts/restore.sh` on the host. `rescan` covers this
-host's backup directory only (see
+restoring is still `scripts/restore.sh` on the host (see
 [What it does not do yet](#what-it-does-not-do-yet)).
 
 ## The commands
@@ -26,7 +25,7 @@ host's backup directory only (see
 | `bin/backup verify <stamp or id> [--identity-file PATH] [--json]` | Re-checks one backup's files on this host, and decrypts an encrypted one in memory with a key. Records nothing. | beside the node |
 | `bin/backup preflight <stamp\|id> [--components db,media] [--identity-file PATH] [--json]` | Checks one backup in this backup directory, and facts about the app's database, before a restore with `scripts/restore.sh`. Restores nothing, and is designed not to change anything. | beside the node |
 | `bin/backup prune [--dry-run] [--json]` | Reports what retention would delete here and on each destination whose pruning is on, and each destination's pruning state. Deletes nothing. `--dry-run` is accepted and changes nothing, since every `prune` is a dry run. | inside the node |
-| `bin/backup rescan [--json]` | Imports the backups cron made in this host's backup directory into History. | inside the node |
+| `bin/backup rescan [--destinations] [--json]` | Imports the backups cron made in this host's backup directory into History. With `--destinations`, also looks on every backup destination for backups that aren't in History, and adds them. | inside the node |
 | `bin/backup help` | Prints the usage. So do `--help` and `-h`, on their own or after a command. | beside the node |
 
 Flags go **after** the command. `bin/backup --json list` is a usage error
@@ -760,8 +759,40 @@ the code `import_failed`; the server log says why. `reevaluated` counts
 backups History recorded as Interrupted that turned out to have finished
 ([If the run finished after all](backups.md#if-the-run-finished-after-all)).
 
-`rescan` covers this host's backup directory only (`"scope": "local"` in its
-JSON). It doesn't look at off-site destinations.
+Without `--destinations`, `rescan` covers this host's backup directory only
+(`"scope": "local"` in its JSON). Every rescan is recorded in the
+[instance security log](security-events.md#the-instance-log), with no person
+named.
+
+## Find backups on the destinations
+
+To add backups that are on a destination and not in History, for example after
+the server or its database was rebuilt:
+
+```bash
+bin/backup rescan --destinations
+```
+
+It imports from this host first, then lists `BACKUP_RCLONE_REMOTE` and every
+stored destination, disabled ones too. You see a line for each destination,
+then what was added and what was not:
+
+```text
+Rescanned this host's backup directory: 0 deferred, 0 failed, 0 imported, 0 pending, 0 reevaluated, 0 skipped
+Nas: 14 backup(s) there
+Found on destinations: 0 conflicting, 0 failed, 1 incomplete, 11 known, 1 pending, 1 registered, 0 remaining, 0 skipped
+  added 20261118-031700  db,media  1.2 GiB  on Nas
+  not added 20261102-031700  incomplete: incomplete media set: missing part02  on Nas
+```
+
+A backup added this way **can't be removed from History, and retention never
+deletes it**. Before you run it, read
+[Rescan for backups missing from History](backups.md#rescan-for-backups-missing-from-history):
+if another installation keeps its backups in the same place, those are added
+too.
+
+It can take up to 10 minutes. It exits `1` with `destination_failed` when a
+destination couldn't be listed; the others are still done.
 
 ## From a checkout
 
@@ -829,8 +860,8 @@ file ([Remaining risks](#remaining-risks)).
 With `--json`, every command prints exactly one JSON object and a newline on
 stdout. A usage error is JSON too when `--json` is anywhere in the arguments.
 Keys are only ever added, never renamed or removed. The keys of `prune` and
-`rescan` are **provisional**: they will gain keys when destinations get their
-own rescan, so read them by name and ignore keys you don't know.
+`rescan` are **provisional**: read them by name and ignore keys you don't
+know.
 
 Times are ISO 8601 strings, and atoms (statuses, kinds, codes) are strings.
 
@@ -1077,8 +1108,15 @@ backup directory, the command exits `1`:
 
 | Key | Value |
 |---|---|
-| `scope` | `"local"`: this host's backup directory. |
+| `scope` | `"local"`: this host's backup directory. `"destinations"`, with `--destinations`: that directory and the destinations. |
 | `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed`, `deferred` (waiting out a backoff) and `reevaluated` (Interrupted rows rewritten because their backup finished after all). `null` when the rescan couldn't run. |
+| `destinations` | Only with `--destinations`, as are the keys below. Each destination: `key`, `name`, `kind`, `state` (`"listed"`, `"failed"`, or `"unsupported"` when its kind can't list files), `sets` (how many backups are there) and `error` (`null` unless it failed). |
+| `counts` | Of the backups on the destinations: `registered` (added), `known` (already in History), `pending` (too new, or still being imported from this host), `incomplete`, `conflicting` (copies that differ), `failed` (couldn't be written), `skipped` (an impossible or future date in the name) and `remaining` (left for the next rescan). |
+| `registered` | What was added: `stamp`, `components`, `bytes` and `destinations` (names). |
+| `not_recorded` | What was found and not added, at most 100: `stamp`, `reason` (`"incomplete"`, `"conflicting"` or `"failed"`), `detail` and `destinations`. |
+
+In `list`, a backup found on a destination has the `origin` `"found"`; the
+text output shows it as `imported`.
 
 ## What can go wrong
 
@@ -1115,13 +1153,12 @@ backup directory, the command exits `1`:
 | `destination_plan_failed` | 1 | `prune` | The dry run on one or more destinations failed; the message names them, and each one's `error` says why. Everything else is still reported. |
 | `import`, `read_runs`, `policy`, `ls`, `lstat`, `crashed` | 1 | `prune` | Retention couldn't plan: the import of cron's backups, the History read, the retention policy, or the directory listing failed. Not counted as a skipped retention pass: the server log gets an info line and `kiln_cms_backups_retention_skipped_count` doesn't move, so alert on the exit code instead (see [above](#see-what-retention-would-delete)). |
 | `import_failed` | 1 | `rescan` | Some backups couldn't be imported; the server log says why. |
-| `rescan_failed` | 1 | `rescan` | The rescan couldn't run at all, for example the directory couldn't be listed. |
+| `rescan_failed` | 1 | `rescan` | The rescan couldn't run, for example the directory couldn't be listed, another rescan is running, or the security log couldn't be written. The message says which. Nothing found on a destination was added. |
+| `destination_failed` | 1 | `rescan --destinations` | One or more destinations couldn't be listed; each one's `error` says why. The others were done. |
+| `register_failed` | 1 | `rescan --destinations` | One or more backups were found but couldn't be written to History; the server log says why. |
 
 ## What it does not do yet
 
-- **Rescan a destination.** `rescan` reads this host's backup directory
-  only; importing what is on an off-site destination waits for the
-  destination rescan of #2225.
 - **Mark a backup verified.** `verify` reports only; see
   [Verify a backup](#verify-a-backup).
 - **Restore or unlock.** Tracked in #2226 and #2239. Restoring is

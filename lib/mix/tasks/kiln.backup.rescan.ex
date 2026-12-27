@@ -1,11 +1,14 @@
 defmodule Mix.Tasks.Kiln.Backup.Rescan do
-  @shortdoc "Import cron-made backups in this host's backup directory"
+  @shortdoc "Look for backups that aren't in history, here and on destinations"
 
   @moduledoc """
   Import the backups cron made in this host's backup directory, clearing
   the import backoff first (`KilnCMS.Backups.Importer.retry_failed/0`).
 
-      mix kiln.backup.rescan [--json]
+      mix kiln.backup.rescan [--destinations] [--json]
+
+  With `--destinations`, also look on every backup destination for backup sets
+  that aren't in history, and record them (`KilnCMS.Backups.Rescan`, #3838).
 
   The app this task starts runs no job queue and no backup heartbeat, so a
   checkout pointed at a deployment's database never drains that
@@ -19,7 +22,7 @@ defmodule Mix.Tasks.Kiln.Backup.Rescan do
 
   # `KilnCMS.Backups.CLI.switches(:rescan)`, written out so the switch contract
   # test can read it; compiling fails when the two differ.
-  @switches [json: :boolean, help: :boolean]
+  @switches [destinations: :boolean, json: :boolean, help: :boolean]
   if @switches != KilnCMS.Backups.CLI.switches(:rescan),
     do: raise(CompileError, description: "@switches differ from CLI.switches(:rescan)")
 

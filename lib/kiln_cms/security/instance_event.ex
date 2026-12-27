@@ -79,6 +79,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     # A platform admin downloaded one local file of a backup (part of #2225):
     # recorded before any byte is sent. The target is the run.
     :backup_downloaded,
+    # A rescan for backup sets that aren't in history (#3838), asked for by a
+    # platform admin or on the server (no actor, `via: "release"`). One per
+    # rescan, with counts only. No target.
+    :backup_rescanned,
     # A platform admin released a pre-operation backup hold whose operation
     # failed (#2228): the set ages normally from then on. The target is the
     # hold.
@@ -159,6 +163,12 @@ defmodule KilnCMS.Security.InstanceEvent do
     # `file`: the file's name; `node`: the node that served it (a backup
     # directory may be one node's disk).
     backup_downloaded: ~w(stamp file kind bytes node),
+    # `outcome`: "ok", "partial" (the local import or a destination failed) or
+    # "failed" (nothing was recorded). The rest are counts: destinations asked
+    # and failed, local sets imported, and found sets recorded, already in
+    # history, and found but not recorded (incomplete, or copies that differ).
+    backup_rescanned:
+      ~w(outcome destinations destinations_failed imported registered known not_recorded via),
     # `operation`: `empty_trash` or `delete_form`.
     backup_hold_released: ~w(stamp operation),
     # `disabled_kinds`: the platform kinds off after the save, comma-joined,

@@ -5794,7 +5794,8 @@ because other files cite them by number.
     host-key checking or trusting a backup destination, and adopting a
     backup directory on one (the `DestinationConfig` actions and
     `KilnCMS.Backups`' functions); **Back up now**, **Resume** and
-    **Re-send** (the backup lock's request actions); and reading the
+    **Re-send** (the backup lock's request actions); **Rescan** (the
+    `Backups.Run` `rescan` action); and reading the
     instance security log, on its page and as CSV. One rule decides all of
     them (`KilnCMSWeb.Tenant.console_origin_refusal/0`), checked when each
     is asked, so an organization added after a page opened counts. The

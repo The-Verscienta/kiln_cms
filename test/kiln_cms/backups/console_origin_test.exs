@@ -325,6 +325,25 @@ defmodule KilnCMS.Backups.ConsoleOriginTest do
     end
   end
 
+  describe "a rescan (#3838), with two organizations and no console host" do
+    test "a platform admin is refused, and nothing is asked or recorded" do
+      second_org!()
+      admin = BackupSchedules.platform_admin()
+
+      assert Backups.rescan(admin) == {:error, :console_shares_origin}
+
+      refute Enum.any?(
+               Security.list_instance_events!(actor: admin),
+               &(&1.type == :backup_rescanned)
+             )
+    end
+
+    test "the command line is not" do
+      second_org!()
+      assert {:ok, %{scope: :local}} = Backups.rescan(Backups.system(), destinations: false)
+    end
+  end
+
   describe "destinations, allowed" do
     test "with a console host of its own, each works", %{admin: admin, row: row} do
       second_org!()
