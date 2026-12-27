@@ -4,7 +4,7 @@ defmodule KilnCMS.Webhooks.MaskRetractionExcerptsTest do
   stored before #2793 (#2795). It carries its own copy of
   `KilnCMS.Webhooks.display_url/1`; the parity test compares the two.
   """
-  use KilnCMS.DataCase, async: true
+  use KilnCMS.DataCase, async: false
 
   import KilnCMS.Webhooks, only: [display_url: 1]
 
@@ -149,6 +149,22 @@ defmodule KilnCMS.Webhooks.MaskRetractionExcerptsTest do
       masks!(user, [
         {"https://example.com/a — s3cr3t/b — endpoint inactive",
          "https://example.com — endpoint inactive"},
+        # The separator is in the userinfo: what looks like the host is not.
+        {"https://svc-t0ken — xyz@example.com/hook — endpoint inactive",
+         "•••• — endpoint inactive"},
+        {"https://us3r:p — w@example.com/hook — endpoint returned HTTP 500",
+         "•••• — endpoint returned HTTP 500"},
+        {"https://svc-t0ken — xyz@example.com/hook", "••••"},
+        # The URL holds text that looks like a reason: the last one counts.
+        {"https://example.com/a — endpoint foo?token=s3cr3t — endpoint inactive",
+         "https://example.com — endpoint inactive"},
+        {"https://example.com/a — delivery failed: s3cr3t — endpoint returned HTTP 500",
+         "https://example.com — endpoint returned HTTP 500"},
+        {String.slice(
+           "https://example.com/a — endpoint #{String.duplicate("s3cr3t", 100)}",
+           0,
+           500
+         ), "https://example.com"},
         # Cut before the reason: nothing says where the URL ends.
         {String.slice("https://example.com/a — #{String.duplicate("s3cr3t", 100)}", 0, 500),
          "https://example.com"}
@@ -165,7 +181,7 @@ defmodule KilnCMS.Webhooks.MaskRetractionExcerptsTest do
 
     ids =
       masks!(user, [
-        {~s(https://example.com/a/s3cr3t-token — #{failed}"quoted text"}}),
+        {~s(https://example.com/a-b/s3cr3t-token — #{failed}"quoted text"}}),
          "https://example.com/…/oken — #{failed}…"},
         {~s(https://example.com/a — s3cr3t/y — #{failed}"quoted — text"}}),
          "https://example.com — #{failed}…"},
@@ -174,13 +190,26 @@ defmodule KilnCMS.Webhooks.MaskRetractionExcerptsTest do
          "https://example.com/…/oken — #{failed}…"},
         {"https://example.com/…/oken — #{failed}<<47, 115, 51>>}}",
          "https://example.com/…/oken — #{failed}…"},
-        {String.slice(~s(https://example.com/a/hooks-token — #{failed}"#{long}"}}), 0, 500),
+        {String.slice(~s(https://example.com/a-b/hooks-token — #{failed}"#{long}"}}), 0, 500),
          "https://example.com/…/oken — #{failed}…"}
       ])
 
     versions = row_versions(ids)
     migrate!()
     assert row_versions(ids) == versions
+  end
+
+  test "keeps the URLs out of the query log", %{user: user} do
+    level = Logger.level()
+    Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: level) end)
+    ids = notices!(user, ["https://example.com/hooks/l0g-s3cr3t-token — endpoint inactive"])
+
+    log = ExUnit.CaptureLog.capture_log(fn -> migrate!() end)
+
+    refute log =~ "l0g-s3cr3t"
+    refute log =~ "UPDATE notifications"
+    assert excerpts(ids) == ["https://example.com/…/oken — endpoint inactive"]
   end
 
   test "leaves every other event alone", %{user: user} do

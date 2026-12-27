@@ -14,8 +14,9 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
       excerpt whose URL is already masked and whose reason quotes nothing, so
       a rerun changes nothing.
     * No ` — ` means the cut fell inside the URL: only its origin is kept. If
-      the cut fell before the path, what looks like the host may be a piece of
-      the userinfo, so nothing of it is kept (`••••`).
+      the cut, or a ` — ` that belongs to the URL, fell before the path, what
+      looks like the host may be a piece of the userinfo, so nothing of it is
+      kept (`••••`).
     * The text after the first ` — ` is kept if it is a reason the delivery
       worker wrote (`@reason`). A URL may itself hold ` — `, so any other text
       may be more of the URL: the reason is looked for further on, and without
@@ -54,8 +55,9 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
   @no_endpoint "a deleted endpoint"
 
   # Every reason `KilnCMS.Webhooks.DeliveryWorker` gave a lost retraction
-  # before v1.10.0 begins with one of these.
-  @reason ~r/ — ((?:endpoint |delivery failed: |blocked webhook URL: ).*)\z/su
+  # before v1.10.0. The first `.*` is greedy, so it is the last one in the
+  # excerpt: a URL may hold text that looks like a reason.
+  @reason ~r/\A.* — (endpoint (?:deleted|inactive|returned HTTP \d+)|(?:delivery failed: |blocked webhook URL: ).*)\z/su
 
   # Where a quoted string or an inspected binary starts.
   @quoted ~r/(?:"|<<).*\z/su
@@ -80,9 +82,12 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
 
   def down, do: :ok
 
+  # Both statements carry unmasked URLs, so neither may reach the query log.
   # No timeout: `event` has no index, so finding a batch may read the table.
+  @query_opts [timeout: :infinity, log: false]
+
   defp mask_after(after_id) do
-    case repo().query!(@next_notices, [after_id, @batch], timeout: :infinity).rows do
+    case repo().query!(@next_notices, [after_id, @batch], @query_opts).rows do
       [] ->
         :ok
 
@@ -94,7 +99,7 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
 
         if changed != [] do
           {ids, excerpts, masked} = Enum.reduce(Enum.reverse(changed), {[], [], []}, &prepend/2)
-          repo().query!(@mask, [ids, excerpts, masked], timeout: :infinity)
+          repo().query!(@mask, [ids, excerpts, masked], @query_opts)
         end
 
         rows |> List.last() |> hd() |> mask_after()
@@ -114,12 +119,11 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
   end
 
   defp mask_url(url, rest, excerpt) do
-    masked = display_url(url)
-
     case Regex.run(@reason, excerpt, capture: :all_but_first) do
-      _already_masked when masked == url -> url <> @separator <> unquoted(rest)
-      [reason] -> masked <> @separator <> unquoted(reason)
-      nil -> mask_cut(url)
+      # The whole of `rest` is the reason, so `url` is the whole URL.
+      [^rest] -> display_url(url) <> @separator <> unquoted(rest)
+      [reason] -> mask_piece(url) <> @separator <> unquoted(reason)
+      nil -> mask_piece(url)
     end
   end
 
@@ -127,13 +131,21 @@ defmodule KilnCMS.Repo.Migrations.MaskRetractionLostExcerpts do
 
   # One character less than the cut: a space it left at the end was trimmed.
   defp mask_cut(url) do
-    cut_in_authority? =
-      String.length(url) >= @cut_at - 1 and
-        not Regex.match?(~r{\A[^/?#]*//[^/?#]*[/?#]}, url)
+    if String.length(url) >= @cut_at - 1, do: mask_piece(url), else: origin_or_masked(url)
+  end
 
+  # The start of a URL that goes on: its host is known only once a path, a
+  # query or a fragment has begun.
+  defp mask_piece(url) do
+    if Regex.match?(~r{\A[^/?#]*//[^/?#]*[/?#]}, url),
+      do: origin_or_masked(url),
+      else: @masked_url
+  end
+
+  defp origin_or_masked(url) do
     case parse(url) do
-      {:ok, uri} when not cut_in_authority? -> origin(uri)
-      _unknown_host -> @masked_url
+      {:ok, uri} -> origin(uri)
+      :error -> @masked_url
     end
   end
 
