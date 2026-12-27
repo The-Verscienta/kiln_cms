@@ -419,7 +419,7 @@ carries the reasoning.
 
 - **Rescan finds backups on your destinations that aren't in History, and adds them (#3838).** After a server or its database was rebuilt, the backups on a destination were still there, but History didn't list them. A platform admin can now select **Rescan** beside **History** on the Backups page, or someone on the server can run `bin/backup rescan --destinations`. See [Rescan for backups missing from History](../backups.md#rescan-for-backups-missing-from-history).
   - **What is added.** Whole backups that aren't in History and whose newest file is more than 24 hours old. The same backup on several destinations is one entry. It shows as imported and unverified, doesn't count in the backup status, and is never deleted automatically, on this server or on a destination. The entry can't be removed. If another installation keeps its backups in the same place, those are added too.
-  - **What is reported instead.** Incomplete backups, and copies whose files or sizes differ or can't be compared.
+  - **What is reported instead.** Incomplete backups, one with an empty `.sha256` file included, and copies whose files or sizes differ or can't be compared.
   - **Limits.** 500 new backups per rescan, 2 minutes per destination and 10 minutes for all of them. A destination that fails doesn't stop the others. Destinations are only read, disabled ones included.
   - **Who.** Platform admins, and the server's command line. The page refuses it while the console shares its address with several organizations' sites.
   - **Security log.** Each rescan is one `backup_rescanned` event in the instance log. That includes `bin/backup rescan` without `--destinations`, which still looks only in this server's backup directory.
