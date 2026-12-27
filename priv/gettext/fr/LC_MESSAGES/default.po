@@ -1983,6 +1983,7 @@ msgstr "(introuvable)"
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#: lib/kiln_cms_web/live/api_key_live.ex
 #: lib/kiln_cms_web/live/backup_live.ex
 #: lib/kiln_cms_web/live/backup_log_live.ex
 #: lib/kiln_cms_web/live/backup_settings_live.ex
@@ -7738,6 +7739,11 @@ msgstr "Cliquez pour choisir, ou déposez un fichier ici · JPG, PNG, WebP ou GI
 #, elixir-autogen, elixir-format
 msgid "Client ID"
 msgstr "ID client"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Client addresses and rate limiting"
+msgstr "Adresses des clients et limitation du débit"
 
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
@@ -16528,6 +16534,11 @@ msgstr "Kiln voit l’adresse d’un proxy, pas la vôtre : un en-tête de trans
 msgid "Kiln makes the key about ten minutes after it starts. If that has passed, restart it, or mount a key and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
 msgstr "Kiln crée la clé une dizaine de minutes après son démarrage. Si ce délai est passé, redémarrez-le, ou montez une clé et indiquez son chemin dans KILN_PROVENANCE_ML_DSA_KEY_FILE."
 
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln may not see the caller's real address."
+msgstr "Kiln ne voit peut-être pas l'adresse réelle de l'appelant."
+
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln posts at most once per document per account per publish, and never retries an announcement whose outcome was unclear — a duplicate post cannot be taken back."
@@ -20677,6 +20688,11 @@ msgstr[1] "Le %{date}, %{count} sauvegardes conservées par une planification ou
 #, elixir-autogen, elixir-format
 msgid "On %{owner}, of type %{type}."
 msgstr "Sur %{owner}, de type %{type}."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "On Fly.io, Railway or DigitalOcean App Platform, set CLIENT_IP_HEADER. Behind your own proxy, set TRUSTED_PROXIES. If your host supports neither, leave the networks empty."
+msgstr "Sur Fly.io, Railway ou DigitalOcean App Platform, définissez CLIENT_IP_HEADER. Derrière votre propre proxy, définissez TRUSTED_PROXIES. Si votre hébergeur ne prend en charge ni l'un ni l'autre, laissez les réseaux vides."
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
@@ -37479,6 +37495,11 @@ msgstr "Votre choix n'a pas pu être enregistré."
 #, elixir-autogen, elixir-format
 msgid "Your choice: %{choice}. Each platform admin picks their own."
 msgstr "Votre choix : %{choice}. Chaque administrateur de la plateforme choisit le sien."
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your connection to this page arrived with a forwarding header, but neither TRUSTED_PROXIES nor CLIENT_IP_HEADER is in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
+msgstr "Votre connexion à cette page est arrivée avec un en-tête de transfert, mais ni TRUSTED_PROXIES ni CLIENT_IP_HEADER n'est en vigueur. Si les appels à l'API passent par le même proxy, Kiln compare cette clé à l'adresse du proxy : la clé est refusée partout, ou acceptée de n'importe où si ses réseaux incluent le proxy."
 
 #: lib/kiln_cms_web/live/account_live.ex
 #: lib/kiln_cms_web/live/settings_live.ex
