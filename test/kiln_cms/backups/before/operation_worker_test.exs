@@ -268,6 +268,50 @@ defmodule KilnCMS.Backups.Before.OperationWorkerTest do
     end
   end
 
+  describe "a deletion that fails says whether a backup is held for it (#3852)" do
+    test "held: kept until a platform admin releases it", %{
+      dir_id: dir_id,
+      org: org,
+      admin: admin
+    } do
+      form = form_with_submission!(admin, org, 600)
+      backup_set!(dir_id, stamp!())
+      KilnCMS.Test.ShadowTable.shadow_refusing!("forms", "DELETE", "id")
+      args = form_args(form, org, admin)
+
+      assert {:error, _} = perform_job(OperationWorker, args)
+      assert [%{status: :operation_failed}] = holds_for(args["ref"])
+
+      assert_received {:backup_operation,
+                       %{status: :failed, operation_failed: true, backup_held: true} = event}
+
+      assert event.message =~ "is kept until a platform admin releases it"
+    end
+
+    test "backups off for it: none is", %{org: org, admin: admin} do
+      put_before!(delete_form: false)
+      form = form_with_submission!(admin, org, 600)
+      KilnCMS.Test.ShadowTable.shadow_refusing!("forms", "DELETE", "id")
+      args = form_args(form, org, admin)
+
+      assert {:error, _} = perform_job(OperationWorker, args)
+      assert holds_for(args["ref"]) == []
+
+      assert_received {:backup_operation,
+                       %{status: :failed, operation_failed: true, backup_held: false} = event}
+
+      assert event.message =~ "no backup is kept for it"
+    end
+
+    test "nothing deleted: none is", %{org: org, admin: admin} do
+      assert {:cancel, :retried} =
+               OperationWorker.perform(%Oban.Job{args: empty_args(org, admin), attempt: 2})
+
+      assert_received {:backup_operation,
+                       %{status: :failed, operation_failed: false, backup_held: false}}
+    end
+  end
+
   describe "a job killed mid-wait (a deploy, its timeout)" do
     test "is in flight while it runs, and not once past its timeout",
          %{org: org, admin: admin} do
@@ -284,10 +328,10 @@ defmodule KilnCMS.Backups.Before.OperationWorkerTest do
       end
 
       execute.(5)
-      assert [%{ref: ^ref}] = Operations.in_flight(org.id)
+      assert {:ok, [%{ref: ^ref}]} = Operations.in_flight(org.id)
 
       execute.(151)
-      assert Operations.in_flight(org.id) == []
+      assert Operations.in_flight(org.id) == {:ok, []}
       refute Operations.busy?()
     end
   end

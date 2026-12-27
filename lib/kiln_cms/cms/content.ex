@@ -3094,7 +3094,7 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          # Over the APIs and MCP, a lost race is a conflict, not a not-found (#4030).
           change KilnCMS.CMS.Changes.ReportWriteConflict
           # Optimistic concurrency: only apply if the in-memory `lock_version`
           # still matches the row, incrementing it on success. Two editors saving
@@ -3367,6 +3367,11 @@ defmodule KilnCMS.CMS.Content do
           argument :block_tree, {:array, :map}
           argument :body_markdown, :string, constraints: [trim?: false, allow_empty?: true]
 
+          # Over MCP, a lost race is a conflict, not a not-found (#4070).
+          change KilnCMS.CMS.Changes.ReportWriteConflict
+          # The filter below also misses a record that was never published,
+          # which is no race: the tool names `update_*` instead.
+          validate KilnCMS.CMS.Validations.McpWorkingCopyPublished
           change filter(expr(^ref(:state) == :published))
           change optimistic_lock(:lock_version)
           # `present/1` would read the live `title` attribute; the argument alone decides.
@@ -3500,7 +3505,7 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          # Over the APIs and MCP, a lost race is a conflict, not a not-found (#4030).
           change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input, and its UPDATE is a
           # compare-and-swap on the current state — see `:return_to_draft` for the
@@ -3520,7 +3525,7 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          # Over the APIs and MCP, a lost race is a conflict, not a not-found (#4030).
           change KilnCMS.CMS.Changes.ReportWriteConflict
           # A workflow transition takes no content input. Without this the action
           # inherits `default_accept` (17 attributes), so `PATCH
@@ -3567,7 +3572,7 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          # Over the APIs and MCP, a lost race is a conflict, not a not-found (#4030).
           change KilnCMS.CMS.Changes.ReportWriteConflict
           # The row's own custom fields and the current definitions, under the
           # row's lock (#3876): this action takes no optimistic lock, so the
@@ -3767,7 +3772,7 @@ defmodule KilnCMS.CMS.Content do
           # read. A no-op without either.
           argument :expected_lock_version, :integer
           change KilnCMS.CMS.Changes.CheckExpectedVersion
-          # Over the APIs, a lost race is a conflict, not a not-found (#4030).
+          # Over the APIs and MCP, a lost race is a conflict, not a not-found (#4030).
           change KilnCMS.CMS.Changes.ReportWriteConflict
           # No content input, and a compare-and-swap on state (#879) — see
           # `:return_to_draft`.

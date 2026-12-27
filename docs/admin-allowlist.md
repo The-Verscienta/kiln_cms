@@ -110,10 +110,10 @@ waits when it:
 
 - turns the list on;
 - turns **Also restrict sign-in** on while the list is on;
-- leaves out an address or range the current list covers. Each current entry
-  must sit inside one new entry: replacing `203.0.112.0/23` with its two
-  halves, `203.0.112.0/24` and `203.0.113.0/24`, waits too, although it
-  covers the same addresses.
+- leaves out any address the current list covers. The new entries count
+  together: replacing `203.0.112.0/23` with its two halves,
+  `203.0.112.0/24` and `203.0.113.0/24`, covers the same addresses and applies
+  at once.
 
 A save that adds networks, turns **Also restrict sign-in** off, or turns the
 list off applies at once. A save that adds one network and removes another
@@ -128,18 +128,32 @@ While a list waits:
   admin of the site may confirm; the security log records who. If the new list
   leaves out an address of yours (the page's or its live connection's), the
   button is disabled and the banner says "The new list doesn't include your
-  address `<ip>`, so you can't confirm it from here."
+  address `<ip>`, so you can't confirm it from here." Kiln checks both
+  addresses again when you confirm. The live connection's comes from the page
+  itself, signed for you, this site and this list, so the button works only
+  from an open allowlist page.
 - **Discard** drops the new list. The current one stays.
-- **Saving again** replaces the waiting list and restarts the 10 minutes.
-- **After 10 minutes** it lapses: the banner goes, the current list stays, and
-  nothing is recorded. Save it again to retry.
+- **Saving again** ends the waiting list, and the message after **Save** says
+  so. A list that must wait too replaces it and restarts the 10 minutes: "It
+  replaces the list that was waiting for confirmation." One that applies at
+  once drops it: "The new list that was waiting for confirmation was dropped,
+  not applied."
+- **After 10 minutes** it lapses: the banner goes and the current list stays.
+  The security log records the lapse within about 5 minutes. Save the list
+  again to retry.
 - Another admin's open allowlist page shows the banner without a reload.
   Confirming checks that the list is still the one your page showed: if
   someone saved another in between, you see "The pending list changed after
   you loaded the page. Review the new one, then confirm it."
+- It also checks that the **current** list is still the one the new list was
+  compared with when you saved. If it is not, you see "The current list changed
+  after the new one was saved, or Kiln was being upgraded at the time. Save the
+  new list again, then confirm it."
 
-The 10 minutes are fixed, not a setting. Nothing runs when they end: the new
-list was never applied, so there is nothing to undo.
+The 10 minutes are fixed, not a setting. Nothing has to run when they end: the
+new list was never applied, so there is nothing to undo. A background job
+(`KILN_ADMIN_ALLOWLIST_LAPSE_CRON`, every 5 minutes) only records the lapse and
+clears the entries that were waiting.
 
 A complete list for an office with a fixed IPv4 range, a dual-stack IPv6
 prefix and a VPN exit address:
@@ -262,8 +276,9 @@ admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
 opts = [
   actor: admin,
   tenant: Accounts.default_org_id(),
-  # Where the site's admins connect from. Both calls check it against the list.
-  context: %{client_ip: {203, 0, 113, 7}}
+  # Where the site's admins connect from: their requests, and their pages' live
+  # connections. The same address twice, unless they have IPv4 and IPv6.
+  context: %{client_ip: {203, 0, 113, 7}, socket_ip: {203, 0, 113, 7}}
 ]
 
 {:ok, row} =
@@ -288,6 +303,9 @@ row.cidrs
   it. Without it both calls are refused, because there is nothing to check
   the list against. Kiln takes the script's word for it: give the address an
   admin really uses, or the check protects nobody.
+- `socket_ip` is the address of an admin's live connection, checked the same
+  way. The confirmation is refused without it. If your admins have both IPv4
+  and IPv6, give one of each.
 - Send `restrict_sign_in` on every save. Left out, it goes back to `true`.
 - `pending_at` must be the one the save returned. If someone saved another
   list in between, the confirmation is refused.
@@ -340,8 +358,9 @@ HTTP request was admitted from. It accepts that address for **5 minutes**
 after the page loaded. After that, a reconnect or a move to another console
 page reloads the page in full, and the reload is checked again. If you are
 still on a listed network you see an occasional full page load and nothing
-else. The collaborative-editing socket has no page load to rely on, so in
-that case it is refused while a list is on.
+else. The collaborative-editing socket follows the same rule, for the page that
+opened it. It connects when the document's first rich-text block opens, so
+adding that block more than 5 minutes after opening the page reloads the page.
 
 ## What a refused visitor sees
 
@@ -354,6 +373,23 @@ that case it is refused while a list is on.
   link.
 - **A page that was already open:** it is sent to `/editor` by a full page
   load, which gets the page above.
+- **A content editor open for collaborative editing:** when its
+  collaboration connection is refused, the page reloads, and the reload is
+  checked like any other page load. Text the others did not get yet is put in
+  the page's own form first, and the page waits up to 10 seconds for unsaved
+  changes to be saved. If something is still unsaved then, the browser asks
+  before it leaves. It doesn't ask when the only thing waiting is text another
+  editor is saving for you. If someone else saved the document in the meantime,
+  the page shows the usual conflict banner and stays until you have dealt with
+  it.
+  Someone who stays on the page goes on editing on their own. If others are
+  still editing the document together, their version may be saved over that
+  text; it is then in the document's version history.
+
+  If the page loads again but its collaboration connection is refused again,
+  the tab goes to a page titled "Editing together isn't available from this
+  network" and does not reload again. The usual cause is a network with both
+  IPv4 and IPv6 of which only one is listed: list both.
 - **The headless sign-in and the monitoring endpoints:** `403` in the
   API's error format, with `cache-control: no-store`:
 
@@ -532,7 +568,7 @@ production build; in development set the same thing from IEx.
 | Everyone is refused, including admins in the office | Kiln is probably seeing a proxy's address and the list holds the office address, or the reverse. Check `TRUSTED_PROXIES` / `CLIENT_IP_HEADER`, then recover (see above). |
 | "Temporarily unavailable" (`503`) on the console and sign-in | The list could not be read. Check the database and the log line above. The public site is unaffected. |
 | A console page reloads by itself every few minutes | The live connection can't see your address, so it is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). On Fly.io or App Platform, check that `CLIENT_IP_HEADER` is set and honoured (the log says so once if it is refused). |
-| Collaborative editing will not connect while the list is on | The socket can't see your address, or your address is not listed. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
+| "Editing together isn't available from this network" after opening a document | The page's address is listed and its collaboration connection's is not. List both your IPv4 and your IPv6 address. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
 | On Fly.io or App Platform, the console worked before an upgrade and now a page loads, then turns into "Access denied" (Error 403) or "Not available from this network" | Since #2494 the live connection is judged on your own address too, not only the page load's. A dual-stack network may load the page over IPv4 and connect over IPv6; while only the page's address is listed you get the generic "Access denied" page. List both. |
 | A member says they cannot sign in any more | Member sign-in is restricted too. Add their network, or clear **Also restrict sign-in** (see "Let members sign in from anywhere"). |
 | A mobile app or a site front end gets `403` `network_not_allowed` from `/api/auth/sign_in` | Headless sign-in is restricted too. Clear **Also restrict sign-in**, or add the app's network. |
@@ -541,6 +577,9 @@ production build; in development set the same thing from IEx.
 | "Saved, but not applied yet" after **Save** | The new list leaves out networks the current one allows. Select **Confirm new list** within 10 minutes (see "Confirming a change that narrows the list"). |
 | "The new list doesn't include your current address, `<ip>`, so it can't be confirmed from here." | Your address changed between loading the page and confirming, which is what the confirmation is there to catch. The current list still applies. Confirm from a listed network, or discard the list and save one that includes this address. |
 | "Kiln is seeing a proxy's address, not yours, so it can't tell whether the new list admits you." | The request to confirm carried a forwarding header that nothing is configured to trust. Fix the proxy settings (see "Behind a proxy"), then save the list again. |
+| "The new list doesn't include `<ip>`, the address of this page's live connection, so confirming it would lock you out of the console." | Your network has both IPv4 and IPv6 and the new list has only one of them. Discard it, then save a list with both. |
+| "Kiln couldn't check the address of this page's live connection." | The page was open too long, or the request did not come from it. Reload the page, then confirm again. |
+| "The current list changed after the new one was saved, or Kiln was being upgraded at the time." | The new list was compared with a current list that is no longer in force. The current list still applies. Save the new list again, then confirm it. |
 | **Confirm new list** is disabled | The new list doesn't include an address you are at. Confirm from a listed network, add your address and save again, or **Discard**. |
 | "There is no pending list to confirm. It may have lapsed after 10 minutes: save it again." | The 10 minutes passed, or someone discarded it or confirmed it first. Save the list again. |
 | "This needs the running application ... Run it against the live node with `bin/kiln_cms rpc '...'`, not `bin/kiln_cms eval`." | You used `eval`. Use `rpc` against the running release. |
@@ -558,7 +597,9 @@ production build; in development set the same thing from IEx.
   `open`); never the entries themselves. Discarding a waiting list records the
   same event with `state` `discarded`. Confirming records **Admin allowlist
   confirmed** (`admin_allowlist_confirmed`), with the confirming admin as the
-  person. A list that lapses records nothing. Refusals
+  person. A list that lapses records **Admin allowlist changed** once, with
+  `state` `lapsed` and no person, whether the background job finds it or a
+  later save, discard or server command clears it first. Refusals
   record **Refused outside the admin allowlist** (`admin_access_refused`),
   sampled at five per address per 15 minutes. See
   [security-events.md](security-events.md).
@@ -577,7 +618,11 @@ production build; in development set the same thing from IEx.
   Upgrading to the release with confirmation (#2494) adds three empty columns
   (`pending_cidrs`, `pending_restrict_sign_in`, `pending_at`); rolling back
   from it ignores a list waiting for confirmation, and the current list keeps
-  applying.
+  applying. Upgrading to the release that checks the live connection (#3941)
+  adds one more empty column (`pending_active_hash`). A list that is waiting
+  while you upgrade can't be confirmed afterwards: save it again. Lists that
+  lapsed under an earlier release are recorded as lapsed at the first run of
+  the background job, with that run's date.
 
 See also the [threat model](threat-model.md#admin-allowlist-2248), the
 [policy matrix](policy-matrix.md) and

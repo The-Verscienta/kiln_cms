@@ -18,6 +18,7 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
   alias KilnCMS.{Accounts, Backups, CMS, Repo}
   alias KilnCMS.Backups.{Before, OperationHoldSweepWorker}
   alias KilnCMS.Backups.Before.{Operations, OperationWorker, Orphans}
+  alias KilnCMS.Test.ShadowTable
 
   @moduletag :capture_log
 
@@ -183,7 +184,35 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
       refute active?(form)
 
       assert_received {:backup_operation,
-                       %{status: :failed, reason: :killed_running, operation_failed: true}}
+                       %{
+                         status: :failed,
+                         reason: :killed_running,
+                         operation_failed: true,
+                         backup_held: false
+                       }}
+    end
+
+    test "a started operation's page hears whether a backup is held for it (#3852)",
+         %{org: org, admin: admin} do
+      for {status, held?} <- [
+            running: true,
+            operation_failed: true,
+            succeeded: false,
+            released: false
+          ] do
+        job = job!(org, closed_form!(admin), admin, "discarded", meta: %{"started" => true})
+
+        hold!(status, nil, %{
+          operation: :delete_form,
+          operation_ref: job.args["ref"],
+          org_id: org.id
+        })
+
+        Orphans.run()
+
+        assert_received {:backup_operation, %{reason: :killed_running, backup_held: ^held?}},
+                        inspect(status)
+      end
     end
 
     test "the admin who asked isn't one any more", %{org: org, admin: admin} do
@@ -203,6 +232,116 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
 
       Orphans.run()
       refute active?(form)
+    end
+
+    test "whether another delete is queued can't be read: left for the next sweep (#3852)",
+         %{org: org, admin: admin} do
+      form = closed_form!(admin)
+      job = job!(org, form, admin, "discarded")
+
+      ShadowTable.shadow!("oban_jobs")
+      Repo.query!("ALTER TABLE pg_temp.oban_jobs DROP COLUMN args CASCADE")
+      Orphans.sweep_job(job)
+
+      refute active?(form)
+      refute_received {:backup_operation, _}
+
+      metas = Repo.all(from(j in "oban_jobs", where: j.id == ^job.id, select: j.meta))
+      assert metas == [%{}]
+
+      ShadowTable.unshadow!()
+      Orphans.run()
+      assert active?(form)
+    end
+  end
+
+  describe "a pass over more jobs than one page (#3852)" do
+    # Deletes with no form recorded: handled, and only settled.
+    defp jobs!(org, admin, n),
+      do: for(_ <- 1..n, do: job!(org, nil, admin, "discarded", args: %{"was_active" => false}))
+
+    defp swept(jobs), do: for(job <- jobs, do: meta(job)["settled"] == "swept")
+
+    # A stored job of the sweep, as `perform/1` passes its id.
+    defp sweep_job! do
+      {:ok, job} = Oban.insert(OperationHoldSweepWorker.new(%{}, unique: false))
+      job
+    end
+
+    test "handles them all", %{org: org, admin: admin} do
+      jobs = jobs!(org, admin, 5)
+      assert :ok = Orphans.run(page: 2)
+      assert swept(jobs) == List.duplicate(true, 5)
+    end
+
+    test "jobs that keep being left don't keep a newer one from its turn",
+         %{org: org, admin: admin} do
+      # Its admin can't be read (no such id form), so it is never settled.
+      stuck =
+        for _ <- 1..3,
+            do: job!(org, closed_form!(admin), admin, "discarded", args: %{"actor_id" => "nope"})
+
+      form = closed_form!(admin)
+      newer = job!(org, form, admin, "discarded")
+
+      # No time: one job a pass, each pass going on after the last one.
+      for {job, i} <- Enum.with_index(stuck) do
+        sweep = sweep_job!()
+        Orphans.run(job_id: sweep.id, budget_ms: 0, page: 2)
+        assert meta(sweep) == %{"orphans_after" => job.id}, "pass #{i}"
+        refute active?(form)
+      end
+
+      last = sweep_job!()
+      Orphans.run(job_id: last.id, budget_ms: 0, page: 2)
+      assert active?(form)
+      assert meta(newer)["settled"] == "swept"
+      assert swept(stuck) == [false, false, false]
+
+      # Past the newest, it wraps round to the ones left.
+      wrapped = sweep_job!()
+      Orphans.run(job_id: wrapped.id, budget_ms: 0, page: 2)
+      assert meta(wrapped) == %{"orphans_after" => hd(stuck).id}
+    end
+
+    test "a pass that got through them all starts the next at the oldest; one cut short " <>
+           "goes on, then wraps round",
+         %{org: org, admin: admin} do
+      done = sweep_job!()
+      Orphans.run(job_id: done.id)
+      assert meta(done) == %{"orphans_after" => 0}
+
+      [first, second, third] = jobs = jobs!(org, admin, 3)
+      cut = sweep_job!()
+      Operations.mark_job(cut.id, %{"orphans_after" => second.id})
+
+      next = sweep_job!()
+      Orphans.run(job_id: next.id, budget_ms: 0)
+      assert swept([first, second, third]) == [false, false, true]
+
+      after_that = sweep_job!()
+      Orphans.run(job_id: after_that.id)
+      assert swept(jobs) == [true, true, true]
+      assert meta(after_that) == %{"orphans_after" => 0}
+    end
+
+    test "the sweep worker records it on its own job", _context do
+      sweep = sweep_job!()
+      assert :ok = perform_job(attempted(sweep), [])
+      assert meta(sweep) == %{"orphans_after" => 0}
+    end
+
+    test "jobs that can't be read: the pass stops where it was", %{org: org, admin: admin} do
+      [first | _] = jobs = jobs!(org, admin, 2)
+      sweep_job!().id |> Operations.mark_job(%{"orphans_after" => first.id})
+      next = sweep_job!()
+
+      ShadowTable.shadow!("oban_jobs")
+      Repo.query!("ALTER TABLE pg_temp.oban_jobs DROP COLUMN args CASCADE")
+      assert :ok = Orphans.run(job_id: next.id)
+
+      ShadowTable.unshadow!()
+      assert swept(jobs) == [false, false]
     end
   end
 
@@ -257,7 +396,12 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
       refute active?(form)
 
       assert_received {:backup_operation,
-                       %{status: :failed, reason: :killed_running, operation_failed: true}}
+                       %{
+                         status: :failed,
+                         reason: :killed_running,
+                         operation_failed: true,
+                         backup_held: true
+                       }}
 
       # Once: the job's own sweep doesn't say it again.
       refute_received {:backup_operation, _}
@@ -328,6 +472,60 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
 
       assert :ok = perform_job(attempted(job), [])
       assert meta(job) == %{"started" => true, "settled" => true}
+    end
+
+    test "a refusal whose reopen couldn't be decided isn't settled: the sweep opens the form " <>
+           "(#3852)",
+         %{org: org, admin: admin} do
+      form = closed_form!(admin)
+      job = job!(org, form, admin, "available")
+
+      ShadowTable.shadow!("oban_jobs")
+      Repo.query!("ALTER TABLE pg_temp.oban_jobs DROP COLUMN args CASCADE")
+      assert {:cancel, :retried} = OperationWorker.perform(%{job | attempt: 2})
+      metas = Repo.all(from(j in "oban_jobs", where: j.id == ^job.id, select: j.meta))
+      assert metas == [%{"told" => true}]
+      refute active?(form)
+      assert_received {:backup_operation, %{status: :failed, reason: :retried}}
+
+      ShadowTable.unshadow!()
+
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [state: "cancelled", meta: %{"told" => true}]
+      )
+
+      Orphans.run()
+      assert active?(form)
+      assert meta(job)["settled"] == "swept"
+      # The page heard why the first time, and not that a deploy stopped it.
+      refute_received {:backup_operation, _}
+    end
+
+    test "a refusal whose reopen the database fails is left to the sweep too (#3852)",
+         %{org: org, admin: admin} do
+      form = closed_form!(admin)
+      job = job!(org, form, admin, "available")
+
+      ShadowTable.shadow_refusing!("forms", "UPDATE", "id")
+      assert {:cancel, :retried} = OperationWorker.perform(%{job | attempt: 2})
+      assert meta(job) == %{"told" => true}
+
+      ShadowTable.unshadow!()
+      refute active?(form)
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [state: "cancelled"])
+      Orphans.run()
+      assert active?(form)
+    end
+
+    test "a refused job leaves the form closed while another delete of it is queued (#3852)",
+         %{org: org, admin: admin} do
+      form = closed_form!(admin)
+      refused = job!(org, form, admin, "executing", attempted_at: DateTime.utc_now())
+      job!(org, form, admin, "available")
+
+      assert {:cancel, :retried} = OperationWorker.perform(%{refused | attempt: 2})
+      refute active?(form)
+      assert meta(refused)["settled"] == true
     end
 
     test "a job never stored (no id) is left alone" do

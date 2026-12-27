@@ -58,7 +58,9 @@ defmodule KilnCMS.CMS.Changes.RefuseAdminLockout do
 
   defp refusal(cidrs, context) do
     client_ip = Map.get(context, :client_ip)
-    socket_ip = Map.get(context, :socket_ip)
+    # `:unseen` is the confirm's word for "the socket can't see the client"
+    # (`ConfirmPendingAdminAllowlist`); a caller may pass both one context.
+    socket_ip = with :unseen <- Map.get(context, :socket_ip), do: nil
 
     cond do
       Map.get(context, :untrusted_forwarding?) == true ->

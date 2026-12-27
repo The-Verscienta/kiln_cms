@@ -37,6 +37,7 @@ import {
   noteRendered,
   trackText,
 } from "./form_unsaved"
+import {mayGo} from "./leaving"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -312,7 +313,7 @@ const Hooks = {
   UnsavedGuard: {
     mounted() {
       this.beforeUnload = e => {
-        if (this.dirty()) {
+        if (this.dirty() && !mayGo()) {
           e.preventDefault()
           e.returnValue = ""
         }
@@ -472,7 +473,8 @@ const Hooks = {
       this._assistRef && this.removeHandleEvent(this._assistRef)
       // Collab prototype: drop this block's claim on the shared Y.Doc (the
       // channel is left once the last block releases it).
-      this.collab && this.collab.release()
+      const room = this.collab || this._leftRoom
+      room && room.release()
     },
   },
   // The content editor's sticky action bar. Each rich-text block's formatting

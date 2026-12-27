@@ -238,6 +238,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def type_label(:member_registered), do: gettext("Signed up on this site")
   def type_label(:backup_canceled), do: gettext("Backup canceled")
   def type_label(:backup_downloaded), do: gettext("Backup downloaded")
+  def type_label(:backup_rescanned), do: gettext("Backups rescanned")
   def type_label(:backup_hold_released), do: gettext("Backup hold released")
   def type_label(:backup_schedule_created), do: gettext("Backup schedule created")
   def type_label(:backup_schedule_changed), do: gettext("Backup schedule changed")
@@ -307,6 +308,9 @@ defmodule KilnCMSWeb.SecurityLog do
     do: gettext("Form entry held: verified on another host")
 
   def type_label(:form_file_downloaded), do: gettext("Form entry file downloaded")
+
+  def type_label(:form_check_unusable),
+    do: gettext("Human-verification settings can't be used")
 
   def type_label(%UnknownAtom{value: value}),
     do: gettext("Unrecognized event (%{type})", type: value)
@@ -558,6 +562,8 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("data_loss"), do: gettext("Data loss confirmed")
   def metadata_key_label("days"), do: gettext("Days")
   def metadata_key_label("deleted"), do: gettext("Deleted")
+  def metadata_key_label("destinations"), do: gettext("Destinations")
+  def metadata_key_label("destinations_failed"), do: gettext("Destinations that failed")
   def metadata_key_label("disabled_kinds"), do: gettext("Turned off")
   def metadata_key_label("distinct"), do: gettext("Distinct addresses")
   def metadata_key_label("effective_days"), do: gettext("Days in effect")
@@ -582,6 +588,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("grace_days"), do: gettext("Grace days")
   def metadata_key_label("held_since"), do: gettext("Held since")
   def metadata_key_label("how"), do: gettext("How")
+  def metadata_key_label("imported"), do: gettext("Imported from the server")
   def metadata_key_label("include_private"), do: gettext("Private fields")
   def metadata_key_label("installation_challenge"), do: gettext("Challenge everywhere")
   def metadata_key_label("interval"), do: gettext("Interval")
@@ -594,6 +601,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("key_id"), do: gettext("Key ID")
   def metadata_key_label("key_name"), do: gettext("Key")
   def metadata_key_label("kind"), do: gettext("Kind")
+  def metadata_key_label("known"), do: gettext("Already in history")
   def metadata_key_label("level"), do: gettext("Level")
   def metadata_key_label("live_writes"), do: gettext("Live writes")
   def metadata_key_label("method"), do: gettext("Method")
@@ -601,6 +609,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("name"), do: gettext("Name")
   def metadata_key_label("new_key_id"), do: gettext("New key ID")
   def metadata_key_label("node"), do: gettext("Node")
+  def metadata_key_label("not_recorded"), do: gettext("Found, not added")
   def metadata_key_label("offered_fingerprint"), do: gettext("Offered fingerprint")
   def metadata_key_label("ok"), do: gettext("Succeeded")
   def metadata_key_label("old_key_id"), do: gettext("Previous key ID")
@@ -620,6 +629,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_key_label("read_types"), do: gettext("Types with changed read grants")
   def metadata_key_label("reason"), do: gettext("Reason")
   def metadata_key_label("recovery_codes"), do: gettext("Recovery codes")
+  def metadata_key_label("registered"), do: gettext("Added to history")
   def metadata_key_label("remaining"), do: gettext("Remaining")
   def metadata_key_label("removed"), do: gettext("Removed")
   def metadata_key_label("request_id"), do: gettext("Request ID")
@@ -810,6 +820,9 @@ defmodule KilnCMSWeb.SecurityLog do
   def metadata_value_label(type, "state", "discarded") when type in @allowlist_types,
     do: gettext("new list discarded")
 
+  def metadata_value_label(type, "state", "lapsed") when type in @allowlist_types,
+    do: gettext("new list lapsed unconfirmed")
+
   # Where a key was refused outside its networks (#3943). Other types'
   # surfaces ("browser", "socket", "mcp", ...) are shown as stored.
   def metadata_value_label(:api_key_network_refused, "surface", "api"), do: gettext("API")
@@ -825,6 +838,15 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def metadata_value_label(:ip_block_refused, "source", "scanner_guard"),
     do: gettext("scanner guard")
+
+  def metadata_value_label(:form_check_unusable, "reason", "secret_unreadable"),
+    do: gettext("the saved secret key can't be read")
+
+  def metadata_value_label(:form_check_unusable, "reason", "secret_refused"),
+    do: gettext("the provider refuses the secret key")
+
+  def metadata_value_label(:form_check_unusable, "reason", "provider_gone"),
+    do: gettext("the provider is no longer available")
 
   def metadata_value_label(_type, _key, value), do: to_string(value)
 end

@@ -367,7 +367,10 @@ fails at boot and nothing sends an alert:
   Re-enter it."*, the **Entries** tab of each form that asks says every entry
   is held, and submissions log `"Human verification for site …: its secret key
   for … was refused by the provider, could not be read, or had just been
-  changed"`. The widget is still drawn, so visitors notice nothing.
+  changed"`. The widget is still drawn, so visitors notice nothing. The site's
+  admins get one
+  [security alert](human-verification.md#get-your-forms-working-again-after-the-alert),
+  at the first submission that finds it.
 - **Provenance** (#1929): with no key mounted, each fire stores no manifest
   and the artifact is served `unsigned`. Each node logs `Provenance: the
   generated signing key cannot be decrypted` once, and the console overview

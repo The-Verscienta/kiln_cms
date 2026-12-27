@@ -203,6 +203,10 @@ defmodule KilnCMS.Application do
       # never the heartbeat or a request. Before Oban and the heartbeat.
       {Task.Supervisor, name: KilnCMS.Backups.InterruptTasks},
       KilnCMS.Backups.Interrupts,
+      # Rescans of the backup destinations (#3838), up to ten minutes each and
+      # going on when the page that asked goes away. Uncapped: only a platform
+      # admin or the command line starts one, and one runs at a time.
+      {Task.Supervisor, name: KilnCMS.Backups.RescanTasks},
       # The directory queues this node's heartbeat paused (#3095), kept
       # apart from it so a restarted heartbeat still resumes them. Before
       # the heartbeat.
@@ -692,6 +696,10 @@ defmodule KilnCMS.Application do
      "config :kiln_cms, :upgrade_request_sweep_cron",
      "upgrade requests whose time ran out will NOT be marked expired, nor the event " <>
        "recorded, until the next request is made. See ADR 0121."},
+    {:admin_allowlist_lapse_cron, KilnCMS.Security.AdminAllowlistLapseWorker,
+     "KILN_ADMIN_ALLOWLIST_LAPSE_CRON",
+     "an admin allowlist that lapses unconfirmed will NOT be recorded in the site's " <>
+       "security log until the list is next saved. See #3941."},
     # Only ever set when KILN_DEMO_RESET=confirm (config/runtime.exs).
     {:demo_reset_cron, KilnCMS.Demo.ResetWorker, "KILN_DEMO_RESET_CRON",
      "the demo will NOT reset on a schedule. See docs/demo-mode.md."}

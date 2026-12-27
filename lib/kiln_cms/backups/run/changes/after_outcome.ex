@@ -52,12 +52,13 @@ defmodule KilnCMS.Backups.Run.Changes.AfterOutcome do
   an existing directory, a restored database) would otherwise mail one
   report per backup ever taken.
 
-  ## Origins this release doesn't know (#2225)
+  ## Foreign sets (#2225, #3838)
 
-  A run of an origin outside `[:app, :imported]` (a foreign set a later
-  release recorded, loaded as `KilnCMS.Types.UnknownAtom`) is never reported:
-  it is not a backup this installation or its cron made. No action of this
-  release gives such a row an outcome; this only keeps it that way.
+  A run of an origin outside `[:app, :imported]` (one a rescan found, or one
+  of an origin this release doesn't know: `KilnCMS.Backups.Run.foreign?/1`)
+  is never reported: it is not a backup this installation or its cron made.
+  `:register_found` doesn't run this change, and no other action gives such a
+  row an outcome; this only keeps it that way.
 
   ## Remembering a failure
 

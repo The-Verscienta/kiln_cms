@@ -6079,6 +6079,14 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 {gettext("setting")}
               </span>
               <span
+                :if={widget_badge(link)}
+                id={"link-field-#{link.id}-widget"}
+                title={gettext("Editor input")}
+                class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70"
+              >
+                {widget_badge(link)}
+              </span>
+              <span
                 :if={link.required}
                 class="rounded bg-warning/20 px-1.5 py-0.5 text-xs text-warning"
               >
@@ -6676,10 +6684,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       <.options_field form={@form} id={"#{@id}-options"} />
       <.default_field form={@form} />
       <.validation_field form={@form} id={"#{@id}-validation"} nested? />
-      <%!-- A row's own editor input (#2673): a select's radios or buttons, a
-            plain text's one line. A link field draws inside a connection's
-            row and has none. --%>
-      <.widget_field :if={@group?} form={@form} id={"#{@id}-widget"} />
+      <%!-- A row's own editor input (#2673), and a connection's (#3944): the
+            cards are those the row can draw (`FieldWidgets.allowed/1`). --%>
+      <.widget_field form={@form} id={"#{@id}-widget"} />
       <.item_bounds_fieldset
         :if={@open.kind == :item and flexible?(@form)}
         form={@form}

@@ -591,6 +591,71 @@ defmodule KilnCMS.CMS.FieldSyncTest do
       assert Map.keys(again.counts) == [:unchanged]
     end
 
+    # #3944: the inputs added for sub-fields and for a connection's details.
+    test "a slider, an item's dropdown and a link field's input round-trip", %{admin: admin} do
+      group = field!(admin, %{name: "doses", label: "Doses", field_type: :group, multiple: true})
+
+      field!(admin, %{
+        content_type: nil,
+        group_of_id: group.id,
+        name: "amount",
+        label: "Amount",
+        field_type: :integer,
+        validation: %{"min" => 0, "max" => 5},
+        widget: "slider"
+      })
+
+      flexible = field!(admin, %{name: "blocks", label: "Blocks", field_type: :flexible})
+
+      card =
+        field!(admin, %{
+          content_type: nil,
+          flex_of_id: flexible.id,
+          name: "card",
+          label: "Card",
+          field_type: :group
+        })
+
+      field!(admin, %{
+        content_type: nil,
+        group_of_id: card.id,
+        name: "target",
+        label: "Target",
+        field_type: :reference,
+        target_type: "page",
+        widget: "dropdown"
+      })
+
+      parts =
+        field!(admin, %{
+          name: "parts",
+          label: "Parts",
+          field_type: :reference,
+          target_type: "page",
+          multiple: true
+        })
+
+      field!(admin, %{
+        content_type: nil,
+        link_of_id: parts.id,
+        name: "role",
+        label: "Role",
+        field_type: :select,
+        options: ["a", "b"],
+        widget: "radios"
+      })
+
+      doc = export!(admin)
+      encoded = Jason.encode!(doc)
+      for widget <- ~w(slider dropdown radios), do: assert(encoded =~ ~s("widget":"#{widget}"))
+
+      wipe!(admin)
+      assert {:ok, %{applied?: true}} = apply!(doc, admin)
+      assert export!(admin) == doc
+      assert {:ok, again} = apply!(doc, admin)
+      assert Map.keys(again.counts) == [:unchanged]
+    end
+
     test "a changed sub-field widget imports as an update", %{admin: admin} do
       group_with_widget!(admin)
       doc = export!(admin) |> with_unit(&Map.put(&1, "widget", "radios"))

@@ -28,17 +28,29 @@ defmodule KilnCMS.CMS.FieldWidgets do
   | --------------------------------------- | ------------------------------------- |
   | `:select`                               | `dropdown`, `radios`, `buttons`       |
   | `:text`, `format: :plain`               | `textarea`, `single_line`             |
+  | `:integer` / `:float`                   | `number`, plus `slider` while `validation` has both a `min` and a `max` |
+  | `:reference` (an item type's only)      | `autocomplete`, `dropdown`            |
   | anything else, a `multiple` one included | none                                 |
 
   A sub-field is never `multiple` (`KilnCMS.CMS.Changes.ClearMultiple`), so
-  tags and checkboxes do not arise. A slider's "Set a value" and "Clear"
-  buttons name a top-level field, which a row cell is not, so a sub-field
-  number keeps the number input and offers no choice (nor a stored
-  `"number"`, which a release before #2673 would refuse on import). An item type's `:reference` sub-field is the
-  reference picker, not a row input, and keeps its search. Plugin types
-  cannot be sub-fields (`FieldDefinition.link_field_types/0`,
-  `item_field_types/0`). A link field (`link_of_id`) and an item type itself
-  (`flex_of_id`) offer none.
+  tags and checkboxes do not arise. Plugin types cannot be sub-fields
+  (`FieldDefinition.link_field_types/0`, `item_field_types/0`).
+
+  A **link field** (`link_of_id`, #3944) is a small input on a connection's row:
+
+  | Link field                              | Widgets                               |
+  | --------------------------------------- | ------------------------------------- |
+  | `:select`                               | `dropdown`, `radios`, `buttons`       |
+  | `:text`, `format: :plain`               | `single_line`, `textarea`             |
+  | anything else                           | none                                  |
+
+  Its text starts on one line, the reverse of every other field's, because one
+  line is what a connection's row has always drawn. A number there stays a
+  number input: a slider's "Set a value" and "Clear" are edits of the content
+  form, and a connection's row is also drawn outside it
+  (`KilnCMSWeb.ContentEditor.ReverseField`).
+
+  An item type itself (`flex_of_id`) offers none.
 
   Names are strings, as `FieldDefinition.widget` stores them: a plugin's
   widget is a name the registry answers today, and an atom column would fail
@@ -64,6 +76,7 @@ defmodule KilnCMS.CMS.FieldWidgets do
   @single_select ["dropdown", "radios", "buttons"]
   @multiple_select ["tags", "checkboxes"]
   @plain_text ["textarea", "single_line"]
+  @link_plain_text ["single_line", "textarea"]
   @single_reference ["autocomplete", "dropdown"]
   @number_types [:integer, :float]
 
@@ -132,30 +145,42 @@ defmodule KilnCMS.CMS.FieldWidgets do
 
   # A top-level field offers what its type and settings do. A sub-field of a
   # group or an item type (#2673) offers what its row input draws
-  # (`row_entries/2`). A link field sits on a connection's row, and an item
-  # type is a `:group` row of its own: none, whatever the type.
+  # (`row_entries/2`), and a link field what a connection's row does
+  # (`link_entries/2`). An item type is a `:group` row of its own: none.
   defp entries(definition) do
     type = Map.get(definition, :field_type)
 
     cond do
       FieldDefinition.top_level?(definition) -> entries(type, definition)
       row_cell?(definition) -> row_entries(type, definition)
+      link_cell?(definition) -> link_entries(type, definition)
       true -> []
     end
   end
 
-  # A row cell (`InspectorComponents.group_cell_input/1`) draws a select and a
-  # plain text through the top-level inputs, so they keep their choice. A
-  # slider's set and clear buttons name a top-level field, so a number has the
-  # number input alone: no choice. A sub-field is never `multiple`
-  # (`ClearMultiple`); a map saying so gets no choice rather than a list
-  # input's. Every other type (an item's reference picker, a media cell, a
-  # boolean) has none.
-  defp row_entries(type, definition) when type in [:select, :text] do
+  # A row cell (`InspectorComponents.group_cell_input/1`) draws a select, a
+  # plain text and a number through the top-level inputs, and an item's
+  # reference is the top-level picker, so they keep their choice. A sub-field
+  # is never `multiple` (`ClearMultiple`); a map saying so gets no choice
+  # rather than a list input's. Every other type (a media cell, a boolean) has
+  # none.
+  defp row_entries(type, definition)
+       when type in [:select, :text, :reference] or type in @number_types do
     if Map.get(definition, :multiple) == true, do: [], else: entries(type, definition)
   end
 
   defp row_entries(_type, _definition), do: []
+
+  # A connection's row (`ReferencePicker.link_inputs/1`). Its plain text is one
+  # line unless the admin says otherwise, as it was before it had a choice.
+  defp link_entries(:select, %{multiple: true}), do: []
+  defp link_entries(:select, definition), do: entries(:select, definition)
+
+  defp link_entries(:text, definition) do
+    if Map.get(definition, :format) == :plain, do: bare(@link_plain_text), else: []
+  end
+
+  defp link_entries(_type, _definition), do: []
 
   defp entries(:select, definition) do
     cond do
@@ -246,5 +271,10 @@ defmodule KilnCMS.CMS.FieldWidgets do
   defp row_cell?(definition),
     do:
       not is_nil(Map.get(definition, :group_of_id)) and is_nil(Map.get(definition, :link_of_id)) and
+        is_nil(Map.get(definition, :flex_of_id))
+
+  defp link_cell?(definition),
+    do:
+      not is_nil(Map.get(definition, :link_of_id)) and is_nil(Map.get(definition, :group_of_id)) and
         is_nil(Map.get(definition, :flex_of_id))
 end

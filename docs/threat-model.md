@@ -893,8 +893,12 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   (`Changes.ConfirmPendingAdminAllowlist`): an ordinary request, with a CSRF
   token, that has passed the active list's gate and must come from an address
   the pending list admits. It carries the `pending_at` the page showed, so a
-  list swapped in meanwhile is not confirmed unseen. After 10 minutes the
-  pending list lapses, decided on read, so no job has to run for that. Any
+  list swapped in meanwhile is not confirmed unseen. Since #3941 it also
+  carries the address of the page's live connection in a token the server
+  signed for that person, site and pending list (a missing or borrowed one is
+  refused), and applies only while the active list still matches the hash stored
+  with the pending one. After 10 minutes the pending list lapses, decided on
+  read, so no job has to run for that; a sweep records the lapse. Any
   admin of the site may confirm or discard. It guards against a mistake, not
   against a hostile admin, who can confirm their own list. The other side of
   it: narrowing the list in an incident takes a second click.
@@ -902,6 +906,16 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   runs `operator_override` as the `:operator` system actor and records
   `admin_allowlist_overridden`; adding to a list that is off is refused. An org
   admin is refused that action.
+- **A refused collaboration connection is told why, and gets nothing else
+  (#3941).** The collab socket's connect succeeds for a signed-in editor the
+  list refuses, so that the page can reload instead of editing on. Such a
+  socket carries a mark that makes every join answer `network refused` before
+  any document is looked up, has no session topic, and closes itself after 10
+  seconds. It is reached only with a valid token for a live session, and it
+  tells its holder what the HTTP gate's refusal page says to anyone. Where the
+  socket cannot see its client, the page's allowlist stamp vouches for it from
+  inside that token: same site, five minutes, and never over an address the
+  socket does see.
 - **The block list wins.** `KilnCMSWeb.Plugs.IpBlock` runs at the endpoint
   before any gated pipeline.
 - **No platform-admin exemption.** The gate runs before anyone is known, so
@@ -2513,7 +2527,11 @@ public HTML form ([Take a file on a form](forms.md#take-a-file-on-a-form)).
   - *Unusable settings hold.* An unreadable row, a provider that is gone, or a
     secret that doesn't decrypt or that Turnstile refuses, holds every entry. It
     never becomes "not required" or the operator's keys. A wrong reCAPTCHA
-    secret refuses everyone instead, as for the operator.
+    secret refuses everyone instead, as for the operator. Except for the
+    unreadable row, which passes by itself, the site's admins get one
+    `form_check_unusable` alert per save of the settings (#4017), so entries
+    aren't pruned from Spam unseen. Its event names the reason and the form,
+    never a key or anything of the submission.
   - *Cache.* The mode, provider and site key (all public) are cached for five
     minutes and dropped on every node by a save. The secret is never cached. A
     page drawn while the row can't be read is `private, no-store`, so a shared
@@ -5780,7 +5798,8 @@ because other files cite them by number.
     host-key checking or trusting a backup destination, and adopting a
     backup directory on one (the `DestinationConfig` actions and
     `KilnCMS.Backups`' functions); **Back up now**, **Resume** and
-    **Re-send** (the backup lock's request actions); and reading the
+    **Re-send** (the backup lock's request actions); **Rescan** (the
+    `Backups.Run` `rescan` action); and reading the
     instance security log, on its page and as CSV. One rule decides all of
     them (`KilnCMSWeb.Tenant.console_origin_refusal/0`), checked when each
     is asked, so an organization added after a page opened counts. The

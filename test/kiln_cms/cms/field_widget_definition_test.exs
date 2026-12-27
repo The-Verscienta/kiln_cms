@@ -8,6 +8,7 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
   use KilnCMS.DataCase, async: true
 
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.FieldWidgets
 
   defp user(role) do
     Ash.Seed.seed!(KilnCMS.Accounts.User, %{
@@ -122,7 +123,7 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
                "bogus is not an editor input for this field (use one of: number, stars)"
     end
 
-    test "any widget on a link field" do
+    test "a widget a link field's row can't draw" do
       admin = user(:admin)
       reference = define!(Map.put(@single_reference, :multiple, true), admin)
 
@@ -132,9 +133,9 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
             link_of_id: reference.id,
             name: "role",
             label: "Role",
-            field_type: :select,
-            options: ~w(lead support),
-            widget: "radios"
+            field_type: :integer,
+            validation: %{"min" => 0, "max" => 5},
+            widget: "slider"
           },
           actor: admin
         )
@@ -146,20 +147,36 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
       admin = user(:admin)
       group = define!(%{field_type: :group, multiple: true}, admin)
 
-      slider =
-        sub(group, %{
-          field_type: :integer,
-          validation: %{"min" => 0, "max" => 5},
-          widget: "slider"
-        })
-
-      assert widget_error(slider) =~ "no choice of editor input"
-
-      number = sub(group, %{field_type: :float, widget: "number"})
-      assert widget_error(number) =~ "no choice of editor input"
+      slider = sub(group, %{field_type: :integer, validation: %{"min" => 0}, widget: "slider"})
+      assert widget_error(slider) =~ "slider is not an editor input for this field"
 
       assert widget_error(sub(group, %{field_type: :text, widget: "single_line"})) =~
                "no choice of editor input"
+    end
+  end
+
+  # A detail of a connection (#3944).
+  test "a link field stores a widget its row draws" do
+    admin = user(:admin)
+    reference = define!(Map.put(@single_reference, :multiple, true), admin)
+
+    for {settings, widgets} <- [
+          {@single_select, ~w(dropdown radios buttons)},
+          {@plain_text, ~w(single_line textarea)}
+        ],
+        widget <- widgets do
+      stored =
+        CMS.create_field_definition!(
+          Map.merge(settings, %{
+            link_of_id: reference.id,
+            name: "l#{System.unique_integer([:positive])}",
+            label: "L",
+            widget: widget
+          }),
+          actor: admin
+        )
+
+      assert stored.widget == widget
     end
   end
 
@@ -171,7 +188,8 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
 
       for {settings, widgets} <- [
             {@single_select, ~w(dropdown radios buttons)},
-            {@plain_text, ~w(textarea single_line)}
+            {@plain_text, ~w(textarea single_line)},
+            {%{field_type: :integer, validation: %{"min" => 0, "max" => 5}}, ~w(number slider)}
           ],
           widget <- widgets do
         {:ok, stored} = sub(group, Map.put(settings, :widget, widget))
@@ -193,9 +211,7 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
       assert stored.widget == "buttons"
     end
 
-    # An item's reference sub-field is the reference picker, which reads a
-    # stored "dropdown" as its own: it keeps the search, so none is taken.
-    test "of an item type, a reference refuses a widget" do
+    test "of an item type, a reference stores the dropdown" do
       admin = user(:admin)
       flexible = define!(%{field_type: :flexible}, admin)
 
@@ -205,8 +221,23 @@ defmodule KilnCMS.CMS.FieldWidgetDefinitionTest do
           actor: admin
         )
 
-      assert widget_error(sub(item, Map.put(@single_reference, :widget, "dropdown"))) =~
-               "no choice of editor input"
+      {:ok, stored} = sub(item, Map.put(@single_reference, :widget, "dropdown"))
+      assert stored.widget == "dropdown"
+    end
+
+    test "a slider goes with the bounds it needs" do
+      admin = user(:admin)
+      group = define!(%{field_type: :group, multiple: true}, admin)
+
+      {:ok, amount} =
+        sub(group, %{
+          field_type: :integer,
+          validation: %{"min" => 0, "max" => 5},
+          widget: "slider"
+        })
+
+      amount = CMS.update_field_definition!(amount, %{validation: %{"min" => 0}}, actor: admin)
+      assert FieldWidgets.effective(amount) == "number"
     end
 
     test "drops its widget when retyped, like a field's own" do

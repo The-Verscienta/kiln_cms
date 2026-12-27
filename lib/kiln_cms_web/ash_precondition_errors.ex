@@ -10,6 +10,11 @@ defmodule KilnCMSWeb.AshPreconditionErrors do
   without guessing. GraphQL has no status, so the same code and values ride in
   the error's `vars`.
 
+  An MCP tool (`expected_lock_version` on `update_*` and `submit_*_for_review`)
+  answers with the message, which names the current version and state. When the
+  error carries none, the record is gone or the key may no longer read it, and the
+  tool says what it says of an id it cannot find (#4070).
+
   A transport concern, like `KilnCMSWeb.AshStateMachineErrors` beside it.
   """
 
@@ -47,5 +52,13 @@ defmodule KilnCMSWeb.AshPreconditionErrors do
         fields: [:expected_lock_version]
       }
     end
+  end
+
+  defimpl AshAi.ToToolError, for: KilnCMS.CMS.Errors.PreconditionFailed do
+    def to_tool_error(%{lock_version: nil}) do
+      AshAi.ToToolError.to_tool_error(Ash.Error.Query.NotFound.exception([]))
+    end
+
+    def to_tool_error(error), do: Exception.message(error)
   end
 end

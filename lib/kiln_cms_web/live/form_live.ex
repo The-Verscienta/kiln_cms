@@ -117,10 +117,10 @@ defmodule KilnCMSWeb.FormLive do
       {:done, _result} ->
         {:noreply, socket |> load_forms() |> put_flash(:info, gettext("Form deleted."))}
 
-      {:queued, _ref} ->
+      {:queued, ref} ->
         {:noreply,
          socket
-         |> update(:deleting, &Map.put(&1, form.id, :waiting))
+         |> update(:deleting, &Map.put(&1, form.id, ref))
          |> load_forms()
          |> put_flash(
            :info,
@@ -168,12 +168,21 @@ defmodule KilnCMSWeb.FormLive do
 
   # --- data --------------------------------------------------------------------
 
-  # The forms of this site whose delete still waits for its backup, or runs.
+  # The forms of this site whose delete still waits for its backup, or runs,
+  # each with that operation's ref.
+  # None shown when the jobs can't be read: a second request is then refused
+  # by `Operations.request/4` itself.
   defp deleting(org_id) do
-    for %{operation: :delete_form, form_id: form_id} <- Operations.in_flight(org_id),
-        is_binary(form_id),
-        into: %{},
-        do: {form_id, :waiting}
+    case Operations.in_flight(org_id) do
+      {:ok, ops} ->
+        for %{operation: :delete_form, form_id: form_id, ref: ref} <- ops,
+            is_binary(form_id),
+            into: %{},
+            do: {form_id, ref}
+
+      :error ->
+        %{}
+    end
   end
 
   @impl true
@@ -182,13 +191,22 @@ defmodule KilnCMSWeb.FormLive do
         socket
       )
       when is_binary(form_id) do
-    {:noreply, delete_event(socket, form_id, event)}
+    if superseded?(socket.assigns.deleting[form_id], event),
+      do: {:noreply, socket},
+      else: {:noreply, delete_event(socket, form_id, event)}
   end
 
   def handle_info({:backup_operation, _other}, socket), do: {:noreply, socket}
 
-  defp delete_event(socket, form_id, %{status: status}) when status in [:waiting, :running],
-    do: update(socket, :deleting, &Map.put(&1, form_id, status))
+  # The end of an earlier delete, whose killed job was swept while the one
+  # asked for since (`current`) waits (#3852): the page still shows that one.
+  defp superseded?(nil, _event), do: false
+  defp superseded?(current, %{status: :failed, ref: ref}), do: ref != current
+  defp superseded?(_current, _event), do: false
+
+  defp delete_event(socket, form_id, %{status: status, ref: ref})
+       when status in [:waiting, :running],
+       do: update(socket, :deleting, &Map.put(&1, form_id, ref))
 
   defp delete_event(socket, form_id, %{status: :done}) do
     socket
@@ -198,13 +216,23 @@ defmodule KilnCMSWeb.FormLive do
   end
 
   defp delete_event(socket, form_id, %{status: :failed, message: message} = event) do
+    # `backup_held` is missing only from a server on an earlier release,
+    # which had no other sentence.
     flash =
-      if event[:operation_failed],
-        do:
+      cond do
+        !event[:operation_failed] ->
+          gettext("The form was not deleted: %{reason}", reason: message)
+
+        Map.get(event, :backup_held, true) ->
           gettext(
             "Deleting the form failed. The backup taken before it is kept until a platform admin releases it."
-          ),
-        else: gettext("The form was not deleted: %{reason}", reason: message)
+          )
+
+        true ->
+          gettext(
+            "Deleting the form failed, and no backup is kept for it. Check what is left before you ask again."
+          )
+      end
 
     socket
     |> update(:deleting, &Map.delete(&1, form_id))

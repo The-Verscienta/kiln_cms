@@ -175,9 +175,9 @@ attempt, while the parts the resume rebuilt are newer. With a very small
 1. **Recovery point.** A `kiln-<stamp>.keep` marker in `db/` or `media/` keeps
    both components of that stamp, however old
    ([below](#keep-a-backup-as-a-recovery-point)). A unit whose History row
-   has an origin this release doesn't know is kept the same way (app only,
-   #2225): a set a later release recorded, such as one its Rescan found on
-   a destination, which is restore-only and never pruned. It holds no place
+   says a [rescan found it on a destination](#rescan-for-backups-missing-from-history)
+   (#3838), or has an origin this release doesn't know (#2225), is kept the
+   same way (app only): restore-only and never pruned. It holds no place
    under rules 3 to 5, and the app names it in a
    [hold marker](#the-hold-markers) so cron keeps it too. So is every unit of
    a stamp [held before an editor operation](#backups-held-before-an-editor-operation)
@@ -383,7 +383,7 @@ The `20261025-031700` dump goes while that stamp's media stays: it is the
 newest complete media unit, and the newer `20261107-031700` stamp has no media.
 `backup.sh prune` on the same directory removes the same two files. A kept
 unit's `reason` is one of `:recovery_point`, `:pre_operation` (held before an
-editor operation, rule 1), `:foreign` (an origin this release doesn't know,
+editor operation, rule 1), `:foreign` (found by a rescan, or an origin this release doesn't know,
 rule 1), `:in_flight`, `:newest_verified`,
 `:newest_complete`, `{:keep_count, schedule_ids}` (rule 5, with the ids of
 the schedules whose count holds it), `:unrecorded`, `:schedule` (rule 7),
@@ -640,8 +640,8 @@ What it is:
   passed `BACKUP_KEEP_DAYS`, so a hold is in place before cron would delete
   the backup, not 15 minutes after.
 - **One per unit of a foreign set**, whatever the schedules say: a unit
-  whose History row has an origin this release doesn't know (#2225), which a
-  later release recorded and this one never prunes. Cron can't read History,
+  whose History row says a rescan found it on a destination (#3838), or has an
+  origin this release doesn't know (#2225), which this one never prunes. Cron can't read History,
   so the hold is what keeps it there after a rollback and during a rolling
   deploy. History badges such a unit **Kept by a schedule** like any other
   held one, though no schedule chose it.
@@ -886,7 +886,11 @@ from M backup(s)".
 
 Retention on a stored destination emits the same two events, with metadata
 `%{scope: :destination, destination: "dest:<id>", reason: reason}`
-([Retention on a destination](#retention-on-a-destination)). Until #2487 they
+([Retention on a destination](#retention-on-a-destination)). It is skipped when
+the destination can't be listed. That includes a file with a backup's name
+whose size a WebDAV or S3 server doesn't tell, and, on a server directory,
+SFTP or WebDAV, a link or a folder with such a name (#3838): move it away,
+and the next backup prunes there again. Until #2487 they
 were local only; a handler that should count only the local directory
 matches on `scope: :local`. With the metrics exporter on, they are counted
 as `kiln_cms_backups_retention_skipped_count` and
@@ -7409,6 +7413,80 @@ stamp has a row. A deferred stamp never makes the importer return
 `{:error, _}`, so it doesn't stop retention or the `.partial` sweep for every
 other stamp.
 
+### Rescan for backups missing from History
+
+A destination can hold backups this installation has no row for: its own, from
+before the server or the database was rebuilt, or another installation's.
+**Rescan** finds them and adds them to History (#3838). It only reads the
+destinations.
+
+1. Go to **Backups** (`/editor/backups`). You need to be a platform admin.
+2. Next to **History**, select **Rescan** and confirm.
+
+You see "Rescan finished: 3 backups were added to history.", any destination
+that couldn't be scanned, and any backup that was found and not added, with
+the reason. On the server, use
+[`bin/backup rescan --destinations`](backup-cli.md#find-backups-on-the-destinations).
+
+> #### An added backup stays {: .warning}
+>
+> Its History entry can't be removed, and nothing deletes the backup
+> automatically, on this server or on any destination. If another installation
+> keeps its backups in the same place, all of those are added as well.
+
+Rescan first imports what cron left in this server's backup directory, as
+opening the page does. Those backups count in the backup status and age as
+before. It then lists `BACKUP_RCLONE_REMOTE` and every stored destination,
+disabled ones included. A backup found there is:
+
+* **added** when it is whole, more than 24 hours old and not in History. It
+  shows as **Imported** and **unverified (imported)**: nothing was downloaded
+  or checked. It doesn't count in the backup status, and it can't be
+  downloaded, resumed or re-sent from the page. To restore it, fetch its files
+  and use `scripts/restore.sh`. On several destinations with the same file
+  names and sizes, it is one entry that names each of them. Two destinations
+  can be one place under two names, so that doesn't prove two copies.
+* **left alone** when its stamp is already in History, whatever the
+  destination holds. An entry is never changed, so a destination that failed
+  during the rescan that added a backup isn't added to it later.
+* **left for later** when its newest file is less than 24 hours old (another
+  server may still be sending the rest) or when this server's own directory
+  still has files of it that aren't imported.
+* **reported, not added** when files are missing or empty (a checksum sidecar
+  too, since `restore.sh` refuses the backup beside an empty one), or when two
+  destinations hold copies whose files or sizes differ. The same goes when one
+  of the destinations doesn't tell its file sizes. Such copies may be backups
+  of two different sites, made in the same second and sent to different
+  places, so check both before you delete either.
+
+A destination **can't be scanned** while it holds a file with a backup's name
+whose size it doesn't tell, or a link or folder with such a name. Nothing found
+only there is added: without that file, half a backup would look like a whole
+one. The message names the file. rclone is the exception: it tells when a size
+is unknown, so a backup held only there is added, and the unknown sizes count
+as 0 bytes. rclone also skips links without saying so.
+
+One rescan adds at most 500 backups, taking the newest of each destination in
+turn, and says how many are left. Each destination has 2 minutes and all of
+them together 10; one that fails doesn't stop the others. If you close the
+page, the rescan carries on. One rescan runs at a time. If the server stops in
+the middle, nothing found on a destination is added and no event is recorded;
+rescan again.
+
+Each rescan is one `backup_rescanned` event in the
+[instance security log](security-events.md#the-instance-log). If the event
+can't be written, no backup found on a destination is added.
+
+**Before you copy such a backup back into this server's backup directory**,
+create its marker, so cron's `backup.sh prune` can't delete the old files
+before the app has marked them (up to 15 minutes):
+
+```bash
+touch /var/backups/kiln/db/kiln-20261118-031700.keep
+```
+
+Use your own `BACKUP_DIR` and the backup's stamp.
+
 ### Secrets in history
 
 Everything stored in a row (errors, log lines, off-site remote, each
@@ -7566,8 +7644,8 @@ platform admin's browser acts with that admin's session. So everything a
 browser can ask for that sends a backup somewhere, or changes where one goes,
 is refused by the server then:
 
-* on the Backups page: **Download**, **Back up now**, **Resume** and
-  **Re-send**;
+* on the Backups page: **Download**, **Back up now**, **Resume**,
+  **Re-send** and **Rescan**;
 * on the Destinations tab: adding, editing, enabling or disabling, **Test**
   (a stored destination's and `BACKUP_RCLONE_REMOTE`'s), **Check host key**,
   **Trust this key**, and adopting another backup directory;
@@ -9690,6 +9768,7 @@ change, never a path. Nothing was deleted. The usual causes:
 |---|---|
 | a backup failure (`pg_dump` missing, no space, …) | Fix it as for any backup ([In-app backups](#in-app-backups-484)), then try again. |
 | three operations are already waiting for a backup | Try again when one has finished. |
+| the database couldn't be read | Try again. Kiln couldn't tell whether the same operation is already waiting, so it queued nothing, and a form stays open. |
 | "already in progress" | That Empty trash, or that form's delete, is already waiting. |
 | three backups were taken for it and none could be held | Look at the Backups page and the server log for why. |
 | the backup took longer than 2 hours | Try again once backups are quicker, or take one yourself first: a backup that finished within `BACKUP_BEFORE_<OP>_REUSE_MINUTES` is held instead of a new one. |
@@ -9703,6 +9782,11 @@ only its failure is let through, with a warning in the log.
 the deletion itself failed after the backup was held. Some of it may be
 deleted. The backup is kept until a platform admin
 [releases its hold](#release-a-hold).
+
+If it adds "and no backup is kept for it", the deletion ran without a held
+backup (backups were off for it, or `BACKUP_BEFORE_ALLOW_FAILURE` let it
+through), so there is no hold to release. Check what is left before you ask
+again.
 
 #### How it runs
 
@@ -9735,7 +9819,10 @@ hold. Closing the page doesn't stop it.
   deleted anything, so nothing was deleted. Ask again.", and **a form it
   closed is opened again** (#3840), as the admin who asked, when all of
   these hold:
-  - no other delete of that form is queued or running;
+  - no other delete of that form is queued or running. One asked for after
+    the first was killed takes over: if it doesn't delete the form either,
+    it opens it again. If the database can't say, the form stays closed
+    until the next sweep has asked again;
   - that admin is still an admin of the site (and their account exists,
     isn't erased, and isn't held after a restore);
   - the form still exists and is inactive;
@@ -9749,6 +9836,10 @@ hold. Closing the page doesn't stop it.
   becomes `operation_failed` with the error `swept:killed` at once.
   With `KILN_BACKUP_HOLD_SWEEP_CRON=false`, nothing reopens the form. Its
   hold, if it had one, is ended by the sweep as usual.
+
+  A sweep handles killed jobs for up to a minute, oldest first. One that
+  runs out of time leaves the rest to the next, which goes on where it
+  stopped, so jobs it can't settle never keep newer ones waiting.
 
 The per-item **Purge** in the trash, and the nightly purge of old trash, still
 delete without a backup. None of this is in JSON:API, GraphQL or MCP: neither

@@ -72,7 +72,9 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
       held backup (`{:overridden, reason}` or `{:skipped, reason}`);
     * `:failed`: `:reason`, and `:message`, `Before.describe/1`'s sentence.
       Nothing was deleted, unless `:operation_failed` is true (the deletion
-      itself failed part-way, and its backup is held).
+      itself failed part-way). `:backup_held` says whether a backup is held
+      for it until a platform admin releases it: false when nothing was
+      deleted, and when the deletion ran without a held backup (#3852).
 
   `config :kiln_cms, KilnCMS.Backups.Before.OperationWorker` takes, for the
   tests only, `poll_ms:` (2 000), `wait_ms:` (2 hours) and `on_wait:` (a
@@ -412,7 +414,7 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
 
       {:error, reason} ->
         settle_hold(Before.fail(hold, reason), hold, "failed")
-        {:error, {:operation_failed, reason}}
+        {:error, {:operation_failed, reason, :held}}
     end
   end
 
@@ -440,7 +442,7 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
 
         case delete(ctx) do
           {:ok, result} -> {:done, %{result: result, unheld: why}}
-          {:error, reason} -> {:error, {:operation_failed, reason}}
+          {:error, reason} -> {:error, {:operation_failed, reason, :unheld}}
         end
 
       :error ->
@@ -502,67 +504,102 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
   # have run (`Operations.mark_job/2`): a job that is over without it was
   # killed, and the sweep handles it (`KilnCMS.Backups.Before.Orphans`,
   # #3840). Killed in between, the sweep does it again: reopening is a
-  # no-op on an open form, and the page may hear `:failed` twice.
+  # no-op on an open form, and the page may hear `:failed` twice. A reopen
+  # that the database didn't answer is left to the sweep the same way: no
+  # `settled` (#3852).
   defp settle(result, ctx) do
-    returned = finish(result, ctx)
-    _recorded = Operations.mark_job(ctx.job_id, %{"settled" => true})
+    {returned, reopened} = finish(result, ctx)
+    # `told`: the page has heard why, so the sweep only opens the form.
+    mark = if reopened == :retry, do: "told", else: "settled"
+    _recorded = Operations.mark_job(ctx.job_id, %{mark => true})
     returned
   end
 
   defp finish({:done, outcome}, ctx) do
     broadcast(ctx, Map.put(outcome, :status, :done))
-    :ok
+    {:ok, :ok}
   end
 
   defp finish({:refused, reason}, ctx) do
-    reopen(ctx)
-    failed(ctx, reason, false)
+    reopened = reopen(ctx)
+    refused(ctx, reason)
     Logger.warning("#{ctx.operation} (job #{ctx.job_id}) did nothing: #{Holds.kind(reason)}")
-    {:cancel, reason}
+    {{:cancel, reason}, reopened}
   end
 
-  defp finish({:error, {:operation_failed, reason}}, ctx) do
-    failed(ctx, reason, true)
-    {:error, "the #{ctx.operation} failed: #{Holds.kind(reason)}"}
+  defp finish({:error, {:operation_failed, reason, held}}, ctx) do
+    broadcast(ctx, %{
+      status: :failed,
+      reason: Holds.kind(reason),
+      message: failed_message(held),
+      operation_failed: true,
+      backup_held: held == :held
+    })
+
+    {{:error, "the #{ctx.operation} failed: #{Holds.kind(reason)}"}, :ok}
   end
 
   defp finish({:error, reason}, ctx) do
-    reopen(ctx)
-    failed(ctx, reason, false)
+    reopened = reopen(ctx)
+    refused(ctx, reason)
     Logger.warning("#{ctx.operation} (job #{ctx.job_id}) blocked: #{Holds.kind(reason)}")
-    {:cancel, reason}
+    {{:cancel, reason}, reopened}
   end
 
   # A form the request closed to new submissions (`was_active`) and that
   # wasn't deleted is opened again, as the admin who asked, when that admin
-  # still may (else it stays closed, which loses nothing).
+  # still may (else it stays closed, which loses nothing) and no other
+  # delete of it is queued. `:retry` when that couldn't be read.
   defp reopen(%{operation: :delete_form, args: %{"was_active" => true} = args} = ctx) do
-    with {:ok, actor, org} <- admin(ctx),
-         {:error, error} <- Operations.reopen_form(args["form_id"], org, actor) do
-      Logger.warning("Couldn't reopen form #{args["form_id"]}: #{error_tag(error)}")
-    end
+    form_id = args["form_id"]
 
-    :ok
+    with true <- is_binary(form_id),
+         {:ok, actor, org} <- admin(ctx) do
+      case Operations.reopen_form(form_id, org, actor, ref: ctx.ref) do
+        {:ok, :deleting} ->
+          Logger.warning("Form #{form_id} left closed: another delete of it is queued")
+          :ok
+
+        {:ok, _opened_or_nothing_to_open} ->
+          :ok
+
+        {:error, :unreadable} ->
+          Logger.warning("Form #{form_id} not reopened yet: the next hold sweep tries again")
+          :retry
+
+        {:error, error} ->
+          Logger.warning("Couldn't reopen form #{form_id}: #{error_tag(error)}")
+          :ok
+      end
+    else
+      {:error, _unreadable} -> :retry
+      _refused_or_no_form -> :ok
+    end
   end
 
   defp reopen(_ctx), do: :ok
 
-  defp failed(ctx, reason, operation_failed?) do
+  # Nothing was deleted, and no backup is kept for it.
+  defp refused(ctx, reason) do
     broadcast(ctx, %{
       status: :failed,
-      reason: if(operation_failed?, do: Holds.kind(reason), else: reason),
-      message: message(reason, operation_failed?),
-      operation_failed: operation_failed?
+      reason: reason,
+      message: Before.describe(reason),
+      operation_failed: false,
+      backup_held: false
     })
   end
 
   # The deletion's own error is never described: it could quote a row.
-  defp message(_reason, true) do
+  defp failed_message(:held) do
     "The deletion failed part-way. The backup taken before it is kept until a platform " <>
       "admin releases it on the Backups page."
   end
 
-  defp message(reason, false), do: Before.describe(reason)
+  defp failed_message(:unheld) do
+    "The deletion failed part-way, and no backup is kept for it. Check what is left " <>
+      "before you ask again."
+  end
 
   defp broadcast(ctx, event),
     do: Operations.broadcast(ctx.org_id, ctx.ref, ctx.operation, ctx.args["form_id"], event)

@@ -10,7 +10,9 @@ By participating you agree to the
 [Code of Conduct](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/CODE_OF_CONDUCT.md).
 Found a security problem? **Don't open an issue** — follow the
 [security policy](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/SECURITY.md)
-and report it privately.
+and report it privately. Have a fix for it too? Offer it in the private
+advisory, not in a pull request: a public fix shows everyone the flaw before
+there is a release to install.
 
 ## Getting set up
 

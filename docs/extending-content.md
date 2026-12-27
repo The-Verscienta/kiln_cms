@@ -108,7 +108,8 @@ UI" workflow, scoped to fields.
   and delivered is the same whichever input is chosen, and the schema export
   reports a chosen one as `x-kiln-widget`. A group's sub-field, or a flexible
   item type's, has the same choice where its row can draw it (a select, plain
-  text); a link field has none. See
+  text, a number with both bounds, an item's reference), and so does a link
+  field that is a select or plain text. See
   [Choose how editors fill in a field](#choose-how-editors-fill-in-a-field).
 - **Number options (`step`, `prefix`, `suffix`)**: an `:integer` or `:float`
   field can set how far the editor's arrows and slider move at a time
@@ -2769,9 +2770,9 @@ content editor shows for it. You need the admin role.
    | A plugin field type that offers inputs | the plugin's own labels | the plugin's names |
 
    A list of numbers (**multiple**) has no choice: every item is a number box.
-   Formatted (rich) text, a list of references, every other type and a
-   relationship's link fields have no choice. A group's sub-fields have a
-   narrower one, below.
+   Formatted (rich) text, a list of references and every other type have no
+   choice. The sub-fields of a group or a flexible item, and a
+   relationship's link fields, have a narrower one, below.
 4. Save (**Add field** or **Save**). In the list of fields, the field's row
    now carries a badge naming its input (for example *Radio buttons*). The
    default input has no badge.
@@ -2846,7 +2847,7 @@ What to know before relying on it:
 | Message | Meaning |
 |---|---|
 | `<name> is not an editor input for this field (use one of: …)` | The field's type and settings don't offer that input. |
-| `this field has no choice of editor input` | The field takes no widget at all (rich text, a list of references, a link field, a sub-field that isn't a select or plain text, most types). Send `nil`. |
+| `this field has no choice of editor input` | The field takes no widget at all (rich text, a list of references, most types; a sub-field or link field outside the tables below). Send `nil`. |
 | `checkboxes can't take terms of their own: use tags, or turn off new terms` | `checkboxes` on a select with `allow_custom: true`. |
 
 Why the input is an editor-only setting apart from **Editing**, and why a named input is refused rather than reset: [ADR 0048](decisions/0048-a-fields-editor-input-is-an-editor-only-string-separate-from-its-text-format.md) and [ADR 0049](decisions/0049-a-write-that-names-an-editor-input-the-field-does-not-offer-is-refused.md).
@@ -2858,17 +2859,27 @@ type (**Fields in each item**), picks its input the same way: **Edit** the
 sub-field (or add one), set its type, and an **Editor input** group appears
 in its form when there is a choice. Each row (or item) in the content editor
 then draws that sub-field with the chosen input, with inputs of its own per
-row. A sub-field offers only what a row can draw:
+row, and the sub-field's line under its group carries a badge naming a
+chosen input. A sub-field offers only what a row can draw:
 
 | Sub-field | Cards (default first) | Stored `widget` |
 |---|---|---|
 | Select | **Dropdown**, **Radio buttons**, **Buttons** | `dropdown`, `radios`, `buttons` |
 | Text, `format: :plain` | **Several lines**, **One line** | `textarea`, `single_line` |
+| Number (integer or float) | **Number box**, **Slider** (only once the sub-field has both a minimum and a maximum) | `number`, `slider` |
+| A relationship (item types only) | **Search as you type**, **Dropdown list** | `autocomplete`, `dropdown` |
 | Anything else | none | `nil` |
 
-- **No slider in a row.** A number sub-field keeps the number box, even with
-  a minimum and a maximum: the slider's *Set a value* and *Clear* buttons work
-  on a field of the record, not on a cell of a row.
+- **A slider works per row.** It behaves as it does
+  [on a field of the record](#show-a-number-as-a-slider-or-with-a-unit): a
+  blank cell shows **Set a value**, which fills in the minimum of that row
+  alone, and **Clear** empties it. Unlike there, **Clear** shows on a required
+  sub-field too, so a row can go back to blank; saving a row that has other
+  values then says the sub-field is required.
+- **A dropdown in an item lists what the editor can read**, with the same
+  limit of 100 records as on a field of the record; past it, the item shows
+  the search box. Every item draws the whole list, so keep the dropdown for
+  short lists on a field that holds many items.
 - **No tags or checkboxes.** A sub-field holds one value, never a list
   (`multiple` is cleared on every sub-field), so a select sub-field is always
   **One choice**.
@@ -2878,22 +2889,20 @@ row. A sub-field offers only what a row can draw:
   ([field-sync.md](field-sync.md)) or a code interface call
   (`format: :plain`) shows the **Several lines** and **One line** cards in its
   form, and takes `widget: "single_line"` in the same write.
-- **An item's relationship sub-field keeps its search.** A reference sub-field
-  of an item type is the record picker, not a row input, so it has no cards.
 - **Plugin inputs don't arise.** A sub-field is one of the plain types (or,
   in an item type, a flexible field, a media field or a relationship); a
   plugin field type can't be one.
-- **No badge in the list.** The sub-field's row under its group doesn't name
-  its input; open its form to see it.
 - **The schema export reports it on the row.** A chosen input is the
   `x-kiln-widget` of the sub-field's property inside the group's row (or the
   item type's member) object.
-- **Older releases refuse it on import.** A field sync file that carries a
-  sub-field's `widget` can't be imported by a release before this one: it
-  refuses the write with *this field has no choice of editor input*. Clear
-  the input (choose the default card) before exporting for such a release.
-  A release before this one reading a stored sub-field input draws the
-  default and clears the input the next time the sub-field is saved.
+- **Older releases refuse it on import.** 1.17.x and older offer a sub-field
+  no input. 1.18.x offers one for a select and plain text, but not the number
+  and relationship inputs above, nor any on a link field. A field sync file
+  that carries an input the importing release doesn't offer is refused with
+  *this field has no choice of editor input*. Clear the input (choose the
+  default card) before exporting for such a release. An older release reading
+  a stored input it doesn't offer draws the default and clears the input the
+  next time the sub-field is saved.
 
 The sub-field as a code interface call:
 
@@ -2903,6 +2912,25 @@ CMS.create_field_definition!(%{
   field_type: :select, options: ~w(g mg), widget: "buttons"
 }, actor: admin)
 ```
+
+### Editor inputs on a relationship's details
+
+A link field (**Details on each connection** under a relationship) picks its
+input in its own form too. Its line in the list carries the same badge.
+
+| Link field | Cards (default first) | Stored `widget` |
+|---|---|---|
+| Select | **Dropdown**, **Radio buttons**, **Buttons** | `dropdown`, `radios`, `buttons` |
+| Text, `format: :plain` | **One line**, **Several lines** | `single_line`, `textarea` |
+| Anything else | none | `nil` |
+
+- **The input shows on both sides.** Each connected record's row in the
+  content editor draws it, and so does **Edit details** on the
+  record at the other end, where the relationship has a reverse field.
+- **Plain text starts on one line**, as a connection's row has always drawn
+  it. A value that holds a line break opens in a several-lines box, so saving
+  it does not drop the breaks.
+- **A number keeps its number box**, even with a minimum and a maximum.
 
 ### Show a number as a slider or with a unit
 

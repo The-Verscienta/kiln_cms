@@ -905,6 +905,25 @@ defmodule KilnCMS.Backups.Destination.S3Test do
       assert FakeS3.count(fake, :list_objects) == 4
     end
 
+    # Left out, it would leave a backup judged by its other files (#3838).
+    test "a backup's file without a Size fails the listing; another tool's doesn't" do
+      fake = FakeS3.start()
+
+      body = fn name ->
+        ~s(<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">) <>
+          "<IsTruncated>false</IsTruncated><Contents><Key>site/a/db/#{name}</Key>" <>
+          "<LastModified>2026-11-17T10:00:00.000Z</LastModified></Contents></ListBucketResult>"
+      end
+
+      FakeS3.inject(fake, :list_objects, {:raw, 200, body.("notes.txt")})
+      assert S3.list(config()) == {:ok, []}
+
+      name = "kiln-db-20261117-000000.dump"
+      FakeS3.inject(fake, :list_objects, {:raw, 200, body.(name)})
+      assert {:error, {:permanent, message}} = S3.list(config())
+      assert message == "the bucket listing doesn't tell the size of db/#{name}"
+    end
+
     test "a read that doesn't match the object's sha256 keeps nothing", %{tmp_dir: dir} do
       fake = FakeS3.start()
       name = "kiln-db-20261117-000000.dump"

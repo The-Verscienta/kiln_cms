@@ -350,8 +350,11 @@ agents and stops before committing. The steps:
    ```bash
    git commit -am "chore: release vX.Y.Z"
    git tag vX.Y.Z
-   git push origin main --tags
+   git push origin main vX.Y.Z
    ```
+
+   Name the tag. `--tags` would push every tag in your checkout, such as one
+   kept back for a security release.
 
 6. **Watch the release image publish.** Pushing the tag starts
    [`.github/workflows/release.yml`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/workflows/release.yml),
@@ -718,7 +721,9 @@ for the previous minor, use a branch:
 
 1. **Fix it on `main` first**, through a normal PR with its changelog entry.
    A backport is a copy of a fix that has already been reviewed, never the
-   first place it lands.
+   first place it lands. The exception is a security fix, which stays private
+   until its release is ready: start at [Security releases](#security-releases)
+   instead.
 
 2. **Branch from the line's newest tag.** Name the branch after the version
    you are cutting:
@@ -823,20 +828,311 @@ for the previous minor, use a branch:
 8. **Delete the branches**, `release/v1.0.3` and the CI base
    `release/v1.0.x`. The tag keeps the history reachable.
 
-**A security fix's notice.** Fill in the private advisory's affected and
-patched versions per line (`>= 1.0.0, < 1.0.3` and `1.0.3`; `>= 1.1.0, <
-1.1.1` and `1.1.1`), and publish it before you publish the GitHub release.
-Deployed instances decide from the affected range alone; `patched_versions`
-is display text ("fixed in 1.0.3"). So the affected range must end before
-each fixed release, or instances already on the fix read as covered
-([Security notices for Kiln](security-posture.md#security-notices-for-kiln)).
-Publishing a release runs `.github/workflows/publish-security.yml`, which
-turns every published advisory into a notice at
-`kilncms.dev/security-notices/<ghsa-id>`, lists it on `/security`, and puts
-it in the notices feed (#1873). An advisory published after the release
-reaches the site on the workflow's daily run, or straight away from "Publish
-security page" in the Actions tab. The workflow never unpublishes a notice:
-withdraw a withdrawn advisory's notice in the editor too.
+**A security fix** also needs an advisory with versions for each line, published
+in a set order: see [Security releases](#security-releases).
+
+**What `mix kiln.update` does with a patch tag.** A plain update targets the
+highest final release, not the newest tag and not the newest on the pin's own
+line. A project pinned at `v1.0.2` after `v1.1.1` and `v1.0.3` exist is
+offered `v1.1.1`. A minor move needs no flag, and the Breaking and Upgrade
+notes print for every release in between. To take the backport and stay on
+the line:
+
+```bash
+mix kiln.update --to v1.0.3
+```
+
+A pin at `v1.0.3` is refused a move to `v1.1.0`, if `v1.1.0` was released
+before the fix: it does not have the fix, and the task reports the patch's
+commits as ones the target is missing. Move to the `1.1.x` patch that has
+the fix instead. `--force` skips the check, but only use it if the release
+notes say `1.1` was never affected.
+
+## Security releases
+
+A security fix must not be readable before operators can install it. A public
+pull request is enough to work out the flaw and attack sites that have no
+release to move to. So a fix is built and reviewed in the advisory's private
+fork, the whole release is prepared there and on your machine, and everything
+becomes public in one sitting: the fix, the release, the advisory and the
+notice.
+
+You need admin rights on the repository. Below, `GHSA-xxxx-xxxx-xxxx` is the
+advisory's id and the version numbers are examples.
+
+1. **Draft the advisory.** For a private report, accept it: it becomes the
+   draft. Otherwise open one under Security → Advisories → **New draft
+   security advisory**. Keep the analysis, the severity, the affected range
+   and the reproduction there. No public issue, branch, pull request, commit
+   or discussion mentions any of it. Add whoever helps with the fix as a
+   collaborator on the advisory, which also gives them the fork. If the flaw
+   warrants a CVE, request it from the draft now, because GitHub reviews the
+   request first.
+
+   Find out now which [supported lines](#patch-releases-and-backports) are
+   affected. Each one needs its own patch.
+
+2. **Create the private fork and push to it through a named remote.**
+
+   ```bash
+   gh api -X POST repos/The-Verscienta/kiln_cms/security-advisories/GHSA-xxxx-xxxx-xxxx/forks \
+     --jq '.full_name, .ssh_url'
+   git remote add ghsa <the ssh_url it printed>
+   git fetch origin
+   git checkout --no-track -b fix/<plain-name> origin/main
+   git push -u ghsa fix/<plain-name>
+   ```
+
+   GitHub creates the fork in the background, so the first push can fail for
+   a few minutes. Always name the remote, and check it before every push:
+   `git remote -v`, `git status -sb`. `-u` makes the fork the branch's
+   upstream, but `git push origin …` still publishes it. Push to the remote's
+   name, not to its URL: local hooks can then tell what the fork already has.
+
+   If you lose the fork's name, the advisory has it:
+
+   ```bash
+   gh api repos/The-Verscienta/kiln_cms/security-advisories/GHSA-xxxx-xxxx-xxxx \
+     --jq '.state, .private_fork.full_name'
+   ```
+
+3. **Write it as if every commit were already public.** The commits you make
+   here are the ones that reach `main`. Until the window in step 7 opens,
+   nothing outside the advisory and its fork says what the change is for. In
+   branch names, commit messages, pull request titles, test names and code
+   comments:
+
+   - say plainly what the code does after the change;
+   - leave out the advisory's id, words like "vulnerability" or "exploit",
+     and how to reproduce the flaw;
+   - don't invent another reason for the change. If the plain description
+     gives too much away, say less.
+
+   The regression test belongs in the fix. Name it after the behaviour it
+   checks.
+
+4. **Review and test in the fork.** Open the pull request there, naming the
+   repository so that `gh` can't pick the public one:
+
+   ```bash
+   gh pr create --repo <the fork's full name> --base main --head fix/<plain-name>
+   ```
+
+   **No CI runs in a private fork**, so run what you can of it by hand:
+
+   ```bash
+   mix precommit
+   mix dialyzer
+   mix test --only table_lock
+   mix kiln.search.check
+   npm test --prefix assets
+   mix kiln.assets.budget --only public
+   mix gettext.extract --merge && git diff --exit-code -- priv/gettext
+   mix docs --warnings-as-errors
+   mix kiln.api.specs --check
+   mix kiln.migrations.check --base origin/main
+   KILN_STRICT_TEST=1 MIX_ENV=test MIX_BUILD_ROOT=_build_strict MIX_TEST_PARTITION=strict mix ash.codegen --check
+   KILN_STRICT_TEST=1 MIX_ENV=test MIX_BUILD_ROOT=_build_strict MIX_TEST_PARTITION=strict mix test
+   ```
+
+   Then run the jobs in
+   [`ci.yml`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/workflows/ci.yml)
+   that cover what you touched: the Playwright specs for a UI change, the
+   SDK's and the clients' own suites, the ML leg for semantic search. For a
+   schema change, run the `overlay_drift` job's steps in a separate clone,
+   because they overwrite `config/project.exs` and files in `priv/`.
+
+   Whatever you miss here fails in public, in step 7.
+
+5. **Prepare the whole release before anything is public.** Keep these
+   branches on your machine or in the fork:
+
+   - **The combined fix branch**, `fix/<combined-name>`. Fixes that are
+     ready together ship together. Merge each fix branch, and current
+     `origin/main`, into one branch. Its name becomes public, so step 3
+     applies to it. If one fix was built on another, merge both heads, then
+     check that none was left out: `git merge-base --is-ancestor <head> <combined
+     branch>` must succeed for each. Private branches can't see each other's
+     migration and ADR numbers, or those `main` has taken since: renumber
+     ADRs and regenerate migrations when you combine. Run step 4 again on the
+     result.
+   - **The release branch**, `release/vX.Y.Z`: steps 2 to 4 of
+     [Cutting a release](#cutting-a-release). The changelog gets a
+     `### Security` heading with the advisory's id, because the
+     [release manifest](#the-release-manifest) reads both from the tagged
+     tree. Add the Upgrade notes. What it starts from decides how step 7
+     goes:
+     - **If `main` is releasable** (everything on it since the last tag may
+       ship in this release), branch from the combined fix branch.
+     - **If `main` holds more than that**, branch from the latest line's
+       newest tag and cherry-pick the fix, as in
+       [Patch releases and backports](#patch-releases-and-backports).
+       Tagging `main` would ship every feature on it as a patch.
+   - **A backport for each other affected line** still supported: step 8.
+   - **The advisory's public text**: step 6.
+   - **The GitHub release notes** for each version.
+
+   Run the checks from step 1 of [Cutting a release](#cutting-a-release)
+   that work without publishing: the upgrade rehearsal with
+   `CANDIDATE_REF=<release branch>`, and
+   `scripts/ci/audit_dependencies.sh --shipped`.
+
+6. **Scrub the advisory.** The draft holds your analysis, and publishing it
+   shows the description to everyone. Keep a private copy, then rewrite it
+   to say only what an operator needs: what is affected and under which
+   configuration, which versions, what to do, and a workaround if there is
+   one. Leave out file paths, commits, the reproduction and any other flaw
+   you came across. Read through the comments too: GitHub's API can show
+   some of an advisory's comments once it is published.
+
+   Set the affected and patched versions for each line, as in
+   [The security notice](#the-security-notice), and credit the reporter as
+   they asked. If you agreed a publication date with them, tell them when the
+   window is.
+
+7. **Publish in one window.** Allow about two hours without interruption,
+   most of it waiting for CI and the image. Don't open the window on a red
+   dependency audit or while CI is red on `main`. Fetch first: if
+   `origin/main` has moved, merge it into the combined fix branch, bring the
+   release branch up to date, and test again.
+
+   1. **Open the public pull request into `main`.** If `main` is releasable,
+      that is the release branch, which already contains the fix:
+
+      ```bash
+      git push origin release/vX.Y.Z
+      gh pr create --repo The-Verscienta/kiln_cms --base main --head release/vX.Y.Z
+      ```
+
+      Fix and release in one pull request keep the window short. Sending the
+      fix ahead in its own adds a full CI run while it is public.
+
+      If the release branch was cut from a tag, open `fix/<combined-name>`
+      into `main` instead, and the release branch as a CI-only pull request
+      against a base at the line's newest tag (step 3 of
+      [Patch releases and backports](#patch-releases-and-backports)).
+
+      Either way, open the backports' CI-only pull requests at the same
+      moment (step 8). Wait for **every** check to finish green, not only
+      the required one: the browser tests, the image build and the
+      dependency audit don't block the merge button. Then merge the pull
+      request into `main` with **Create a merge commit**, so that the commits
+      your backports name are the ones on `main`.
+
+      **Don't use the advisory's own merge button.** No CI has run on the
+      fork, and GitHub documents that this merge doesn't enforce the
+      branch's protection rules, so it could put an untested fix on `main`.
+   2. **Tag the release.** The commit to tag is the merge commit on `main`,
+      once CI on `main` is green, or the head of the release branch if that
+      was cut from a tag. Tag nothing until every backport is green too,
+      with a green `shipped` audit, and is part of that commit:
+
+      ```bash
+      git fetch origin
+      git merge-base --is-ancestor release/v1.0.3 <commit to tag>   # per backport
+      ```
+
+      After this tag a backport can't change any more. Run the `shipped`
+      audit on the commit itself (step 5 of
+      [Cutting a release](#cutting-a-release)), but use these commands
+      instead of that step's, whose `--tags` would push every tag you have
+      locally:
+
+      ```bash
+      git tag vX.Y.Z <commit to tag>
+      git push origin vX.Y.Z
+      ```
+
+      Then follow step 6 there: approve the run, verify the image, and check
+      that a stranger can pull it.
+   3. **Tag the backports** the same way, each at its own branch's head, and
+      wait for their images.
+   4. **Close the fork's pull requests, then publish the advisory.** Expect
+      GitHub to refuse while one is open. Publishing deletes the fork, so
+      check first that everything in it is on `main`, in a tag or in a local
+      branch.
+
+      ```bash
+      gh pr list --repo <the fork's full name>
+      gh pr close <number> --repo <the fork's full name>
+      ```
+
+      Then choose **Publish advisory** on its page.
+   5. **Publish the GitHub releases**, with `--latest=false` for an older
+      line. This posts the notice. If a release went out before the
+      advisory, run "Publish security page" from the Actions tab.
+   6. **Check what an operator sees:** the notice at
+      `kilncms.dev/security-notices/<ghsa-id>` (the id in lowercase), the
+      [feed](https://kilncms.dev/security-notices/feed.xml), and the affected
+      range on the advisory.
+   7. **Tidy up.** Merge a release branch that was cut from a tag back into
+      `main`, then run "Publish release notes" for it (steps 6 and 7 of
+      [Patch releases and backports](#patch-releases-and-backports)). Run it
+      for each backport as well. Delete the public branches and
+      `git remote remove ghsa`.
+
+   **Never bypass a red check.** Hold the release: no merge while the pull
+   request is red, and no tag while `main` or the release branch is. Fix it
+   in the window. If you can't, and the fix is already merged, revert it on
+   `main` through a pull request. Neither closing nor reverting makes the
+   change unread, so go on with step 9.
+
+   To land a reverted fix again, revert the revert and put the correction on
+   top. Merging the old branch a second time changes nothing, because its
+   commits are already on `main`. Check that the regression test is in the
+   tree, not only that the commits are ancestors.
+
+8. **Backport to the previous minor** while its 90 days run. Follow steps 2
+   to 8 of [Patch releases and backports](#patch-releases-and-backports),
+   with these differences:
+
+   - Cherry-pick from the combined fix branch and cut the release (steps 2
+     and 4) before the window. Test it as in step 4 above. Push neither the
+     branch nor the `release/v1.0.x` base to `origin` until step 7.1: a patch
+     on an older line tells a reader what it is.
+   - Merge the backport's branch into the release branch before you tag the
+     newer version. Otherwise a site on the backport is refused the update
+     to it. The backport then reaches `main` with the release, so it needs no
+     merge back of its own. If it changes in the window, merge it again, and
+     let CI pass again, before that tag.
+   - If you can't finish a backport the same day, publish without it. Decide
+     that before you tag the newer version, and take the backport's merge and
+     its changelog section out of the release first. Say so in the advisory:
+     leave that line's affected range open, name no patched version for it,
+     and give the workaround. When the patch ships, update both. A site on it
+     can move only to a newer-line patch that contains it, so merge it into
+     the next one.
+
+9. **If it gets out early**, stop waiting. That means a public issue or post,
+   a branch pushed to `origin`, a fix that is public with no release behind
+   it, or signs that someone is using the flaw. Deleting the branch or the
+   issue doesn't undo it.
+
+   1. **Save the fork's work**, because publishing deletes the fork: run
+      `git fetch ghsa` and make a local branch of everything you still need.
+   2. Scrub the advisory (step 6), with the workaround and an open affected
+      range, close the fork's pull requests, and publish it.
+   3. Run "Publish security page" from the Actions tab, so that sites are
+      told.
+   4. Ship the release as fast as CI allows, then add the patched versions
+      to the advisory, close its affected ranges and run the workflow again.
+
+### The security notice
+
+Fill in the private advisory's affected and patched versions per line (`>=
+1.0.0, < 1.0.3` and `1.0.3`; `>= 1.1.0, < 1.1.1` and `1.1.1`), and publish it
+before you publish the GitHub release. Deployed instances decide from the
+affected range alone; `patched_versions` is display text ("fixed in 1.0.3").
+So the affected range must end before each fixed release, or instances already
+on the fix read as covered ([Security notices for
+Kiln](security-posture.md#security-notices-for-kiln)). Publishing a release
+runs `.github/workflows/publish-security.yml`, which turns every published
+advisory into a notice at `kilncms.dev/security-notices/<ghsa-id>`, lists it
+on `/security`, and puts it in the notices feed (#1873). An advisory published
+after the release reaches the site on the workflow's daily run, or straight
+away from "Publish security page" in the Actions tab. The workflow never
+unpublishes a notice: withdraw a withdrawn advisory's notice in the editor
+too.
 
 The script writes a structured `affected` field — a per-package range list, so
 a notice naming several packages keeps each package paired with its own range
@@ -859,23 +1155,6 @@ dry run whose GitHub advisory API can't be reached, answers 5xx, or refuses
 with a 403 or 429 (a rate limit) prints a `::notice::` and renders the page
 with no notices, so a GitHub outage doesn't fail CI. A real publish fails on
 the same answers instead of rebuilding the page without its notices.
-
-**What `mix kiln.update` does with a patch tag.** A plain update targets the
-highest final release, not the newest tag and not the newest on the pin's own
-line. A project pinned at `v1.0.2` after `v1.1.1` and `v1.0.3` exist is
-offered `v1.1.1`. A minor move needs no flag, and the Breaking and Upgrade
-notes print for every release in between. To take the backport and stay on
-the line:
-
-```bash
-mix kiln.update --to v1.0.3
-```
-
-A pin at `v1.0.3` is refused a move to `v1.1.0`, if `v1.1.0` was released
-before the fix: it does not have the fix, and the task reports the patch's
-commits as ones the target is missing. Move to the `1.1.x` patch that has
-the fix instead. `--force` skips the check, but only use it if the release
-notes say `1.1` was never affected.
 
 ## Updating a project to a release
 
@@ -1490,10 +1769,10 @@ stored text.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
-(#2225): it became a `KnownAtom` one release before Rescan adds `:found` for
-a set it finds on a destination, which is restore-only and never pruned
-(ADR 0064). On the release that knows only `:app` and `:imported`, a run with
-any other origin is a foreign set:
+(#2225): it became a `KnownAtom` a release before Rescan added `:found` (#3838)
+for a set it finds on a destination, which is restore-only and never pruned
+(ADR 0064). A run with any origin but `:app` and `:imported`, known or not, is a
+foreign set (`KilnCMS.Backups.Run.foreign?/1`):
 
 - **Kept.** Local retention keeps its files outright, before the in-flight
   and newest-backup rules (`KilnCMS.Backups.Retention` reason `:foreign`), and

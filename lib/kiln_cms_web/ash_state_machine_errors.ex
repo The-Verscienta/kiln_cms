@@ -17,16 +17,16 @@ defmodule KilnCMSWeb.AshStateMachineErrors do
   the state was already wrong at request time; `StaleRecord` is what the
   identical race looks like when it resolves *during* the request instead.
 
-  A content update or transition over JSON:API or GraphQL does not raise that
-  `StaleRecord`: both run it as a bulk update, which drops it. There
+  A content update or transition over JSON:API, GraphQL or MCP does not raise that
+  `StaleRecord`: all three run it as a bulk update, which drops it. There
   `KilnCMS.CMS.Changes.ReportWriteConflict` reports the race, with the code
   `conflict` (`KilnCMSWeb.AshConflictErrors`, #4030). What still answers with
   the `StaleRecord` below is a write that is not a bulk update, such as a
   version restore, and a first value for a custom field that is being changed
   (`KilnCMS.CMS.FieldValueLock`).
 
-  Neither is implemented for `AshJsonApi.ToJsonApiError` / `AshGraphql.Error`
-  upstream, so without the impls below:
+  Neither is implemented for `AshJsonApi.ToJsonApiError`, `AshGraphql.Error` or
+  `AshAi.ToToolError` upstream, so without the impls below:
 
     * JSON:API takes the fallback branch in AshJsonApi's `to_json_api_error`
       and returns an opaque `something_went_wrong` 400 with a random error id —
@@ -34,8 +34,17 @@ defmodule KilnCMSWeb.AshStateMachineErrors do
       stacktrace per request (the warning fires precisely because the protocol is
       unimplemented). A retrying client spams it.
     * GraphQL masks it as a generic error in the `errors` field.
+    * MCP answers "unexpected error occurred" with a random error id, and logs
+      a warning (#4070).
 
-  Both impls report a **409 Conflict** — the request was well-formed, the
+  An MCP tool error is text only: `NoMatchingTransition` answers with `detail/1`,
+  whose state is the one the call read under the key's own read policy, and
+  `StaleRecord` with the text of `KilnCMS.CMS.Errors.WriteConflict`, since to a
+  model the two are one situation. One that names a field is
+  `KilnCMS.CMS.FieldValueLock`'s, about the type's fields: it says that, and
+  nothing about the record.
+
+  The other two impls report a **409 Conflict** — the request was well-formed, the
   resource is simply in a state (or was, a moment ago) the transition does not
   apply to — with a stable `invalid_state_transition` code so a client can
   tell "already in that state" from a server fault and reconcile without
@@ -145,6 +154,21 @@ defmodule KilnCMSWeb.AshStateMachineErrors do
         vars: %{resource: inspect(error.resource)},
         fields: []
       }
+    end
+  end
+
+  defimpl AshAi.ToToolError, for: AshStateMachine.Errors.NoMatchingTransition do
+    def to_tool_error(error), do: KilnCMSWeb.AshStateMachineErrors.detail(error)
+  end
+
+  defimpl AshAi.ToToolError, for: Ash.Error.Changes.StaleRecord do
+    def to_tool_error(%{field: field}) when not is_nil(field) do
+      "the custom fields of this content type were being changed while the request was " <>
+        "running, so nothing was written. Read the field definitions again and retry."
+    end
+
+    def to_tool_error(_error) do
+      Exception.message(KilnCMS.CMS.Errors.WriteConflict.exception([]))
     end
   end
 end

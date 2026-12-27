@@ -379,9 +379,25 @@ defmodule KilnCMS.Backups.Destination.LocalTest do
       File.write!(Path.join(db, "kiln-db-20260101-000000.sha256"), "sum")
       File.write!(Path.join(db, "kiln-db-20260102-000000.dump.partial"), "half")
       File.write!(Path.join(db, "notes.txt"), "mine")
-      File.mkdir_p!(Path.join(db, "kiln-db-20260103-000000.dump"))
-      File.ln_s!(Path.join(db, "notes.txt"), Path.join(db, "kiln-db-20260104-000000.dump"))
+      File.mkdir_p!(Path.join(db, "a-folder"))
+      File.ln_s!(Path.join(db, "notes.txt"), Path.join(db, "a-link"))
       %{db: db}
+    end
+
+    # Left out, it would leave a backup judged by its other files (#3838).
+    test "a link or a folder with a backup's name fails the listing", %{root: root, db: db} do
+      for {name, make!} <- [
+            {"kiln-db-20260103-000000.dump", &File.mkdir_p!/1},
+            {"kiln-db-20260104-000000.dump", &File.ln_s!(Path.join(db, "notes.txt"), &1)},
+            {"kiln-db-20260105-000000.dump", &File.ln_s!("nowhere", &1)}
+          ] do
+        make!.(Path.join(db, name))
+        assert {:error, message} = Local.list(config(root))
+        assert message =~ "#{name} is not a regular file"
+        File.rm_rf!(Path.join(db, name))
+      end
+
+      assert {:ok, [_dump, _sidecar]} = Local.list(config(root))
     end
 
     test "lists regular backup files only", %{root: root} do
@@ -397,6 +413,8 @@ defmodule KilnCMS.Backups.Destination.LocalTest do
 
     test "deletes a regular file; a missing one is :ok; anything else is left alone",
          %{root: root, db: db} do
+      File.mkdir_p!(Path.join(db, "kiln-db-20260103-000000.dump"))
+      File.ln_s!(Path.join(db, "notes.txt"), Path.join(db, "kiln-db-20260104-000000.dump"))
       dest = config(root)
 
       assert Local.delete(dest, %{subdir: "db", name: "kiln-db-20260101-000000.dump"}) == :ok

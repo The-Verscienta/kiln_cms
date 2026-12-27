@@ -149,7 +149,7 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
       refute AdminAllowlist.narrowing?({["203.0.113.0/24"], true}, {["203.0.113.0/24"], false})
     end
 
-    test "every active entry needs a new entry that holds it" do
+    test "every active entry needs new entries that hold it between them" do
       refute AdminAllowlist.narrowing?({["203.0.113.0/24"], true}, {["203.0.0.0/16"], true})
 
       refute AdminAllowlist.narrowing?(
@@ -164,8 +164,8 @@ defmodule KilnCMS.Security.AdminAllowlistTest do
                {["203.0.113.0/24", "192.0.2.0/24"], true}
              )
 
-      # A split range: same addresses, but no single entry holds the old one.
-      assert AdminAllowlist.narrowing?(
+      # A split range admits the same addresses (#3941).
+      refute AdminAllowlist.narrowing?(
                {["203.0.112.0/23"], true},
                {["203.0.112.0/24", "203.0.113.0/24"], true}
              )

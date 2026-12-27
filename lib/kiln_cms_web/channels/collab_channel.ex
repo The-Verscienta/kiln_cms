@@ -194,6 +194,13 @@ defmodule KilnCMSWeb.CollabChannel do
       match?({:deny, _}, SocketEventBudget.charge(@event_bucket, socket)) ->
         {:error, %{reason: "over budget"}}
 
+      # A connection the site's admin allowlist refused (#3941, see
+      # `KilnCMSWeb.CollabSocket`): no join is looked at, whatever its topic.
+      # The reason is a contract with `NETWORK_REFUSED` in
+      # assets/js/collab_join.js, which reloads the page on it.
+      socket.assigns[:allowlist_refused?] == true ->
+        {:error, %{reason: "network refused"}}
+
       not Crdt.enabled?() ->
         {:error, %{reason: "collab disabled"}}
 
@@ -320,9 +327,10 @@ defmodule KilnCMSWeb.CollabChannel do
   #
   # A non-binary falls through to the catch-all below, NOT to the `else` here —
   # so an undecodable *binary* gets an error reply and a wrong-shaped payload
-  # gets no reply at all. That asymmetry is deliberate but harmless either way:
-  # `assets/js/collab.js` pushes updates without a `.receive`, so nothing is
-  # waiting on a reply.
+  # gets no reply at all. The page counts an update as shared only once `:ok`
+  # answers it (`trackedUpdates` in assets/js/collab_refusal.js, #3941): one
+  # that got an error or nothing stays text the room may lack, which the page
+  # saves through its own form if the admin allowlist sends it away.
   defp handle_frame("update", %{"update" => encoded}, socket) when is_binary(encoded) do
     # The count floor (#775) runs BEFORE the update is applied, so the update
     # that trips it is refused rather than being the last one through.

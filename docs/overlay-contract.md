@@ -398,13 +398,18 @@ Stated rather than discovered later.
   The last two mean `mix kiln.fields.convert` and `mix kiln.media.resnapshot`
   also write your content types' trashed records (#2533).
 
-  If your action is routed over JSON:API or GraphQL and filters on the row (a
-  state, `optimistic_lock`), a request that loses a race to another write
+  If your action is routed over JSON:API or GraphQL, or is an MCP tool, and
+  filters on the row (a state, `optimistic_lock`), a request that loses a race to another write
   answers not-found, though the record is still there. Declare
   `change KilnCMS.CMS.Changes.ReportWriteConflict` first in the action, right
   after `KilnCMS.CMS.Changes.CheckExpectedVersion` if it has that, and the
-  answer is a `409` / `conflict`, as on core's own actions (#4030). A trashed
+  answer is a `409` / `conflict`, as on core's own actions (#4030), and over MCP
+  a tool error that says to read the record again (#4070). A trashed
   record stays not-found, and other callers still get the `StaleRecord`.
+  The change takes every miss of the filter for a race, so an action that
+  filters on a state must also refuse a record that was in another state when
+  it was read, as `transition_state` does. Otherwise a client is told to retry
+  a write that can never succeed.
 
   If your action manages a relationship from an argument, also give it
   `change optimistic_lock(:lock_version)`, as core's do, or

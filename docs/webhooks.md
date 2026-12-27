@@ -433,6 +433,7 @@ More event names exist outside the `<type>.<verb>` pattern:
   **`security.failed_sign_ins`**, **`security.lockout`**,
   **`security.two_factor_disabled`**, **`security.sso_config_changed`**,
   **`security.blocked_ip`**, **`security.form_held_wrong_host`**,
+  **`security.form_check_unusable`**,
   **`security.registration_pending`** and
   **`security.alerts_silenced`** — the site's
   [security alerts](security-alerts.md) and the notice that someone turned
@@ -577,6 +578,9 @@ site's mail relay changed).
   So does `security.form_held_wrong_host` (#2503: a form's first entry held
   because its check was completed on a host the form doesn't accept;
   its event names the form by `form_id` and `form_slug`, never the visitor).
+  So does `security.form_check_unusable` (#4017: the site's own
+  human-verification settings can't be used; its event carries `reason`,
+  `form_id` and `form_slug`, never a key or anything from the submission).
   So does `security.registration_pending` (#2515: someone waiting for
   approval confirmed their address), which is sent by webhook only: the
   site's admins already get the registration notice by bell and email.
@@ -842,9 +846,11 @@ carry the delivery's error: open the webhooks page for that.
 
 **Turn the email off.** Open **Your settings** (`/editor/settings`), and under
 **Email notifications** untick **Webhook failures — email me when a webhook
-on a site I administer stops delivering, or is switched off**, then click
+on a site I administer stops delivering or is switched off, or when a page
+still shows an item after it was withdrawn**, then click
 **Save preferences**. This mutes the email only: the bell notice still
-appears. The switch is one for your whole account, across every site you
+appears. The same switch covers the emails about
+[a withdrawn page that is still shown](#when-a-withdrawn-page-is-still-shown). The switch is one for your whole account, across every site you
 administer, and is shown only to someone who would get these notices on some
 site. It is on for every account until turned off; erasure sets it back to on,
 and **Export my data** lists it under `notification_preferences`.
@@ -1173,6 +1179,39 @@ region, a browser cache or an open tab may differ.
 **Time taken is a range.** The page changed some time between two looks, so a
 row reads "between 20.0 s and 50.0 s", or "at most 5.0 s" when the first look
 found it right.
+
+### When a withdrawn page is still shown
+
+When the check of a withdrawal ends as **Still shown**, the site's admins are
+told, so nobody has to go and look
+([#3980](https://github.com/The-Verscienta/kiln_cms/issues/3980)):
+
+- **In the bell and `/editor/inbox`:** "A withdrawn page was still shown", with
+  the item's title, the endpoint by its
+  [masked URL](#see-or-change-an-endpoint-url) and the time of the last look. It
+  opens the item's governance page.
+- **By email**, with a link to the same page. The email gives the item's content
+  type, not its title: the title may be what you withdrew.
+
+There is one notice and one email per check, not one per look, so two endpoints
+that both still show the item send two. A check that expires while its last look
+still showed the item counts too. **No usable answer** and **Can't tell** send
+nothing, and nor does a check overtaken before the notice went out: the item is
+live again, or a newer check of the page is open.
+
+**It says what was seen, and when.** Kiln doesn't look at the page again after
+the check has ended, so the page may have changed since. The notice is marked
+read when a newer check of the same item at the same endpoint opens, or finds
+the page right.
+
+The people told are the ones who hear about
+[webhook failures](#failure-alerts), and the same switch in **Your settings**
+turns the email off. The bell notice still appears.
+
+**What to do:** open the governance page and expand the looks. Then remove the
+page on the consuming site, or clear its cache, and open the address yourself to
+be sure. Redelivering the webhook sends the withdrawal again, but doesn't start
+a new check.
 
 ### When Kiln looks
 

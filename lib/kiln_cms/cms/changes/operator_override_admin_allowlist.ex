@@ -15,7 +15,8 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
   So the override can only widen or empty a list, never narrow it, and cannot
   lock anyone out. Either way it drops a pending list (#2494): the override
   acts on the active list, and an operator letting admins back in must not
-  leave a narrower list one confirmation from applying.
+  leave a narrower list one confirmation from applying. One that had already
+  lapsed is recorded as lapsed (`LapsePendingAdminAllowlist.record/3`, #3941).
 
   It records `admin_allowlist_overridden` in its own transaction — `change` is
   `cleared` or `added`, `count` the entries after — with no actor (the server
@@ -24,6 +25,8 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.Changes.LapsePendingAdminAllowlist
+  alias KilnCMS.CMS.SiteAdminAllowlist
   alias KilnCMS.Security.Cidr
   alias KilnCMS.Security.Recorder
 
@@ -40,12 +43,10 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
           # (#2494): an operator letting admins back in must not leave a
           # narrower list one click from applying.
           changeset
-          |> Ash.Changeset.force_change_attributes(%{
-            cidrs: cidrs,
-            pending_cidrs: nil,
-            pending_restrict_sign_in: nil,
-            pending_at: nil
-          })
+          |> Ash.Changeset.force_change_attributes(
+            Map.put(SiteAdminAllowlist.no_pending(), :cidrs, cidrs)
+          )
+          |> LapsePendingAdminAllowlist.record(changeset.data)
           |> Ash.Changeset.after_action(&record(&1, &2, change))
 
         {:error, message} ->
@@ -83,9 +84,8 @@ defmodule KilnCMS.CMS.Changes.OperatorOverrideAdminAllowlist do
       cidr in current ->
         {:error, "#{cidr} is already on the admin allowlist"}
 
-      length(current) >= KilnCMS.CMS.SiteAdminAllowlist.max_entries() ->
-        {:error,
-         "the admin allowlist already holds #{KilnCMS.CMS.SiteAdminAllowlist.max_entries()} entries"}
+      length(current) >= SiteAdminAllowlist.max_entries() ->
+        {:error, "the admin allowlist already holds #{SiteAdminAllowlist.max_entries()} entries"}
 
       true ->
         {:ok, "added", current ++ [cidr]}

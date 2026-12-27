@@ -35,12 +35,15 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
   **Confirm** button is a plain form `POST /editor/admin-allowlist/confirm`
   (`KilnCMSWeb.AdminAllowlistController`), so the address checked against the
   new list is the HTTP request's; it carries the pending list's `pending_at`,
-  so a list another admin saved in between is not confirmed unseen. The button
+  so a list another admin saved in between is not confirmed unseen, and a signed
+  token with the address of this page's socket
+  (`KilnCMSWeb.AdminAllowlistConfirmation`, #3941), so the server checks both of
+  your addresses. The token exists only once the page is connected. The button
   is disabled when the new list leaves out one of your addresses (the socket's
   too: the console's live pages check both). **Discard** drops the pending
   list. Any org admin may do either; the page hears every write
   (`AdminAllowlist.page_topic/1`), so another admin's pending list shows
-  without a reload.
+  without a reload. A save that ends a list still waiting says so (#3941).
 
   An address in private or carrier-grade NAT space is usually a proxy's, so the
   page warns that listing it admits everyone behind it; and when a forwarding
@@ -50,9 +53,11 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.RefuseAdminLockout
+  alias KilnCMS.CMS.SiteAdminAllowlist
   alias KilnCMS.Security.AdminAllowlist
   alias KilnCMS.Security.Cidr
   alias KilnCMSWeb.AdminAllowlist, as: Gate
+  alias KilnCMSWeb.AdminAllowlistConfirmation
   alias KilnCMSWeb.Plugs.ClientIp
 
   @impl true
@@ -70,6 +75,9 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
      |> assign(:page_title, gettext("Admin allowlist"))
      |> assign(:client_ip, stamped)
      |> assign(:socket_ip, if(socket_ip != stamped, do: socket_ip))
+     # What the confirm token vouches for, unfolded: `:socket_ip` is nil both
+     # when the two agree and when the socket can't see the client.
+     |> assign(:live_address, if(connected?(socket), do: {:seen, socket_ip}))
      |> assign(:untrusted_forwarding?, untrusted?)
      |> assign(:disabled?, AdminAllowlist.disabled?())
      |> load_list()}
@@ -178,15 +186,34 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     end
   end
 
-  # A narrowing save is held, not applied: say so instead of "saved".
+  # A narrowing save is held, not applied: say so instead of "saved". Either
+  # way it ended the list that was waiting, if one was: say that too (#3941).
   defp saved_flash(row, success) do
-    if KilnCMS.CMS.SiteAdminAllowlist.pending(row),
-      do:
-        gettext(
-          "Saved, but not applied yet: the new list leaves out networks the current one allows. Confirm it within 10 minutes from a network on the new list, or it lapses and the current list stays."
-        ),
-      else: success
+    dropped? = SiteAdminAllowlist.dropped_pending?(row)
+
+    cond do
+      SiteAdminAllowlist.pending(row) && dropped? ->
+        held_message() <>
+          " " <> gettext("It replaces the list that was waiting for confirmation.")
+
+      SiteAdminAllowlist.pending(row) ->
+        held_message()
+
+      dropped? ->
+        success <>
+          " " <>
+          gettext("The new list that was waiting for confirmation was dropped, not applied.")
+
+      true ->
+        success
+    end
   end
+
+  defp held_message,
+    do:
+      gettext(
+        "Saved, but not applied yet: the new list leaves out networks the current one allows. Confirm it within 10 minutes from a network on the new list, or it lapses and the current list stays."
+      )
 
   defp can_save?(socket) do
     CMS.can_save_site_admin_allowlist?(socket.assigns.current_user, %{cidrs: []},
@@ -222,15 +249,28 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     |> assign(:cidrs, cidrs)
     |> assign(:restrict_sign_in?, restrict?)
     |> assign(:pending, pending)
+    |> then(&assign(&1, :confirm_token, confirm_token(&1.assigns)))
   end
 
   # What the banner needs: the pending list, and the row's `pending_at` for
   # the Confirm form to send back.
   defp pending_of(row) do
-    with %{} = pending <- KilnCMS.CMS.SiteAdminAllowlist.pending(row) do
+    with %{} = pending <- SiteAdminAllowlist.pending(row) do
       Map.put(pending, :saved_at, row.pending_at)
     end
   end
+
+  # Signed when the page is rendered with a pending list, for the list it shows.
+  defp confirm_token(%{pending: %{saved_at: saved_at}, live_address: {:seen, ip}} = assigns) do
+    AdminAllowlistConfirmation.sign(
+      assigns.current_user.id,
+      assigns.current_org.id,
+      saved_at,
+      ip
+    )
+  end
+
+  defp confirm_token(_nothing_pending_or_not_connected), do: nil
 
   defp list_form(text, restrict?),
     do: to_form(%{"cidrs" => text, "restrict_sign_in" => restrict?}, as: :allowlist)
@@ -467,10 +507,17 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
               name="pending_at"
               value={DateTime.to_iso8601(@pending.saved_at)}
             />
+            <input
+              :if={@confirm_token}
+              type="hidden"
+              id="admin-allowlist-live-address"
+              name="live_address"
+              value={@confirm_token}
+            />
             <.button
               id="admin-allowlist-confirm"
               variant="primary"
-              disabled={@pending_excludes != [] or @addresses == []}
+              disabled={@pending_excludes != [] or @addresses == [] or is_nil(@confirm_token)}
             >
               {gettext("Confirm new list")}
             </.button>

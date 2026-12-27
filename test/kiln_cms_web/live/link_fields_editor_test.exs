@@ -167,6 +167,98 @@ defmodule KilnCMSWeb.LinkFieldsEditorTest do
     assert edge.metadata == %{"quantity" => 7, "role" => "main", "optional" => true}
   end
 
+  # #3944: a connection's select and plain text take the input the admin chose.
+  describe "a link field's chosen input" do
+    defp link_field!(ctx, attrs) do
+      field =
+        Enum.find(
+          CMS.field_definitions_for!(:post, actor: ctx.admin),
+          &(&1.name == "ingredients")
+        )
+
+      CMS.create_field_definition!(
+        Map.merge(%{link_of_id: field.id, label: "Extra", position: 9}, attrs),
+        actor: ctx.admin
+      )
+    end
+
+    test "radio buttons and buttons, one set per connection", ctx do
+      for widget <- ["radios", "buttons"] do
+        link_field!(ctx, %{
+          name: widget,
+          field_type: :select,
+          options: ~w(raw cooked),
+          widget: widget
+        })
+      end
+
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+      for widget <- ["radios", "buttons"], id <- [ctx.flour.id, ctx.salt.id] do
+        name = "form[_kiln_ref_link][ingredients][#{id}][#{widget}]"
+        assert has_element?(lv, ~s(input[type=radio][name="#{name}"][value=raw]))
+      end
+
+      lv
+      |> form("#post-editor")
+      |> render_submit(link_param(ctx.salt.id, %{"radios" => "raw", "buttons" => "cooked"}))
+
+      assert [{_flour, flour}, {_salt, salt}] = links(stored(ctx.post, ctx.admin))
+      assert %{"radios" => "raw", "buttons" => "cooked", "quantity" => 5} = salt
+      refute Map.has_key?(flour, "radios")
+
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      checked = ~s([name="form[_kiln_ref_link][ingredients][#{ctx.salt.id}][radios]"][checked])
+      assert value(lv, "input#{checked}") == ["raw"]
+
+      # "— None —" empties it again.
+      lv |> form("#post-editor") |> render_submit(link_param(ctx.salt.id, %{"radios" => ""}))
+      assert [_flour, {_id, salt}] = links(stored(ctx.post, ctx.admin))
+      assert salt["radios"] in [nil, ""]
+    end
+
+    test "plain text: one line by default, several when chosen", ctx do
+      link_field!(ctx, %{name: "short", field_type: :text, format: :plain})
+      link_field!(ctx, %{name: "long", field_type: :text, format: :plain, widget: "textarea"})
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+      assert has_element?(lv, "input#{input(ctx.flour.id, "short")}")
+      assert has_element?(lv, "textarea#{input(ctx.flour.id, "long")}")
+
+      lv
+      |> form("#post-editor")
+      |> render_submit(link_param(ctx.flour.id, %{"long" => "one\ntwo <b>"}))
+
+      assert [{_id, %{"long" => "one\ntwo <b>"}}, _salt] = links(stored(ctx.post, ctx.admin))
+    end
+
+    # Drawn on one line, the browser would drop the breaks on the next save.
+    test "a value with line breaks opens in a several-lines box", ctx do
+      link_field!(ctx, %{name: "short", field_type: :text, format: :plain})
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+      lv
+      |> form("#post-editor")
+      |> render_submit(link_param(ctx.flour.id, %{"short" => "one\ntwo"}))
+
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+      assert has_element?(lv, "textarea#{input(ctx.flour.id, "short")}")
+      assert has_element?(lv, "input#{input(ctx.salt.id, "short")}")
+    end
+
+    test "a payload of the wrong shape draws a blank input", ctx do
+      link_field!(ctx, %{name: "pick", field_type: :select, options: ~w(a b), widget: "radios"})
+      link_field!(ctx, %{name: "long", field_type: :text, format: :plain, widget: "textarea"})
+      lv = open_editor(ctx.conn, ctx.admin, ctx.post)
+
+      for bad <- [["x"], %{"a" => "1"}, nil, 1, true] do
+        render_hook(lv, "validate", link_param(ctx.flour.id, %{"pick" => bad, "long" => bad}))
+      end
+
+      assert render(lv) =~ "Flour"
+    end
+  end
+
   test "an invalid link value is shown on the field, naming the connection", ctx do
     lv = open_editor(ctx.conn, ctx.admin, ctx.post)
 

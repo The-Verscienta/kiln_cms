@@ -234,9 +234,16 @@ defmodule KilnCMS.Backups.Destination.Local do
 
   @impl Kiln.BackupDestination
   def list(config) do
-    with {:ok, dir} <- checked(config) do
-      {:ok, Enum.flat_map(@subdirs, &entries(dir, &1))}
-    end
+    with {:ok, dir} <- checked(config), do: list_subdirs(dir, @subdirs)
+  end
+
+  # Whole or an error: half a listing would look like files that are gone.
+  defp list_subdirs(_dir, []), do: {:ok, []}
+
+  defp list_subdirs(dir, [subdir | rest]) do
+    with {:ok, entries} <- entries(dir, subdir),
+         {:ok, others} <- list_subdirs(dir, rest),
+         do: {:ok, entries ++ others}
   end
 
   # `source` is a `safe_ref/2` basename under `checked/1`'s verified directory,
@@ -519,16 +526,46 @@ defmodule KilnCMS.Backups.Destination.Local do
 
     with {:ok, %File.Stat{type: :directory}} <- File.lstat(path),
          {:ok, names} <- File.ls(path) do
-      for name <- Enum.sort(names),
-          Destination.backup_file?(name),
-          {:ok, %File.Stat{type: :regular} = stat} <-
-            [File.lstat(Path.join(path, name), time: :posix)] do
-        %{subdir: subdir, name: name, bytes: stat.size, mtime: DateTime.from_unix!(stat.mtime)}
-      end
+      names
+      |> Enum.sort()
+      |> Enum.filter(&Destination.backup_file?/1)
+      |> Enum.reduce_while({:ok, []}, &entry(path, subdir, &1, &2))
+      |> reversed()
     else
-      _missing_or_not_a_directory -> []
+      {:error, :enoent} -> {:ok, []}
+      {:ok, %File.Stat{}} -> {:error, "#{path} is not a directory"}
+      {:error, reason} -> {:error, "couldn't list #{path}: #{format(reason)}"}
     end
   end
+
+  # A file deleted since the listing is left out. A link, a directory or any
+  # other error fails the listing: a set shown without one of its files would
+  # be judged by the rest (a rescan records it for good, #3838).
+  defp entry(path, subdir, name, {:ok, entries}) do
+    case File.lstat(Path.join(path, name), time: :posix) do
+      {:ok, %File.Stat{type: :regular} = stat} ->
+        entry = %{
+          subdir: subdir,
+          name: name,
+          bytes: stat.size,
+          mtime: DateTime.from_unix!(stat.mtime)
+        }
+
+        {:cont, {:ok, [entry | entries]}}
+
+      {:ok, _not_regular} ->
+        {:halt, {:error, "#{Path.join(path, name)} is not a regular file"}}
+
+      {:error, :enoent} ->
+        {:cont, {:ok, entries}}
+
+      {:error, reason} ->
+        {:halt, {:error, "couldn't read #{Path.join(path, name)}: #{format(reason)}"}}
+    end
+  end
+
+  defp reversed({:ok, entries}), do: {:ok, Enum.reverse(entries)}
+  defp reversed({:error, reason}), do: {:error, reason}
 
   # Only `delete/2`'s `safe_ref/2` basename under `checked/1`'s directory,
   # lstat'ed as a regular file first.

@@ -70,7 +70,8 @@ defmodule KilnCMS.CMS.FieldSync do
   `null` when unset); a file without them still imports unchanged. A file
   with a group or item-type sub-field's `"widget"` set (#2673) cannot be
   imported by a release that predates it: such a release offers a sub-field no
-  editor input and refuses the widget.
+  editor input and refuses the widget. The same holds, from #3944, for a
+  number or reference sub-field's `"widget"` and for any on a link field.
 
   ## Import
 

@@ -20,9 +20,10 @@ defmodule KilnCMS.Backups.Retention do
     1. **Recovery point.** A `kiln-<stamp>.keep` entry in `db/` or `media/`
        (`Artifact.keep_name/1`) pins every component of that stamp. Only its
        presence counts; nothing here reads, writes or deletes a `.keep`, and a
-       marker never ages as a stray. A unit whose Run has an origin this
-       release doesn't know (`KilnCMS.Types.UnknownAtom`: a foreign set a
-       later release recorded, #2225) is pinned the same way (`:foreign`):
+       marker never ages as a stray. A unit whose Run is a foreign set
+       (`KilnCMS.Backups.Run.foreign?/1`: one a rescan found, #3838, or one
+       of an origin this release doesn't know, #2225) is pinned the same way
+       (`:foreign`):
        such sets are restore-only and never pruned (ADR 0064). It never
        holds the newest-verified or newest-complete slot of rules 3 and 4
        and counts toward no keep count, but the app writes a `.hold` for it
@@ -291,13 +292,13 @@ defmodule KilnCMS.Backups.Retention do
     Importer,
     Notices,
     Recorder,
+    Run,
     WorkState
   }
 
   alias KilnCMS.Backups.Destination.{Answers, Pass, Sftp}
   alias KilnCMS.Backups.Destination.Sftp.{HostKey, HostKeyAlert, PendingRefusals}
   alias KilnCMS.Backups.Retention.Policy
-  alias KilnCMS.Types.UnknownAtom
 
   require Logger
 
@@ -1634,14 +1635,13 @@ defmodule KilnCMS.Backups.Retention do
     end)
   end
 
-  # A foreign unit (#2225) is always held: `backup.sh prune` can't see its
+  # A foreign unit (#2225, #3838) is always held: `backup.sh prune` can't see its
   # Run, and the `.hold` is what keeps cron from ageing it out, after a
   # rollback and during a rolling deploy alike. It is still in no keep count
   # (`keep_count_holds/5` takes good units only).
-  defp held?(_unit, %{origin: %UnknownAtom{}}, _policy, _counted, _now), do: true
-
   defp held?(unit, run, policy, counted, now) do
-    Map.has_key?(policy.held, unit.stamp) or Map.has_key?(counted, {unit.stamp, unit.kind}) or
+    foreign?(run) or Map.has_key?(policy.held, unit.stamp) or
+      Map.has_key?(counted, {unit.stamp, unit.kind}) or
       case age_rule(unit, run, policy) do
         {_rule, days, true} -> not expired?(newest_mtime(unit), days, now)
         {_rule, _days, false} -> false
@@ -1661,10 +1661,10 @@ defmodule KilnCMS.Backups.Retention do
       Enum.any?(unit.partials, &(&1 >= now - @partial_grace_s))
   end
 
-  # A run of an origin this release doesn't know (#2225): a foreign set a
-  # later release recorded, which is never pruned.
-  defp foreign?(%{origin: %UnknownAtom{}}), do: true
-  defp foreign?(_run_or_nil), do: false
+  # A set a rescan found (#3838), or one of an origin this release doesn't
+  # know (#2225): never pruned.
+  defp foreign?(%{origin: _origin} = run), do: Run.foreign?(run)
+  defp foreign?(_none), do: false
 
   defp unrecorded?(nil, _kind), do: true
   defp unrecorded?(%{status: :skipped}, _kind), do: true
@@ -2497,9 +2497,12 @@ defmodule KilnCMS.Backups.Retention do
   defp remote_size(bytes) when is_integer(bytes) and bytes >= 0, do: bytes
   defp remote_size(_unknown), do: 0
 
+  @doc false
   # The later of the two, so a tie, or a store that reset the mtime to the
-  # upload's, errs toward keeping.
-  defp remote_age(mtime, stamp, now) do
+  # upload's, errs toward keeping. A rescan dates a listed file the same way
+  # (`KilnCMS.Backups.Rescan`).
+  @spec remote_age(term(), String.t(), integer()) :: integer()
+  def remote_age(mtime, stamp, now) do
     at =
       case Artifact.parse_stamp(stamp) do
         {:ok, at} -> DateTime.to_unix(at)
@@ -2863,9 +2866,8 @@ defmodule KilnCMS.Backups.Retention do
   @doc false
   # The last look before a unit goes: `:ok`, or `{:skip, why}` when the stamp
   # gained a work directory or a marker, a pre-operation hold keeps it now
-  # (#2228), its Run is running or of an origin this release doesn't know
-  # (#2225), or its holds or Run can't be read (or anything about the stamp
-  # can't be seen: keep).
+  # (#2228), its Run is running or a foreign set (#2225, #3838), or its holds
+  # or Run can't be read (or anything about the stamp can't be seen: keep).
   @spec recheck(Path.t(), String.t()) :: :ok | {:skip, atom()}
   def recheck(dir, stamp) do
     cond do
@@ -2895,8 +2897,7 @@ defmodule KilnCMS.Backups.Retention do
   defp recheck_run(stamp) do
     case Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error) do
       {:ok, %{status: :running}} -> {:skip, :in_flight}
-      {:ok, %{origin: %UnknownAtom{}}} -> {:skip, :foreign}
-      {:ok, _run_or_nil} -> :ok
+      {:ok, run} -> if foreign?(run), do: {:skip, :foreign}, else: :ok
       {:error, _} -> {:skip, :unreadable_run}
     end
   end

@@ -120,6 +120,11 @@ the backup off for that operation; it then runs at once with a warning.
   `executing` therefore reopens the form only for an admin `RestoreHold`
   doesn't hold. A `:running` hold whose job was killed becomes
   `operation_failed` (`swept:killed`) at once rather than after 24 hours.
+- A delete request and every reopen of its form (the job's own, the sweep's)
+  take one Postgres advisory lock per form (#3852). A request that finds the
+  form closed by a killed delete no sweep has handled records `was_active`
+  from it, so the form still opens again if the second delete doesn't
+  happen. Jobs that can't be read refuse the request and put off the reopen.
 - The per-item **Purge** button and the nightly trash purge still delete
   without a backup.
 - A refused hold's backup ages out like any other once its `.keep` is gone.

@@ -338,6 +338,8 @@ defmodule KilnCMSWeb.BackupLive do
        |> assign(:status_failed?, false)
        |> assign(:status_ref, nil)
        |> assign(:importing?, false)
+       |> assign(:rescanning?, false)
+       |> assign(:rescan, nil)
        |> mark_report_notices_read()
        |> load_status()
        |> load_in_flight()
@@ -424,6 +426,14 @@ defmodule KilnCMSWeb.BackupLive do
     do: {:noreply, push_navigate(socket, to: KilnCMSWeb.AccessDenied.path(:platform))}
 
   @impl true
+  def handle_event("rescan", _params, socket) do
+    cond do
+      not KilnCMSWeb.LiveUserAuth.platform_admin?(socket) -> deny(socket)
+      socket.assigns.rescanning? -> {:noreply, socket}
+      true -> if_origin_allowed(socket, &{:noreply, start_rescan(&1)})
+    end
+  end
+
   def handle_event("backup_now", _params, socket) do
     if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
       if_origin_allowed(socket, &start_backup/1)
@@ -1120,6 +1130,23 @@ defmodule KilnCMSWeb.BackupLive do
   def handle_async(:import, {:exit, _reason}, socket),
     do: {:noreply, assign(socket, :importing?, false)}
 
+  # The rescan (#3838) ended: its result under the button, and its sets in
+  # the list. Shown to a platform admin only, as it was asked for by one.
+  def handle_async(:rescan, result, socket) do
+    if KilnCMSWeb.LiveUserAuth.platform_admin?(socket) do
+      rescan =
+        case result do
+          {:ok, rescan} -> rescan
+          {:exit, _reason} -> {:error, :crashed}
+        end
+
+      {:noreply,
+       socket |> assign(rescanning?: false, rescan: rescan) |> load_history() |> load_status()}
+    else
+      deny(socket)
+    end
+  end
+
   # What the backup directory holds (#2416, #2417), applied to the rows on the
   # page NOW: a read started for another page fills nothing here. A refresh
   # that came in while it ran asks for one more.
@@ -1181,6 +1208,17 @@ defmodule KilnCMSWeb.BackupLive do
     else
       deny(socket)
     end
+  end
+
+  # `Backups.rescan/2` checks everything again, and goes on by itself if this
+  # page goes away.
+  defp start_rescan(socket) do
+    user = socket.assigns.current_user
+    context = socket.assigns[:security_context] || %{}
+
+    socket
+    |> assign(rescanning?: true, rescan: nil)
+    |> start_async(:rescan, fn -> Backups.rescan(user, context: context) end)
   end
 
   # CONNECTED mounts only: the disconnected render is a throwaway GET that
@@ -2068,6 +2106,8 @@ defmodule KilnCMSWeb.BackupLive do
           disk={@disk}
           dir_id={@dir_id}
           downloads={@downloads}
+          rescanning?={@rescanning?}
+          rescan={@rescan}
           origin_refusal={@origin_refusal}
           expected={if @status, do: @status.expected, else: Backups.expected_components()}
         />
@@ -2408,14 +2448,54 @@ defmodule KilnCMSWeb.BackupLive do
     default: false,
     doc: "the holds couldn't be read, so `holds` says nothing of what is held"
 
+  attr :rescanning?, :boolean, default: false, doc: "a rescan this page asked for is running"
+
+  attr :rescan, :any,
+    default: nil,
+    doc: "what `Backups.rescan/2` answered (#3838), nil before one ran"
+
   defp history(assigns) do
     assigns = assign(assigns, :last_page, last_page(assigns.run_count))
 
     ~H"""
     <section id="backup-history" class="rounded-lg border border-base-content/10 p-4">
-      <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
-        {gettext("History")}
-      </h2>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
+          {gettext("History")}
+        </h2>
+        <div :if={is_nil(@origin_refusal)} class="flex items-center gap-2">
+          <button
+            id="backup-rescan"
+            type="button"
+            phx-click="rescan"
+            disabled={@rescanning?}
+            data-confirm={
+              gettext(
+                "Look for backups that aren't in history, in this server's backup directory and on every destination? A backup found on a destination is added for good: its history entry can't be removed, and it is never deleted automatically. If another site keeps its backups in the same place, those are added too."
+              )
+            }
+            class="btn btn-ghost btn-sm"
+          >
+            <.icon
+              name="hero-arrow-path"
+              class={["size-4", @rescanning? && "motion-safe:animate-spin"]}
+            />
+            {if @rescanning?, do: gettext("Rescanning…"), else: gettext("Rescan")}
+          </button>
+          <.help_tip
+            id="backup-rescan-help"
+            label={gettext("About Rescan")}
+            title={gettext("Find backups that aren't listed")}
+            learn_more={docs_url("backups.md#rescan-for-backups-missing-from-history")}
+          >
+            {gettext(
+              "Looks in this server's backup directory and on every destination. It only reads the destinations. A backup less than a day old, or whose copies differ, is left out until a later rescan."
+            )}
+          </.help_tip>
+        </div>
+      </div>
+
+      <.rescan_result rescanning?={@rescanning?} rescan={@rescan} />
 
       <%!-- The last-good stamps even when the marked run is off this page of
             the history (#2542). Read from this node's directory, which may be
@@ -2595,6 +2675,17 @@ defmodule KilnCMSWeb.BackupLive do
             >
               {gettext(
                 "Cron's scripts/backup.sh made this backup and the app found it on disk. The app didn't check it with pg_restore; run scripts/backup.sh verify on the server to check the newest backup."
+              )}
+            </.help_tip>
+            <.help_tip
+              :if={run.origin == :found}
+              id={"found-help-#{run.id}"}
+              label={gettext("About backups found on a destination")}
+              title={gettext("Found on a destination")}
+              learn_more={docs_url("backups.md#rescan-for-backups-missing-from-history")}
+            >
+              {gettext(
+                "A rescan found this backup. This installation didn't make it, so it was not checked, and it is never deleted automatically. To delete it, delete its files on the destination."
               )}
             </.help_tip>
             <a
@@ -2991,6 +3082,160 @@ defmodule KilnCMSWeb.BackupLive do
     end)
   end
 
+  attr :rescanning?, :boolean, required: true
+  attr :rescan, :any, required: true
+
+  # What a rescan did (#3838): counts, each destination that couldn't be
+  # scanned, what was added and what was not. The live region is always there,
+  # so a screen reader hears it change.
+  defp rescan_result(assigns) do
+    ~H"""
+    <div id="backup-rescan-result" role="status" class="text-sm">
+      <p :if={@rescanning?} class="mt-3 text-xs text-base-content/70">
+        {gettext("Looking for backups. This can take up to 10 minutes; you can leave this page.")}
+      </p>
+      <%= case @rescan do %>
+        <% {:ok, result} -> %>
+          <div class="mt-3 space-y-2 rounded-md bg-base-content/5 p-3">
+            <p data-role="rescan-summary" class="font-medium">{rescan_summary(result)}</p>
+            <p :if={result.local.error} data-role="rescan-local-error" class="text-xs text-error-ink">
+              {gettext(
+                "This server's backup directory couldn't be read, so nothing found on a destination was added. The server log says why."
+              )}
+            </p>
+            <p
+              :if={result.local.summary && result.local.summary.failed > 0}
+              data-role="rescan-import-failed"
+              class="text-xs text-error-ink"
+            >
+              {ngettext(
+                "%{count} backup in this server's backup directory couldn't be imported. The server log says why.",
+                "%{count} backups in this server's backup directory couldn't be imported. The server log says why.",
+                result.local.summary.failed
+              )}
+            </p>
+            <ul
+              :if={Enum.any?(result.destinations, &(&1.state != :listed))}
+              class="space-y-1 text-xs"
+            >
+              <li
+                :for={store <- result.destinations}
+                :if={store.state != :listed}
+                data-role="rescan-destination"
+                data-state={store.state}
+                class={store.state == :failed && "text-error-ink"}
+              >
+                <span class="font-medium">{store.label}</span>: {rescan_store_error(store)}
+              </li>
+            </ul>
+            <ul :if={rescan_notes(result.counts) != []} class="space-y-1 text-xs text-base-content/70">
+              <li :for={{key, note} <- rescan_notes(result.counts)} data-role={"rescan-#{key}"}>
+                {note}
+              </li>
+            </ul>
+            <ul :if={result.not_recorded != []} class="space-y-1 text-xs text-warning-ink">
+              <li
+                :for={set <- result.not_recorded}
+                data-role="rescan-not-recorded"
+                data-reason={set.reason}
+              >
+                <span class="font-mono">{set.stamp}</span>
+                ({Enum.join(set.destinations, ", ")}): {rescan_reason(set)}
+              </li>
+            </ul>
+          </div>
+        <% {:error, reason} -> %>
+          <p data-role="rescan-error" class="mt-3 text-xs text-error-ink">{rescan_error(reason)}</p>
+        <% nil -> %>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp rescan_summary(result) do
+    imported = if result.local.summary, do: result.local.summary.imported, else: 0
+
+    case imported + result.counts.registered do
+      0 ->
+        gettext("Rescan finished: no new backups were added.")
+
+      count ->
+        ngettext(
+          "Rescan finished: %{count} backup was added to history.",
+          "Rescan finished: %{count} backups were added to history.",
+          count
+        )
+    end
+  end
+
+  # `[{key, text}]` of the counts that say something was left out.
+  defp rescan_notes(counts) do
+    [
+      {:known, counts.known,
+       ngettext(
+         "%{count} backup on the destinations was already in history.",
+         "%{count} backups on the destinations were already in history.",
+         counts.known
+       )},
+      {:pending, counts.pending,
+       ngettext(
+         "%{count} backup is less than a day old or still being read on this server. Rescan again later.",
+         "%{count} backups are less than a day old or still being read on this server. Rescan again later.",
+         counts.pending
+       )},
+      {:remaining, counts.remaining,
+       ngettext(
+         "%{count} more backup was found. Rescan again to add it.",
+         "%{count} more backups were found. Rescan again to add them.",
+         counts.remaining
+       )},
+      {:skipped, counts.skipped,
+       ngettext(
+         "%{count} backup was skipped: its name has an impossible or future date.",
+         "%{count} backups were skipped: their names have an impossible or future date.",
+         counts.skipped
+       )}
+    ]
+    |> Enum.filter(fn {_key, count, _text} -> count > 0 end)
+    |> Enum.map(fn {key, _count, text} -> {key, text} end)
+  end
+
+  defp rescan_store_error(%{state: :unsupported}),
+    do: gettext("can't be scanned: this kind of destination can't list its files.")
+
+  defp rescan_store_error(%{error: error}),
+    do: gettext("couldn't be scanned: %{error}", error: error)
+
+  defp rescan_reason(%{reason: :conflicting}),
+    do:
+      gettext(
+        "not added, because its copies couldn't be matched: their files or sizes differ, or a destination doesn't tell the sizes. They may be backups of two different sites, so check before you delete either."
+      )
+
+  defp rescan_reason(%{reason: :failed}),
+    do: gettext("not added, because it couldn't be written. The server log says why.")
+
+  defp rescan_reason(%{detail: detail}),
+    do: gettext("not added, because it isn't complete: %{detail}", detail: detail)
+
+  defp rescan_error(:console_shares_origin), do: console_origin_flash()
+  defp rescan_error(:forbidden), do: gettext("Only a platform admin can rescan for backups.")
+
+  defp rescan_error(:already_running),
+    do: gettext("A rescan is already running. Wait for it to end, then try again.")
+
+  defp rescan_error(:audit_failed),
+    do:
+      gettext(
+        "The security log couldn't be written, so nothing found on a destination was added. Try again."
+      )
+
+  defp rescan_error(_reason),
+    do:
+      gettext(
+        "The rescan failed, and nothing found on a destination was added. The server log says why."
+      )
+
   defp unverified_import?(%{origin: :imported, artifacts: [_ | _] = artifacts}),
     do: not Enum.all?(artifacts, & &1.verified)
 
@@ -3057,6 +3302,7 @@ defmodule KilnCMSWeb.BackupLive do
   # Anything still out that may change what the page shows.
   defp busy?(assigns) do
     is_nil(assigns.status) or assigns.status_loading? or assigns.importing? or
+      assigns.rescanning? or
       assigns.disk.running? or assigns.disk.dirty?
   end
 
@@ -3082,6 +3328,7 @@ defmodule KilnCMSWeb.BackupLive do
   # Who asked. `schedule` waits for in-app schedules (#2219); anything else
   # (an older or hand-set `BACKUP_TRIGGER`) shows as recorded.
   defp trigger_label("manual"), do: gettext("Manual")
+  defp trigger_label("rescan"), do: gettext("Imported")
   defp trigger_label("cron"), do: gettext("Cron")
   defp trigger_label("console"), do: gettext("Console")
   defp trigger_label("schedule"), do: gettext("Scheduled")
@@ -3339,7 +3586,7 @@ defmodule KilnCMSWeb.BackupLive do
   defp verified_label(%{artifacts: artifacts, origin: origin}) do
     cond do
       Enum.all?(artifacts, & &1.verified) -> gettext("Verified")
-      origin == :imported -> gettext("unverified (imported)")
+      origin in [:imported, :found] -> gettext("unverified (imported)")
       true -> gettext("Not verified")
     end
   end

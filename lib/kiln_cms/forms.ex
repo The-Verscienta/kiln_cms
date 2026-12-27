@@ -404,6 +404,7 @@ defmodule KilnCMS.Forms do
       # Before the honeypot, like the schedule: what the form is, not what
       # was sent, so a bot and a person read the same answer.
       uploads != :on and Uploads.required_file_field?(%{fields: form_fields}) ->
+        if uploads == :off and not honeypot_tripped?(params), do: Gate.files_refused(form)
         {:error, no_files(uploads)}
 
       honeypot_tripped?(params) ->
@@ -433,7 +434,7 @@ defmodule KilnCMS.Forms do
   # Everything past the honeypot. The files are read last (`take_files/3`):
   # after every other field, their own sizes, and human verification.
   defp accept(form, form_fields, params, context, opts) do
-    with {:ok, coerced, discarded} <- coerce(form_fields, params, context),
+    with {:ok, coerced, discarded} <- form_fields |> coerce(params, context) |> file_refusal(form),
          {data, candidates} = split_uploads(coerced),
          :ok <- within_total(candidates),
          {:ok, challenge} <- verify(form, params, opts),
@@ -451,6 +452,15 @@ defmodule KilnCMS.Forms do
       end
     end
   end
+
+  # A file sent to a form that takes none now: its site hears of it when that is
+  # because its own human-verification settings can't be used (#4017).
+  defp file_refusal({:error, errors} = refused, form) do
+    if @uploads_off in Map.values(errors), do: Gate.files_refused(form)
+    refused
+  end
+
+  defp file_refusal(coerced, _form), do: coerced
 
   # A submission without files may be *held* when its human check was not
   # passed (no token, another host, a provider that is down): stored as spam

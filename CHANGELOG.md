@@ -126,6 +126,18 @@ Every summary line below that was shortened links to its own entry there.
 - **API clients that validate against the OpenAPI document strictly: after a rollback to this release, `state` and `audience` can answer a value outside the documented list.**
   Accounts and records holding such a value then need an admin; a role chosen or an audience dropped here is not put back by rolling forward. No migration.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#roles-audiences-and-states-upgrade))
+- **If a script confirms an admin allowlist, pass `socket_ip` as well as `client_ip`. Save any list that is waiting for confirmation again after the upgrade.**
+  Lists that lapsed under an earlier release are recorded in the security log at the first run after the upgrade. One expand-only migration.
+  ([#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirmation-upgrade))
+- **A field sync file that uses the new sub-field and link-field inputs is refused by 1.18.x and older.**
+  After a rollback, the older release draws the default input and clears the choice the next time that field is saved. No migration.
+  ([#3944](https://github.com/The-Verscienta/kiln_cms/issues/3944) · [long form](docs/changelog/unreleased.md#row-editor-inputs-upgrade))
+- **After a rescan has added a backup from a destination, don't roll back past v1.14.0.**
+  Older releases can't read that entry in History. v1.14.0 to v1.18.1 can. No migration.
+  ([#3838](https://github.com/The-Verscienta/kiln_cms/issues/3838) · [long form](docs/changelog/unreleased.md#backup-rescan-rollback))
+- **A new security alert kind, `form_check_unusable`, is on by default; existing webhook endpoints don't receive it until an admin ticks it, and a site whose alerts go only by webhook reads Review on the security posture page until then.**
+  No migration, no setting.
+  ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert-upgrade))
 
 ### Added
 
@@ -198,6 +210,18 @@ Every summary line below that was shortened links to its own entry there.
 - **A platform admin can rotate the ML-DSA-65 key Kiln generated, at Configure → Outbound → Content signing or from a shell, and what the old key signed keeps verifying.**
   Save the new public key outside the database. Rotating doesn't revoke: if the key leaked, also list its id in `KILN_PROVENANCE_REVOKED_KEY_IDS`. No migration.
   ([#3829](https://github.com/The-Verscienta/kiln_cms/issues/3829) · [long form](docs/changelog/unreleased.md#ml-dsa-key-rotation))
+- **Kiln tells a site's admins when a withdrawn page is still shown.**
+  When a page check ends "Still shown" after a withdrawal, they get a notification, and an email if they have webhook failure emails on.
+  ([#3980](https://github.com/The-Verscienta/kiln_cms/issues/3980) · [long form](docs/changelog/unreleased.md#withdrawn-page-still-shown))
+- **Rescan finds backups on your destinations that aren't in History, and adds them.**
+  Select **Rescan** on the Backups page, or run `bin/backup rescan --destinations`. An added backup is never deleted automatically, and its entry can't be removed.
+  ([#3838](https://github.com/The-Verscienta/kiln_cms/issues/3838) · [long form](docs/changelog/unreleased.md#backup-rescan-destinations))
+- **More editor inputs inside rows, items and connections.**
+  A number with a minimum and a maximum can be a slider, an item's relationship a dropdown list, and a link field radio buttons, buttons or a several-lines box.
+  ([#3944](https://github.com/The-Verscienta/kiln_cms/issues/3944) · [long form](docs/changelog/unreleased.md#row-editor-inputs))
+- **A site's admins get a security alert, `form_check_unusable`, when the site's own human-verification settings can't be used and its forms hold every entry in Spam.**
+  Once per site until the settings are saved again. On by default for bell and email; webhooks must opt in.
+  ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert))
 
 ### Changed
 
@@ -260,6 +284,12 @@ Every summary line below that was shortened links to its own entry there.
 - **The security log shows more stored values as words, and every metadata key has a label.**
   A two-step sign-in requirement changed from the server console reads "the server operator"; the two-step sign-in page uses the log's wording. The CSV is unchanged.
   ([#3943](https://github.com/The-Verscienta/kiln_cms/issues/3943) · [long form](docs/changelog/unreleased.md#security-log-value-labels))
+- **Confirming a new admin allowlist also checks your page's live connection and that the current list hasn't changed; a list that lapses is recorded; and a refused collaboration connection reloads the page.**
+  Splitting a range into parts that cover the same addresses no longer needs a confirmation.
+  ([#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) · [long form](docs/changelog/unreleased.md#admin-allowlist-confirmation))
+- **The releasing guide describes how a security fix is built privately and released.**
+  A fix stays in the advisory's private fork until its release and advisory are ready, then all of it goes public in one window.
+  ([#3920](https://github.com/The-Verscienta/kiln_cms/issues/3920) · [long form](docs/changelog/unreleased.md#security-releases-guide))
 
 ### Fixed
 
@@ -440,12 +470,21 @@ Every summary line below that was shortened links to its own entry there.
 - **A retention pass on an SFTP destination looks up a path with accented folder names once, not for every file.**
   A folder renamed during the pass is found again, and a missing folder never reads as "nothing to prune".
   ([#3765](https://github.com/The-Verscienta/kiln_cms/issues/3765) · [long form](docs/changelog/unreleased.md#sftp-retention-one-lookup))
+- **A form whose delete was interrupted opens again when a second delete doesn't go through either, and a failed deletion no longer says a backup is kept when none is.**
+  Kiln also refuses the request when it can't read which operations are already waiting.
+  ([#3852](https://github.com/The-Verscienta/kiln_cms/issues/3852) · [long form](docs/changelog/unreleased.md#pre-operation-backup-edge-cases))
+- **An MCP content tool that loses a race to another write says so instead of "could not be found".**
+  Nothing was written: read the record again and retry. A trashed record is still not found.
+  ([#4070](https://github.com/The-Verscienta/kiln_cms/issues/4070) · [long form](docs/changelog/unreleased.md#mcp-write-conflict))
 
 ### Security
 
 - **A release image isn't published while its dependency audit fails, and the audit runs every night.**
   It covers every Mix and npm lockfile; npm install scripts are off, and every GitHub Action is pinned to a commit.
   ([#3908](https://github.com/The-Verscienta/kiln_cms/issues/3908) · [#3910](https://github.com/The-Verscienta/kiln_cms/issues/3910) · [#3911](https://github.com/The-Verscienta/kiln_cms/issues/3911) · [long form](docs/changelog/unreleased.md#dependency-audit-release-gate))
+- **`ash` 3.42.1 → 3.43.0 and `ash_json_api` 1.8.0 → 1.9.0 fix seven upstream advisories (one high).**
+  Array parameters are now written `tag_ids[]` in the OpenAPI document, as requests already spell them. No migration and no new setting.
+  ([long form](docs/changelog/unreleased.md#ash-3-43-advisories))
 
 ## [1.18.1] - 2026-12-23
 

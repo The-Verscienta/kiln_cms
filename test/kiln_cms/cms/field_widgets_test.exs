@@ -59,18 +59,6 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.allowed(field(%{field_type: :reference, multiple: true})) == []
     end
 
-    test "a link field and an item type have no choice, whatever their type" do
-      parent = Ecto.UUID.generate()
-
-      for owner <- [:link_of_id, :flex_of_id] do
-        select = field(%{:field_type => :select, :options => ~w(a b), owner => parent})
-        text = field(%{:field_type => :text, :format => :plain, owner => parent})
-
-        assert FieldWidgets.allowed(select) == []
-        assert FieldWidgets.allowed(text) == []
-      end
-    end
-
     test "every other core type has no choice" do
       for type <- [:string, :boolean, :date, :datetime, :url, :media, :group] do
         assert FieldWidgets.allowed(field(%{field_type: type})) == [], "#{type}"
@@ -174,15 +162,18 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.allowed(%{field_type: :text, group_of_id: Ecto.UUID.generate()}) == []
     end
 
-    # The slider's set and clear buttons name a top-level field: a number
-    # keeps the number input, with no choice to store.
-    test "a number has no choice, bounded or not" do
-      for type <- [:integer, :float],
-          validation <- [nil, %{"min" => 0, "max" => 10}] do
-        number = sub(%{field_type: type, validation: validation})
+    # #3944: as at the top level, a slider only while both ends are set.
+    test "a number: a slider once it has a minimum and a maximum" do
+      for type <- [:integer, :float] do
+        bounded = sub(%{field_type: type, validation: %{"min" => 0, "max" => 10}})
+        assert FieldWidgets.allowed(bounded) == ~w(number slider)
+        assert FieldWidgets.default(bounded) == "number"
 
-        assert FieldWidgets.allowed(number) == []
-        assert FieldWidgets.resolve(Map.put(number, :widget, "slider")) == nil
+        for validation <- [nil, %{}, %{"min" => 0}, %{"max" => 10}] do
+          number = sub(%{field_type: type, validation: validation, widget: "slider"})
+          assert FieldWidgets.allowed(number) == ~w(number)
+          assert FieldWidgets.effective(number) == "number"
+        end
       end
     end
 
@@ -195,8 +186,11 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.allowed(sub(%{field_type: :integer, multiple: true})) == []
     end
 
-    test "an item's reference sub-field keeps its picker: no choice" do
-      assert FieldWidgets.allowed(sub(%{field_type: :reference, target_type: "page"})) == []
+    test "an item's reference: the search or a dropdown" do
+      reference = sub(%{field_type: :reference, target_type: "page"})
+      assert FieldWidgets.allowed(reference) == ~w(autocomplete dropdown)
+      assert FieldWidgets.default(reference) == "autocomplete"
+      assert FieldWidgets.allowed(Map.put(reference, :multiple, true)) == []
     end
 
     test "every other type has no choice" do
@@ -219,6 +213,38 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.effective(sub(%{field_type: :select, options: many, widget: "buttons"})) ==
                "dropdown"
     end
+  end
+
+  # A detail of a connection (#3944), drawn by `ReferencePicker.link_inputs/1`.
+  describe "a link field (link_of_id)" do
+    defp link(attrs), do: field(Map.put(attrs, :link_of_id, Ecto.UUID.generate()))
+
+    test "a select: dropdown, radios, buttons" do
+      select = link(%{field_type: :select, options: ~w(a b)})
+      assert FieldWidgets.allowed(select) == ~w(dropdown radios buttons)
+      assert FieldWidgets.default(select) == "dropdown"
+      assert FieldWidgets.allowed(Map.put(select, :multiple, true)) == []
+    end
+
+    test "plain text starts on one line, as a connection's row always drew it" do
+      text = link(%{field_type: :text, format: :plain})
+      assert FieldWidgets.allowed(text) == ~w(single_line textarea)
+      assert FieldWidgets.default(text) == "single_line"
+      assert FieldWidgets.allowed(link(%{field_type: :text, format: :rich})) == []
+    end
+
+    test "everything else has no choice, a bounded number included" do
+      bounds = %{"min" => 0, "max" => 10}
+
+      for type <- [:string, :integer, :float, :boolean, :date, :datetime, :url] do
+        assert FieldWidgets.allowed(link(%{field_type: type, validation: bounds})) == []
+      end
+    end
+  end
+
+  test "an item type itself has no choice" do
+    type = field(%{field_type: :group, flex_of_id: Ecto.UUID.generate()})
+    assert FieldWidgets.allowed(type) == []
   end
 
   describe "resolve/1" do

@@ -532,6 +532,11 @@ defmodule KilnCMSWeb.BackupLogLive do
       <p :if={@run.origin == :imported} id="backup-log-imported" class="text-xs text-base-content/70">
         {gettext("A backup made by scripts/backup.sh. Its full output is in the host's cron log.")}
       </p>
+      <p :if={@run.origin == :found} id="backup-log-found" class="text-xs text-base-content/70">
+        {gettext(
+          "A backup a rescan found on a destination. This installation didn't make it, so there is no log of how it was made."
+        )}
+      </p>
       <p
         :if={@live?}
         id="backup-log-live"

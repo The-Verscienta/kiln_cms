@@ -37,11 +37,12 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
       (`Operations.dead?/1`, no `settled: true` on the job: a deploy or
       the job's time limit killed it mid-operation, #3840): at once,
       `:operation_failed` with the error `swept:killed`, and the site's
-      page hears `:failed` (`operation_failed: true`). The hold and its
-      `.keep` stay, as for `swept:stuck`.
+      page hears `:failed` (`operation_failed: true`, `backup_held: true`).
+      The hold and its `.keep` stay, as for `swept:stuck`.
 
-  After the holds, `KilnCMS.Backups.Before.Operations.reopen_orphans/0`
-  handles the operations whose job was killed: it reopens, as the admin who
+  After the holds, `KilnCMS.Backups.Before.Operations.reopen_orphans/1`
+  handles the operations whose job was killed, for up to a minute a pass
+  (the next goes on where it stopped): it reopens, as the admin who
   asked, a form whose delete never started, and tells the site's page
   (`KilnCMS.Backups.Before.Orphans`). That is the one write here made as a
   person, through the form's own policies.
@@ -79,9 +80,9 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
   @killed "swept:killed"
 
   @impl Oban.Worker
-  def perform(%Oban.Job{}) do
+  def perform(%Oban.Job{} = job) do
     result = sweep(DateTime.utc_now())
-    Operations.reopen_orphans()
+    Operations.reopen_orphans(job_id: job.id)
     result
   end
 
@@ -188,7 +189,8 @@ defmodule KilnCMS.Backups.OperationHoldSweepWorker do
         status: :failed,
         reason: :killed_running,
         message: Before.describe(:killed_running),
-        operation_failed: true
+        operation_failed: true,
+        backup_held: true
       })
     end
   end
