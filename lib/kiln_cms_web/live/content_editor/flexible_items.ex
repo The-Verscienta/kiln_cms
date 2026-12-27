@@ -310,16 +310,34 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
           {:ok, [map()]} | :error
   def put_value(items, definition, id, sub_name, field_type, value)
       when field_type in [:media, :reference] do
+    update_value(items, definition, id, sub_name, fn
+      %{field_type: :reference} = sub when field_type == :reference ->
+        if ReferenceValues.polymorphic?(sub),
+          do: {:ok, ReferenceValues.untokenize(value)},
+          else: {:ok, value}
+
+      %{field_type: ^field_type} ->
+        {:ok, value}
+
+      _another_type ->
+        :error
+    end)
+  end
+
+  @doc """
+  What `fun` answers set on the single-valued sub-field `sub_name` of the item
+  `id`, in its content or its `_settings`. `fun` gets the sub-field's
+  definition and returns `{:ok, value}` or `:error`. `:error` too for an item
+  that is gone, a sub-field the item's type does not have and a `multiple` one.
+  """
+  @spec update_value([map()], map(), String.t(), String.t(), (map() -> {:ok, term()} | :error)) ::
+          {:ok, [map()]} | :error
+  def update_value(items, definition, id, sub_name, fun) do
     with {item, index} <- find(items, id),
          %{} = item_type <- type(definition, item),
-         %{field_type: ^field_type} = sub <-
-           Enum.find(FieldDefinition.group_fields(item_type), &(&1.name == sub_name)),
-         true <- Map.get(sub, :multiple) != true do
-      value =
-        if field_type == :reference and ReferenceValues.polymorphic?(sub),
-          do: ReferenceValues.untokenize(value),
-          else: value
-
+         %{} = sub <- Enum.find(FieldDefinition.group_fields(item_type), &(&1.name == sub_name)),
+         true <- Map.get(sub, :multiple) != true,
+         {:ok, value} <- fun.(sub) do
       {:ok, List.replace_at(items, index, put_sub(item, sub, value))}
     else
       _no_such_sub_field -> :error

@@ -3787,20 +3787,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # minimum (the value a slider would start on), "Clear" stores none. The
   # event names only the field, never a value, so a forged one can't write
   # anything the slider itself couldn't; and only a field whose widget is a
-  # slider answers it.
-  def handle_event("number_field_set", %{"field" => name}, socket) when is_binary(name) do
-    case slider_field(socket, name) do
-      %{validation: %{"min" => min}} -> {:noreply, put_custom_field_param(socket, name, min)}
-      _not_a_slider -> {:noreply, socket}
-    end
-  end
+  # slider answers it. A slider in a group's row or a flexible item (#3944)
+  # names its cell as well (`slider_target/1`), resolved the same way.
+  def handle_event("number_field_set", params, socket),
+    do: {:noreply, put_slider(socket, slider_target(params), :set)}
 
-  def handle_event("number_field_clear", %{"field" => name}, socket) when is_binary(name) do
-    case slider_field(socket, name) do
-      %{required: false} -> {:noreply, put_custom_field_param(socket, name, "")}
-      _required_or_not_a_slider -> {:noreply, socket}
-    end
-  end
+  def handle_event("number_field_clear", params, socket),
+    do: {:noreply, put_slider(socket, slider_target(params), :clear)}
 
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
@@ -5718,19 +5711,88 @@ defmodule KilnCMSWeb.ContentEditorLive do
     )
   end
 
-  # The definition of the editable top-level field `name` when it is a number
-  # drawn as a slider, with its `validation` normalized; nil otherwise.
-  defp slider_field(socket, name) do
-    definition =
-      Enum.find(socket.assigns.field_definitions, fn definition ->
-        definition.name == name and definition.field_type in [:integer, :float] and
-          FieldWidgets.effective(definition) == "slider"
-      end)
+  # Which slider a "Set a value" or "Clear" button belongs to (#3944):
+  #
+  #   * `{:item, address, sub}`: a sub-field of the flexible item at an `_id`
+  #     address, nested or not;
+  #   * `{:cell, group, index, sub}`: a sub-field of a group, in the row at
+  #     `index`, or `nil` for a group that holds one object;
+  #   * `{:field, name}`: a field of the record.
+  #
+  # A payload that names a cell badly is `:error`, never read as the top-level
+  # field that happens to share the name.
+  defp slider_target(%{"at" => at, "field" => sub}) when is_binary(at) and is_binary(sub),
+    do: {:item, at, sub}
 
-    if definition && custom_field_editable?(socket, name, &(&1 == definition)),
-      do: %{definition | validation: FieldConstraints.normalize(definition.validation)},
-      else: nil
+  defp slider_target(%{"at" => _at}), do: :error
+
+  defp slider_target(%{"field" => group, "sub" => sub, "index" => index})
+       when is_binary(group) and is_binary(sub) and is_binary(index) do
+    case Integer.parse(index) do
+      {index, ""} when index >= 0 -> {:cell, group, index, sub}
+      _other -> :error
+    end
   end
+
+  defp slider_target(%{"index" => _index}), do: :error
+
+  defp slider_target(%{"field" => group, "sub" => sub}) when is_binary(group) and is_binary(sub),
+    do: {:cell, group, nil, sub}
+
+  defp slider_target(%{"sub" => _sub}), do: :error
+  defp slider_target(%{"field" => name}) when is_binary(name), do: {:field, name}
+  defp slider_target(_params), do: :error
+
+  # Every target is looked up in the live form and definitions now, behind the
+  # same gate as any other edit of the field (`custom_field_editable?/3`, asked
+  # of the top-level field that holds the cell). One that is not there, or is
+  # no slider, changes nothing.
+  defp put_slider(socket, {:field, name}, op) do
+    definition = Enum.find(socket.assigns.field_definitions, &(&1.name == name))
+
+    with %{} <- definition,
+         true <- custom_field_editable?(socket, name, &(&1 == definition)),
+         false <- op == :clear and definition.required,
+         {:ok, value} <- slider_value(definition, op) do
+      put_custom_field_param(socket, name, value)
+    else
+      _unchanged -> socket
+    end
+  end
+
+  defp put_slider(socket, {:cell, name, index, sub}, op) do
+    with true <- custom_field_editable?(socket, name, &(&1.field_type == :group)),
+         %{} = definition <- Enum.find(socket.assigns.field_definitions, &(&1.name == name)),
+         posted = GroupRows.posted(socket.assigns.form, name),
+         {:ok, updated} <-
+           GroupRows.update_cell(posted, definition, index, sub, &slider_value(&1, op)) do
+      put_custom_field_param(socket, name, updated)
+    else
+      _unchanged -> socket
+    end
+  end
+
+  defp put_slider(socket, {:item, address, sub}, op) do
+    update_flexible_item(socket, address, fn items, definition, id ->
+      FlexibleItems.update_value(items, definition, id, sub, &slider_value(&1, op))
+    end)
+  end
+
+  defp put_slider(socket, :error, _op), do: socket
+
+  # What a slider's button stores: the field's minimum, or nothing. A cell is
+  # cleared even when its sub-field is required, as its number box could be:
+  # a blank row is dropped on save, and the save names what a filled one lacks.
+  defp slider_value(%{field_type: type} = definition, op) when type in [:integer, :float] do
+    with "slider" <- FieldWidgets.effective(definition),
+         %{"min" => min} <- FieldConstraints.normalize(definition.validation) do
+      {:ok, if(op == :set, do: min, else: "")}
+    else
+      _not_a_slider -> :error
+    end
+  end
+
+  defp slider_value(_definition, _op), do: :error
 
   # The same gate for a single media field (#2054).
   defp field_media_editable?(socket, name) do
