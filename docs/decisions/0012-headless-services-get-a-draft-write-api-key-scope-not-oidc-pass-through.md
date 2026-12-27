@@ -123,6 +123,13 @@ plain `401` (it is revoked either way); the grace only withholds the alarm. The
 cost of the rule, accepted: a service that loses the `201` has lost the new key
 and must ask for a re-mint.
 
+The key's own networks (#2494, ADR 0019) make no difference to the rule: a
+retired key presented from outside them still burns the lineage (#3942, owner's
+decision of 2026-12-26). Only recording it was considered and rejected: the
+networks limit where a key works, while reuse is evidence that a second party
+holds the secret, and an address the service never uses is stronger evidence of
+theft, not weaker.
+
 Every successful rotation is logged and emitted as
 `[:kiln_cms, :api_key, :rotated]` telemetry. Kiln has no audit-log resource;
 the key list in the admin UI is the durable record (status "Rotated", the

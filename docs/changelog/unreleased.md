@@ -176,6 +176,12 @@ carries the reasoning.
   - **Rolling deploy.** A node on the previous release that picks up this alert logs "names an unknown kind; not sent." and marks it handled, so it is lost. The event still counts, so the site isn't alerted again until its settings are saved with a change or retention deletes the event. After the deploy, look in each site's security log for **Human-verification settings can't be used**.
   - **Rolling back.** Those events read "Unrecognized event (form_check_unusable)" on the previous release.
 
+<a id="old-retraction-notices-upgrade"></a>
+
+- **Upgrading from a release before v1.10.0: stop the old nodes before starting the new ones (#2795).** The migration `20261227093012_mask_retraction_lost_excerpts` masks the webhook URL in old "Retraction not delivered" notices, and it runs once. An old node still running after it can store another notice with the full URL. From v1.10.0 on, a rolling upgrade is fine.
+  - **It can't be undone.** Rolling back does not bring the URLs back. The endpoints and the delivery log are not changed, so deliveries go on as before.
+  - **Backups.** A database backup taken before the upgrade still holds the old notices. Restoring one and starting this release masks them again.
+
 ## Added
 
 <a id="editor-changes-list"></a>
@@ -448,6 +454,13 @@ carries the reasoning.
   - If the settings are saved again within the same 15 minutes and still can't be used, the window's summary email says so; the security log has each event with its reason.
   - The event holds the reason and the id and slug of the form it was noticed on, never a key, the provider's answer or anything from the submission.
   - On by default; turn it off under **Security alerts** → **Human verification can't be used**. See [Get your forms working again after the alert](../human-verification.md#get-your-forms-working-again-after-the-alert) and the [upgrade note](#form-check-unusable-alert-upgrade).
+
+<a id="api-key-form-proxy-warning"></a>
+
+- **The API key form warns when Kiln may not see the caller's real address (#3942).** Behind a proxy with neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect, Kiln checks a key's networks against the proxy's address. The key is then refused everywhere, or accepted from anywhere if its networks include the proxy.
+  - **When it shows.** While **Allowed networks** has an entry and your own connection arrived with a forwarding header Kiln doesn't trust. You can still create the key.
+  - **What it can't notice.** A proxy that sends only the `Forwarded` header, a `TRUSTED_PROXIES` value that isn't a valid list, or API calls that take another path than your browser.
+  - **Now documented.** A rotated-away key sent for rotation again revokes its whole chain and alerts the platform admins from any address, also outside the key's networks. A key refused outside its networks is recorded in the security log and raises no alert. Neither is a change.
 
 ## Changed
 
@@ -971,6 +984,17 @@ carries the reasoning.
   - **JSON:API and GraphQL.** A write that sets a first value for a custom field while someone changes that field follows the rule of #4030 too: if the record was trashed meanwhile, or the caller can no longer read it, the answer is not-found.
   - **Overlays.** An overlay's own MCP update tool that filters on the row gives the conflict answer when its action declares `KilnCMS.CMS.Changes.ReportWriteConflict`. The action must also refuse a record that was in the wrong state when it was read ([overlay contract](../overlay-contract.md)).
   - No migration and no new setting. A client that matches the old error texts sees new ones.
+
+<a id="api-key-form-keeps-fields"></a>
+
+- **The API key form keeps what you entered (#3942).** Changing **Access** redrew the form and could set the other fields back to their defaults: an empty name, yourself under **Acts as**, 30 days, no self-rotation and no networks. A key created without noticing had the wrong owner, or worked from anywhere.
+  - **Check your keys.** At `/editor/api-keys`, a key limited to networks shows how many. A key's networks can't be changed, so create a new key and revoke the old one.
+  - A key that is refused now leaves the form as you filled it in. A created key empties it.
+
+<a id="old-retraction-notices-masked"></a>
+
+- **Old "Retraction not delivered" notices no longer hold the full webhook URL (#2795).** Since v1.10.0 Kiln masks a webhook's URL in these notices, because a Slack, Teams or Discord webhook URL works like a password. Notices stored earlier still had the full URL. A migration now masks those too. Read the [upgrade note](#old-retraction-notices-upgrade) first.
+  - **What you see.** The host and the last four characters, as on the Webhooks page, followed by the reason the delivery failed. Where the stored text was cut off inside the URL, only the host is left, or "••••" if even that is unclear. Quoted text in a reason is replaced with "…".
 
 ## Security
 

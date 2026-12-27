@@ -138,6 +138,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A new security alert kind, `form_check_unusable`, is on by default; existing webhook endpoints don't receive it until an admin ticks it, and a site whose alerts go only by webhook reads Review on the security posture page until then.**
   No migration, no setting.
   ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert-upgrade))
+- **Old "Retraction not delivered" notices lose the full webhook URL, and that can't be undone. If you upgrade from a release before v1.10.0, stop the old nodes before you start the new ones.**
+  One data migration; rolling back does not bring the URLs back. From v1.10.0 on, a rolling upgrade is fine.
+  ([#2795](https://github.com/The-Verscienta/kiln_cms/issues/2795) · [long form](docs/changelog/unreleased.md#old-retraction-notices-upgrade))
 
 ### Added
 
@@ -222,6 +225,9 @@ Every summary line below that was shortened links to its own entry there.
 - **A site's admins get a security alert, `form_check_unusable`, when the site's own human-verification settings can't be used and its forms hold every entry in Spam.**
   Once per site until the settings are saved again. On by default for bell and email; webhooks must opt in.
   ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert))
+- **The API key form warns when Kiln may not see the caller's real address.**
+  It shows while you enter networks behind a proxy Kiln isn't set up to trust, and doesn't block creating the key.
+  ([#3942](https://github.com/The-Verscienta/kiln_cms/issues/3942) · [long form](docs/changelog/unreleased.md#api-key-form-proxy-warning))
 
 ### Changed
 
@@ -476,6 +482,12 @@ Every summary line below that was shortened links to its own entry there.
 - **An MCP content tool that loses a race to another write says so instead of "could not be found".**
   Nothing was written: read the record again and retry. A trashed record is still not found.
   ([#4070](https://github.com/The-Verscienta/kiln_cms/issues/4070) · [long form](docs/changelog/unreleased.md#mcp-write-conflict))
+- **The API key form keeps what you entered.**
+  Changing **Access** could reset the other fields, including **Acts as** and **Allowed networks**, before the key was created. Check that keys you meant to limit show their networks at `/editor/api-keys`.
+  ([#3942](https://github.com/The-Verscienta/kiln_cms/issues/3942) · [long form](docs/changelog/unreleased.md#api-key-form-keeps-fields))
+- **Old "Retraction not delivered" notices no longer hold the full webhook URL.**
+  Upgrading masks the URL in notices stored before v1.10.0. Read the upgrade note first.
+  ([#2795](https://github.com/The-Verscienta/kiln_cms/issues/2795) · [long form](docs/changelog/unreleased.md#old-retraction-notices-masked))
 
 ### Security
 

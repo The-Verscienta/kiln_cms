@@ -14,8 +14,12 @@ defmodule KilnCMS.Security.ApiKeyNetwork do
 
   `check/2` is pure. A key with no networks (the default) is never refused; a
   bound key is refused when the address is outside every entry, or unknown
-  (`nil`: a socket that cannot see the client, such as one on Fly.io or
-  DigitalOcean App Platform without `CLIENT_IP_HEADER`). It fails closed.
+  (`nil`: a socket that cannot see the client, such as one whose request
+  carried no platform header while `CLIENT_IP_HEADER` is honoured). It fails
+  closed on an unknown address, but not on a wrong one: behind a proxy with
+  neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect the address is the
+  proxy's, on every surface, so a key whose networks include the proxy is
+  accepted from anywhere.
 
   A refusal is the answer an invalid key gets on that surface, so a stolen key
   says nothing about why it stopped working. `refuse/4` records it:

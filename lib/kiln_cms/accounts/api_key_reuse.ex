@@ -24,6 +24,17 @@ defmodule KilnCMS.Accounts.ApiKeyReuse do
   The presented secret must **verify** against the revoked row before anything
   happens — knowing a key id is not enough to kill a lineage.
 
+  ## Reuse from outside the key's networks (#3942)
+
+  A key bound to its own networks (`KilnCMS.Security.ApiKeyNetwork`) burns its
+  lineage wherever the retired secret is presented from. That is deliberate:
+  the networks limit where a key **works**, while reuse is evidence that a
+  second party **holds** the secret, and a presentation from an unexpected
+  address is stronger evidence of that, not weaker. The answer is the same
+  `401`, the event carries the address, and no `api_key_network_refused` is
+  recorded: the retired key does not authenticate, so its networks are never
+  consulted.
+
   ## The alert (#2245)
 
   A detected reuse is a security event, `:api_key_reuse_detected`, and the
