@@ -223,7 +223,7 @@ defmodule KilnCMS.Backups.Destination.RcloneTest do
                "kiln-db-20260101-000000.dump"
              ]
 
-      assert %{bytes: 0, mtime: nil} = List.last(entries)
+      assert %{bytes: nil, mtime: nil} = List.last(entries)
     end
 
     test "output that is not a listing is an error" do

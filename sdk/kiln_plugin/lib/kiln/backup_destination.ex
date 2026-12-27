@@ -268,11 +268,15 @@ defmodule Kiln.BackupDestination do
           sha256: String.t()
         }
 
-  @typedoc "A file a destination holds, as `list/1` answers it."
+  @typedoc """
+  A file a destination holds, as `list/1` answers it. `bytes` is `nil` when
+  the store doesn't tell the size, never 0: a file of 0 bytes is an empty one,
+  and a backup with an empty file is incomplete.
+  """
   @type entry :: %{
           subdir: String.t(),
           name: String.t(),
-          bytes: non_neg_integer(),
+          bytes: non_neg_integer() | nil,
           mtime: DateTime.t() | nil
         }
 

@@ -124,7 +124,7 @@ defmodule KilnCMS.ReleaseBackupTest do
           backup([command], false,
             with_repo: refusing_with_repo(test),
             logger_to_stderr: fn -> send(test, :logger) end,
-            cli: [importer: fn -> send(test, :imported) end]
+            cli: [rescan: fn _actor, _opts -> send(test, :rescanned) end]
           )
 
         assert result == {:exit, {:shutdown, 1}}
@@ -132,7 +132,7 @@ defmodule KilnCMS.ReleaseBackupTest do
       end
 
       refute_received :with_repo
-      refute_received :imported
+      refute_received :rescanned
       assert Application.get_env(:kiln_cms, KilnCMS.Cache) == cache
       assert Backups.backup_lock!(actor: Backups.system()) == nil
       refute_received :logger

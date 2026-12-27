@@ -525,30 +525,35 @@ defmodule KilnCMS.Backups.DestinationRetentionTest do
     end
 
     # #2225: a set a later release recorded with an origin this one doesn't
-    # know (a Rescan's `found`), written by raw SQL over an otherwise owned
-    # row: this directory's, sent here, aged out.
-    test "a run of an origin this release doesn't know is never deleted", %{
-      dir: dir,
-      key: key
-    } do
-      run!(@a, [key])
-      foreign = run!(@f, [key])
-      run!(@b, [key])
+    # know, or one a rescan found (#3838), written by raw SQL over an otherwise
+    # owned row: this directory's, sent here, aged out.
+    for {origin, loaded} <- [
+          {"elsewhere", %KilnCMS.Types.UnknownAtom{value: "elsewhere"}},
+          {"found", :found}
+        ] do
+      test "a run of origin #{origin} is never deleted", %{
+        dir: dir,
+        key: key
+      } do
+        run!(@a, [key])
+        foreign = run!(@f, [key])
+        run!(@b, [key])
 
-      KilnCMS.Repo.query!("UPDATE backup_runs SET origin = 'found' WHERE id = $1::text::uuid", [
-        foreign.id
-      ])
+        KilnCMS.Repo.query!("UPDATE backup_runs SET origin = $2 WHERE id = $1::text::uuid", [
+          foreign.id,
+          unquote(origin)
+        ])
 
-      config = fake(key, %{"entries" => Enum.flat_map([@a, @f, @b], &listed/1)})
+        config = fake(key, %{"entries" => Enum.flat_map([@a, @f, @b], &listed/1)})
 
-      assert {:ok, %{deleted: deleted}} = prune(dir, config)
-      assert deleted == dump_and_sidecar(@a)
-      refute Enum.any?(deletes(), &(&1 =~ @f))
+        assert {:ok, %{deleted: deleted}} = prune(dir, config)
+        assert deleted == dump_and_sidecar(@a)
+        refute Enum.any?(deletes(), &(&1 =~ @f))
 
-      assert %{origin: %KilnCMS.Types.UnknownAtom{value: "found"}, artifacts: [artifact]} =
-               stored(@f)
-
-      assert artifact.destinations[key] == %{"status" => "ok"}
+        assert %{origin: loaded, artifacts: [artifact]} = stored(@f)
+        assert loaded == unquote(Macro.escape(loaded))
+        assert artifact.destinations[key] == %{"status" => "ok"}
+      end
     end
 
     test "a directory it adopted for this one is pruned too", %{

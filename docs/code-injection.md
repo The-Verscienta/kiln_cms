@@ -85,7 +85,7 @@ instance ([ADR 0093](decisions/0093-platform-admin-power-writes-only-what-reduce
   members, editing memberships and custom roles, creating or changing
   organizations, mail and billing settings, platform alerts, making or
   rotating the provenance keys, backup schedules and destinations, Back up now,
-  Resume, Re-send, backup downloads, the cache flush, update checks and test
+  Resume, Re-send, Rescan, backup downloads, the cache flush, update checks and test
   sends are all refused. A new platform-admin action is refused too, until it is added to
   the list below on purpose.
 - **Only power-reducing writes.** Canceling a backup, a resume or a re-send;

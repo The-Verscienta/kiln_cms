@@ -8,12 +8,12 @@ defmodule KilnCMS.Backups.CLI do
       bin/backup verify <stamp|id> [--identity-file PATH] [--json]
       bin/backup preflight <stamp|id> [--components db,media] [--identity-file PATH] [--json]
       bin/backup prune [--dry-run] [--json]
-      bin/backup rescan [--json]
+      bin/backup rescan [--destinations] [--json]
       bin/backup help
 
   Every command goes through the `KilnCMS.Backups` code interfaces as
   `KilnCMS.Backups.system/0`, with the grants it already has (the Run and
-  destination reads, the lock's `:request`): no new action, no
+  destination reads, the lock's `:request`, the Run's `:rescan`): no
   `authorize?: false`.
 
     * `prune` only reports. It is `KilnCMS.Backups.Retention.run/2` with
@@ -22,7 +22,11 @@ defmodule KilnCMS.Backups.CLI do
       `bin/backup run` is how to prune now.
     * `rescan` imports cron-made backups in this node's backup directory
       (`KilnCMS.Backups.Importer.retry_failed/0`), clearing its import
-      backoff first. Local only (`"scope": "local"`).
+      backoff first (`"scope": "local"`). With `--destinations` it then looks
+      on every backup destination for sets that aren't in history
+      (`"scope": "destinations"`; `KilnCMS.Backups.Rescan`, #3838). Either way
+      it is `KilnCMS.Backups.rescan/2`, which records one
+      `backup_rescanned` event with no actor.
     * `verify` re-checks files and never records anything
       (`KilnCMS.Backups.Verify`).
     * `verify` and `preflight` decrypt an encrypted backup (#3824) with
@@ -65,7 +69,7 @@ defmodule KilnCMS.Backups.CLI do
   """
 
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DiskView, Importer}
+  alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, DiskView}
   alias KilnCMS.Backups.Crypt.Config, as: CryptConfig
   alias KilnCMS.Backups.Destination.Answers
   alias KilnCMS.Backups.{Lock, Presence, Retention, Run, Verify, WorkState}
@@ -91,7 +95,7 @@ defmodule KilnCMS.Backups.CLI do
     verify: [json: :boolean, identity_file: :string, help: :boolean],
     preflight: [json: :boolean, components: :string, identity_file: :string, help: :boolean],
     prune: [json: :boolean, dry_run: :boolean, help: :boolean],
-    rescan: [json: :boolean, help: :boolean],
+    rescan: [destinations: :boolean, json: :boolean, help: :boolean],
     help: [json: :boolean]
   }
 
@@ -199,7 +203,9 @@ defmodule KilnCMS.Backups.CLI do
     do: {:usage, "#{command} takes one backup: its stamp (YYYYMMDD-HHMMSS) or its run id"}
 
   defp args(:prune, opts, []), do: {:ok, :prune, json(opts)}
-  defp args(:rescan, opts, []), do: {:ok, :rescan, json(opts)}
+
+  defp args(:rescan, opts, []),
+    do: {:ok, :rescan, Map.put(json(opts), :destinations, opts[:destinations] == true)}
 
   defp args(command, _opts, [extra | _]),
     do: {:usage, "#{command}: unexpected argument #{shown(extra)}"}
@@ -287,7 +293,7 @@ defmodule KilnCMS.Backups.CLI do
 
   Options: `:mode` (`:rpc`, `:eval` or `:mix`; absent allows everything, as
   `:mix`), and test seams, each defaulting to the real call: `:retention`
-  (`&Retention.run/2`), `:importer` (`&Importer.retry_failed/0`), `:await`
+  (`&Retention.run/2`), `:rescan` (`&Backups.rescan/2`), `:await`
   (`&Backups.await/2`), `:read_runs` (`&Backups.list_runs/1`), `:caller_ref`
   (a monitor on the caller, for `run --wait`), `:now`, `:dir`, `:preflight`
   (`&Preflight.run/2`), `:crash_files` (`verify`'s, when it decrypts;
@@ -417,8 +423,11 @@ defmodule KilnCMS.Backups.CLI do
       #{p}prune [--dry-run] [--json]
           Report what retention would delete. Nothing is deleted: a real prune
           runs inside every backup (#{p}run).
-      #{p}rescan [--json]
-          Import backups cron made in this host's backup directory.
+      #{p}rescan [--destinations] [--json]
+          Import backups cron made in this host's backup directory. With
+          --destinations, also look on every backup destination for backups that
+          aren't in history, and add them. Their history entries can't be
+          removed, and retention never deletes them.
 
     Exit status: 0 success, 1 the command failed, 2 a usage error.
     """
@@ -505,7 +514,7 @@ defmodule KilnCMS.Backups.CLI do
   defp run(:verify, args, opts), do: verify(args, opts)
   defp run(:preflight, args, opts), do: preflight(args, opts)
   defp run(:prune, _args, opts), do: prune(opts)
-  defp run(:rescan, _args, opts), do: rescan(opts)
+  defp run(:rescan, args, opts), do: rescan(args, opts)
 
   ## list
 
@@ -576,7 +585,7 @@ defmodule KilnCMS.Backups.CLI do
           row.stamp,
           "  ",
           pad(row.status, 10),
-          pad(row.origin, 9),
+          pad(origin_text(row.origin), 9),
           pad(Enum.join(row.components, ","), 9),
           pad(row.presence, 17),
           format_bytes(size),
@@ -587,6 +596,11 @@ defmodule KilnCMS.Backups.CLI do
 
     [in_flight_text(in_flight) | lines]
   end
+
+  # A set a rescan found on a destination is shown as imported, as on the
+  # Backups page; the JSON keeps "found".
+  defp origin_text(:found), do: :imported
+  defp origin_text(origin), do: origin
 
   defp pad(value, width), do: value |> to_string() |> String.pad_trailing(width)
 
@@ -1376,28 +1390,117 @@ defmodule KilnCMS.Backups.CLI do
 
   ## rescan
 
-  defp rescan(opts) do
-    importer = Keyword.get(opts, :importer, &Importer.retry_failed/0)
+  defp rescan(%{destinations: destinations?}, opts) do
+    rescan = Keyword.get(opts, :rescan, &Backups.rescan/2)
 
-    case importer.() do
-      {:ok, summary} ->
-        counts = for {key, value} <- summary, is_integer(value), into: %{}, do: {key, value}
-        data = %{scope: :local, summary: counts}
-        text = ["Rescanned this host's backup directory: ", summary_text(counts), "\n"]
-
-        case Map.get(counts, :failed, 0) do
-          0 ->
-            {0, data, nil, text}
-
-          failed ->
-            message = "#{failed} backup(s) couldn't be imported; the server log says why"
-            {1, data, {"import_failed", message}, text}
-        end
+    case rescan.(Backups.system(), destinations: destinations?) do
+      {:ok, result} ->
+        data = rescan_json(result)
+        error = rescan_error(result)
+        {if(error, do: 1, else: 0), data, error, rescan_text(result, data)}
 
       {:error, reason} ->
-        {1, %{scope: :local, summary: nil}, {"rescan_failed", "couldn't rescan: #{text(reason)}"},
-         []}
+        scope = if destinations?, do: :destinations, else: :local
+
+        {1, %{scope: scope, summary: nil},
+         {"rescan_failed", "couldn't rescan: #{rescan_reason(reason)}"}, []}
     end
+  end
+
+  defp rescan_reason(:already_running), do: "a rescan is already running; wait for it to end"
+
+  defp rescan_reason(:audit_failed),
+    do: "the security log couldn't be written, so nothing found on a destination was added"
+
+  defp rescan_reason(reason), do: text(reason)
+
+  # `summary` is the local import's, as before `--destinations`.
+  defp rescan_json(result) do
+    local = %{
+      scope: result.scope,
+      summary: result.local.summary && integers(result.local.summary)
+    }
+
+    if result.scope == :destinations do
+      Map.merge(local, %{
+        destinations:
+          for store <- result.destinations do
+            %{
+              key: store.key,
+              name: store.label,
+              kind: store.kind,
+              state: store.state,
+              sets: store.sets,
+              error: store.error
+            }
+          end,
+        counts: result.counts,
+        registered: result.registered,
+        not_recorded: result.not_recorded
+      })
+    else
+      local
+    end
+  end
+
+  defp integers(summary),
+    do: for({key, value} <- summary, is_integer(value), into: %{}, do: {key, value})
+
+  # The first of: the local import didn't run, some of it failed, a
+  # destination failed, a found set couldn't be written.
+  defp rescan_error(%{local: %{error: error}}) when is_binary(error),
+    do: {"rescan_failed", "couldn't rescan this host's backup directory: #{error}"}
+
+  defp rescan_error(%{local: %{summary: %{failed: n}}}) when n > 0,
+    do: {"import_failed", "#{n} backup(s) couldn't be imported; the server log says why"}
+
+  defp rescan_error(result) do
+    failed = Enum.count(result.destinations, &(&1.state == :failed))
+
+    cond do
+      failed > 0 ->
+        {"destination_failed", "#{failed} destination(s) couldn't be scanned"}
+
+      result.counts.failed > 0 ->
+        {"register_failed",
+         "#{result.counts.failed} found backup(s) couldn't be added; the server log says why"}
+
+      true ->
+        nil
+    end
+  end
+
+  defp rescan_text(result, data) do
+    local =
+      if data.summary,
+        do: ["Rescanned this host's backup directory: ", summary_text(data.summary), "\n"],
+        else: []
+
+    if result.scope == :destinations,
+      do: [local, Enum.map(result.destinations, &store_text/1), found_text(result)],
+      else: local
+  end
+
+  defp store_text(%{state: :listed} = store),
+    do: ["#{store.label}: #{store.sets} backup(s) there\n"]
+
+  defp store_text(%{state: :unsupported} = store),
+    do: ["#{store.label}: can't be scanned (this kind of destination can't list its files)\n"]
+
+  defp store_text(store), do: ["#{store.label}: failed: #{store.error}\n"]
+
+  defp found_text(result) do
+    [
+      ["Found on destinations: ", summary_text(result.counts), "\n"],
+      for set <- result.registered do
+        "  added #{set.stamp}  #{Enum.join(set.components, ",")}  #{format_bytes(set.bytes)}  " <>
+          "on #{Enum.join(set.destinations, ", ")}\n"
+      end,
+      for set <- result.not_recorded do
+        "  not added #{set.stamp}  #{set.reason}: #{set.detail}  " <>
+          "on #{Enum.join(set.destinations, ", ")}\n"
+      end
+    ]
   end
 
   defp summary_text(counts) do

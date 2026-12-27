@@ -134,6 +134,8 @@ defmodule KilnCMS.Backups do
       define :resume_run, action: :resume
       define :note_run_resume_refused, action: :note_resume_refused, args: [:reason]
       define :import_run, action: :import
+      define :register_found_run, action: :register_found
+      define :rescan_backups, action: :rescan
       define :list_runs, action: :read
       define :run_history, action: :history
       define :get_run, action: :read, get_by: [:id]
@@ -2820,6 +2822,43 @@ defmodule KilnCMS.Backups do
   end
 
   defp refusal(error), do: error
+
+  @doc """
+  Look for backup sets that aren't in history, and record each once, as
+  `actor` (#3838; `KilnCMS.Backups.Rescan`): a platform admin (the Backups
+  page's **Rescan**) or `system/0` (`bin/backup rescan`, a release console).
+
+  Always this server's backup directory; `destinations: false` leaves the
+  destinations out. `context:` is the request's security context
+  (`KilnCMS.Security.Recorder.context/1`), for the `backup_rescanned` event.
+
+  `{:ok, result}` (`t:KilnCMS.Backups.Rescan.result/0`) also when a
+  destination or the local import failed: each says so in the result.
+  `{:error, reason}`: `:forbidden`, `:console_shares_origin`,
+  `:already_running`, `:crashed`, `:audit_failed`, `:register_failed` or `{:read_runs, module}`; no found set
+  was recorded, though the local import commits its own rows first.
+
+  It runs in a task of its own, so a caller that goes away (a closed browser
+  tab) doesn't stop it, and its event is recorded.
+  """
+  @spec rescan(term(), keyword()) ::
+          {:ok, KilnCMS.Backups.Rescan.result()} | {:error, term()}
+  def rescan(actor, opts \\ []) do
+    input = %{destinations: Keyword.get(opts, :destinations, true)}
+
+    context = Keyword.get(opts, :context, %{})
+
+    KilnCMS.Backups.RescanTasks
+    |> Task.Supervisor.async_nolink(fn ->
+      rescan_backups(input, actor: actor, context: context)
+    end)
+    |> Task.yield(:infinity)
+    |> case do
+      {:ok, {:ok, result}} -> {:ok, result}
+      {:ok, {:error, error}} -> {:error, refusal(error, actor)}
+      {:exit, _reason} -> {:error, :crashed}
+    end
+  end
 
   @doc """
   Whether `actor` may download `file`, a local file of the run `run_id`
