@@ -350,8 +350,11 @@ agents and stops before committing. The steps:
    ```bash
    git commit -am "chore: release vX.Y.Z"
    git tag vX.Y.Z
-   git push origin main --tags
+   git push origin main vX.Y.Z
    ```
+
+   Name the tag. `--tags` would push every tag in your checkout, such as one
+   kept back for a security release.
 
 6. **Watch the release image publish.** Pushing the tag starts
    [`.github/workflows/release.yml`](https://github.com/The-Verscienta/kiln_cms/blob/main/.github/workflows/release.yml),
