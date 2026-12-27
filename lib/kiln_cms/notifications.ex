@@ -32,6 +32,10 @@ defmodule KilnCMS.Notifications do
     * `:registration_pending` — someone confirmed their address and waits for
       approval on a site (#2251); that site's admins hear, through
       `KilnCMS.Notifications.Registrations`, which also mails them.
+    * `:withdrawn_page_still_shown` — a withdrawal's read-back check ended with
+      the page still showing the document (#3980); the site's admins hear,
+      through `KilnCMS.Readback.StillShownNotice`, which also mails them. One
+      per check, so it does not collapse.
 
   Each recipient is honoured against their per-user notification preferences
   (`User.notify_on_*`, issue #46) before a job is enqueued: a user who has
@@ -132,6 +136,12 @@ defmodule KilnCMS.Notifications do
       define :unread_notification_about,
         action: :unread_about,
         args: [:user_id, :event, :content_id]
+
+      # System-only, on the same terms: the row about one read-back check, read
+      # or not (#3980).
+      define :notification_about_check,
+        action: :about_check,
+        args: [:user_id, :event, :content_id, :check_id]
 
       define :get_notification, action: :read, get_by: [:id]
       define :mark_notification_read, action: :mark_read
@@ -1235,6 +1245,82 @@ defmodule KilnCMS.Notifications do
       |> Ash.Query.filter(
         event == :backup_failed and content_type == ^@platform_backups_content_type and
           fragment("(?->>'run_id') = ?", details, ^run_id)
+      )
+      |> Ash.bulk_update(:mark_read, %{},
+        actor: user,
+        tenant: org,
+        context: %{announce?: false},
+        strategy: [:stream],
+        allow_stream_with: :full_read,
+        return_records?: true,
+        return_errors?: true
+      )
+
+    moved = length(result.records || [])
+
+    if moved > 0 do
+      Phoenix.PubSub.broadcast(KilnCMS.PubSub, topic(user_id), :notifications_changed)
+    end
+
+    case result do
+      %Ash.BulkResult{status: :success} -> {:ok, moved}
+      %Ash.BulkResult{errors: errors} -> {:error, errors}
+    end
+  end
+
+  @doc """
+  Record a notification about one read-back check (#3980), named by
+  `details["check_id"]`, unless the recipient already has one about it, read or
+  not. `with_row` runs in the same transaction, only when a row is written:
+  what it queues is kept with the row or not at all. For a job that may run
+  twice, so unlike `record_in_app/1` it raises when the write fails.
+  """
+  @spec record_once_per_check!(map(), (-> any())) :: :recorded | :already_recorded
+  def record_once_per_check!(
+        %{user_id: user_id, org_id: org_id, event: event, content_id: content_id} = attrs,
+        with_row
+      )
+      when is_function(with_row, 0) do
+    check_id = Map.fetch!(attrs.details, "check_id")
+
+    {:ok, outcome} =
+      with_row_lock(attrs, fn ->
+        case notification_about_check!(user_id, event, content_id, check_id, tenant: org_id) do
+          [_told | _] ->
+            :already_recorded
+
+          [] ->
+            insert_notification(attrs)
+            with_row.()
+            :recorded
+        end
+      end)
+
+    if outcome == :recorded do
+      Phoenix.PubSub.broadcast(KilnCMS.PubSub, topic(user_id), :notifications_changed)
+    end
+
+    outcome
+  end
+
+  @doc """
+  Mark `user`'s unread `:withdrawn_page_still_shown` rows about the document
+  `document_id` read when they are about one of the read-back checks
+  `check_ids` (#3980): a newer check of the page has opened, or has found it
+  right. A row about another check, at another endpoint say, is left unread.
+  Read and marked as `user`, as `mark_backup_recovered/2` does. `{:ok, count}`
+  or `{:error, errors}`.
+  """
+  @spec mark_still_shown_read(struct(), term(), String.t(), [String.t()]) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  def mark_still_shown_read(%{id: user_id} = user, org, document_id, check_ids)
+      when is_binary(document_id) and is_list(check_ids) do
+    result =
+      Notification
+      |> Ash.Query.for_read(:unread_for_user, %{user_id: user_id}, actor: user, tenant: org)
+      |> Ash.Query.filter(
+        event == :withdrawn_page_still_shown and content_id == ^document_id and
+          type(fragment("(?->>'check_id')", details), :string) in ^check_ids
       )
       |> Ash.bulk_update(:mark_read, %{},
         actor: user,

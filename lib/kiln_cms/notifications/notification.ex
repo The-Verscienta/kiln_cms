@@ -69,7 +69,9 @@ defmodule KilnCMS.Notifications.Notification do
   (tenant, recipient, event, document), so two submits racing each other
   still leave one row. Once the row is read, the next occurrence is new
   again. Comment, mention and task events are never collapsed: each is a
-  different thing to read. A registration notice (`:registration_pending`,
+  different thing to read. Nor is `:withdrawn_page_still_shown` (#3980): two
+  rows about one document are two endpoints' pages, or two withdrawals.
+  `:about_check` keeps a job that runs twice from writing one check's row twice. A registration notice (`:registration_pending`,
   #2251) collapses the same way, anchored on the site (`content_id` is the
   org's id): it says the queue has someone in it, so a second applicant while
   it is unread adds nothing. A backup notice (`:backup_failed`,
@@ -184,6 +186,23 @@ defmodule KilnCMS.Notifications.Notification do
       prepare build(limit: 1)
     end
 
+    read :about_check do
+      description "One recipient's row about one read-back check, read or not (system-only — see the moduledoc)."
+
+      argument :user_id, :uuid, allow_nil?: false
+      argument :event, :atom, allow_nil?: false
+      argument :content_id, :uuid, allow_nil?: false
+      argument :check_id, :string, allow_nil?: false
+
+      filter expr(
+               user_id == ^arg(:user_id) and event == ^arg(:event) and
+                 content_id == ^arg(:content_id) and
+                 fragment("(?->>'check_id') = ?", details, ^arg(:check_id))
+             )
+
+      prepare build(limit: 1)
+    end
+
     update :mark_read do
       description "Mark one notification read. Idempotent: re-marking keeps the first timestamp."
       accept []
@@ -246,7 +265,8 @@ defmodule KilnCMS.Notifications.Notification do
     # Actor-less on the same terms as `:notify`, which it runs next to: it
     # answers "is this already waiting?" for a recipient who is not the
     # caller, so it is refused to any request carrying an actor.
-    policy action(:unread_about) do
+    # `:about_check` is the same question about one read-back check (#3980).
+    policy action([:unread_about, :about_check]) do
       forbid_if actor_present()
       authorize_if always()
     end
@@ -356,7 +376,12 @@ defmodule KilnCMS.Notifications.Notification do
                     # "platform_backups", `content_id` the default org's id;
                     # `details` names the run.
                     :backup_failed,
-                    :backup_partly_offsite
+                    :backup_partly_offsite,
+                    # A withdrawal's read-back check ended with the page still
+                    # showing the document (#3980), to the site's admins —
+                    # `KilnCMS.Readback.StillShownNotice`. Anchored on the
+                    # document; `details` names the check.
+                    :withdrawn_page_still_shown
                   ]
     end
 
@@ -401,8 +426,10 @@ defmodule KilnCMS.Notifications.Notification do
     # kind, change, count, display address and so on, so the bell and inbox
     # can say it in the reader's language (`KilnCMSWeb.NotificationText`).
     # `excerpt` keeps the English line, which is what a release without this
-    # column shows. Nothing here the excerpt did not already say. Nil for
-    # every other event.
+    # column shows. Nothing here the excerpt did not already say. A backup
+    # notice names its run here (#2229), a registration notice its console URL
+    # (#2515), and a still-shown notice its check, endpoint (masked) and look
+    # (#3980). Nil for every other event.
     attribute :details, :map do
       allow_nil? true
       public? true

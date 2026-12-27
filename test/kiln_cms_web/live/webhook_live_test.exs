@@ -107,6 +107,7 @@ defmodule KilnCMSWeb.WebhookLiveTest do
 
       {:ok, lv, html} = conn |> log_in(admin) |> live(~p"/editor/settings")
       assert html =~ "Webhook failures"
+      assert html =~ "still shows an item after it was withdrawn"
 
       lv
       |> form("#notification-prefs-form", user: %{"notify_on_webhook_failure" => "false"})

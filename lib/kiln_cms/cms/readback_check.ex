@@ -241,6 +241,12 @@ defmodule KilnCMS.CMS.ReadbackCheck do
 
       change set_attribute(:next_look_at, nil)
       change set_attribute(:settled_at, &DateTime.utc_now/0)
+
+      # It may have expired on a page that still showed a withdrawn document.
+      change after_action(fn _changeset, check, _context ->
+               :ok = KilnCMS.Readback.StillShownWorker.enqueue_if_due(check)
+               {:ok, check}
+             end)
     end
 
     # One finished look. The filter is a compare-and-swap (ADR 0074): a check
@@ -253,6 +259,12 @@ defmodule KilnCMS.CMS.ReadbackCheck do
       # The last look there will be, whatever it showed.
       argument :final, :boolean, default: false, allow_nil?: false
       change KilnCMS.CMS.Changes.RecordReadbackLook
+
+      # With the write, so a check that settles is never without its notice.
+      change after_action(fn _changeset, check, _context ->
+               :ok = KilnCMS.Readback.StillShownWorker.enqueue_if_due(check)
+               {:ok, check}
+             end)
     end
 
     update :supersede do

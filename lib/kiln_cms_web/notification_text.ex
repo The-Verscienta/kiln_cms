@@ -124,6 +124,11 @@ defmodule KilnCMSWeb.NotificationText do
   def headline(%{event: :backup_partly_offsite}),
     do: gettext("A backup reached only some destinations")
 
+  # Actor-less (#3980): the read-back check decided. In the past tense, since
+  # the row stays in the inbox and nobody looks at the page again.
+  def headline(%{event: :withdrawn_page_still_shown}),
+    do: gettext("A withdrawn page was still shown")
+
   # An event this module has no sentence for — one a newer node wrote during a
   # rolling deploy, say. A neutral line rather than a crash of the whole bell;
   # the test holds every event this release knows to its own sentence.
@@ -134,14 +139,33 @@ defmodule KilnCMSWeb.NotificationText do
 
   A security row with `details` (#2642) is said again from them in the
   current locale (`KilnCMS.Security.AlertText`), so an es or fr inbox does
-  not show a translated headline over an English line. Every other row, and
-  a security row written before `details` existed, shows its stored
-  `excerpt` as it is.
+  not show a translated headline over an English line. So is a still-shown
+  notice (#3980). Every other row, and a security row written before `details`
+  existed, shows its stored `excerpt` as it is.
   """
   @spec excerpt(map()) :: String.t() | nil
   def excerpt(%{event: event, details: %{"phase" => _phase} = details})
       when event in [:security_alert, :security_notice],
       do: KilnCMS.Security.AlertText.headline(details)
+
+  def excerpt(%{
+        event: :withdrawn_page_still_shown,
+        excerpt: stored,
+        details: %{"endpoint" => endpoint, "looked_at" => looked_at}
+      })
+      when is_binary(looked_at) do
+    case DateTime.from_iso8601(looked_at) do
+      {:ok, at, _offset} ->
+        gettext(
+          "The page fed by %{endpoint} still showed it when Kiln last looked, on %{time} UTC.",
+          endpoint: endpoint,
+          time: Calendar.strftime(at, "%Y-%m-%d %H:%M")
+        )
+
+      {:error, _reason} ->
+        stored
+    end
+  end
 
   def excerpt(%{excerpt: excerpt}), do: excerpt
   def excerpt(_notification), do: nil

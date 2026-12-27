@@ -36,6 +36,9 @@ defmodule KilnCMS.Notifications.Link do
   the editor cannot open it. It links to the document's governance trail,
   which lists the failed delivery.
 
+  `:withdrawn_page_still_shown` (#3980) links there too: the document is
+  withdrawn, and its trail has the check and every look at the page.
+
   ## A webhook health notice links to the webhooks page
 
   `:webhook_failing` and `:webhook_disabled` are about an endpoint, not a
@@ -174,8 +177,9 @@ defmodule KilnCMS.Notifications.Link do
 
   def editor_path(%{event: :security_notice}), do: ~p"/editor/security-alerts"
 
-  def editor_path(%{event: :retraction_lost, content_type: content_type, content_id: content_id}),
-    do: ~p"/editor/governance/#{to_string(content_type)}/#{content_id}"
+  def editor_path(%{event: event, content_type: content_type, content_id: content_id})
+      when event in [:retraction_lost, :withdrawn_page_still_shown],
+      do: ~p"/editor/governance/#{to_string(content_type)}/#{content_id}"
 
   def editor_path(%{content_type: content_type, content_id: content_id} = subject),
     do: editor_path(content_type, content_id, Map.get(subject, :block_id))
@@ -211,6 +215,10 @@ defmodule KilnCMS.Notifications.Link do
         KilnCMSWeb.Endpoint.url() <> editor_path(subject)
     end
   end
+
+  # A document's governance page, so on its site's own host as a document is.
+  def editor_url(%{event: :withdrawn_page_still_shown} = subject),
+    do: site_url(editor_path(subject), subject_org(subject))
 
   def editor_url(%{event: :security_notice} = subject) when is_map_key(subject, :details) do
     external_url(subject) || KilnCMSWeb.Endpoint.url() <> editor_path(subject)

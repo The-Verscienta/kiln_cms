@@ -95,6 +95,23 @@ defmodule KilnCMSWeb.NotificationTextTest do
              NotificationText.fallback()
   end
 
+  test "a still-shown notice is said from its details, or as it was stored" do
+    row = %{
+      event: :withdrawn_page_still_shown,
+      excerpt: "stored",
+      details: %{"endpoint" => "https://a.test", "looked_at" => "2026-12-26T14:02:03.123456Z"}
+    }
+
+    assert NotificationText.headline(row) == "A withdrawn page was still shown"
+
+    assert NotificationText.excerpt(row) ==
+             "The page fed by https://a.test still showed it when Kiln last looked, " <>
+               "on 2026-12-26 14:02 UTC."
+
+    for details <- [nil, %{}, %{"endpoint" => "x", "looked_at" => "soon"}],
+        do: assert(NotificationText.excerpt(%{row | details: details}) == "stored")
+  end
+
   test "a registration notice names no applicant" do
     assert NotificationText.headline(%{event: :registration_pending, actor_name: nil}) ==
              "Registrations waiting for approval"
