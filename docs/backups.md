@@ -7452,7 +7452,8 @@ disabled ones included. A backup found there is:
 * **left for later** when its newest file is less than 24 hours old (another
   server may still be sending the rest) or when this server's own directory
   still has files of it that aren't imported.
-* **reported, not added** when files are missing or empty, or when two
+* **reported, not added** when files are missing or empty (a checksum sidecar
+  too, since `restore.sh` refuses the backup beside an empty one), or when two
   destinations hold copies whose files or sizes differ. The same goes when one
   of the destinations doesn't tell its file sizes. Such copies may be backups
   of two different sites, made in the same second and sent to different

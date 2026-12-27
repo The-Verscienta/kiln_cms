@@ -356,20 +356,27 @@ defmodule KilnCMS.Backups.Rescan do
 
   defp copy(files, members) do
     files = Enum.sort_by(files, &{&1.kind, &1.part || 0, &1.name})
-    sidecar? = Enum.any?(members, &(&1.role == :sidecar and &1.kind == :media))
+    sidecars = Enum.filter(members, &(&1.role == :sidecar))
 
     %{
       files: files,
-      problem: problem(files, sidecar?),
+      problem: problem(files, sidecars),
       newest: members |> Enum.map(& &1.mtime) |> Enum.max()
     }
   end
 
-  defp problem(files, sidecar?) do
+  # An empty sidecar of a kind the set has is a problem whatever the kind:
+  # `restore.sh` refuses a dump, a single archive and a part set beside one.
+  # A size the store doesn't tell is not empty.
+  defp problem(files, sidecars) do
+    sidecar? = Enum.any?(sidecars, &(&1.kind == :media))
+    kinds = Enum.map(files, & &1.kind)
+
     cond do
       length(files) > @max_set_files -> "more than #{@max_set_files} files under one stamp"
       problem = Importer.set_problem(files, sidecar?) -> problem
       Enum.any?(files, &(&1.bytes == 0)) -> "empty artifact"
+      Enum.any?(sidecars, &(&1.bytes == 0 and &1.kind in kinds)) -> "empty checksum sidecar"
       true -> nil
     end
   end
