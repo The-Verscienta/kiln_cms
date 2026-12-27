@@ -1,14 +1,15 @@
 defmodule KilnCMSWeb.AshConflictErrors do
   @moduledoc """
   Client-facing translations of `KilnCMS.CMS.Errors.WriteConflict`: a write that
-  lost a race to another write on a record that is still there (#4030).
+  lost a race to another write on a record that is still there (#4030, #4070).
 
   JSON:API answers **409 Conflict** with code `conflict`, and `etag`,
   `lock_version`, `state` and `current_state` in `meta`. `current_state` repeats
   `state` under the name the `409` `invalid_state_transition` uses
   (`KilnCMSWeb.AshStateMachineErrors`), which is where the official clients look
   for it. GraphQL has no status, so the same code and values ride in the error's
-  `vars`.
+  `vars`. An MCP tool error is text only, so it is the message: what happened,
+  that nothing was written, and to read the record again and retry.
 
   A transport concern, like `KilnCMSWeb.AshPreconditionErrors` beside it.
   """
@@ -48,5 +49,9 @@ defmodule KilnCMSWeb.AshConflictErrors do
         fields: []
       }
     end
+  end
+
+  defimpl AshAi.ToToolError, for: KilnCMS.CMS.Errors.WriteConflict do
+    def to_tool_error(error), do: Exception.message(error)
   end
 end

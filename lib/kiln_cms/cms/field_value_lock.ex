@@ -44,7 +44,8 @@ defmodule KilnCMS.CMS.FieldValueLock do
        label or a new sibling field is not.
 
   A mismatch refuses the write (`guard/2`): an update as `StaleRecord`, the
-  conflict the editor already keeps its text through, a create with an error on
+  conflict the editor already keeps its text through (over the APIs and MCP, as
+  not-found when the caller can no longer read the record), a create with an error on
   `custom_fields` that says to save again. A save that has waited ten seconds
   in all, however many fields it introduces, is refused the same way.
 
@@ -98,6 +99,7 @@ defmodule KilnCMS.CMS.FieldValueLock do
   alias Ash.Error.Changes.InvalidAttribute
   alias Ash.Error.Changes.StaleRecord
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.Changes.ReportWriteConflict
   alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FlexiblePath
@@ -407,11 +409,26 @@ defmodule KilnCMS.CMS.FieldValueLock do
   end
 
   defp wait(keys, free, timeout) do
-    with {:ok, previous} <- limit(deadline(timeout)),
-         {:ok, _locked} <- Repo.query(@wait_sql, [Enum.drop(keys, free)]) do
-      {:ok, MapSet.new(keys), previous}
+    with {:ok, previous} <- limit(deadline(timeout)) do
+      # Under a savepoint: a wait given up would abort the transaction, and
+      # `refuse/1` has still to read whether the record is there for the caller.
+      case Repo.query(@wait_sql, [Enum.drop(keys, free)], mode: :savepoint) do
+        {:ok, _locked} ->
+          {:ok, MapSet.new(keys), previous}
+
+        {:error, error} ->
+          {:error, waited_in_vain(error, previous)}
+      end
+    end
+  end
+
+  # Puts the limit back for the statements that follow.
+  defp waited_in_vain(error, previous) do
+    if gave_up?(error) do
+      Repo.query(@limit_sql, [previous])
+      :timeout
     else
-      {:error, error} -> {:error, if(gave_up?(error), do: :timeout, else: error)}
+      error
     end
   end
 
@@ -471,8 +488,10 @@ defmodule KilnCMS.CMS.FieldValueLock do
     )
   end
 
+  # The wait may have outlived the record, or the caller's view of it: over the
+  # APIs and MCP that is a not-found, as for any lost race (#4070).
   defp refuse(changeset) do
-    Ash.Changeset.add_error(
+    ReportWriteConflict.refuse_unless_gone(
       changeset,
       StaleRecord.exception(resource: changeset.resource, field: :custom_fields)
     )

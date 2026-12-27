@@ -68,6 +68,15 @@ API client as a `409` with code `invalid_state_transition`
 update, and a first value for a custom field whose definition is being changed.
 `KilnCMSWeb.WriteApiTest` and `KilnCMSWeb.WriteConflictTest` pin the answers.
 
+*Amended 2026-12-26 (#4070):* the same holds over MCP. A content tool
+(`update_*`, `submit_*_for_review`, `save_*_working_copy`) that loses a race on
+a live document answers with a tool error that says so, and one that meets a
+trashed, deleted or unreadable document answers "could not be found", as for an
+unknown id. `:save_working_copy` carries `ReportWriteConflict` for this. Its
+filter on the published state also misses a document that was never published,
+so `KilnCMS.CMS.Validations.McpWorkingCopyPublished` refuses that one first.
+`KilnCMSWeb.McpWriteConflictTest` pins these.
+
 ## Rejected
 
 - **A validation.** A validation judges the struct the caller holds, which

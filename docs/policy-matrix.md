@@ -455,7 +455,9 @@ a `:failed` release does not count). Being a validation, the `OrgAdmin` rule
 does not skip it. The MCP tools
 `save_page_working_copy`, `save_post_working_copy` and
 `save_entry_working_copy` run `save_working_copy` instead, which holds the
-edit in the record's working copy until a person publishes it; it is an update,
+edit in the record's working copy until a person publishes it, and refuse a
+record that is not published
+(`KilnCMS.CMS.Validations.McpWorkingCopyPublished`, #4070); it is an update,
 so the `create`, `update` row above decides who may call it. JSON:API `PATCH`,
 GraphQL and in-context editing still `update` a published record directly. See
 [MCP](mcp.md) and [The working copy](working-copy.md).
