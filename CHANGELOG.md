@@ -135,6 +135,9 @@ Every summary line below that was shortened links to its own entry there.
 - **After a rescan has added a backup from a destination, don't roll back past v1.14.0.**
   Older releases can't read that entry in History. v1.14.0 to v1.18.1 can. No migration.
   ([#3838](https://github.com/The-Verscienta/kiln_cms/issues/3838) · [long form](docs/changelog/unreleased.md#backup-rescan-rollback))
+- **A new security alert kind, `form_check_unusable`, is on by default; existing webhook endpoints don't receive it until an admin ticks it, and a site whose alerts go only by webhook reads Review on the security posture page until then.**
+  No migration, no setting.
+  ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert-upgrade))
 
 ### Added
 
@@ -216,6 +219,9 @@ Every summary line below that was shortened links to its own entry there.
 - **More editor inputs inside rows, items and connections.**
   A number with a minimum and a maximum can be a slider, an item's relationship a dropdown list, and a link field radio buttons, buttons or a several-lines box.
   ([#3944](https://github.com/The-Verscienta/kiln_cms/issues/3944) · [long form](docs/changelog/unreleased.md#row-editor-inputs))
+- **A site's admins get a security alert, `form_check_unusable`, when the site's own human-verification settings can't be used and its forms hold every entry in Spam.**
+  Once per site until the settings are saved again. On by default for bell and email; webhooks must opt in.
+  ([#4017](https://github.com/The-Verscienta/kiln_cms/issues/4017) · [long form](docs/changelog/unreleased.md#form-check-unusable-alert))
 
 ### Changed
 

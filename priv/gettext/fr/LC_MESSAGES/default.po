@@ -1294,6 +1294,11 @@ msgstr "%{label} (depuis %{ip})"
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
+msgid "%{label} (noticed on form %{form})"
+msgstr "%{label} (constaté sur le formulaire %{form})"
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
 msgid "%{label} (rule %{rule})"
 msgstr "%{label} (règle %{rule})"
 
@@ -2614,6 +2619,11 @@ msgstr "Un formulaire est envoyé"
 #, elixir-autogen, elixir-format
 msgid "A form takes a file only after a passed human check, so automated uploads never reach the scanner or storage."
 msgstr "Un formulaire n'accepte un fichier qu'après une vérification humaine réussie ; les envois automatisés n'atteignent donc jamais l'analyseur ni le stockage."
+
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "A form's entry is held in Spam, or one with a file is refused, because this site's own human-verification keys or provider can't be used. Once for the site until those settings are saved again. On by default."
+msgstr "Une réponse de formulaire est retenue dans Spam, ou refusée si elle contient un fichier, parce que les clés ou le fournisseur de vérification humaine propres à ce site sont inutilisables. Une fois par site, jusqu'au prochain enregistrement de ces réglages. Activé par défaut."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -15122,6 +15132,11 @@ msgstr "La façon dont votre nom apparaît aux lecteurs et aux personnes avec qu
 msgid "Human verification"
 msgstr "Vérification humaine"
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification can't be used"
+msgstr "Vérification humaine inutilisable"
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification could not be saved."
@@ -15166,6 +15181,11 @@ msgstr "Réglages de vérification humaine"
 #, elixir-autogen, elixir-format
 msgid "Human-verification providers"
 msgstr "Fournisseurs de vérification humaine"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Human-verification settings can't be used"
+msgstr "Réglages de vérification humaine inutilisables"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -33695,6 +33715,11 @@ msgstr "Le contenu de ce site est indexé dans %{url}, index %{index}."
 msgid "This site's content is indexed into the deployment's Meilisearch instance."
 msgstr "Le contenu de ce site est indexé dans l'instance Meilisearch du déploiement."
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "This site's human-verification settings can't be used"
+msgstr "Les réglages de vérification humaine de ce site sont inutilisables"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site's human-verification settings can't be used right now."
@@ -40690,6 +40715,16 @@ msgstr "la page répond 404 ou 410"
 msgid "the page stays and carries the withdrawn marker"
 msgstr "la page reste et porte le marqueur de retrait"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the provider is no longer available"
+msgstr "le fournisseur n'est plus disponible"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the provider refuses the secret key"
+msgstr "le fournisseur refuse la clé secrète"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "the record"
@@ -40699,6 +40734,11 @@ msgstr "l'enregistrement"
 #, elixir-autogen, elixir-format
 msgid "the rendered artifact: full block body, pre-compiled and CDN-cacheable."
 msgstr "l'artefact rendu : corps de blocs complet, précompilé et pouvant être mis en cache par un CDN."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the saved secret key can't be read"
+msgstr "la clé secrète enregistrée est illisible"
 
 #: lib/kiln_cms/cms/reference_selection.ex
 #, elixir-autogen, elixir-format

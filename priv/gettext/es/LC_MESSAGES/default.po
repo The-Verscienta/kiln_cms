@@ -1294,6 +1294,11 @@ msgstr "%{label} (desde %{ip})"
 
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
+msgid "%{label} (noticed on form %{form})"
+msgstr "%{label} (detectado en el formulario %{form})"
+
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
 msgid "%{label} (rule %{rule})"
 msgstr "%{label} (regla %{rule})"
 
@@ -2614,6 +2619,11 @@ msgstr "Se envía un formulario"
 #, elixir-autogen, elixir-format
 msgid "A form takes a file only after a passed human check, so automated uploads never reach the scanner or storage."
 msgstr "Un formulario solo acepta un archivo tras superar una verificación humana, así que las subidas automatizadas nunca llegan al analizador ni al almacenamiento."
+
+#: lib/kiln_cms_web/live/security_alerts_live.ex
+#, elixir-autogen, elixir-format
+msgid "A form's entry is held in Spam, or one with a file is refused, because this site's own human-verification keys or provider can't be used. Once for the site until those settings are saved again. On by default."
+msgstr "Una entrada de un formulario se retiene en Spam, o se rechaza si lleva un archivo, porque no se pueden usar las claves o el proveedor de verificación humana propios de este sitio. Una vez por sitio hasta que se vuelva a guardar esa configuración. Activado de forma predeterminada."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -15122,6 +15132,11 @@ msgstr "Cómo aparece su nombre ante los lectores y las personas con las que tra
 msgid "Human verification"
 msgstr "Verificación humana"
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification can't be used"
+msgstr "La verificación humana no se puede usar"
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification could not be saved."
@@ -15166,6 +15181,11 @@ msgstr "Ajustes de verificación humana"
 #, elixir-autogen, elixir-format
 msgid "Human-verification providers"
 msgstr "Proveedores de verificación humana"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Human-verification settings can't be used"
+msgstr "No se puede usar la configuración de verificación humana"
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -33695,6 +33715,11 @@ msgstr "El contenido de este sitio se indexa en %{url}, índice %{index}."
 msgid "This site's content is indexed into the deployment's Meilisearch instance."
 msgstr "El contenido de este sitio se indexa en la instancia de Meilisearch del despliegue."
 
+#: lib/kiln_cms/security/alert_text.ex
+#, elixir-autogen, elixir-format
+msgid "This site's human-verification settings can't be used"
+msgstr "No se puede usar la configuración de verificación humana de este sitio"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site's human-verification settings can't be used right now."
@@ -40690,6 +40715,16 @@ msgstr "la página responde 404 o 410"
 msgid "the page stays and carries the withdrawn marker"
 msgstr "la página permanece y lleva el marcador de retirada"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the provider is no longer available"
+msgstr "el proveedor ya no está disponible"
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the provider refuses the secret key"
+msgstr "el proveedor rechaza la clave secreta"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "the record"
@@ -40699,6 +40734,11 @@ msgstr "el registro"
 #, elixir-autogen, elixir-format
 msgid "the rendered artifact: full block body, pre-compiled and CDN-cacheable."
 msgstr "el artefacto renderizado: cuerpo de bloques completo, precompilado y cacheable en CDN."
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "the saved secret key can't be read"
+msgstr "no se puede leer la clave secreta guardada"
 
 #: lib/kiln_cms/cms/reference_selection.ex
 #, elixir-autogen, elixir-format

@@ -169,6 +169,13 @@ carries the reasoning.
 
 - **After a rescan has added a backup from a destination, don't roll back past v1.14.0 (#3838).** Nothing to do when you upgrade. The entry has the origin `found`, which releases before v1.14.0 can't read. v1.14.0 to v1.18.1 keep the entry and show its origin as `found`. See [Rescan finds backups on your destinations](#backup-rescan-destinations).
 
+<a id="form-check-unusable-alert-upgrade"></a>
+
+- **New security alert kind `form_check_unusable`, on by default (#4017).** No migration, no setting.
+  - **Webhooks.** Existing endpoints, Slack ones included, don't receive `security.form_check_unusable` until an admin ticks it. On a site whose alerts go only by webhook, **Security alerts reach someone** on the security posture page reads **Review** until an endpoint ticks it or **Human verification can't be used** is turned off under **Security alerts**.
+  - **Rolling deploy.** A node on the previous release that picks up this alert logs "names an unknown kind; not sent." and marks it handled, so it is lost. The event still counts, so the site isn't alerted again until its settings are saved with a change or retention deletes the event. After the deploy, look in each site's security log for **Human-verification settings can't be used**.
+  - **Rolling back.** Those events read "Unrecognized event (form_check_unusable)" on the previous release.
+
 ## Added
 
 <a id="editor-changes-list"></a>
@@ -431,6 +438,16 @@ carries the reasoning.
   - **Schema export.** `x-kiln-widget` can now be `slider` or `number` on a sub-field, `dropdown` or `autocomplete` on an item's relationship, and any of the link-field inputs. Additive.
   - The rich or plain text choice for sub-fields follows separately.
   - No migration. Read the [upgrade note](#row-editor-inputs-upgrade) if you use field sync. See [Editor inputs on sub-fields](../extending-content.md#editor-inputs-on-sub-fields) and the section after it, on link fields.
+
+<a id="form-check-unusable-alert"></a>
+
+- **Security alert when a site's own human-verification settings can't be used (#4017).** While they can't, every form on the site that asks for a check holds its entries in Spam, even when the visitor completed the check, and refuses submissions with a file. Spam is deleted after 30 days by default, so real entries could go before anyone looked. Now the first submission that finds the problem records a `form_check_unusable` security event and raises the site alert of the same name: the bell, an email to the site's admins with the cause and the fix, and the webhook event `security.form_check_unusable`.
+  - **Three causes:** the saved secret key can't be decrypted (`secret_unreadable`), the provider refuses it (`secret_refused`), or the provider is no longer available (`provider_gone`).
+  - **What doesn't alert:** a provider outage, a check this server couldn't run, settings that couldn't be read, keys changed while a check was running, and the operator's own keys. A wrong reCAPTCHA secret key doesn't either: Google answers it like a bad token, so visitors get the form back and nothing is held.
+  - **Once per site since the settings were last saved with a change,** not per form or entry, and again once retention deletes the event. Settings repaired without a save (the old `SECRET_KEY_BASE` put back, or `mix kiln.vault.reencrypt`) that later break again don't alert a second time.
+  - If the settings are saved again within the same 15 minutes and still can't be used, the window's summary email says so; the security log has each event with its reason.
+  - The event holds the reason and the id and slug of the form it was noticed on, never a key, the provider's answer or anything from the submission.
+  - On by default; turn it off under **Security alerts** → **Human verification can't be used**. See [Get your forms working again after the alert](../human-verification.md#get-your-forms-working-again-after-the-alert) and the [upgrade note](#form-check-unusable-alert-upgrade).
 
 ## Changed
 
