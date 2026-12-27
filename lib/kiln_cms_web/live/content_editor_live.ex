@@ -822,6 +822,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # their own (#2772): the session then saves its own text, as with
     # collaboration off (`Session.collab_active?/1`).
     |> assign(:collab_solo?, false)
+    |> assign(:synced_own?, false)
     # From `record.id`, not the route param: the channel rebuilds the doc
     # key from the record it resolves, and a differently-cased id in the
     # URL would otherwise name the same document under a different key
@@ -4434,7 +4435,13 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("collab_unavailable", _params, socket) do
     %{kind: kind, record: record, actor: actor} = socket.assigns
     if record, do: Presence.mark_solo(self(), kind, record.id, actor.id)
-    {:noreply, assign(socket, :collab_solo?, true)}
+    socket = assign(socket, :collab_solo?, true)
+
+    # What this session left to the persister is its own to save now (#3941): a
+    # title typed before has no autosave scheduled, and nothing else would
+    # schedule one. If someone saved since, the save meets the lock and the
+    # conflict banner says so.
+    {:noreply, if(socket.assigns.save_state == :synced, do: mark_dirty(socket), else: socket)}
   end
 
   # Somebody published this document while a collab room was open (#1061). The
@@ -8712,7 +8719,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> assign(:rich_bodies, rich_bodies)
     |> assign(:form, AshPhoenix.Form.validate(socket.assigns.form, params))
     |> broadcast_preview_and_refresh()
-    |> mark_dirty()
+    |> mark_dirty(:room_text)
   end
 
   # The form generation a change or Save was posted under (`_form_version`,
@@ -10264,7 +10271,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
         phx-hook="UnsavedGuard"
         data-dirty={to_string(@save_state != :saved or @settings_dirty? or @inline_dirty != %{})}
         data-conflict={to_string(@conflict == true)}
-        data-synced={to_string(@save_state == :synced)}
+        data-synced={
+          to_string(
+            @save_state == :synced and not @synced_own? and not @settings_dirty? and
+              @inline_dirty == %{}
+          )
+        }
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
         data-reloads={@reloads}
         class="space-y-6"

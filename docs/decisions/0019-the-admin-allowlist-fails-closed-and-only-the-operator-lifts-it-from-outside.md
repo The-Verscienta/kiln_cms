@@ -234,8 +234,10 @@ the console.
     keeps no storage goes there at once.
   - **It saves text first.** Text the room never confirmed goes into the
     page's own form, and unsaved changes get up to 10 seconds to be saved.
-    After that the browser's own "unsaved changes" question decides. When
-    another editor saved meanwhile, the optimistic lock refuses the save and the
+    After that the browser's own "unsaved changes" question decides. It is
+    skipped for this reload alone, and only when all the page holds is text the
+    room confirmed and another editor saves. While it goes, the page takes no
+    typing, however slow the server is. When another editor saved meanwhile, the optimistic lock refuses the save and the
     page stays, behind the conflict banner, until the person settles it:
     writing over the other's text, or leaving with this one's unsaved, is not
     the page's to choose. The room does not get

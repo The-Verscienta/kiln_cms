@@ -359,7 +359,8 @@ after the page loaded. After that, a reconnect or a move to another console
 page reloads the page in full, and the reload is checked again. If you are
 still on a listed network you see an occasional full page load and nothing
 else. The collaborative-editing socket follows the same rule, for the page that
-opened it.
+opened it. It connects when the document's first rich-text block opens, so
+adding that block more than 5 minutes after opening the page reloads the page.
 
 ## What a refused visitor sees
 
@@ -377,8 +378,10 @@ opened it.
   checked like any other page load. Text the others did not get yet is put in
   the page's own form first, and the page waits up to 10 seconds for unsaved
   changes to be saved. If something is still unsaved then, the browser asks
-  before it leaves. If someone else saved the document in the meantime, the page
-  shows the usual conflict banner and stays until you have dealt with it.
+  before it leaves. It doesn't ask when the only thing waiting is text another
+  editor is saving for you. If someone else saved the document in the meantime,
+  the page shows the usual conflict banner and stays until you have dealt with
+  it.
   Someone who stays on the page goes on editing on their own. If others are
   still editing the document together, their version may be saved over that
   text; it is then in the document's version history.

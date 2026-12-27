@@ -429,7 +429,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # published columns (docs/working-copy.md) — while its settings are changed
   # deliberately via the explicit Save button and go live at once; `scope`
   # says which kind of edit this was (`:text` is the title or the body,
-  # `:settings` everything else). In-review/archived content only flips the
+  # `:settings` everything else; `:room_text` is a rich-text body, which the
+  # collaboration room holds too). In-review/archived content only flips the
   # dirty indicator (and the UnsavedGuard hook warns before navigating away).
   #
   # Under active collaboration (CRDT prototype), only ONE editor persists:
@@ -437,7 +438,9 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   # rich-text content has already converged. The persister's TipTap mirrors
   # remote CRDT edits into its own form, so its autosave covers everyone's
   # typing; the others show `:synced` instead of autosaving (their edits to
-  # non-CRDT fields still save via the explicit Save button).
+  # non-CRDT fields still save via the explicit Save button). `synced_own?`
+  # says there are such edits: the page may be sent away without a question
+  # only when there are none (#3941, `data-synced`).
   def mark_dirty(socket, scope \\ :text) do
     socket = refresh_preview(socket)
 
@@ -459,6 +462,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
       collab_active?(socket) and not persister?(socket) ->
         socket
         |> cancel_autosave_timer()
+        |> assign(:synced_own?, holds_own_edits?(socket, scope))
         |> assign(:save_state, :synced)
 
       true ->
@@ -472,6 +476,13 @@ defmodule KilnCMSWeb.ContentEditor.Session do
         |> assign(:save_state, :pending)
     end
   end
+
+  # Whether the form holds edits nobody else saves, this one (`scope`) included.
+  # Any unsaved state but `:synced` doesn't say what it holds, so it counts.
+  defp holds_own_edits?(_socket, scope) when scope != :room_text, do: true
+  defp holds_own_edits?(%{assigns: %{save_state: :saved}}, _scope), do: false
+  defp holds_own_edits?(%{assigns: %{save_state: :synced, synced_own?: own?}}, _scope), do: own?
+  defp holds_own_edits?(_socket, _scope), do: true
 
   # More than one editor present with the CRDT prototype on — text edits flow
   # through the shared Y.Doc rather than each session's form. Public for
@@ -545,7 +556,11 @@ defmodule KilnCMSWeb.ContentEditor.Session do
       # A lower-id editor joined between scheduling and firing — stand down;
       # they persist from here.
       collab_active?(socket) and not persister?(socket) ->
-        socket |> assign(:autosave_timer, nil) |> assign(:save_state, :synced)
+        # What is waiting may be a title, which they don't have.
+        socket
+        |> assign(:autosave_timer, nil)
+        |> assign(:synced_own?, true)
+        |> assign(:save_state, :synced)
 
       true ->
         ContentEditorLive.do_autosave(socket)

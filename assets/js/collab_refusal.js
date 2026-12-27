@@ -15,10 +15,13 @@
 // go on as single-user editors, which save through the form) and gives that
 // save a moment before it goes. When someone else saved in between, the form is
 // `held` behind the conflict banner and only the person can say what becomes of
-// it, so the page waits for that. While it goes, it takes no typing (`freeze`).
-// A page still here afterwards is one whose person answered "stay" when the browser asked about
-// unsaved changes: it leaves the room too, or its typing would reach neither the
-// room nor the form.
+// it, so the page waits for that.
+//
+// While the page goes it takes no typing (`freeze`), however long the server
+// takes: nothing would save it. It takes typing again when the browser asked
+// about unsaved changes and the page is still here, which is how "stay" looks,
+// or when nothing came for so long that the load is given up. Then it leaves the
+// room too, or its typing would reach neither the room nor the form.
 import {safeStorage} from "./safe_storage.js"
 
 export const REFUSED_PAGE = "/editor/collaboration-refused"
@@ -34,8 +37,13 @@ export const RELOAD_MEMORY_MS = 5 * 60 * 1000
 export const SAVE_WAIT_MS = 10000
 const SAVE_POLL_MS = 250
 
-// How long after asking the browser to leave a page counts as staying.
+// How long after the browser asked the person a page still here counts as
+// staying. Someone who chose to leave is gone by then, or on a slow server has
+// already said that what they type may go.
 export const STAYED_MS = 3000
+
+// How long the next page may take before it is called off.
+export const GIVE_UP_MS = 60 * 1000
 
 // The tab's sessionStorage, or null when what is written there would not outlive
 // the page (`safeStorage` then answers with an in-memory store).
@@ -72,6 +80,8 @@ export function refusalHandler({
   unshared,
   detach,
   freeze,
+  onAsked,
+  stop,
   unsaved,
   held,
   now = Date.now,
@@ -87,10 +97,20 @@ export function refusalHandler({
 
   const go = () => {
     freeze(true)
-    timers.setTimeout(() => {
+    let going = true
+    const stay = () => {
+      if (!going) return
+      going = false
+      unwatch()
       freeze(false)
       detach()
-    }, STAYED_MS)
+    }
+    const unwatch = onAsked(() => timers.setTimeout(stay, STAYED_MS))
+    // Called off first, or the page could still arrive over what is typed next.
+    timers.setTimeout(() => {
+      if (going) stop()
+      stay()
+    }, GIVE_UP_MS)
     if (!storage || reloadedJustNow()) return leave()
     try {
       storage.setItem(RELOADED_AT, String(now()))
