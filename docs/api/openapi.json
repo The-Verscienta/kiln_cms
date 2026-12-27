@@ -5,7 +5,18 @@
         "content": {
           "application/vnd.api+json": {
             "schema": {
-              "$ref": "#/components/schemas/errors"
+              "properties": {
+                "errors": {
+                  "$ref": "#/components/schemas/errors"
+                },
+                "jsonapi": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "errors"
+              ],
+              "type": "object"
             }
           }
         },
@@ -24,6 +35,7 @@
               "description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -35,30 +47,18 @@
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "page_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               },
               "post_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               }
             },
@@ -70,6 +70,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -496,6 +500,7 @@
               "field": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -512,6 +517,7 @@
               "label": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -537,6 +543,7 @@
               "source_type": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -554,6 +561,7 @@
               "target_type": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -575,6 +583,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -1170,6 +1182,7 @@
               "canonical_url": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1208,6 +1221,7 @@
               "created_via_key_name": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1287,6 +1301,7 @@
               "excerpt": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1397,6 +1412,7 @@
               "locale": {
                 "anyOf": [
                   {
+                    "maxLength": 255,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1421,6 +1437,7 @@
               "on_behalf_of": {
                 "anyOf": [
                   {
+                    "maxLength": 200,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1444,6 +1461,7 @@
               "path_alias": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1501,6 +1519,8 @@
               "review_after_days": {
                 "anyOf": [
                   {
+                    "maximum": 1095,
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -1522,6 +1542,7 @@
               "seo_description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1534,6 +1555,7 @@
               "seo_image": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1546,6 +1568,7 @@
               "seo_keywords": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1558,6 +1581,7 @@
               "seo_title": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -1569,6 +1593,7 @@
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "state": {
@@ -1583,6 +1608,7 @@
               },
               "title": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "type_definition_id": {
@@ -1643,6 +1669,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -3988,6 +4018,7 @@
               "compute": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4012,6 +4043,7 @@
               "default": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4024,6 +4056,7 @@
               "default_field": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4117,6 +4150,7 @@
               "help_text": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4129,6 +4163,7 @@
               "inverse_label": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4141,6 +4176,7 @@
               "inverse_name": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4156,6 +4192,7 @@
               },
               "label": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "link_of_id": {
@@ -4174,6 +4211,7 @@
               "max_items": {
                 "anyOf": [
                   {
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -4186,6 +4224,7 @@
               "max_sources": {
                 "anyOf": [
                   {
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -4198,6 +4237,7 @@
               "min_items": {
                 "anyOf": [
                   {
+                    "minimum": 0,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -4213,6 +4253,7 @@
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "names_record": {
@@ -4250,6 +4291,7 @@
               "prefix": {
                 "anyOf": [
                   {
+                    "maxLength": 16,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4313,6 +4355,7 @@
               "section": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4337,7 +4380,9 @@
               "step": {
                 "anyOf": [
                   {
+                    "exclusiveMinimum": true,
                     "format": "float",
+                    "minimum": 0.0,
                     "nullable": true,
                     "type": "number"
                   },
@@ -4350,6 +4395,7 @@
               "suffix": {
                 "anyOf": [
                   {
+                    "maxLength": 16,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4410,6 +4456,7 @@
               "widget": {
                 "anyOf": [
                   {
+                    "maxLength": 64,
                     "nullable": true,
                     "type": "string"
                   },
@@ -4447,6 +4494,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -7084,6 +7135,7 @@
               "alt": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -7116,6 +7168,7 @@
               "caption": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -7128,6 +7181,7 @@
               "content_type": {
                 "anyOf": [
                   {
+                    "maxLength": 255,
                     "nullable": true,
                     "type": "string"
                   },
@@ -7160,12 +7214,15 @@
               },
               "filename": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "focal_x": {
                 "anyOf": [
                   {
                     "format": "float",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
                     "nullable": true,
                     "type": "number"
                   },
@@ -7179,6 +7236,8 @@
                 "anyOf": [
                   {
                     "format": "float",
+                    "maximum": 1.0,
+                    "minimum": 0.0,
                     "nullable": true,
                     "type": "number"
                   },
@@ -7234,6 +7293,7 @@
               "url": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -7278,6 +7338,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -8408,6 +8472,7 @@
               "canonical_url": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8446,6 +8511,7 @@
               "created_via_key_name": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8623,6 +8689,7 @@
               "locale": {
                 "anyOf": [
                   {
+                    "maxLength": 255,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8647,6 +8714,7 @@
               "on_behalf_of": {
                 "anyOf": [
                   {
+                    "maxLength": 200,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8670,6 +8738,7 @@
               "path_alias": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8727,6 +8796,8 @@
               "review_after_days": {
                 "anyOf": [
                   {
+                    "maximum": 1095,
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -8748,6 +8819,7 @@
               "seo_description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8760,6 +8832,7 @@
               "seo_image": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8772,6 +8845,7 @@
               "seo_keywords": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8784,6 +8858,7 @@
               "seo_title": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -8795,6 +8870,7 @@
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "state": {
@@ -8809,6 +8885,7 @@
               },
               "title": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "unpublish_at": {
@@ -8852,6 +8929,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -10985,6 +11066,7 @@
               "canonical_url": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11023,6 +11105,7 @@
               "created_via_key_name": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11102,6 +11185,7 @@
               "excerpt": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11212,6 +11296,7 @@
               "locale": {
                 "anyOf": [
                   {
+                    "maxLength": 255,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11236,6 +11321,7 @@
               "on_behalf_of": {
                 "anyOf": [
                   {
+                    "maxLength": 200,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11259,6 +11345,7 @@
               "path_alias": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11316,6 +11403,8 @@
               "review_after_days": {
                 "anyOf": [
                   {
+                    "maximum": 1095,
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -11337,6 +11426,7 @@
               "seo_description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11349,6 +11439,7 @@
               "seo_image": {
                 "anyOf": [
                   {
+                    "maxLength": 2048,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11361,6 +11452,7 @@
               "seo_keywords": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11373,6 +11465,7 @@
               "seo_title": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -11384,6 +11477,7 @@
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "state": {
@@ -11398,6 +11492,7 @@
               },
               "title": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "unpublish_at": {
@@ -11441,6 +11536,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -13598,10 +13697,12 @@
               },
               "locale": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "path": {
                 "description": "Field included by default.",
+                "maxLength": 2048,
                 "type": "string"
               },
               "target_id": {
@@ -13629,6 +13730,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -14003,6 +14108,7 @@
               "description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -14039,6 +14145,7 @@
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "published_at": {
@@ -14091,6 +14198,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -14702,6 +14813,10 @@
           "id": {
             "type": "string"
           },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
+          },
           "relationships": {
             "additionalProperties": false,
             "description": "A relationships object for a release_item",
@@ -15260,41 +15375,22 @@
             "description": "An attributes object for a tag",
             "properties": {
               "media_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "page_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               },
               "post_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "tag_group_id": {
@@ -15319,6 +15415,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -15850,6 +15950,7 @@
               "description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -15861,6 +15962,7 @@
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "position": {
@@ -15869,17 +15971,11 @@
               },
               "slug": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "tag_count": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "type": "integer"
               }
             },
             "required": [
@@ -15892,6 +15988,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -16285,6 +16385,7 @@
               "alias_pattern": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16297,6 +16398,8 @@
               "default_review_after_days": {
                 "anyOf": [
                   {
+                    "maximum": 1095,
+                    "minimum": 1,
                     "nullable": true,
                     "type": "integer"
                   },
@@ -16309,6 +16412,7 @@
               "description": {
                 "anyOf": [
                   {
+                    "maxLength": 4000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16329,6 +16433,7 @@
               "icon": {
                 "anyOf": [
                   {
+                    "maxLength": 255,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16340,10 +16445,12 @@
               },
               "label": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "name": {
                 "description": "Field included by default.",
+                "maxLength": 1000,
                 "type": "string"
               },
               "nofollow_default": {
@@ -16356,11 +16463,13 @@
               },
               "path_segment": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "plural_label": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16372,11 +16481,13 @@
               },
               "schema_org_type": {
                 "description": "Field included by default.",
+                "maxLength": 255,
                 "type": "string"
               },
               "seo_description_pattern": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16389,6 +16500,7 @@
               "seo_title_pattern": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16401,6 +16513,7 @@
               "slug_pattern": {
                 "anyOf": [
                   {
+                    "maxLength": 1000,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16413,6 +16526,7 @@
               "title_template": {
                 "anyOf": [
                   {
+                    "maxLength": 500,
                     "nullable": true,
                     "type": "string"
                   },
@@ -16437,6 +16551,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "meta": {
+            "additionalProperties": true,
+            "type": "object"
           },
           "relationships": {
             "additionalProperties": false,
@@ -18104,6 +18222,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -18190,6 +18318,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -18275,6 +18413,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -18359,6 +18507,7 @@
                           "label": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -18441,6 +18590,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -18587,6 +18746,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -18668,6 +18837,7 @@
                           "label": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -18744,6 +18914,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -18928,6 +19108,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -19061,6 +19251,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -19092,6 +19283,7 @@
                           "excerpt": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -19128,6 +19320,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -19158,6 +19351,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -19200,6 +19394,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -19218,6 +19414,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -19228,6 +19425,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -19238,6 +19436,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -19248,6 +19447,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -19256,6 +19456,7 @@
                             ]
                           },
                           "slug": {
+                            "maxLength": 255,
                             "type": "string"
                           },
                           "tag_ids": {
@@ -19273,6 +19474,7 @@
                             ]
                           },
                           "title": {
+                            "maxLength": 1000,
                             "type": "string"
                           },
                           "type_definition_id": {
@@ -19351,6 +19553,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -19488,6 +19700,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -19627,6 +19849,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -19716,7 +19948,7 @@
           },
           {
             "in": "query",
-            "name": "audiences",
+            "name": "audiences[]",
             "required": false,
             "schema": {
               "items": {
@@ -19732,7 +19964,7 @@
           },
           {
             "in": "query",
-            "name": "unlocks",
+            "name": "unlocks[]",
             "required": false,
             "schema": {
               "items": {
@@ -19793,6 +20025,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -19977,6 +20219,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -20140,7 +20392,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -20220,6 +20472,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -20375,7 +20637,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -20455,6 +20717,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -20619,7 +20891,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -20699,6 +20971,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -20854,7 +21136,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -20934,6 +21216,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -21128,6 +21420,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -21297,6 +21599,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -21318,6 +21621,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -21353,6 +21657,7 @@
                           "excerpt": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -21399,6 +21704,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -21429,6 +21735,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -21499,6 +21806,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -21517,6 +21826,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -21527,6 +21837,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -21537,6 +21848,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -21547,6 +21859,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -21557,6 +21870,7 @@
                           "slug": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -21581,6 +21895,7 @@
                           "title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -21673,6 +21988,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -21756,6 +22081,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -21853,6 +22179,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -22010,6 +22346,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -22165,6 +22511,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -22322,6 +22678,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -22462,6 +22828,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -22594,7 +22970,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -22670,6 +23046,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -22821,6 +23207,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -22910,6 +23306,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -23006,6 +23412,7 @@
                           "alt": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -23016,6 +23423,7 @@
                           "caption": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -23037,6 +23445,8 @@
                             "anyOf": [
                               {
                                 "format": "float",
+                                "maximum": 1.0,
+                                "minimum": 0.0,
                                 "type": "number"
                               },
                               {
@@ -23048,6 +23458,8 @@
                             "anyOf": [
                               {
                                 "format": "float",
+                                "maximum": 1.0,
+                                "minimum": 0.0,
                                 "type": "number"
                               },
                               {
@@ -23136,6 +23548,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -23320,6 +23742,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -23453,6 +23885,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -23510,6 +23943,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -23540,6 +23974,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -23582,6 +24017,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -23600,6 +24037,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -23610,6 +24048,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -23620,6 +24059,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -23630,6 +24070,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -23638,6 +24079,7 @@
                             ]
                           },
                           "slug": {
+                            "maxLength": 255,
                             "type": "string"
                           },
                           "tag_ids": {
@@ -23655,6 +24097,7 @@
                             ]
                           },
                           "title": {
+                            "maxLength": 1000,
                             "type": "string"
                           },
                           "unpublish_at": {
@@ -23728,6 +24171,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -23865,6 +24318,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -24004,6 +24467,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -24083,7 +24556,7 @@
           },
           {
             "in": "query",
-            "name": "audiences",
+            "name": "audiences[]",
             "required": false,
             "schema": {
               "items": {
@@ -24099,7 +24572,7 @@
           },
           {
             "in": "query",
-            "name": "unlocks",
+            "name": "unlocks[]",
             "required": false,
             "schema": {
               "items": {
@@ -24160,6 +24633,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -24344,6 +24827,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -24507,7 +25000,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -24587,6 +25080,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -24742,7 +25245,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -24822,6 +25325,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -24986,7 +25499,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -25066,6 +25579,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -25221,7 +25744,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -25301,6 +25824,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -25495,6 +26028,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -25664,6 +26207,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -25685,6 +26229,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -25756,6 +26301,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -25786,6 +26332,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -25856,6 +26403,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -25874,6 +26423,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -25884,6 +26434,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -25894,6 +26445,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -25904,6 +26456,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -25914,6 +26467,7 @@
                           "slug": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -25938,6 +26492,7 @@
                           "title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -26018,6 +26573,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -26102,6 +26667,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -26199,6 +26765,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -26356,6 +26932,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -26512,6 +27098,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -26667,6 +27263,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -26851,6 +27457,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -26984,6 +27600,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -27015,6 +27632,7 @@
                           "excerpt": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -27051,6 +27669,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -27081,6 +27700,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -27123,6 +27743,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -27141,6 +27763,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -27151,6 +27774,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -27161,6 +27785,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -27171,6 +27796,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -27179,6 +27805,7 @@
                             ]
                           },
                           "slug": {
+                            "maxLength": 255,
                             "type": "string"
                           },
                           "tag_ids": {
@@ -27196,6 +27823,7 @@
                             ]
                           },
                           "title": {
+                            "maxLength": 1000,
                             "type": "string"
                           },
                           "unpublish_at": {
@@ -27269,6 +27897,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -27406,6 +28044,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -27545,6 +28193,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -27624,7 +28282,7 @@
           },
           {
             "in": "query",
-            "name": "audiences",
+            "name": "audiences[]",
             "required": false,
             "schema": {
               "items": {
@@ -27640,7 +28298,7 @@
           },
           {
             "in": "query",
-            "name": "unlocks",
+            "name": "unlocks[]",
             "required": false,
             "schema": {
               "items": {
@@ -27701,6 +28359,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -27885,6 +28553,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -28048,7 +28726,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -28128,6 +28806,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -28283,7 +28971,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -28363,6 +29051,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -28527,7 +29225,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -28607,6 +29305,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -28762,7 +29470,7 @@
           },
           {
             "in": "query",
-            "name": "tag_ids",
+            "name": "tag_ids[]",
             "required": false,
             "schema": {
               "items": {
@@ -28842,6 +29550,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -29036,6 +29754,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -29205,6 +29933,7 @@
                           "canonical_url": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -29226,6 +29955,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -29261,6 +29991,7 @@
                           "excerpt": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -29307,6 +30038,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -29337,6 +30069,7 @@
                           "path_alias": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -29407,6 +30140,8 @@
                           "review_after_days": {
                             "anyOf": [
                               {
+                                "maximum": 1095,
+                                "minimum": 1,
                                 "type": "integer"
                               },
                               {
@@ -29425,6 +30160,7 @@
                           "seo_description": {
                             "anyOf": [
                               {
+                                "maxLength": 4000,
                                 "type": "string"
                               },
                               {
@@ -29435,6 +30171,7 @@
                           "seo_image": {
                             "anyOf": [
                               {
+                                "maxLength": 2048,
                                 "type": "string"
                               },
                               {
@@ -29445,6 +30182,7 @@
                           "seo_keywords": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -29455,6 +30193,7 @@
                           "seo_title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -29465,6 +30204,7 @@
                           "slug": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -29489,6 +30229,7 @@
                           "title": {
                             "anyOf": [
                               {
+                                "maxLength": 1000,
                                 "type": "string"
                               },
                               {
@@ -29569,6 +30310,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -29653,6 +30404,7 @@
                           "change_note": {
                             "anyOf": [
                               {
+                                "maxLength": 2000,
                                 "type": "string"
                               },
                               {
@@ -29750,6 +30502,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -29907,6 +30669,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -30062,6 +30834,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -30219,6 +31001,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -30355,6 +31147,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -30428,6 +31230,7 @@
                           "locale": {
                             "anyOf": [
                               {
+                                "maxLength": 255,
                                 "type": "string"
                               },
                               {
@@ -30436,6 +31239,7 @@
                             ]
                           },
                           "path": {
+                            "maxLength": 2048,
                             "type": "string"
                           },
                           "target_id": {
@@ -30493,6 +31297,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -30639,6 +31453,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -30779,6 +31603,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -30868,6 +31702,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -31009,6 +31853,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31098,6 +31952,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -31206,6 +32070,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31296,6 +32170,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31384,6 +32268,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -31525,6 +32419,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31615,6 +32519,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31703,6 +32617,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,
@@ -31844,6 +32768,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -31934,6 +32868,16 @@
                       "type": "array",
                       "uniqueItems": true
                     },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
                     "meta": {
                       "additionalProperties": true,
                       "type": "object"
@@ -32022,6 +32966,16 @@
                       },
                       "type": "array",
                       "uniqueItems": true
+                    },
+                    "jsonapi": {
+                      "type": "object"
+                    },
+                    "links": {
+                      "additionalProperties": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "type": "object"
                     },
                     "meta": {
                       "additionalProperties": true,

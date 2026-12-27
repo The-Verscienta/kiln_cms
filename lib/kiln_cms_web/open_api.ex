@@ -178,9 +178,11 @@ defmodule KilnCMSWeb.OpenApi do
   defp describe_custom_where_parameter(%OpenApiSpex.Operation{parameters: [_ | _]} = operation) do
     parameters =
       Enum.map(operation.parameters, fn
-        %OpenApiSpex.Parameter{name: name} = parameter
-        when name in [:custom_where, "custom_where"] ->
-          %{parameter | description: String.trim(@custom_where_description)}
+        # AshJsonApi 1.9 appends [] to arrays. Here clients append numbered
+        # keys to the base name because [] only supports a single condition.
+        %OpenApiSpex.Parameter{in: :query, name: name} = parameter
+        when name in [:custom_where, "custom_where", "custom_where[]"] ->
+          %{parameter | name: "custom_where", description: String.trim(@custom_where_description)}
 
         other ->
           other
