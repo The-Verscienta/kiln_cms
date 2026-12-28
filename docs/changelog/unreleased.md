@@ -612,6 +612,10 @@ carries the reasoning.
 
 ## Fixed
 
+<a id="search-embed-slots"></a>
+
+- **Overlapping searches no longer lose their semantic results on an install that embeds one query at a time (#4102).** `batch_size` was both the embedding serving's compiled shape and the limit on query embeddings in flight. With `batch_size: 1`, the documented choice for interactive search, one search at a time could embed its query. Any search that overlapped it skipped the `semantic`, `block` and `tag` legs at once and answered `partial: true`, however fast the serving was. A site that sends a query together with its synonyms hit this on almost every such search. The limit is now its own setting, `embed_slots` (`config :kiln_cms, KilnCMS.Search`), which defaults to `batch_size` and at least 4. Installs with a `batch_size` of 4 or more, the default 8 included, see no change.
+
 <a id="timed-out-statement-not-resent"></a>
 
 - **A count of what a field type change would lose stops at its 10-minute limit (#3881).** The connection pool ends a statement that runs out of time by closing its connection. Now and then the caller saw only the closed connection, took it for a lost one, and sent the statement again: up to three more times, each with the full 10 minutes. Every statement under `KilnCMS.Repo.with_timeout/2` is now sent once. The reason shown was right before and hasn't changed. In return, these statements fail, instead of moving to another connection, when the database had already closed the one they were given.
