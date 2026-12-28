@@ -1,0 +1,78 @@
+#!/bin/sh
+# The upgrade policy's command line (ADR 0121; Kiln.Release.UpgradePolicy.CLI,
+# docs/releasing.md "The policy command").
+#
+#   bin/upgrade-policy decide < input.json
+#   bin/upgrade-policy reach  < input.json
+#
+# An updater runs it from the image a site already runs, with nothing:
+#
+#   docker run --rm --network none --read-only -i IMAGE@DIGEST bin/upgrade-policy decide
+#
+# One JSON object in, one JSON object out. Exit 0 apply (or a reach that
+# answered), 2 unusable input, 3 refuse, 4 wait, 70 the command failed.
+# A caller treats 70 and anything else as a refusal, and so exit 0 without
+# an object that says `apply`.
+#
+# It does NOT go through `bin/kiln_cms eval`. That evaluates
+# config/runtime.exs, which raises without DATABASE_URL, SECRET_KEY_BASE and
+# TOKEN_SIGNING_SECRET, and the policy must run with no secrets at all. It
+# starts the release's own `erl` on the `start_clean` boot script (kernel and
+# stdlib only), puts the release's libraries on the code path, starts Elixir
+# and calls the CLI. No application of Kiln's starts, so no configuration is
+# read, nothing connects anywhere and nothing is written.
+#
+# Standard output carries the answer and nothing else. The VM cannot promise
+# that of its own standard output: the socket NIF prints an `ESOCK WARNING`
+# there at boot when libsctp is not installed, before any code of ours runs.
+# So the VM's standard output is pointed at standard error, the caller's
+# standard output is handed to it as file descriptor 3, and the CLI writes
+# the answer to 3. The VM's log handler goes to standard error too. `+fnu`
+# because Elixir warns, at start, about a VM whose file names are not UTF-8,
+# which is what an empty environment gives.
+#
+# The environment is dropped as well: an ERL_FLAGS or ERL_AFLAGS meant for
+# the server (a node name, say) would otherwise change how this VM starts.
+# ERL_CRASH_DUMP_SECONDS=0 means a crashed VM writes no erl_crash.dump; the
+# container is read-only and the dump would hold the input.
+set -eu
+
+# Every failure of the script itself is 70: the shell's own 1 and 2 would
+# read as something the policy said (2 is "unusable input").
+if ! cd -P -- "$(dirname -- "$0")/.." 2>/dev/null; then
+  echo "bin/upgrade-policy: cannot enter the release this script belongs to" >&2
+  exit 70
+fi
+root=$(pwd -P) || exit 70
+
+boot=""
+for candidate in "$root"/releases/*/start_clean.boot; do
+  [ -f "$candidate" ] && boot=${candidate%.boot}
+done
+
+erl=""
+for candidate in "$root"/erts-*/bin/erl; do
+  [ -x "$candidate" ] && erl=$candidate
+done
+
+if [ -z "$boot" ] || [ -z "$erl" ]; then
+  echo "bin/upgrade-policy: this is not a Kiln release: no erts or no start_clean boot script under $root" >&2
+  exit 70
+fi
+
+# `erl` is a shell script that needs dirname and sed.
+path=${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
+
+# `command`, so that a caller with no standard output gets the crash code
+# and not the shell's own 2, which here means "unusable input".
+if ! command exec 3>&1 1>&2; then
+  echo "bin/upgrade-policy: standard output is not open" >&2
+  exit 70
+fi
+
+exec env -i PATH="$path" ERL_CRASH_DUMP_SECONDS=0 \
+  "$erl" +fnu -noshell -boot "$boot" -boot_var RELEASE_LIB "$root/lib" \
+  -kernel logger '[{handler, default, logger_std_h, #{config => #{type => standard_error}}}]' \
+  -pa "$root"/lib/*/ebin \
+  -eval '{ok, _} = application:ensure_all_started(elixir), '"'"'Elixir.Kiln.Release.UpgradePolicy.CLI'"'"':main().' \
+  -extra "$@"

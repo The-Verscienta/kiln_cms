@@ -472,6 +472,26 @@ RUN set -eu; \
           halt(1) \
       end.'
 
+# Assert the upgrade policy's command runs in this release with nothing: no
+# environment, so no DATABASE_URL, SECRET_KEY_BASE or TOKEN_SIGNING_SECRET
+# (ADR 0121). An updater runs `bin/upgrade-policy` from the image a site
+# already runs, with no network and none of the site's secrets, and the
+# release that ships it is the oldest one an updater can start from. So a
+# command that only works beside a configured node must fail the build, not
+# the first upgrade. The input ships with the release
+# (`rel/overlays/share/upgrade-policy/selftest.json`): a button press between
+# two versions of a repository that does not exist, to which the answer is
+# `apply` and exit 0. Its certificates are signed by a throwaway key; the
+# policy reads claims and verifies no signature, which is the updater's job.
+# The answer must also be the whole of standard output, one JSON object: the
+# `ESOCK WARNING` the step above prints there goes to standard error here.
+RUN set -eu; \
+  answer="$(env -i /app/bin/upgrade-policy decide < /app/share/upgrade-policy/selftest.json)"; \
+  case "$answer" in \
+    '{'*'"decision":"apply"'*'}') echo "upgrade policy command verified: $answer" ;; \
+    *) echo "bin/upgrade-policy did not apply its self-test input: $answer" >&2; exit 1 ;; \
+  esac
+
 # Build stamp — how a running instance knows which Kiln it is (Kiln.Version).
 # Both are optional: an image built without them still boots, it just can't
 # report a SHA or build date on the admin update page. The release version
