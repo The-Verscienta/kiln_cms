@@ -133,12 +133,32 @@ config :kiln_cms, :audiences, [:public, :member]
 
 Adding a paid audience therefore needs a config change, a recompile, **and**
 `mix ash.codegen` + `mix ash.migrate` — the tier table carries a database CHECK
-constraint mirroring the list, so that the public join page and paywall can never
-be taken down by an out-of-band bad write.
+constraint mirroring the list, so that no tier can be sold for an audience that
+isn't configured.
 
-Removing an audience while tiers still reference it leaves those tiers
-unreadable; `/editor/billing` warns rather than crashing, but restore the
-audience or retire the tiers.
+### Remove an audience
+
+Move everything off an audience before you take it out of the list. Whatever
+still holds it keeps loading, and so do the pages that list it, but it fails
+closed:
+
+- **A document or a file** is read by staff only.
+- **A tier** grants nothing and isn't sold: the join page leaves it out and
+  checkout refuses it. Someone who already pays for it keeps paying, and a
+  checkout already open can still be paid, so retire the tier and sort these out
+  first. `/editor/billing` lists the tier and says "Some tiers grant an audience
+  that is no longer configured."
+- **A newsletter segment** gets public posts only.
+- **A person who has it** can open nothing with it. If they paid for it and their
+  membership ends meanwhile, it is taken off their account for good.
+
+The tier table's constraint lists the audiences too, so the migration that
+narrows it fails while any tier, retired ones included, still holds the old one.
+A tier's audience can't be changed, and a tier that has ever had a member can't be
+deleted. If such a tier holds the audience, retire the tier and keep the audience
+in the list.
+
+If you removed an audience too early, put it back in the list and rebuild.
 
 ## The provider seam
 

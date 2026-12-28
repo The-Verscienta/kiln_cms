@@ -1168,7 +1168,12 @@ defmodule KilnCMS.CMS.MediaItem do
     # `Changes.MigrateMediaStorage`; only a non-image item may hold a
     # non-public value (enforced there, not here, since the change needs to
     # know the transition to give a useful error).
-    attribute :audience, :atom do
+    #
+    # A `KnownAtom`, as content's `audience` is: one this release doesn't know
+    # (a newer release's, or one since taken out of `config :kiln_cms,
+    # :audiences`) loads, equals no atom and so is never `:public`, and is in no
+    # reader's audiences. Staff alone reach the file, in private storage.
+    attribute :audience, KilnCMS.Types.KnownAtom do
       constraints one_of: KilnCMS.CMS.Audiences.all()
       default :public
       allow_nil? false

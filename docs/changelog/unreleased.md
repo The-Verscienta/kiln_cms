@@ -971,6 +971,15 @@ carries the reasoning.
   - **APIs.** `state` and `audience` answer the stored text, which is outside the documented list.
   - No migration. This completes #3508: every atom column of a record that background jobs work on now loads an unknown value. See [New values in an atom column](../releasing.md#new-values-in-an-atom-column) and the [upgrade note](#roles-audiences-and-states-upgrade).
 
+<a id="removed-audience-files-tiers-segments"></a>
+
+- **An audience taken out of the configuration no longer breaks the media library, billing and the newsletter page (#3508).** A file, membership tier or newsletter segment that still held an audience removed from `config :kiln_cms, :audiences` could fail to load, and every list with it. One such tier also stopped every paid membership on the installation from starting or ending: its payment events failed and were retried. Content, accounts and memberships already loaded. These rows now load too, and fail closed:
+  - **Files** stay in private storage, and only staff can open them. The media library and JSON:API show the stored audience.
+  - **Tiers** grant nothing. The join page no longer offers one and checkout refuses it, since a buyer would pay for nothing. People who already pay for it aren't canceled: end those subscriptions in the provider's dashboard, or put the audience back. When a paid membership ends meanwhile, the audience is taken off the person's account. **Billing** still lists the tier with its warning.
+  - **Segments** get public posts only.
+  - **The entitlement trail** still loads, with the names of audiences removed since.
+  - No migration. See [Remove an audience](../memberships.md#remove-an-audience).
+
 <a id="smtp-relay-middlebox"></a>
 
 - **Mail through an SMTP relay that leaves out TLS 1.3's middlebox-compatibility message no longer fails with `tls_failed` (#4053).** With `MAIL_MODE=smtp`, or a site's own relay, every send through a relay running Exim built with GnuTLS (the stock Debian and Ubuntu package) failed during STARTTLS, before sign-in. Such a server leaves out a message that TLS 1.3 makes optional (RFC 8446 §D.4), and Erlang's client insisted on it. Kiln no longer asks for it on either relay path; direct delivery already didn't (#432). The TLS version, the certificate check and the key exchange groups are unchanged, under `pq_preferred` and `pq_required`. `mix kiln.crypto.check`'s SMTP probe does the same, so it no longer reports such a relay as refusing the hybrid group. If you set your own mailer `tls_options`, read the [upgrade note](#smtp-tls-override-upgrade).

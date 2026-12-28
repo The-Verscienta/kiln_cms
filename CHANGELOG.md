@@ -473,6 +473,9 @@ Every summary line below that was shortened links to its own entry there.
 - **After a rollback, a role, audience, membership status or content state only the newer release knows no longer breaks accounts or content.**
   Such a value gives no access and publishes nothing. This completes the work: every such column now loads an unknown value.
   ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#roles-audiences-and-states-from-a-newer-release))
+- **A file, membership tier or newsletter segment on an audience you removed from the configuration no longer breaks the pages that list it.**
+  Only staff can open the file, the tier grants nothing and is no longer sold, and the segment gets public posts only.
+  ([#3508](https://github.com/The-Verscienta/kiln_cms/issues/3508) · [long form](docs/changelog/unreleased.md#removed-audience-files-tiers-segments))
 - **Mail through an SMTP relay that leaves out TLS 1.3's middlebox-compatibility message no longer fails with `tls_failed`.**
   Exim built with GnuTLS, the stock Debian and Ubuntu package, is one. It applies to the operator's relay and to a site's own.
   ([#4053](https://github.com/The-Verscienta/kiln_cms/issues/4053) · [long form](docs/changelog/unreleased.md#smtp-relay-middlebox))

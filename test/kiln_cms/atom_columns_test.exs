@@ -59,10 +59,7 @@ defmodule KilnCMS.AtomColumnsTest do
     "KilnCMS.Firing.ReferenceEdge.from_type" => :content_type,
     "KilnCMS.Firing.ReferenceEdge.to_type" => :content_type,
     "KilnCMS.Firing.SyncExposure.document_type" => :content_type,
-    "KilnCMS.Search.DocumentChunkEmbedding.document_type" => :content_type,
-    # Audience names, from the site's billing configuration.
-    "KilnCMS.Billing.MembershipEvent.audiences_added" => :audience,
-    "KilnCMS.Billing.MembershipEvent.audiences_removed" => :audience
+    "KilnCMS.Search.DocumentChunkEmbedding.document_type" => :content_type
   }
 
   test "the core domains are all configured" do

@@ -1249,6 +1249,10 @@ An **image** can never be gated (its responsive-variant pipeline —
 A/V both can; gating an existing item requires private storage to be
 configured first, same as a fresh upload.
 
+A file whose audience was since taken out of `config :kiln_cms, :audiences`
+stays in private storage and only staff can open it
+([Remove an audience](memberships.md#remove-an-audience)).
+
 **Delete permanently** in the media trash (admins only) removes a gated
 item's private original along with its row (#3067), and likewise the private
 upload of a quarantined item someone moved to the trash. Until this release

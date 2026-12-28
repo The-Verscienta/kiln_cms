@@ -2089,6 +2089,10 @@ stored text.
 | `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** lists it as "No access". Revoking it works, and so does its expiry. |
 | `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out. |
 | `audience` of every content type | is gated, and no reader holds it: not a visitor, not a member, and not an account whose own audiences hold the same stored text. It has no paywall teaser: its address answers 404 to a visitor. Staff read it. The editor offers the stored value, and saving anything else keeps it. Blocks that expand a record into another page treat it as public-only content would be on a gated host: nothing gated is expanded. |
+| `MediaItem.audience` | is gated, and no reader holds it. The file stays in private storage, and its download and stream answer 404 to everyone but staff. The media library shows the stored text. |
+| `Billing.MembershipTier.audience` | grants nothing, isn't on the join page and can't be bought. **Billing** lists it with a warning. A membership of it can still start and end, and other tiers grant as before. |
+| `Newsletter.Segment.audience` | receives public content only. It matches no document, not even one that holds the same stored text. |
+| `Billing.MembershipEvent.audiences_added`, `audiences_removed` | decide nothing: the entitlement trail (`KilnCMS.Governance.entitlement_index/2`) returns the stored text. |
 
 - **An account can be locked out by a rollback.** If the newer release gave
   someone a role this one doesn't know, they have no access until a platform
@@ -2123,8 +2127,8 @@ stored text.
   leaves an account with an unknown `User.role` alone: it erases only plain
   viewers.
 - **An audience taken out of `config :kiln_cms, :audiences` reads the same
-  way.** Records and people that still hold it load, the audience opens
-  nothing, and the record is read by staff only. Before this, such a row
+  way.** Records, files, tiers, segments and people that still hold it load, the
+  audience opens nothing, and the record or file is read by staff only. Before this, such a row
   failed to load at all. Choose another audience for the record, or put the
   audience back.
 - **Copies fail closed.** Duplicating a record whose audience is unknown,
@@ -2137,12 +2141,10 @@ stored text.
   the OpenAPI enum will reject it. Accounts and memberships are in neither
   API. A write that names an unknown value is refused, and a filter that
   names it matches the stored text.
-- **Three neighbours are still plain `:atom`**: `ReleaseItem.prior_state`,
-  `MediaItem.audience` and `Newsletter.Segment.audience`. None is on a
-  triggered resource, so the test above doesn't cover them. A release item
+- **One neighbour is still plain `:atom`**: `ReleaseItem.prior_state`. It isn't
+  on a triggered resource, so the test above doesn't cover it. A release item
   records the state its record had, so a new workflow state needs
-  `prior_state` converted a release ahead as well; a new audience can't be
-  added at all without a config change on every node.
+  `prior_state` converted a release ahead as well.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example

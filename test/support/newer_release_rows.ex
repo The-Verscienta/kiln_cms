@@ -262,6 +262,39 @@ defmodule KilnCMS.NewerReleaseRows do
     id
   end
 
+  @audience_column_tables ~w(media_items newsletter_segments billing_membership_tiers)
+
+  @doc """
+  Set the stored `audience` of row `id` in `media_items`,
+  `newsletter_segments` or `billing_membership_tiers` to `value` (default
+  `unknown/0`), as this release wrote it before the audience was taken out of
+  its configured list. The tier table's `CHECK` refuses it: shadow the table
+  first (`KilnCMS.Test.ShadowTable`). Returns `id`.
+  """
+  @spec audience!(String.t(), Ecto.UUID.t(), String.t()) :: Ecto.UUID.t()
+  def audience!(table, id, value \\ @unknown) when table in @audience_column_tables do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!("UPDATE #{table} SET audience = $1 WHERE id = $2", [value, dump(id)])
+
+    id
+  end
+
+  @doc """
+  Set the stored audience lists of `billing_membership_events` row `id`.
+  Returns `id`.
+  """
+  @spec membership_event_audiences!(Ecto.UUID.t(), [String.t()], [String.t()]) :: Ecto.UUID.t()
+  def membership_event_audiences!(id, added, removed) do
+    %{num_rows: 1} =
+      KilnCMS.Repo.query!(
+        "UPDATE billing_membership_events SET audiences_added = $1, audiences_removed = $2 " <>
+          "WHERE id = $3",
+        [added, removed, dump(id)]
+      )
+
+    id
+  end
+
   @doc """
   Set the stored `column` of row `id` in `table`, one of the atom columns of
   the AshOban-triggered resources (#3508), to `value` (default `unknown/0`),
@@ -288,7 +321,7 @@ defmodule KilnCMS.NewerReleaseRows do
   @spec stored_row(String.t(), Ecto.UUID.t()) :: %{String.t() => term()}
   def stored_row(table, id)
       when table in ~w(security_events notifications api_keys field_definitions) or
-             is_map_key(@triggered_columns, table) do
+             table in @audience_column_tables or is_map_key(@triggered_columns, table) do
     %{columns: columns, rows: [row]} =
       KilnCMS.Repo.query!("SELECT * FROM #{table} WHERE id = $1", [dump(id)])
 

@@ -79,6 +79,7 @@ defmodule KilnCMS.Billing.Entitlements do
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Membership
   alias KilnCMS.CMS.Audiences
+  alias KilnCMS.Types.UnknownAtom
 
   # Marks every membership write below as the recompute's: the
   # `audiences_changed` events they record say `via: "billing"` (#3395).
@@ -101,8 +102,9 @@ defmodule KilnCMS.Billing.Entitlements do
          # One tier read, reused for both "what does billing own" and "what did
          # this user buy", so the two cannot disagree mid-recompute.
          {:ok, audiences_by_tier} <- tier_audiences(),
-         {:ok, by_org} <- entitled_by_org(user_id, audiences_by_tier) do
+         {:ok, by_org, unknown_by_org} <- entitled_by_org(user_id, audiences_by_tier) do
       before = normalize(user.audiences)
+      unknown = %{managed: unknown(Map.values(audiences_by_tier)), by_org: unknown_by_org}
       managed = audiences_by_tier |> Map.values() |> normalize()
       granted = by_org |> Map.values() |> Enum.concat() |> normalize()
 
@@ -110,7 +112,7 @@ defmodule KilnCMS.Billing.Entitlements do
       preserved = Enum.reject(before, &(&1 in managed))
       desired = normalize(preserved ++ granted)
 
-      with :ok <- persist(user, before, desired, managed, by_org) do
+      with :ok <- persist(user, before, desired, managed, by_org, unknown) do
         {:ok,
          %{
            before: before,
@@ -139,12 +141,17 @@ defmodule KilnCMS.Billing.Entitlements do
   # its holder's sockets, and they join again at once, so that must follow the
   # commit and not happen at all on a rollback. Inside a transition's
   # transaction `RecordTransition` holds it (`AfterCommit.capture/1`).
+  #
+  # `unknown` is the same two facts, `managed` and `by_org`, for audiences no
+  # longer configured (see `lapsed?/3`).
   @spec persist(Ash.Resource.Record.t(), [atom()], [atom()], [atom()], %{
           optional(Ash.UUID.t()) => [atom()]
         }) :: :ok | {:error, term()}
-  def persist(user, before, desired, managed, by_org) do
+  def persist(user, before, desired, managed, by_org, unknown \\ %{managed: [], by_org: %{}}) do
     AfterCommit.deferring(fn ->
-      KilnCMS.Repo.transaction(fn -> write_all(user, before, desired, managed, by_org) end)
+      KilnCMS.Repo.transaction(fn ->
+        write_all(user, before, desired, managed, by_org, unknown)
+      end)
     end)
     |> case do
       {:ok, :ok} ->
@@ -164,10 +171,10 @@ defmodule KilnCMS.Billing.Entitlements do
     end
   end
 
-  defp write_all(user, before, desired, managed, by_org) do
+  defp write_all(user, before, desired, managed, by_org, unknown) do
     with :ok <- lock_account(user.id),
-         {:ok, _user} <- write_user(user, before, desired),
-         :ok <- write_org_memberships(user, managed, by_org) do
+         {:ok, _user} <- write_user(user, before, desired, unknown),
+         :ok <- write_org_memberships(user, managed, by_org, unknown) do
       :ok
     else
       :erased -> :ok
@@ -240,9 +247,10 @@ defmodule KilnCMS.Billing.Entitlements do
   end
 
   # Which audiences the user is entitled to, keyed by the org that granted them.
-  # A tier whose audience has been dropped from `config :kiln_cms, :audiences` is
-  # skipped with a warning rather than crashing the recompute: persisting it would
-  # break every subsequent read of this user.
+  # A tier whose audience has been dropped from `config :kiln_cms, :audiences`
+  # grants nothing: it is left out of that map, with a warning, and answered in
+  # a second one, which only says what a stored value is still paid for by
+  # (`lapsed?/3`).
   #
   # FAIL CLOSED (#1659): `Membership`'s read policy admits the billing system
   # actor, and a caller it does not admit is FILTERED to `[]` — which this
@@ -254,11 +262,15 @@ defmodule KilnCMS.Billing.Entitlements do
     |> Ash.read(authorize_with: :error)
     |> case do
       {:ok, memberships} ->
-        {:ok,
-         memberships
-         |> Enum.flat_map(&resolve(&1, audiences_by_tier))
-         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-         |> Map.new(fn {org_id, audiences} -> {org_id, normalize(audiences)} end)}
+        {unknown, known} =
+          memberships
+          |> Enum.flat_map(&resolve(&1, audiences_by_tier))
+          |> Enum.split_with(&match?({_org_id, %UnknownAtom{}}, &1))
+
+        by_org = Enum.group_by(known, &elem(&1, 0), &elem(&1, 1))
+
+        {:ok, Map.new(by_org, fn {org_id, audiences} -> {org_id, normalize(audiences)} end),
+         Enum.group_by(unknown, &elem(&1, 0), &elem(&1, 1))}
 
       {:error, reason} ->
         {:error, reason}
@@ -276,22 +288,22 @@ defmodule KilnCMS.Billing.Entitlements do
         []
 
       audience ->
-        if Audiences.valid?(audience) do
-          [{membership.org_id, audience}]
-        else
+        unless Audiences.valid?(audience) do
           Logger.warning(
             "billing: membership #{membership.id} grants unconfigured audience " <>
-              "#{inspect(audience)}; ignoring. Restore it in config :kiln_cms, :audiences " <>
+              "#{audience}; ignoring. Restore it in config :kiln_cms, :audiences " <>
               "or retire the tier."
           )
-
-          []
         end
+
+        [{membership.org_id, audience}]
     end
   end
 
-  defp write_user(user, before, desired) do
-    if before == normalize(desired) do
+  defp write_user(user, before, desired, unknown) do
+    paid_for = unknown.by_org |> Map.values() |> Enum.concat()
+
+    if before == normalize(desired) and not lapsed?(user.audiences, unknown.managed, paid_for) do
       {:ok, user}
     else
       # authorize?: false — `User.sync_billing_audiences` is `forbid_if always()`
@@ -305,7 +317,7 @@ defmodule KilnCMS.Billing.Entitlements do
   # Mirror each org's exact entitlement onto its `OrgMembership`, so the read axis
   # can move per-org later. Rows are created when missing: a reader who pays on a
   # site they have no membership row for still needs one to carry the audience.
-  defp write_org_memberships(user, managed, by_org) do
+  defp write_org_memberships(user, managed, by_org, unknown) do
     # authorize?: false — `OrgMembership` reads are self-only, and a system
     # grant would be a standing read of every account's memberships (#1402).
     # A bypass cannot be refused, so this cannot come back `[]` for want of a
@@ -322,8 +334,8 @@ defmodule KilnCMS.Billing.Entitlements do
              query: locked_memberships()
            ),
          {:ok, memberships} <- affiliate_legacy(user, memberships, by_org),
-         :ok <- each_ok(memberships, &sync_existing(&1, managed, by_org)) do
-      create_missing(user.id, memberships, managed, by_org)
+         :ok <- each_ok(memberships, &sync_existing(&1, managed, by_org, unknown)) do
+      create_missing(user.id, memberships, managed, by_org, unknown)
     end
   end
 
@@ -369,12 +381,13 @@ defmodule KilnCMS.Billing.Entitlements do
     end
   end
 
-  defp sync_existing(membership, managed, by_org) do
+  defp sync_existing(membership, managed, by_org, unknown) do
     entitled = Map.get(by_org, membership.organization_id, [])
     current = normalize(membership.audiences)
     desired = normalize(Enum.reject(current, &(&1 in managed)) ++ entitled)
+    paid_for = Map.get(unknown.by_org, membership.organization_id, [])
 
-    if current != desired do
+    if current != desired or lapsed?(membership.audiences, unknown.managed, paid_for) do
       # authorize?: false — an `OrgMembership` write is an org admin's; a system
       # grant would be a standing write over every account's role and audiences
       # on every org (#1402). Only the audiences column is written, and only the
@@ -410,14 +423,14 @@ defmodule KilnCMS.Billing.Entitlements do
   # syncs the audiences onto the membership the admin made. An unreadable
   # setting is an error, so the transition rolls back and Oban retries rather
   # than granting unreviewed.
-  defp create_missing(user_id, memberships, managed, by_org) do
+  defp create_missing(user_id, memberships, managed, by_org, unknown) do
     existing = MapSet.new(memberships, & &1.organization_id)
 
     by_org
     |> Enum.reject(fn {org_id, _audiences} -> MapSet.member?(existing, org_id) end)
     |> each_ok(fn {org_id, audiences} ->
       case may_create?(user_id, org_id) do
-        {:ok, true} -> create_viewer(user_id, org_id, audiences, managed, by_org)
+        {:ok, true} -> create_viewer(user_id, org_id, audiences, managed, by_org, unknown)
         {:ok, false} -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -450,7 +463,7 @@ defmodule KilnCMS.Billing.Entitlements do
     end
   end
 
-  defp create_viewer(user_id, org_id, audiences, managed, by_org) do
+  defp create_viewer(user_id, org_id, audiences, managed, by_org, unknown) do
     # authorize?: false — same reason as `sync_existing/3`: always a
     # `:viewer` row for `user_id`, and an upsert that changes nothing on
     # conflict, so it can never overwrite a role.
@@ -468,7 +481,7 @@ defmodule KilnCMS.Billing.Entitlements do
            upsert_identity: :unique_membership,
            upsert_fields: []
          ) do
-      {:ok, membership} -> sync_existing(membership, managed, by_org)
+      {:ok, membership} -> sync_existing(membership, managed, by_org, unknown)
       {:error, reason} -> {:error, reason}
     end
   end
@@ -495,9 +508,19 @@ defmodule KilnCMS.Billing.Entitlements do
   # Atoms only: an audience this release does not know (a
   # `KilnCMS.Types.UnknownAtom`, #3508) grants nothing and is refused as input,
   # so it takes no part in the comparison. A recompute that changes nothing
-  # else leaves it stored; one that writes the column writes it without.
+  # else leaves it stored, unless its paid membership ended (`lapsed?/3`); one
+  # that writes the column writes it without.
   defp normalize(audiences) when is_list(audiences),
     do: audiences |> Enum.filter(&is_atom/1) |> Enum.uniq() |> Enum.sort()
 
   defp normalize(_audiences), do: []
+
+  # Whether `stored` still holds an audience that is no longer configured, that
+  # billing owns, and that no entitling membership pays for any more. It opens
+  # nothing today, but it would the moment the audience was configured again,
+  # and nothing recomputes an ended membership then: so it goes now.
+  defp lapsed?(stored, managed, paid_for),
+    do: Enum.any?(unknown(stored), &(&1 in managed and &1 not in paid_for))
+
+  defp unknown(audiences), do: Enum.filter(audiences, &match?(%UnknownAtom{}, &1))
 end
