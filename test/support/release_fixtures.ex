@@ -94,18 +94,11 @@ defmodule Kiln.Release.Fixtures do
     )
   end
 
-  # One key per VM: generating one per certificate would dominate the tests.
-  defp key do
-    case :persistent_term.get(__MODULE__, nil) do
-      nil ->
-        key = :public_key.generate_key({:namedCurve, :secp256r1})
-        :persistent_term.put(__MODULE__, key)
-        key
-
-      key ->
-        key
-    end
-  end
+  # One throwaway key, made when this module compiles: generating one per
+  # certificate would dominate the tests, and caching one at run time would be
+  # a write to VM-global state from `async: true` tests.
+  @signing_key :public_key.generate_key({:namedCurve, :secp256r1})
+  defp key, do: @signing_key
 
   @doc """
   The manifest `Kiln.Release.Manifest.build/2` emits for `version`, given
