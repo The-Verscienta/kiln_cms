@@ -589,8 +589,10 @@ a `kiln_client` pre-release unless a requirement names one.
 Every release image carries a second signed statement beside its build
 provenance: the release manifest. It tells an updater what it may do with
 the release without asking anyone ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). No updater
-exists yet, so today the manifest is read by nobody. It is written from the
-first release on so that every release an updater will ever meet has one.
+exists yet, so today nothing acts on a manifest. Its one reader is in the
+image already: [the policy command](#the-policy-command). The manifest is
+written from the first release on so that every release an updater will
+ever meet has one.
 
 `mix kiln.release.manifest` prints it for the version in `mix.exs`:
 
@@ -654,6 +656,54 @@ gh attestation verify oci://ghcr.io/the-verscienta/kiln_cms:X.Y.Z \
 
 Releases up to 1.18.1 have none.
 
+### Changing the manifest format
+
+The manifest of a new release is read by the policy command of an **older**
+one: the image a site already runs decides whether it may move to the next.
+So the format changes under three rules.
+
+- **`schema` stays `1`.** The policy refuses a manifest with any other
+  value, so raising it would cut every site off from the release.
+- **A new field is ignored by older releases.** That is all an additive
+  field needs. It must be safe for an older updater not to know about it.
+- **A field that must restrict older updaters raises `requires.policy`.**
+  The manifest gains `"requires": {"policy": N}`, where `N` is the policy
+  level (`Kiln.Release.UpgradePolicy.policy_level/0`) of the first release
+  that understands the field. A site whose image carries a lower level
+  refuses the release with `policy_too_old` and upgrades nothing. The first
+  level is `1`, and a manifest with no `requires.policy` asks for nothing.
+
+A site refused that way needs a way forward, and it has to exist **before**
+the release that raises the level: a patch of the older line that carries
+the newer policy and does not itself require it. The site takes that patch
+first (its own policy allows a patch of its minor), and then holds the
+level the next release asks for. Cutting that patch is part of raising the
+level, for every line still supported.
+
+`mix kiln.release.manifest` writes no `requires` today, and
+`rel/release_manifest.exs` has no key for it. Add both with the first field
+that needs them.
+
+### Re-running the release workflow
+
+One digest carries one manifest, and the policy refuses a digest that
+carries two. A re-run cannot produce that:
+
+- "Re-run failed jobs" on the image job alone is refused by its first step,
+  which requires the dependency audit of the same attempt.
+- "Re-run all jobs", and a second `workflow_dispatch` on the tag, build the
+  image again. The build stamp (`BUILD_DATE`, to the second) is in the
+  image, and the runner stage is never taken from cache, so the result is a
+  new digest, which gets its own manifest.
+
+What a second run does do is move the registry's `X.Y.Z` tag to the new
+digest. Both digests are then signed releases of the same version, with
+different `released_at` and `not_before` times, and a site that took the
+first one is not offered the second (`already_running`). So **once the
+"Attest the release manifest" step has succeeded, the release is published:
+do not run the workflow for that tag again**, even when a later step of the
+job failed. Fix what failed in the next release.
+
 ## Withdrawing a release
 
 For a release that turns out to be broken while sites are still taking it
@@ -692,6 +742,330 @@ for it, under the predicate type
 Why this is a signed statement and not a field on the kilncms.dev release
 feed: the feed is content written with an API key, and whoever held that
 key could stop security patches on every site at once.
+
+## The policy command
+
+`bin/upgrade-policy` is the part of an updater that decides
+([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). It ships in the image and is run from the
+image a site **already runs**, which the updater has verified:
+
+```bash
+docker run --rm --network none --read-only -i IMAGE@DIGEST bin/upgrade-policy decide < input.json
+```
+
+It needs no environment, no secret, no database and no network, and it
+writes nothing. The updater's script verifies signatures with `cosign` and
+copies what it verified into the input. Every comparison and every rule is
+in the command (`Kiln.Release.UpgradePolicy`), so the script never reads a
+manifest.
+
+The command is **Experimental** until an updater ships
+([stability table](overlay-contract.md)). It is built to stay as it is: the
+first release that carries it is the oldest one an updater can upgrade
+from, and that release's copy is the one that decides. What can change
+later is listed under [What is frozen](#what-is-frozen).
+
+**It verifies no signature.** A statement counts when its signing
+certificate *names* GitHub Actions as its issuer, a GitHub-hosted runner, the
+trusted repository's workflow, a version tag and the `release` environment.
+That the certificate is Sigstore's, that it signed
+the statement, and that the statement is about this digest are the
+script's to check before it calls the command.
+
+### Commands and exit codes
+
+Two commands, `decide` and `reach`. Each reads one JSON object on standard
+input and writes exactly one JSON object and a line break on standard
+output. Nothing else is written there; diagnostics go to standard error.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | `decide` answered `apply`, or `reach` answered. Nothing else exits `0` |
+| `2` | The input could not be used: not JSON, not an object, an input `version` the release does not know, an unknown command, a missing or mistyped key, or more than the [limits](#limits) allow. The object has `error` (`invalid_json`, `unsupported_version`, `unknown_command`, `invalid_input` or `input_too_large`) and `detail` |
+| `3` | `decide` answered `refuse`, or `reach` could not identify the running image |
+| `4` | `decide` answered `wait` |
+| `70` | The command failed. Either it crashed, and the object is `{"version": 1, "policy_level": 1, "error": "crash", "detail": "…"}` with the reason on standard error; or the answer could not be written, or the script is not inside a release it can enter, and standard output is empty. Treat it as a refusal |
+| any other | The VM or the shell failed before the command ran. Treat it as a refusal |
+
+**An updater applies only on exit `0` together with an object that parses
+and whose `decision` is `apply`.** Exit `0` with empty output, output that is
+not one JSON object, or an object that says anything else is a refusal. The
+command exits `70` when it cannot write its answer, but an updater must not
+rely on that alone.
+
+The input carries `"version": 1`. Another value is exit `2`; keys the
+release does not know are ignored. The output carries `"version": 1` and
+`"policy_level"`.
+
+### `decide`: the input
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "repository": "The-Verscienta/kiln_cms",
+    "auto_patches": true,
+    "maintenance_window": {"start": "02:00", "end": "04:00"},
+    "spread_offset_seconds": 5400
+  },
+  "now": "2027-01-06T21:30:00Z",
+  "trigger": "button",
+  "target_version": "1.19.1",
+  "running": {
+    "attestations": [{"predicate": {}, "certificate": "MIIG…"}]
+  },
+  "candidate": {
+    "version": "1.19.1",
+    "attestations": [{"predicate": {}, "certificate": "MIIG…"}],
+    "withdrawals": []
+  }
+}
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `settings.repository` | yes | The repository the operator trusts, `owner/name` on github.com. It comes from the updater's own configuration, never from the app or a registry |
+| `settings.auto_patches` | yes | Whether the operator turned automatic security patches on |
+| `settings.maintenance_window` | no | `start` and `end` as `HH:MM` in **UTC**, two different times. The window includes `start` and excludes `end`, and may wrap midnight (`22:00` to `02:00`). It holds back automatic application only |
+| `settings.spread_offset_seconds` | no | This site's own place in the spread: a whole number of seconds from `0` to `2592000` that the updater picks once and keeps. It is added to the release's `not_before` |
+| `now` | yes | The time in UTC, written `YYYY-MM-DDTHH:MM:SSZ`, with or without a fraction of a second (`2027-01-06T21:30:00.250Z`). The `T` and the `Z` are required as written: a space between date and time, a lower-case letter or a numeric offset (`+00:00`) is input that cannot be used. A manifest's `released_at` and `auto_apply.not_before` are held to the same form, and one that is not is `invalid_manifest` |
+| `trigger` | yes | `button` (an upgrade request) or `automatic` |
+| `target_version` | for `button` | The version the request asks for |
+| `running.attestations` | yes | Every statement of the release-manifest predicate type on the **running** digest that `cosign` verified |
+| `candidate.version` | yes | The version of the tag the candidate digest was resolved from |
+| `candidate.attestations` | yes | The same, for the candidate digest |
+| `candidate.withdrawals` | yes | Every verified statement of the release-withdrawal predicate type on the candidate digest. An empty list when there is none |
+
+Each statement is `{"predicate": {…}, "certificate": "…"}`: the predicate
+as signed, and the signing certificate as the base64 DER a Sigstore bundle
+holds in `verificationMaterial.certificate.rawBytes`. Pass every statement
+found, not the first: a digest with two manifests is refused, and the
+command can only refuse what it is shown.
+
+### Limits
+
+| What | Most | Past it |
+| --- | --- | --- |
+| Standard input | 4 MiB (4194304 bytes) | exit `2`, `input_too_large`. The command stops reading there |
+| `running.attestations`, `candidate.attestations`, `candidate.withdrawals` | 1000 entries each | exit `2`, `invalid_input` |
+| `candidates` (`reach`) | 10000 entries | exit `2`, `invalid_input` |
+| A certificate | 32768 bytes of base64 | the statement does not count, and is listed under `ignored` |
+
+A real input is tens of kilobytes: one manifest per digest and a handful of
+withdrawals.
+
+Nothing else is taken from the app. In particular there are no
+acknowledgements: the System page asks for a tick per operator action
+before it lets the button be pressed, and the press is the
+acknowledgement.
+
+### When a certificate passes
+
+The command reads these of
+[Fulcio's extensions](https://github.com/sigstore/fulcio/blob/main/docs/oid-info.md)
+from the certificate. It passes when all of these hold:
+
+| Extension | Must be |
+| --- | --- |
+| Issuer V2 (`1.3.6.1.4.1.57264.1.8`) | `https://token.actions.githubusercontent.com`, GitHub Actions' |
+| Issuer (`1.3.6.1.4.1.57264.1.1`, the older form) | The same, when the certificate has it. It may be absent |
+| Runner Environment (`1.3.6.1.4.1.57264.1.11`) | `github-hosted` |
+| Source Repository URI (`1.3.6.1.4.1.57264.1.12`) | `https://github.com/` and `settings.repository`, compared without regard to case |
+| Source Repository Ref (`1.3.6.1.4.1.57264.1.14`) | `refs/tags/vX.Y.Z`. For the running image, `refs/tags/vX.Y.Z-rc.N` too |
+| Build Signer URI (`1.3.6.1.4.1.57264.1.9`) | That repository's `.github/workflows/release.yml` for a manifest, or `.github/workflows/withdraw-release.yml` for a withdrawal, at that same ref |
+| Deployment Environment (`1.3.6.1.4.1.57264.1.23`) | `release` |
+
+A certificate with one of them missing (but for the older Issuer), or held
+twice, does not pass. Nor does one whose value is not the text Fulcio
+writes: a DER UTF8String for every extension above but the older Issuer,
+which is raw text. Nor does one followed by any byte after the end of its
+DER: the `certificate` is one certificate and nothing more.
+
+### The rules
+
+Each is checked on its own, and none relies on another having passed.
+
+1. **The running image** carries exactly one manifest whose certificate
+   passes, with `schema` `1` and the version of its certificate's tag. None
+   is `running_not_signed`; two or more, identical or not, is
+   `multiple_manifests`.
+2. **The candidate** is a final version (`prerelease`) and carries exactly
+   one manifest whose certificate passes on a final tag (`not_signed`,
+   `multiple_manifests`), with `schema` `1`. The manifest's version, the
+   certificate's tag and `candidate.version` are one version
+   (`manifest_mismatch`).
+3. **`requires.policy`** above the command's `policy_level` is
+   `policy_too_old`
+   ([Changing the manifest format](#changing-the-manifest-format)). It is
+   read before the rest of the manifest, so a manifest a later policy
+   reshaped is "too old" and not "malformed".
+4. **The order of versions.** The same version is `already_running`, a
+   lower one `downgrade`, another major `major_upgrade`, more than one
+   minor ahead `skipped_minor`. What is left is a later patch of the running
+   minor, or any release of the next minor.
+5. **A running release candidate** goes to the final release of its own
+   version (`1.19.0-rc.2` to `1.19.0`), by the button only. Anything else is
+   `prerelease`.
+6. **The button.** `target_version` is `candidate.version`
+   (`target_mismatch`). Pending operator actions never refuse the button:
+   they are returned.
+7. **A withdrawal** counts when its certificate passes and the tag of its
+   certificate is the candidate's version. What the statement itself says
+   does not change that. With scope `auto_apply` and a `version` that is
+   exactly that version, it refuses the automatic trigger (`withdrawn`) and
+   lets the button through with the withdrawal's reason among the
+   `warnings`. With any scope the release does not know, or a `version`
+   that is missing or is not exactly that version, it refuses both
+   triggers. A withdrawal whose certificate does not pass, or is tagged for
+   another version, changes nothing and is listed under `ignored` with why.
+8. **Automatic application.** `settings.auto_patches` is true
+   (`auto_patches_off`). The candidate is a later patch of the running
+   minor (`not_a_patch`). Its manifest is a security fix and has an
+   `auto_apply` whose `from` holds the running version
+   (`not_auto_applicable`). No operator action is pending
+   (`operator_action_required`). `now` is not before `released_at`
+   (`clock_before_release`). Then the timing: before `not_before` plus the
+   spread offset, or outside the maintenance window, the answer is `wait`
+   with `retry_at`: the first whole second, rounded up, at which all of
+   them hold. Asked again with `now` set to `retry_at` and nothing else
+   changed, the command does not answer `wait`.
+
+Pending operator actions are the manifest's entries with `since` above the
+running version and not above the candidate. `rollback_to` and
+`auto_apply.from` are Elixir version requirements, matched without
+pre-releases. One that does not parse is read as absent, with a warning: no
+automatic way back, and never unattended. A manifest of the wrong shape is
+`invalid_manifest`.
+
+Before `apply` is answered the command checks once more, from the facts
+alone, what must hold for it: a forward step the rules allow and no
+withdrawal it does not understand; and for the automatic trigger every
+condition of rule 8, the timing included. A failure there is `other`.
+
+### `decide`: the output
+
+```json
+{
+  "version": 1,
+  "policy_level": 1,
+  "decision": "apply",
+  "reason": null,
+  "detail": "1.19.1 may be applied over 1.19.0.",
+  "from_version": "1.19.0",
+  "to_version": "1.19.1",
+  "operator_actions": [],
+  "rollback_to_covers_running": true,
+  "security_fix": true,
+  "notes_url": "https://github.com/The-Verscienta/kiln_cms/releases/tag/v1.19.1",
+  "warnings": [],
+  "ignored": [],
+  "retry_at": null
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `decision` | `apply`, `refuse` or `wait` |
+| `reason` | A name from the table below; `null` for `apply` |
+| `detail` | One sentence in English, for the updater's log |
+| `from_version` | The running version, from its signed manifest; `null` when the running image is not a signed release |
+| `to_version` | `candidate.version` |
+| `operator_actions` | The pending entries, `{"since": …, "summary": …}`. Empty until the candidate's manifest has been read |
+| `rollback_to_covers_running` | Whether the candidate's `rollback_to` holds the running version. `false` when there is none. An updater may swap the image back after a failed upgrade only when this is true, or when the new image failed before any migration ran, which is the updater's own finding |
+| `security_fix` | The manifest's `security.fix`; `null` until the candidate's manifest has been read |
+| `notes_url` | The manifest's, when it is an `https` address; else `null` |
+| `warnings` | Sentences an admin should see: a withdrawal the button overrode, a range that did not parse |
+| `ignored` | Statements that did not count: `{"kind": "manifest" or "withdrawal", "of": "running" or "candidate", "index": position in the input list, "why": …}` |
+| `retry_at` | For `wait`, the UTC time to ask again, a whole second (`2027-01-06T21:30:00Z`); else `null` |
+
+Text that comes from a manifest or a withdrawal (an operator action's
+`summary`, a withdrawal's reason inside `detail` and `warnings`) is cut to
+300 characters and made one plain line: control characters (C0, DEL and
+C1), the line and paragraph separators U+2028 and U+2029, and the
+characters that change the direction of the text around them (U+061C,
+U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are each replaced by a
+space. A `notes_url` that holds one is left out.
+
+### `reach`
+
+What a site could move to, for a page that offers the choice. The input has
+`version`, `settings.repository`, `running.attestations` as for `decide`,
+and `candidates`: a list of version strings from anywhere (the release
+feed, the registry's tags). Nothing in the list is verified, and `decide`
+still judges the one chosen.
+
+```json
+{
+  "version": 1,
+  "policy_level": 1,
+  "reason": null,
+  "detail": "What is in reach of 1.19.0.",
+  "running_version": "1.19.0",
+  "patch": "1.19.2",
+  "minor": "1.20.1",
+  "beyond": "2.0.0",
+  "rc_final": null,
+  "ignored": []
+}
+```
+
+`patch` is the newest later patch of the running minor, `minor` the newest
+release of the next minor, and `beyond` the newest release that is out of
+reach in one step (two minors ahead, or another major). `rc_final` is the
+final release of a running release candidate, which has no `patch` or
+`minor`. Each is `null` when there is none. Pre-releases, lower versions
+and entries that are not versions are skipped. An entry may have one
+leading `v`, as a tag does; `vv1.19.1` is not a version. When the running image is
+not a signed release, `reason` says so (`running_not_signed`,
+`multiple_manifests`, `invalid_manifest` or `manifest_mismatch`), the exit
+code is `3` and the rest is `null`.
+
+### Reasons
+
+Each is also a `reason` an
+[upgrade report](api.md#report-what-happened) stores.
+
+| `reason` | Decision | Meaning |
+| --- | --- | --- |
+| `running_not_signed` | refuse | The running image carries no manifest signed by the trusted repository's release workflow. The site is not upgradable this way |
+| `not_signed` | refuse | The candidate carries none |
+| `multiple_manifests` | refuse | A digest carries more than one such manifest |
+| `invalid_manifest` | refuse | A manifest is not `schema` `1`, or not the shape the policy reads |
+| `manifest_mismatch` | refuse | The manifest, the tag of its certificate and the version asked for are not one version |
+| `policy_too_old` | refuse | The release needs a newer policy than the running image carries |
+| `already_running` | refuse | The site runs the candidate |
+| `downgrade` | refuse | The candidate is older |
+| `prerelease` | refuse | The candidate is a pre-release, or the running image is a release candidate and this is not the button for its own final release |
+| `major_upgrade` | refuse | Another major version |
+| `skipped_minor` | refuse | More than one minor ahead |
+| `target_mismatch` | refuse | The button asked for another version |
+| `withdrawn` | refuse | A signed withdrawal: for the automatic trigger, or for both when its scope is unknown or its `version` is not the one its certificate was tagged for |
+| `auto_patches_off` | refuse | Automatic patches are off |
+| `not_a_patch` | refuse | Automatic, and not a later patch of the running minor |
+| `not_auto_applicable` | refuse | Automatic, and the manifest is no security fix, has no `auto_apply`, or its range does not hold the running version |
+| `operator_action_required` | refuse | Automatic, and an operator action is pending |
+| `clock_before_release` | refuse | Automatic, and `now` is before `released_at`: the host's clock is wrong |
+| `delay_not_elapsed` | wait | `not_before` plus the site's offset has not passed |
+| `outside_maintenance_window` | wait | The delay has passed and the window is closed |
+| `other` | refuse | A last check before `apply` did not hold. It should never be seen |
+
+### What is frozen
+
+These hold for every release that carries the command, because an older
+release's copy reads a newer release's manifest:
+
+- the two commands, the input and output keys above, the exit codes and
+  the [limits](#limits). Keys are added, never removed, renamed or retyped;
+- exit `0` with an `apply` object is the only answer that applies;
+- `requires.policy`, and that every other unknown manifest field is ignored;
+- a withdrawal with an unknown `scope`, or with a `version` that is not its
+  certificate's tag, refuses both triggers. A new scope therefore stops a
+  release everywhere on older sites, which is the careful reading;
+- a version requirement that does not parse is read as absent;
+- the conditions a certificate must meet.
+
+The rules themselves can be tightened in a later release, and loosened only
+for sites that already run it.
 
 ## Patch releases and backports
 

@@ -93,6 +93,26 @@ defmodule KilnCMS.Security.UpgradeReport do
     :health_check_failed,
     # The request was no longer open, or another upgrade took its place.
     :superseded,
+    # What the policy command adds (`Kiln.Release.UpgradePolicy.reasons/0`,
+    # which must stay a subset of this list). The running image is not a
+    # signed release; a digest carries two manifests; a manifest is
+    # malformed, or names another version than its certificate or the tag.
+    :running_not_signed,
+    :multiple_manifests,
+    :invalid_manifest,
+    :manifest_mismatch,
+    # The release needs a newer policy than the running image carries; the
+    # site already runs it; the request names another version.
+    :policy_too_old,
+    :already_running,
+    :target_mismatch,
+    # Why a release was not applied automatically.
+    :auto_patches_off,
+    :not_a_patch,
+    :not_auto_applicable,
+    :clock_before_release,
+    :delay_not_elapsed,
+    :outside_maintenance_window,
     # Anything else, and any reason this release has no name for.
     :other
   ]

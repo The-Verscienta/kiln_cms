@@ -1,0 +1,53 @@
+{
+  "candidate": {
+    "attestations": [
+      {
+        "certificate": "MIICSjCCAfGgAwIBAgIBATAKBggqhkjOPQQDAjASMRAwDgYDVQQDDAdmaXh0dXJlMB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowEjEQMA4GA1UEAwwHZml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABO6/1dSB6DfQu5KIHEmzNlBfSQepnroW6kIWAluBhAhzDF28LehTT7WKEyiap2BT+oyrzNx38DngA/2UC9ubsZmjggE2MIIBMjA7BgorBgEEAYO/MAEIBC0MK2h0dHBzOi8vdG9rZW4uYWN0aW9ucy5naXRodWJ1c2VyY29udGVudC5jb20wYwYKKwYBBAGDvzABCQRVDFNodHRwczovL2dpdGh1Yi5jb20vZXhhbXBsZS9zZWxmdGVzdC8uZ2l0aHViL3dvcmtmbG93cy9yZWxlYXNlLnltbEByZWZzL3RhZ3MvdjEuMTkuMTAdBgorBgEEAYO/MAELBA8MDWdpdGh1Yi1ob3N0ZWQwMwYKKwYBBAGDvzABDAQlDCNodHRwczovL2dpdGh1Yi5jb20vZXhhbXBsZS9zZWxmdGVzdDAhBgorBgEEAYO/MAEOBBMMEXJlZnMvdGFncy92MS4xOS4xMBcGCisGAQQBg78wARcECQwHcmVsZWFzZTAKBggqhkjOPQQDAgNHADBEAiAJ92oqxrRMP1wnCyirkAsn4jWYUAss2jgfyDNo/QCfAAIgdYoDq+j7VI8EL0x+/+yBnTzB6oyh7iQKlksUrv3Rihg=",
+        "predicate": {
+          "auto_apply": {
+            "from": ">= 1.19.0 and < 1.19.1",
+            "not_before": "2027-01-06T20:00:00Z"
+          },
+          "notes_url": "https://kiln.example/releases/tag/v1.19.1",
+          "operator_action": [],
+          "released_at": "2027-01-06T14:00:00Z",
+          "rollback_to": ">= 1.19.0 and < 1.19.1",
+          "schema": 1,
+          "security": {
+            "advisories": [],
+            "fix": true
+          },
+          "version": "1.19.1"
+        }
+      }
+    ],
+    "version": "1.19.1",
+    "withdrawals": []
+  },
+  "now": "2027-01-08T12:00:00Z",
+  "running": {
+    "attestations": [
+      {
+        "certificate": "MIICTDCCAfGgAwIBAgIBATAKBggqhkjOPQQDAjASMRAwDgYDVQQDDAdmaXh0dXJlMB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowEjEQMA4GA1UEAwwHZml4dHVyZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABO6/1dSB6DfQu5KIHEmzNlBfSQepnroW6kIWAluBhAhzDF28LehTT7WKEyiap2BT+oyrzNx38DngA/2UC9ubsZmjggE2MIIBMjA7BgorBgEEAYO/MAEIBC0MK2h0dHBzOi8vdG9rZW4uYWN0aW9ucy5naXRodWJ1c2VyY29udGVudC5jb20wYwYKKwYBBAGDvzABCQRVDFNodHRwczovL2dpdGh1Yi5jb20vZXhhbXBsZS9zZWxmdGVzdC8uZ2l0aHViL3dvcmtmbG93cy9yZWxlYXNlLnltbEByZWZzL3RhZ3MvdjEuMTkuMDAdBgorBgEEAYO/MAELBA8MDWdpdGh1Yi1ob3N0ZWQwMwYKKwYBBAGDvzABDAQlDCNodHRwczovL2dpdGh1Yi5jb20vZXhhbXBsZS9zZWxmdGVzdDAhBgorBgEEAYO/MAEOBBMMEXJlZnMvdGFncy92MS4xOS4wMBcGCisGAQQBg78wARcECQwHcmVsZWFzZTAKBggqhkjOPQQDAgNJADBGAiEA/ynvmn4/kG8McSb0llzwC6NyBtyHlFwbKxd3gjHlZwUCIQCUxkDMq/9l3aWLNt0ddItaS0/NHbMpHx7GIK1r3NfZ6A==",
+        "predicate": {
+          "notes_url": "https://kiln.example/releases/tag/v1.19.0",
+          "operator_action": [],
+          "released_at": "2027-01-06T14:00:00Z",
+          "schema": 1,
+          "security": {
+            "advisories": [],
+            "fix": false
+          },
+          "version": "1.19.0"
+        }
+      }
+    ]
+  },
+  "settings": {
+    "auto_patches": true,
+    "repository": "example/selftest"
+  },
+  "target_version": "1.19.1",
+  "trigger": "button",
+  "version": 1
+}

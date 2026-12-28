@@ -662,6 +662,35 @@ image and refuses images that are not published releases.
   real site. Left in stage 2: the policy command, the System page with the
   button and the credential's controls, mail, the script, and the
   end-to-end job.
+- **Stage 2, in the app, item 2: the policy command (2026-12-28).**
+  `Kiln.Release.UpgradePolicy` and `bin/upgrade-policy decide|reach`. A
+  critic pass and three owner decisions changed the design above:
+  - It cannot run through `kiln_cms eval`, which reads the runtime
+    configuration and fails without the site's secrets. The script starts
+    the release's own `erl` with an empty environment. The VM prints to
+    standard output on its own, so the answer leaves on a separate file
+    descriptor that the script maps back to standard output.
+  - The certificate's claims are checked here and not in the shell: the
+    updater passes each statement with its certificate, and the command
+    requires the repository, the workflow, a version tag, the `release`
+    environment, GitHub's issuer and a GitHub-hosted runner.
+  - Three answers: apply, refuse, wait. Exit 0 only for apply.
+  - A manifest may carry `requires.policy`. `schema` never bumps.
+  - A withdrawal stops automatic application only, as the release guide
+    already said; a button may still apply it, with a warning.
+  - Owner decisions: the automatic-patch rules ship now; pressing the
+    button is the acknowledgement of operator actions; a site on a release
+    candidate may go to that version's final release, by the button only.
+  - `reach` works out which versions are in reach. The System page and
+    stage 3 call it.
+
+  Frozen from the first release that ships it: the invocation, the exit
+  codes, how an unknown input version, an unknown withdrawal scope and an
+  unparseable version requirement are treated, and the certificate
+  conditions. Not verified: a certificate from the real `release`
+  environment (no release has one yet) and the published amd64 image. Left
+  in stage 2: the System page with the button and the credential's
+  controls, mail, the script, and the end-to-end job.
 
 ## Still open
 

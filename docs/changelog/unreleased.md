@@ -233,6 +233,19 @@ carries the reasoning.
   - One expand-only migration, `add_updater_credentials`, adds one table. No new environment variable.
   - **For developers.** `KilnCMS.Security.UpdaterCredential` is in the existing `KilnCMS.Security` domain. `KilnCMSWeb.Plugs.UpdaterAuth` turns the token into a `KilnCMS.Security.Updater` actor on a router pipeline of its own.
 
+<a id="upgrade-policy-command"></a>
+
+- **The image has a policy command, the third in-app piece of one-button upgrades.** `bin/upgrade-policy` decides whether an upgrade may go ahead. No updater exists yet, so nothing calls it ([ADR 0121](../decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). It is **Experimental**; its input, output and exit codes are in [The policy command](../releasing.md#the-policy-command).
+  - **What it does.** An updater will check signatures and then hand this command the signed statements for the running image and for the candidate. The command answers `apply`, `refuse` with a reason, or `wait` with a time to try again. It reads the signing certificates itself and requires this repository, the release workflow, a version tag, the `release` environment and a GitHub-hosted runner.
+  - **The rules.** Never a downgrade, a pre-release, a skipped minor or a major. A later patch of the running minor, or the next minor. A button press may apply a withdrawn release, with a warning; an automatic run may not. An automatic run applies only a security patch of the running minor that asks nothing of the operator, after its delay and inside the maintenance window. A site on a release candidate may move only to that version's final release, by the button.
+  - **It runs with nothing.** No network, no environment variables, no secrets and a read-only file system. It is run from the image already running, so the first release that has it is the oldest an updater can upgrade from.
+  - **A release can demand a newer policy.** A manifest may carry `requires.policy`; an older command refuses such a release instead of ignoring a rule it does not know. `mix kiln.release.manifest` cannot write that field yet.
+  - **For release managers.** Once the release workflow has attested a manifest for a tag, do not run it for that tag again: a second run moves the version tag to a second signed image ([The release manifest](../releasing.md#the-release-manifest)).
+  - **The reports API accepts more reasons.** `POST /api/updater/reports` knows the policy's refusal reasons, such as `policy_too_old` and `already_running`. No migration: an unknown reason was already stored as `other`.
+  - The image also gains `share/upgrade-policy/selftest.json`, a made-up input the image build runs the command against. It names no real repository and is signed with a throwaway key.
+  - No migration, no new environment variable, and nothing for a running site to do.
+  - **For developers.** `Kiln.Release.UpgradePolicy` is Internal; the command's JSON is the contract. `reach/2` says which versions are in reach of a running one.
+
 <a id="backup-setup-encryption-step"></a>
 
 - **Backup setup has an Encryption step (#3824).** Encrypting backups arrived in 1.18 with only environment variables and a guide. The setup page (`/editor/backups/setup`, platform admins) now helps you get a key and says what to do with it. It is the fourth of five steps, before **First backup**, so the first backup can already be encrypted.

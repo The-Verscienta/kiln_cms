@@ -3638,7 +3638,7 @@ updater: repeat the call.
 |-------|----------|---------|
 | `outcome` | yes | A lowercase name: `upgraded`, `refused`, `failed` or `rolled_back`. A name this release does not know is stored as `unknown`, not refused. |
 | `trigger` | yes | A lowercase name: `button` or `automatic`. An unknown one is stored as `unknown`. |
-| `reason` | no | A lowercase name for why, when the outcome is not `upgraded`. An unknown one is stored as `other`. No free text. |
+| `reason` | no | A lowercase name for why, when the outcome is not `upgraded`. An unknown one is stored as `other`. No free text. The names the policy command gives are in [Reasons](releasing.md#reasons); an updater adds its own for what happens after the decision (`no_rollback_path`, `preflight_failed`, `boot_failed`, `health_check_failed`, `superseded`). |
 | `from_version`, `to_version` | for `upgraded`, `failed` and `rolled_back` | Final `X.Y.Z` versions. Both are required when the outcome is `upgraded`, `failed` or `rolled_back`; a `refused` report, or one with an outcome this release does not know, may leave them out. |
 | `request_id` | no | The request this report is about. Leave it out for an upgrade no request asked for. |
 

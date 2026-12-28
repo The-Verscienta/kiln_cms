@@ -253,6 +253,12 @@ restore (`bin/backup preflight`), from a shell in the running container
 (`docker compose -f docker-compose.prod.yml --env-file .env.prod exec app bin/backup list`).
 See [Backups from the command line](backup-cli.md).
 
+And **`bin/upgrade-policy`**, which boot doesn't run either and an operator
+has no reason to: an updater runs it from the image, with no environment
+and no network, to decide whether the site may move to another release. It
+is Experimental until an updater ships. See
+[The policy command](releasing.md#the-policy-command).
+
 A boot failure is loud. The three required variables raise with a message
 naming the variable; a `:prod` release with `dev_routes` enabled refuses to
 boot (it would expose `/admin`, LiveDashboard and the mailbox unauthenticated);
