@@ -500,6 +500,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`ash` 3.42.1 → 3.43.0 and `ash_json_api` 1.8.0 → 1.9.0 fix seven upstream advisories (one high).**
   Array parameters are now written `tag_ids[]` in the OpenAPI document, as requests already spell them. No migration and no new setting.
   ([long form](docs/changelog/unreleased.md#ash-3-43-advisories))
+- **`mint` 1.12.0 → 1.12.2 fixes an upstream advisory (medium): a server Kiln connects to could use up its CPU with an oversized `content-length`.**
+  `mint` is the HTTP client under Req and Finch. No migration and no new setting.
+  ([advisory](https://github.com/elixir-mint/mint/security/advisories/GHSA-342q-p7p7-qqcm))
 
 ## [1.18.1] - 2026-12-23
 
