@@ -65,6 +65,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
     mask: ~w(
       lib/kiln_cms/cms/hidden_fields.ex
       lib/kiln_cms/cms/preparations/custom_field_query.ex
+      lib/kiln_cms/cms/preparations/clean_formatted_text.ex
       lib/kiln_cms/cms/preparations/custom_field_query/lists.ex
       lib/kiln_cms/cms/preparations/custom_field_query/relations.ex
       lib/kiln_cms/cms/preparations/mask_private_fields.ex

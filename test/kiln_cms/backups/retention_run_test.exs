@@ -119,6 +119,87 @@ defmodule KilnCMS.Backups.RetentionRunTest do
       assert [%{destinations: %{"local" => %{"status" => "ok"}}}] = stored(@new).artifacts
     end
 
+    test "a cron dump beside an empty sidecar doesn't cost the older good one (#4099)",
+         %{dir: dir} do
+      for stamp <- [@older, @old], do: put(dir, "db", "kiln-db-#{stamp}.dump", 30)
+      put(dir, "db", "kiln-db-#{@new}.dump", 20)
+      put(dir, "db", Artifact.sidecar_name(:db, @new), 20, "")
+
+      assert {:ok, %{deleted: deleted}} = Retention.run(dir)
+      assert deleted == ["kiln-db-#{@older}.dump"]
+
+      assert %{status: :failed, error: "empty checksum sidecar"} = stored(@new)
+      assert goods(dir) == ["db/kiln-#{@old}.good"]
+      # Cron's prune would take one or the other for the newest.
+      assert holds(dir) == ["db/kiln-#{@old}.hold", "db/kiln-#{@new}.hold"]
+    end
+
+    test "a bad repair leaves the older good dump to both prunes (#4099)", %{dir: dir} do
+      put(dir, "db", "kiln-db-#{@old}.dump", 30)
+      put(dir, "db", "kiln-db-#{@new}.dump", 20)
+      hex = String.duplicate("a", 64)
+
+      for {contents, days} <- [
+            {"", 20},
+            {"\n", 20},
+            {"#{hex}  db/kiln-db-#{@new}.dump\n", 20},
+            # Well formed, but still settling.
+            {"#{hex}  kiln-db-#{@new}.dump\n", 0}
+          ] do
+        put(dir, "db", Artifact.sidecar_name(:db, @new), days, contents)
+        assert {:ok, %{deleted: []}} = Retention.run(dir)
+        assert %{status: :failed} = stored(@new)
+        assert goods(dir) == ["db/kiln-#{@old}.good"]
+        assert holds(dir) == ["db/kiln-#{@old}.hold", "db/kiln-#{@new}.hold"]
+
+        assert {_out, 0} =
+                 System.cmd("bash", ["scripts/backup.sh", "prune"],
+                   env: [{"BACKUP_DIR", dir}, {"BACKUP_KEEP_DAYS", "14"}],
+                   stderr_to_stdout: true
+                 )
+
+        assert "db/kiln-db-#{@old}.dump" in left(dir)
+        assert "db/kiln-db-#{@new}.dump" in left(dir)
+      end
+
+      # Judged good again, but with a checksum that isn't the dump's, which
+      # nobody compared: the older one still stays, for both prunes.
+      put(dir, "db", Artifact.sidecar_name(:db, @new), 20, "#{hex}  kiln-db-#{@new}.dump\n")
+
+      for _pass <- 1..2 do
+        assert {:ok, %{deleted: []}} = Retention.run(dir)
+        assert %{status: :succeeded} = stored(@new)
+        assert goods(dir) == ["db/kiln-#{@old}.good"]
+        assert holds(dir) == ["db/kiln-#{@old}.hold", "db/kiln-#{@new}.hold"]
+      end
+
+      # The next good backup takes the slot, and both go.
+      newer = Calendar.strftime(DateTime.add(DateTime.utc_now(), -1, :day), "%Y%m%d-%H%M%S")
+      put(dir, "db", "kiln-db-#{newer}.dump", 1)
+      assert {:ok, %{deleted: deleted}} = Retention.run(dir)
+      assert "kiln-db-#{@old}.dump" in deleted
+      assert "kiln-db-#{@new}.dump" in deleted
+      assert goods(dir) == ["db/kiln-#{newer}.good"]
+      assert holds(dir) == []
+    end
+
+    test "an Interrupted run that finished beside an empty sidecar keeps its other kind (#4099)",
+         %{dir: dir} do
+      schedule!(%{keep_count: 1})
+      dump(dir, @old, 30)
+      put(dir, "media", "kiln-media-#{@old}.tar.gz", 30)
+      partial = put(dir, "media", Artifact.sidecar_name(:media, @old) <> ".partial", 30)
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert stored(@old).error == Importer.interrupted_message()
+      File.rm!(partial)
+      put(dir, "media", Artifact.sidecar_name(:media, @old), 30, "")
+
+      assert {:ok, %{deleted: [], plan: plan}} = Retention.run(dir)
+      assert %{status: :failed, error: "empty checksum sidecar"} = stored(@old)
+      assert %{reason: {:keep_count, [_id]}} = Enum.find(plan.keep, &(&1.kind == :db))
+    end
+
     test "a whole old unit goes, sidecars included", %{dir: dir} do
       newest(dir)
       media_set(dir, @old, [400, 380, 365])
@@ -638,6 +719,26 @@ defmodule KilnCMS.Backups.RetentionRunTest do
 
       assert goods(dir) == ["db/kiln-#{@new}.good", "media/kiln-#{@new}.good"]
       assert holds(dir) == ["db/kiln-#{@older}.hold"]
+    end
+
+    test "with unreadable schedules, a unit refused over its sidecar keeps its .good (#4099)",
+         %{dir: dir} do
+      put(dir, "db", Artifact.sidecar_name(:db, @new), 1, "")
+      put(dir, "db", Artifact.good_name(@new), 1, "")
+      unreadable = fn -> Backups.with_actor(nil, fn -> Policy.current() end) end
+
+      capture_log([level: :warning], fn ->
+        assert {:ok, %{db: good}} = Retention.sync_last_good(dir, policy: unreadable)
+        assert good != @new
+      end)
+
+      assert "db/kiln-#{@new}.good" in goods(dir)
+      assert length(Enum.filter(goods(dir), &String.starts_with?(&1, "db/"))) == 2
+
+      # Once the schedules can be read, the hold takes over.
+      assert {:ok, _good} = Retention.sync_last_good(dir)
+      refute "db/kiln-#{@new}.good" in goods(dir)
+      assert "db/kiln-#{@new}.hold" in holds(dir)
     end
 
     test "a hold that can't be written warns and reports; pruning and the other holds go on",

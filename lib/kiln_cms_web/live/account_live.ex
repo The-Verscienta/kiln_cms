@@ -2,6 +2,12 @@ defmodule KilnCMSWeb.AccountLive do
   @moduledoc """
   The member's own page (`/account`).
 
+  It is served on every site's host as well as on console hosts, so what it
+  draws on a site's host can be read by that site's injected code. The
+  registrations it lists are therefore that site's only; the account's
+  registrations on every site are listed on a console host
+  (`visible_memberships/1`), and nowhere when `KILN_CONSOLE_HOST` is unset.
+
   **The first signed-in-but-not-editor LiveView in the codebase.** Every
   `/editor/*` screen gates on an editorial tier, so before this a `:viewer` — the
   role every self-registered reader lands on — could reach nothing at all.
@@ -59,9 +65,12 @@ defmodule KilnCMSWeb.AccountLive do
   alias KilnCMS.Accounts.Registrations
   alias KilnCMS.Billing
   alias KilnCMS.Newsletter
+  alias KilnCMSWeb.Plugs.ConsoleHost
+  alias KilnCMSWeb.SecondFactorGate
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
+    socket = assign(socket, :every_site?, every_site?(session, socket))
     tier = KilnCMSWeb.LiveUserAuth.effective_tier(socket)
     registrations = registrations(socket)
 
@@ -81,14 +90,14 @@ defmodule KilnCMSWeb.AccountLive do
   # host or a console host, the main host's anywhere else — the page is not
   # served on a tenant site host, so the link says which host it opens on.
   defp assign_two_factor_setup(socket) do
-    host = KilnCMSWeb.SecondFactorGate.socket_host(socket)
-    url = KilnCMSWeb.SecondFactorGate.setup_href(host)
+    host = SecondFactorGate.socket_host(socket)
+    url = SecondFactorGate.setup_href(host)
 
     socket
     |> assign(:two_factor_setup_url, url)
     |> assign(
       :two_factor_setup_host,
-      if(KilnCMSWeb.SecondFactorGate.setup_host?(host), do: nil, else: URI.parse(url).host)
+      if(SecondFactorGate.setup_host?(host), do: nil, else: URI.parse(url).host)
     )
   end
 
@@ -140,7 +149,7 @@ defmodule KilnCMSWeb.AccountLive do
   def handle_async(:reconcile, {:ok, {:error, reason}}, socket) do
     # The webhook is the durable path; a failed reconcile just means the page
     # shows "activating" a moment longer.
-    Logger.warning("account: checkout reconcile failed: #{inspect(reason)}")
+    Logger.warning("account: checkout reconcile failed: #{inspect(Billing.failure(reason))}")
 
     {:noreply,
      socket
@@ -195,61 +204,13 @@ defmodule KilnCMSWeb.AccountLive do
     do: {:noreply, socket}
 
   def handle_event("resend_confirmation", _params, socket) do
-    case ConfirmationResend.request(socket.assigns.current_user, socket.assigns.current_org) do
-      {:ok, %{email: email, lifetime: lifetime}} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :info,
-           gettext("We've sent a new confirmation link to %{email}. It works for %{lifetime}.",
-             email: email,
-             lifetime: lifetime_text(lifetime)
-           )
-         )}
+    user = socket.assigns.current_user
 
-      {:error, :already_confirmed} ->
-        {:noreply,
-         socket
-         |> assign(:confirm_first?, false)
-         |> put_flash(:info, gettext("Your email address is already confirmed."))}
-
-      # The registration was decided, or the account erased or held, since
-      # the page loaded: none of these passes with time, so the page offers
-      # nothing any more, as a reload would show.
-      {:error, reason} when reason in [:not_pending, :erased, :restore_held, :not_found] ->
-        {:noreply, assign(socket, :confirm_first?, false)}
-
-      {:error, :closed} ->
-        {:noreply,
-         socket
-         |> assign(:confirm_first?, false)
-         |> put_flash(
-           :error,
-           gettext(
-             "Registration is closed on the site you signed up on, so your email address can't be confirmed. Ask an administrator of the site for an invitation."
-           )
-         )}
-
-      {:error, :throttled} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext("You've asked for several emails in the last hour. Try again later.")
-         )}
-
-      # The attempt was charged to the address's budget, so the reset is
-      # offered rather than "try again" alone.
-      {:error, :send_failed} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           gettext(
-             "We couldn't send a new confirmation email. Try again later, or reset your password to confirm your address."
-           )
-         )}
-    end
+    # `ConfirmationResend` asks about every site's rows, and its answer would
+    # tell of one elsewhere once this host's own has been decided.
+    if confirm_first?(user, registrations(socket)),
+      do: resend_confirmation(socket),
+      else: {:noreply, assign(socket, :confirm_first?, false)}
   end
 
   # --- asking to be considered again (#2515) --------------------------------
@@ -257,14 +218,14 @@ defmodule KilnCMSWeb.AccountLive do
   # A confirmed applicant whose registration the expiry turned away (they
   # confirmed by a reset, a magic link or single sign-on, which do not
   # re-queue it on their own). The row is re-read as the user, so only one of
-  # their own is found, and the action's policy admits only the applicant
+  # their own is found, and only one this host may show
+  # (`visible_memberships/1`); the action's policy admits only the applicant
   # (`user_id == actor.id`) or the system: an id from another account, or a
   # replayed event, finds nothing or is refused.
   def handle_event("requeue_registration", %{"id" => id}, socket) when is_binary(id) do
     user = socket.assigns.current_user
 
-    with {:ok, memberships} <- Accounts.list_memberships_for_user(user.id, actor: user),
-         %{} = membership <- Enum.find(memberships, &(&1.id == id)),
+    with %{} = membership <- Enum.find(visible_memberships(socket), &(&1.id == id)),
          {:ok, _waiting} <- Registrations.requeue_own(membership, user) do
       registrations = registrations(socket)
 
@@ -378,34 +339,119 @@ defmodule KilnCMSWeb.AccountLive do
 
   defp requeue_refusal(_not_found), do: "not one of the account's registrations"
 
+  defp resend_confirmation(socket) do
+    case ConfirmationResend.request(socket.assigns.current_user, socket.assigns.current_org) do
+      {:ok, %{email: email, lifetime: lifetime}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :info,
+           gettext("We've sent a new confirmation link to %{email}. It works for %{lifetime}.",
+             email: email,
+             lifetime: lifetime_text(lifetime)
+           )
+         )}
+
+      {:error, :already_confirmed} ->
+        {:noreply,
+         socket
+         |> assign(:confirm_first?, false)
+         |> put_flash(:info, gettext("Your email address is already confirmed."))}
+
+      # The registration was decided, or the account erased or held, since
+      # the page loaded: none of these passes with time, so the page offers
+      # nothing any more, as a reload would show.
+      {:error, reason} when reason in [:not_pending, :erased, :restore_held, :not_found] ->
+        {:noreply, assign(socket, :confirm_first?, false)}
+
+      {:error, :closed} ->
+        {:noreply,
+         socket
+         |> assign(:confirm_first?, false)
+         |> put_flash(
+           :error,
+           gettext(
+             "Registration is closed on the site you signed up on, so your email address can't be confirmed. Ask an administrator of the site for an invitation."
+           )
+         )}
+
+      {:error, :throttled} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext("You've asked for several emails in the last hour. Try again later.")
+         )}
+
+      # The attempt was charged to the address's budget, so the reset is
+      # offered rather than "try again" alone.
+      {:error, :send_failed} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           gettext(
+             "We couldn't send a new confirmation email. Try again later, or reset your password to confirm your address."
+           )
+         )}
+    end
+  end
+
   defp org_id(socket), do: socket.assigns.current_org && socket.assigns.current_org.id
 
-  # The account's registrations that have not been let in (#2251), on any
-  # site — not only this host's: a sign-up on an open site is queued on the
-  # default site when that one requires approval. `:pending` first, each as
-  # `%{id, status, site, expired?}`; `status` is `:expired` for a row the
-  # site's expiry turned away (#2515), which the applicant can put back in
-  # the queue. Read as the user: their own rows, which the membership's
-  # self-read admits.
+  # The account's registrations that have not been let in (#2251), of the ones
+  # this host may show. `:pending` first, each as `%{id, status, site}`;
+  # `status` is `:expired` for a row the site's expiry turned away (#2515),
+  # which the applicant can put back in the queue.
   defp registrations(socket) do
+    socket
+    |> visible_memberships()
+    |> Enum.filter(&(&1.status in [:pending, :rejected]))
+    |> Enum.sort_by(&(&1.status != :pending))
+    |> Enum.map(
+      &%{
+        id: &1.id,
+        status: if(Registrations.expired?(&1), do: :expired, else: &1.status),
+        site: KilnCMS.Branding.for_org(&1.organization_id).site_name
+      }
+    )
+  end
+
+  # The account's memberships this page may speak of. A site's host serves that
+  # site's injected code, which reads the page as the member does, so there it
+  # is the row on that site and no other: which other sites someone applied to,
+  # and whether they were turned away, is not this site's to know. Injected
+  # code never runs on a console host, so every site's row is listed there.
+  # The main host is the default site's own host and gets no exception.
+  #
+  # A sign-up is queued on the site it was made on (ADR 0118), so the applicant
+  # finds it where they registered. One made on an open site before 1.18.0 may
+  # wait on the default site instead, and is shown on that site's host. Read as
+  # the user: their own rows, which the membership's self-read admits.
+  defp visible_memberships(socket) do
     user = socket.assigns.current_user
 
-    case KilnCMS.Accounts.list_memberships_for_user(user.id, actor: user) do
+    case Accounts.list_memberships_for_user(user.id, actor: user) do
       {:ok, memberships} ->
-        memberships
-        |> Enum.filter(&(&1.status in [:pending, :rejected]))
-        |> Enum.sort_by(&(&1.status != :pending))
-        |> Enum.map(
-          &%{
-            id: &1.id,
-            status: if(Registrations.expired?(&1), do: :expired, else: &1.status),
-            site: KilnCMS.Branding.for_org(&1.organization_id).site_name
-          }
-        )
+        if socket.assigns.every_site? do
+          memberships
+        else
+          org_id = org_id(socket) || Accounts.default_org_id()
+          Enum.filter(memberships, &(&1.organization_id == org_id))
+        end
 
       _unreadable ->
         []
     end
+  end
+
+  # Both the page and the connection have to be a console host's: the page's
+  # as signed when it was served, the connection's as `LiveUserAuth` vouches
+  # for it. Either alone can be had from a site's page
+  # (`ConsoleHost.served_on_console_host?/1`).
+  defp every_site?(session, socket) do
+    ConsoleHost.served_on_console_host?(session) and
+      ConsoleHost.console_host_name?(SecondFactorGate.socket_host(socket))
   end
 
   # A pending registration waits on the applicant, not on an administrator,
@@ -478,8 +524,9 @@ defmodule KilnCMSWeb.AccountLive do
           <p class="text-base-content/70">{@current_user.email}</p>
         </header>
 
-        <%!-- Registrations an administrator has not let in (#2251), on any
-              site. Rejected is said neutrally, with no reason. --%>
+        <%!-- Registrations an administrator has not let in (#2251): this
+              site's, or every site's on a console host. Rejected is said
+              neutrally, with no reason. --%>
         <div
           :if={@registrations != []}
           id="registration-status"

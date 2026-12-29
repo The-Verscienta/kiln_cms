@@ -119,7 +119,10 @@ defmodule KilnCMS.Media.AVWorker do
   # full temp disk, a volume or bucket that isn't there) is retried, and
   # leaves the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.missing(reason, item, copy(item)) == :object do
+    gone? = Storage.missing(reason, item, copy(item)) == :object
+    reason = Storage.strip_error(reason)
+
+    if gone? do
       Logger.warning(
         "A/V processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to probe."
       )
@@ -313,6 +316,8 @@ defmodule KilnCMS.Media.AVWorker do
         :gone
 
       {:error, reason} ->
+        reason = Storage.strip_error(reason)
+
         Logger.warning(
           "A/V processing for media #{item.id}: could not store its poster " <>
             "(#{inspect(reason)}); will retry."

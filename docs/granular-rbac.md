@@ -96,6 +96,26 @@ data) keep the user-column behavior everywhere. Affiliation is memoized per
 process for a few seconds, so the several checks in one request cost one
 lookup.
 
+**A membership that cannot be read is not "no membership".** When the database
+does not answer the lookup, `Scoping` raises
+`KilnCMS.Accounts.Scoping.LookupError` instead of falling back to the user
+column, and the action fails. A check before the write changes nothing. After a
+content write the membership can be read once more, to decide which fields the writer
+is shown; if that read fails, the write is already stored and the caller still
+gets the error. A page, a JSON:API request and an
+MCP request are answered with a `503`, not a refusal; the API error's code is
+`temporarily_unavailable`, which GraphQL gives as a top-level error when the check
+came before the operation. Nothing is memoized, so the next request asks again.
+API clients should [look before they repeat a
+write](json-api.md#retrying-a-write-safely).
+`Scoping.audiences/2` answers `[]` instead, so a signed-in reader still gets the
+public pages, without their gated ones. On a site whose second-factor policy or
+idle timeout needs the tier, the public pages are served as to a visitor while
+the read fails, and the session is kept. A platform admin needs no lookup.
+Background jobs use `Scoping.fetch_tier/2`, which returns the error, so a job
+that acts on a tier fails or retries rather than recording that the person lost
+their access.
+
 **Read-axis scoping (slice 2).** `readable_types` (same shape and defaults as
 `editable_types`, on both the user and the membership) scopes **editorial
 visibility**: for types outside a non-empty scope, an editor no longer sees
@@ -344,7 +364,9 @@ three grant axes — define "Blog editor" once, assign it to memberships via
 `role_id`. Resolution becomes membership-attribute → role-attribute →
 user-column (non-empty wins at each level), so a membership can still override
 its role per axis. Deleting a role nilifies assignments (members fall back to
-their own scope). The capability *tier* (`:admin`/`:editor`/`:viewer`) stays
+their own scope), and drops the open pages and sockets of everyone who held it, as
+an edit of the role does, so they reconnect under what is left to them. The
+capability *tier* (`:admin`/`:editor`/`:viewer`) stays
 on the user — a custom role refines an editor's scope, it does not replace the
 tier, and the built-ins therefore need no seeded rows: a membership without a
 custom role simply has no extra restriction bundle.
@@ -563,4 +585,3 @@ Full rules: [Account administration](account-administration.md).
 
 - **Per-dynamic-type `editable_types`** (that axis still groups every dynamic
   type under the `entry` key; `field_grants` became per-type in #927).
-- Strict tenancy (`global?: false`) — #419 PRs 2–3.

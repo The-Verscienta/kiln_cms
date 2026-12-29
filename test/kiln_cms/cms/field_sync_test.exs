@@ -34,6 +34,97 @@ defmodule KilnCMS.CMS.FieldSyncTest do
     end)
   end
 
+  # A private field may not be copied by a public one. An import is judged by
+  # what it leaves, so neither the file's order nor a delete at the end decides.
+  describe "a field another one copies" do
+    defp copied!(admin, attrs \\ %{}, copy_first? \\ false) do
+      [src, copy] = if copy_first?, do: [2, 1], else: [1, 2]
+
+      field!(
+        admin,
+        Map.merge(
+          %{name: "fs_src", label: "Source", field_type: :string, position: src},
+          attrs
+        )
+      )
+
+      field!(
+        admin,
+        Map.merge(
+          %{
+            name: "fs_copy",
+            label: "Copy",
+            field_type: :string,
+            default_source: :copy_of,
+            default_field: "fs_src",
+            position: copy
+          },
+          attrs
+        )
+      )
+
+      {:ok, doc} = FieldSync.export(actor: admin)
+      doc
+    end
+
+    defp both(doc, key, value),
+      do: doc |> put_in_field("fs_src", key, value) |> put_in_field("fs_copy", key, value)
+
+    defp stored(admin) do
+      for %{name: "fs_" <> _ = name} = f <- CMS.list_field_definitions!(actor: admin),
+          into: %{},
+          do: {name, {f.field_type, f.private}}
+    end
+
+    test "can't turn private alone", %{admin: admin} do
+      doc = admin |> copied!() |> put_in_field("fs_src", "private", true)
+
+      assert {:error, report} = FieldSync.import_doc(doc, actor: admin, apply?: true)
+      assert inspect(report) =~ "the public field Copy copies it"
+      assert %{"fs_src" => {:string, false}} = stored(admin)
+    end
+
+    for copy_first? <- [false, true] do
+      test "turns private with its copy (copy first: #{copy_first?})", %{admin: admin} do
+        doc = admin |> copied!(%{}, unquote(copy_first?)) |> both("private", true)
+
+        assert {:ok, _report} = FieldSync.import_doc(doc, actor: admin, apply?: true)
+        assert stored(admin) == %{"fs_src" => {:string, true}, "fs_copy" => {:string, true}}
+      end
+    end
+
+    test "turns public with its copy", %{admin: admin} do
+      doc = admin |> copied!(%{private: true}) |> both("private", false)
+
+      assert {:ok, _report} = FieldSync.import_doc(doc, actor: admin, apply?: true)
+      assert stored(admin) == %{"fs_src" => {:string, false}, "fs_copy" => {:string, false}}
+    end
+
+    test "changes type and turns private with its copy", %{admin: admin} do
+      doc = admin |> copied!() |> both("private", true) |> both("field_type", "text")
+
+      assert {:ok, _report} =
+               FieldSync.import_doc(doc, actor: admin, apply?: true, allow_data_loss?: true)
+
+      assert stored(admin) == %{"fs_src" => {:text, true}, "fs_copy" => {:text, true}}
+    end
+
+    test "turns private while its copy is deleted", %{admin: admin} do
+      doc =
+        admin
+        |> copied!()
+        |> put_in_field("fs_src", "private", true)
+        |> update_in(["owners", Access.all(), "fields"], fn fields ->
+          Enum.reject(fields, &(&1["name"] == "fs_copy"))
+        end)
+
+      assert {:ok, _report} =
+               FieldSync.import_doc(doc, actor: admin, apply?: true, prune?: true)
+
+      assert stored(admin) == %{"fs_src" => {:string, true}}
+    end
+  end
+
   # A model touching every kind of owner and every rule attribute.
   defp model!(admin) do
     field!(admin, %{

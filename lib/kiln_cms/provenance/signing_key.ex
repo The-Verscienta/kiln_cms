@@ -41,7 +41,7 @@ defmodule KilnCMS.Provenance.SigningKey do
   The public half is in the clear, for an operator to read, and that would let
   anyone who can write to the database plant a key of their own and have Kiln
   publish it and vouch for what it signs. So `sealed_public_key` holds the
-  algorithm and the key again, sealed the same way, and
+  algorithm and the key again, sealed (`KilnCMS.Keys.Vault.seal/1`), and
   `KilnCMS.Provenance.StoredKeys` ignores a row whose two copies disagree.
   Writing a row that passes takes `SECRET_KEY_BASE`.
 
@@ -52,7 +52,7 @@ defmodule KilnCMS.Provenance.SigningKey do
   Instance-wide and tenant-less, so platform-admin only, like
   `KilnCMS.Provenance.Settings`. The one other actor is
   `KilnCMS.Provenance.MlDsaKey.shell/0`, an operator at a shell on the server,
-  who may rotate and forget and nothing else. The staging scrub deletes every row.
+  who may rotate and forget here, and `:trust` there. The staging scrub deletes every row.
   """
   use Ash.Resource,
     domain: KilnCMS.Firing,
@@ -149,7 +149,8 @@ defmodule KilnCMS.Provenance.SigningKey do
       writable?: false,
       constraints: [max_length: KilnCMS.Limits.identifier()]
 
-    attribute :private_key_encrypted, KilnCMS.Keys.Vault.Ciphertext do
+    # Sealed, not only encrypted: it opens only with `Vault.unseal/1`.
+    attribute :private_key_encrypted, KilnCMS.Keys.Vault.Seal do
       sensitive? true
       writable? false
     end
@@ -162,7 +163,7 @@ defmodule KilnCMS.Provenance.SigningKey do
       constraints: [max_length: KilnCMS.Limits.paragraph()]
 
     # `KilnCMS.Provenance.StoredKeys.seal/1`. See "What a row is trusted for".
-    attribute :sealed_public_key, KilnCMS.Keys.Vault.Ciphertext do
+    attribute :sealed_public_key, KilnCMS.Keys.Vault.Seal do
       allow_nil? false
       sensitive? true
       writable? false

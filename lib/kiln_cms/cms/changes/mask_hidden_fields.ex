@@ -18,6 +18,15 @@ defmodule KilnCMS.CMS.Changes.MaskHiddenFields do
   (`KilnCMS.Accounts.Checks.DraftWriteKey`): a field's default, or what an
   editor filled in on the draft since, is on the row and not in the reply.
 
+  What is served, rather than edited, has its formatted text sanitized as a read
+  of it would (`Preparations.CleanFormattedText`).
+
+  A membership that can't be read by then raises (`Scoping.LookupError`), though
+  the row is stored: the writer is told to try again and is shown nothing. Do not
+  mask by grants read before the write instead. They may have been taken away
+  since. Nor hide every private field: the console goes on from the record a save
+  returns, and its next save would clear what is missing from it.
+
   Skipped like the read mask: `authorize?: false` writes (internal plumbing
   whose result may be written back), a `KilnCMS.SystemActor` and admins.
   """
@@ -25,6 +34,7 @@ defmodule KilnCMS.CMS.Changes.MaskHiddenFields do
 
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.HiddenFields
+  alias KilnCMS.CMS.Preparations.CleanFormattedText
   alias KilnCMS.CMS.Preparations.MaskPrivateFields
   alias KilnCMS.CMS.Preparations.MaskUnreadableReferences
 
@@ -33,7 +43,18 @@ defmodule KilnCMS.CMS.Changes.MaskHiddenFields do
   def change(changeset, _opts, %{authorize?: false}), do: changeset
   def change(changeset, _opts, %{actor: %KilnCMS.SystemActor{}}), do: changeset
 
-  def change(changeset, _opts, %{actor: %{} = actor}) do
+  def change(changeset, _opts, %{actor: %{} = actor} = context) do
+    changeset = mask_hidden(changeset, actor)
+
+    # After the masks: hooks run in the order they are added.
+    if CleanFormattedText.served?(changeset, context),
+      do: mask(changeset, &hd(CleanFormattedText.clean([&1], &2))),
+      else: changeset
+  end
+
+  def change(changeset, _opts, _context), do: changeset
+
+  defp mask_hidden(changeset, actor) do
     case Scoping.effective_tier(actor, changeset) do
       :admin ->
         changeset
@@ -52,8 +73,6 @@ defmodule KilnCMS.CMS.Changes.MaskHiddenFields do
         end)
     end
   end
-
-  def change(changeset, _opts, _context), do: changeset
 
   defp mask(changeset, mask) do
     Ash.Changeset.after_transaction(changeset, fn

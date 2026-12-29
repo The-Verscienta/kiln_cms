@@ -175,6 +175,27 @@ defmodule KilnCMS.Challenge.OutageProbeTest do
       refute log =~ "kiln-outage-probe"
     end
 
+    # What Cloudflare really sends for a wrong secret (#4016).
+    test "a secret refused with a 400 arms nothing, and says so without the secret" do
+      Req.Test.stub(Challenge, fn conn ->
+        conn
+        |> Plug.Conn.put_status(400)
+        |> Req.Test.json(%{"success" => false, "error-codes" => ["invalid-input-secret"]})
+      end)
+
+      KilnCMS.Accounts.ThrottleStore.Local.set(
+        :challenge_secret_rejected_logged,
+        :timer.minutes(1),
+        0
+      )
+
+      log = capture_log(fn -> assert tokenless_sign_in() == {:refuse, :required} end)
+
+      refute Challenge.outage?()
+      assert log =~ "the provider says the secret key is wrong"
+      refute log =~ "test-secret"
+    end
+
     test "a secret that cannot be read arms the window with no request sent" do
       enable!(
         provider: "turnstile",

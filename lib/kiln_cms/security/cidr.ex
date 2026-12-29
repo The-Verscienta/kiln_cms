@@ -71,7 +71,7 @@ defmodule KilnCMS.Security.Cidr do
   @spec parse(term()) :: {:ok, t()} | {:error, :invalid}
   def parse(input) when is_binary(input) do
     with [addr | rest] when length(rest) <= 1 <- String.split(String.trim(input), "/"),
-         {:ok, ip} <- parse_address(addr),
+         {:ok, ip} <- read_address(addr),
          {family, int} = to_int(ip),
          {:ok, prefix} <- parse_prefix(rest, @bits[family]) do
       {:ok, canonical({family, int, prefix})}
@@ -81,6 +81,26 @@ defmodule KilnCMS.Security.Cidr do
   end
 
   def parse(_), do: {:error, :invalid}
+
+  @doc """
+  Parses one address, strictly: no prefix, no zone (`%eth0`), no short or
+  leading-zero IPv4. An IPv4-mapped IPv6 address comes back as the IPv4 address
+  it carries.
+
+      iex> KilnCMS.Security.Cidr.parse_address("::ffff:203.0.113.7")
+      {:ok, {203, 0, 113, 7}}
+
+      iex> KilnCMS.Security.Cidr.parse_address("203.0.113.7/32")
+      :error
+  """
+  @spec parse_address(String.t()) :: {:ok, ip()} | :error
+  def parse_address(text) when is_binary(text) do
+    case read_address(text) do
+      {:ok, {0, 0, 0, 0, 0, 0xFFFF, hi, lo}} -> {:ok, from_int(:inet, hi <<< 16 ||| lo)}
+      {:ok, ip} -> {:ok, ip}
+      _not_an_address -> :error
+    end
+  end
 
   @doc """
   The stored spelling of `input`: masked, compressed, mapped ranges folded to
@@ -121,7 +141,7 @@ defmodule KilnCMS.Security.Cidr do
   end
 
   def contains?(cidr, ip) when is_binary(ip) do
-    case parse_address(String.trim(ip)) do
+    case read_address(String.trim(ip)) do
       {:ok, tuple} -> contains?(cidr, tuple)
       _ -> false
     end
@@ -221,7 +241,7 @@ defmodule KilnCMS.Security.Cidr do
   """
   @spec loopback?(ip() | String.t()) :: boolean()
   def loopback?(ip) when is_binary(ip) do
-    case parse_address(String.trim(ip)) do
+    case read_address(String.trim(ip)) do
       {:ok, tuple} -> loopback?(tuple)
       _ -> false
     end
@@ -305,7 +325,7 @@ defmodule KilnCMS.Security.Cidr do
   """
   @spec client_range(ip() | String.t()) :: String.t() | nil
   def client_range(ip) when is_binary(ip) do
-    case parse_address(String.trim(ip)) do
+    case read_address(String.trim(ip)) do
       {:ok, tuple} -> client_range(tuple)
       _ -> nil
     end
@@ -341,7 +361,7 @@ defmodule KilnCMS.Security.Cidr do
   """
   @spec truncate(ip() | String.t() | nil) :: String.t() | nil
   def truncate(ip) when is_binary(ip) do
-    case parse_address(String.trim(ip)) do
+    case read_address(String.trim(ip)) do
       {:ok, tuple} -> truncate(tuple)
       _ -> nil
     end
@@ -383,7 +403,7 @@ defmodule KilnCMS.Security.Cidr do
   """
   @spec network_block(ip() | String.t() | nil) :: String.t() | nil
   def network_block(ip) when is_binary(ip) do
-    case parse_address(String.trim(ip)) do
+    case read_address(String.trim(ip)) do
       {:ok, tuple} -> network_block(tuple)
       _ -> nil
     end
@@ -631,8 +651,9 @@ defmodule KilnCMS.Security.Cidr do
     end
   end
 
-  defp parse_address(text) do
+  defp read_address(text) do
     cond do
+      not String.valid?(text) -> :error
       String.contains?(text, "%") -> :error
       # Leading zeros in a dotted quad: octal in some stacks, decimal in others.
       leading_zero_octet?(text) -> :error

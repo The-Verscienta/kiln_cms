@@ -190,6 +190,36 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
     assert KilnCMS.CMS.NameFields.for_resource(KilnCMS.CMS.Page, nil) == ["latin_name"]
   end
 
+  test "making a field private says which public field copies it", %{conn: conn} do
+    admin = authed_user(:admin)
+    n = System.unique_integer([:positive])
+    attrs = %{content_type: :page, field_type: :string}
+    src = Map.merge(attrs, %{name: "copied_#{n}", label: "Copied"})
+    src = CMS.create_field_definition!(src, actor: admin)
+
+    CMS.create_field_definition!(
+      Map.merge(attrs, %{
+        name: "copy_#{n}",
+        label: "Teaser",
+        default_source: :copy_of,
+        default_field: src.name
+      }),
+      actor: admin
+    )
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/fields")
+    lv |> element("#field-#{src.id} button[phx-click=edit]") |> render_click()
+
+    lv
+    |> form("#edit-field-#{src.id}", field_definition: %{private: "true"})
+    |> render_submit()
+
+    assert lv |> element("#edit-field-private-#{src.id}-error") |> render() =~
+             "the public field Teaser copies it"
+
+    refute CMS.get_field_definition!(src.id, actor: admin).private
+  end
+
   # #2044: a private field is marked so in the list; a person field always is.
   test "an admin makes a field private", %{conn: conn} do
     admin = authed_user(:admin)

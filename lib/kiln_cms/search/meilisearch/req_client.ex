@@ -55,8 +55,10 @@ defmodule KilnCMS.Search.Meilisearch.ReqClient do
       {:ok, %Req.Response{status: status, body: resp}} ->
         {:error, {:http_status, status, resp}}
 
+      # Stored on the failed job, and the client quotes a header it won't
+      # send: one holds the master key.
       {:error, reason} ->
-        {:error, reason}
+        {:error, KilnCMS.FetchError.strip(reason)}
     end
   end
 

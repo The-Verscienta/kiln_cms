@@ -122,7 +122,8 @@ consumers never need the plain, credential-widened list.
 > "Sale"}` inside a condition for built-in columns (snake_case names) — see
 > [json-api.md](json-api.md) → "Boolean groups". Each custom field name in a
 > `customFilter`, inside a group or not, adds 5 to the query's
-> [complexity](#query-cost). `customSort` may put a built-in
+> [complexity](#query-cost), and each condition under `_native` adds at least
+> 1, as in `filter`. `customSort` may put a built-in
 > after a custom key with `_native:`: `customSort: "-price,_native:title"`. A
 > single-valued reference or media field sorts by its target's current title
 > (filename for media), last where the caller cannot read the target; a list of
@@ -258,7 +259,8 @@ reads):
   every condition and group (`in takes at most 1000 values in all, across
   every condition and group (got 1050)`). Each condition, at any depth, adds 5 to the
   query's [complexity](#query-cost), so the 200 cap allows fewer than 50
-  once the query's own fields are priced.
+  once the query's own fields are priced. A subscription takes fewer
+  ([Limits on subscription filters](#limits-on-subscription-filters)).
 - The errors a group can return, in `errors[].message`:
 
   | Message contains | Cause |
@@ -726,6 +728,70 @@ Under load, notification fan-out batches through an out-of-band worker
 (`AshGraphql.Subscription.Batcher`), so publishing never blocks on slow
 subscribers.
 
+### Read again after a gap
+
+A push is sent once and never repeated, so a subscription tells you what
+changed while you were listening, not everything that changed. You can miss an
+event in two ways:
+
+- **The socket was closed.** Nothing is kept for a client that isn't connected.
+- **Your account's membership of the site couldn't be read** when the event was
+  sent (the database didn't answer, for instance). Kiln then can't tell what you
+  may see, so it sends you nothing for that event: no push and no error. The
+  subscription stays open and later events arrive as usual. An anonymous
+  subscriber has no membership to read, so this doesn't happen to one.
+
+After every reconnect, subscribe first and then run your list query again. The
+second case leaves no trace on the client, so a client that must not stay out of
+date also runs the query on a timer, every few minutes for example.
+
+### Limits on subscription filters
+
+`postChanged` and its siblings take the arguments of a list: `customWhere`,
+`customFilter`, `customSort` and `filter`. A subscription doesn't pay for the
+ones on its root field in [complexity](#query-cost). They are read again for
+every change for as long as you listen, so they have caps of their own:
+
+| What | At most |
+|---|---|
+| Conditions in all, across `customWhere`, `customFilter` (its groups and `_native` included) and `filter` | 10 |
+| Values in one `in` list, or in one condition on a built-in column | 50 |
+| Ids in one `has`, `has_all` or `has_none` list, or in a link filter's `target` | 100 |
+| Values in all, across every condition | 1,000 |
+| Text in the three filter arguments together, the keys of a `customFilter` included | 64,000 bytes |
+| `customSort` keys | 5 |
+
+- A condition on a related record counts once more for each relationship it
+  crosses: `filter: {category: {slug: {eq: "news"}}}` is two conditions.
+- Filters on relationship lists inside the selection (`updated {
+  relatedPosts(filter: …) { id } }`) count toward the same caps, on top of their
+  complexity.
+- The caps are the same for every caller, editors and admins included.
+
+This one holds four conditions, one for the price, one for the locale and two
+for the category:
+
+```graphql
+subscription {
+  postChanged(
+    customWhere: [{ name: "price", float: { gt: 10 } }]
+    filter: { locale: { eq: "en" }, category: { slug: { eq: "news" } } }
+  ) {
+    created { id title }
+    updated { id title }
+    destroyed
+  }
+}
+```
+
+**The check runs when you subscribe.** A subscription over a cap, or one whose
+filter the list query would refuse (an unknown field, a condition of the wrong
+kind), is answered with `errors` at once and never registered. The message says
+what was counted, for example `a subscription's customSort takes at most 5 keys
+(got 6)`. An error with `code: "temporarily_unavailable"` there has nothing to do
+with the filter: your membership couldn't be read. Subscribe again after a few
+seconds.
+
 Before any token is read, a connect is refused (`403` at the handshake) when
 the client's address is blocked on the site, when it has made 300 connects in
 the last minute (the `gql_join` rate-limit bucket, separate from the `:gql`
@@ -1121,6 +1187,18 @@ error with `code: "precondition_failed"`, with the current `lock_version`,
 `state` and `etag` in `vars`. The check runs inside the write's transaction
 against the locked row. Omit the argument and nothing changes.
 
+A top-level error with `code: "temporarily_unavailable"`, on a query or a
+mutation, means the membership of your key's or token's account on the site
+couldn't be read. The field its `path` names wrote nothing, but another mutation
+in the same document may have (with no `path`, nothing in the document ran). Send
+that mutation again after a few seconds, with a new `Idempotency-Key` if you use
+one: the answer is an HTTP 200, so the old key replays the error.
+
+A top-level `code: "something_went_wrong"` on a mutation doesn't say whether the
+write was stored: the membership can also become unreadable after the write, while
+the result is prepared. Look for the record before you send a `create*` again. One
+sent without a `slug` would make a second document (`launch-2`).
+
 With or without the argument, an update that gives a custom field its first value
 while an admin renames, deletes or reshapes that field returns an error with
 `code: "invalid_state_transition"`, and a create returns one on `custom_fields`
@@ -1172,6 +1250,25 @@ over `/ws/gql` alike. A document over a limit is answered with `errors` and no
 | Size | 2,000 tokens |
 | Batch | 10 operations in one JSON-array body |
 
+**One field per response key.** A key (an alias, or the field's own name) may be
+used twice in one place only for the same field with the same arguments, as the
+GraphQL specification requires. This is refused with `Fields conflict: "a" asks
+for "publishedPosts" more than once with different arguments`:
+
+```graphql
+{
+  a: publishedPosts(limit: 1) { results { title } }
+  a: publishedPosts(limit: 25) { results { id } }
+}
+```
+
+Give each its own alias. Fields under different object types
+(`... on StringValue { v: value } ... on IntValue { v: value }`) don't meet, so
+they may share a key. Arguments are compared as written: a variable matches only
+itself, even if another holds the same value. A document whose fragments repeat
+so often that this check takes more than 20,000 steps, over all its operations,
+is refused as too large.
+
 **Complexity.** A field costs 1 plus the cost of the fields selected inside it.
 A list costs its row count times the cost of one row:
 
@@ -1186,12 +1283,30 @@ A list costs its row count times the cost of one row:
   whole `custom_fields` column with no index behind it. In `customFilter`
   that is each key other than `_or` / `_and` / `_not` / `_native`, at the top
   level or inside a group at any depth, whatever operators it holds;
-  `_native` is free, as `filter` is. In `customWhere` it is each condition,
-  groups included. `customFilter: {_or: [{price: {gt: 100}}, {color: "red"}]}`
-  adds 10. A relationship list that takes these arguments (`relatedPosts`,
-  a category's `posts`, a media item's `featuredPosts`) pays the same on top
-  of its rows, and like the rest of a row it is paid once per parent row,
-  since each parent runs its own filtered read.
+  what `_native` holds is priced as `filter` is, below. In `customWhere` it is
+  each condition, groups included. `customFilter: {_or: [{price: {gt: 100}},
+  {color: "red"}]}` adds 10.
+- **A condition on a built-in column**, in `filter` or under `customFilter`'s
+  `_native`, adds 1. `and`, `or` and `not` add nothing themselves, and a column
+  with two operators is two conditions. On top of that:
+  - Each relationship the conditions reach through adds 5, once however many
+    conditions share it: `filter: {category: {slug: {eq: "news"}}}` adds 6. A
+    filter may reach through three relationships, one inside the other; a
+    fourth is refused.
+  - An `in` list is one condition for its first 50 values, and adds 1 for every
+    50 or part of 50 after them.
+- **Long text** adds 1 for each full 1,000 bytes: once over the strings in
+  `filter` and `_native` together, once over those in `customWhere` and the rest
+  of `customFilter`, and once over `customSort`. The keys of a `customFilter`
+  count as text too.
+- **`customSort`** is free for its first five keys. Each further key adds 5.
+
+A list pays for its filters and its sort once, not per row. A relationship list
+that takes these arguments (`relatedPosts`, a category's `posts`, a media item's
+`featuredPosts`) pays the same on top of its rows, and like the rest of a row it
+is paid once per parent row, since each parent runs its own filtered read. A
+mutation that takes `customFilter`, `customWhere` or `customSort` (`updatePost`,
+`deletePost`) pays for them at the same prices.
 
 - **`fields(names:)`** counts one plus, per name, one value: what every value
   selects plus the most expensive of the `... on` types. The list inside a
@@ -1211,21 +1326,52 @@ the editor set, and a `limit` takes the first of that order for each parent.
 | `publishedPosts { results { title tags { name } } }` | 25 × 7 = 175 |
 | `publishedPosts { results { title tags { name } relatedPosts { title } } }` | 25 × 12 = 300, **refused** |
 | the same with `limit: 15` | 15 × 12 = 180 |
-| the same with `tags(limit: 3)` and `relatedPosts(limit: 3)` | 25 × 8 = 200 |
+| the same with `tags(limit: 3)` and `relatedPosts(limit: 3)`, and no `limit` on the page | 25 × 8 = 200 |
+| the same with `filter: {locale: {eq: "en"}}` | 200 + 1 = 201, **refused** |
+| the same filter with `limit: 24` on the page | 24 × 8 + 1 = 193 |
 | `postBySlug { title references(field: "ingredients") { position target { title slug } } }` | 2 + 5 × 4 = 22 |
 | the same with `references(…, limit: 20)` | 2 + 20 × 4 = 82 |
 | `publishedPosts(limit: 10) { results { title references(field: "ingredients") { target { title } } } }` | 10 × 12 = 120 |
 | `references { target { references { target { references { target { … } } } } } }`, unlimited | over 200, **refused** |
 | `publishedPosts { results { title tags { name } } }` with a `customFilter` of 5 fields | 175 + 5 × 5 = 200 |
 | the same with a sixth field, in a group or not | 205, **refused** |
+| the same five fields and any `filter` | 201 or more, **refused** |
+| `publishedPosts(limit: 10) { results { title relatedPosts(filter: {locale: {eq: "en"}}) { id } } }` | 10 × (1 + (5 + 1) + 1) = 80 |
 | `publishedPosts { results { title relatedPosts(customFilter: "{\"count\": 1}") { id } } }` | 25 × (1 + (5 + 5) + 1) = 300, **refused** |
 | the same with `limit: 10` | 10 × 12 = 120 |
 | `fields(names: ["a", "b"]) { name ... on StringValue { value } ... on MediaValue { id url } }` | 1 + 2 × (1 + 2) = 7 |
 | `fields(names: ["a"]) { ... on ListValue { items { name ... on StringValue { value } } } }` | 1 + 5 × 2 = 11 |
 
+**A worked example.** Ten posts of one category, picked from 120 known slugs of
+8 characters each, dearest first:
+
+```graphql
+query ($slugs: [String!]) {
+  publishedPosts(
+    limit: 10
+    customFilter: "{\"price\": {\"gt\": 10}}"
+    customSort: "-price"
+    filter: { category: { slug: { eq: "news" } }, slug: { in: $slugs } }
+  ) { results { title tags { name } } }
+}
+```
+
+| Part | Cost |
+|------|------|
+| 10 rows of `title` (1), `tags { name }` (5) and `results` itself (1) | 10 × 7 = 70 |
+| the custom field `price` | 5 |
+| two conditions on built-in columns, `category.slug` and `slug` | 2 |
+| one relationship, `category` | 5 |
+| 120 values in the `in` list: 70 past the first 50 | 2 |
+| 960 bytes of slugs, less than 1,000 | 0 |
+| one `customSort` key | 0 |
+| **Total** | **84** |
+
 If a listing page goes over, ask for a smaller page, pass `limit` on its
 relationships, or fetch the per-item detail separately. A filter with many
-custom-field conditions leaves less room for the page: pass a smaller `limit`.
+conditions leaves less room for the page: pass a smaller `limit`. A query whose
+fields already cost 200 has no room for a filter at all. The error gives the
+price: `Operation is too complex: complexity is 201 and maximum is 200`.
 
 **Rate limit.** Each document counts once against a budget of 60 a minute per
 client address. The budget is shared by `/gql` and `/ws/gql`: a document sent

@@ -70,6 +70,7 @@ defmodule KilnCMS.Storage.SiteProfiles do
   require Logger
 
   alias KilnCMS.CMS
+  alias KilnCMS.FetchError
   alias KilnCMS.Keys.Vault
   alias KilnCMS.Storage.Profile
   alias KilnCMS.Webhooks.SafeUrl
@@ -241,7 +242,7 @@ defmodule KilnCMS.Storage.SiteProfiles do
   # not something to render back into a page.
   defp probe_detail({:ok, _other}), do: "the file read back was not the file written"
   defp probe_detail({:error, {:http_error, status, _response}}), do: "HTTP #{status}"
-  defp probe_detail({:error, reason}) when is_exception(reason), do: Exception.message(reason)
+  defp probe_detail({:error, reason}) when is_exception(reason), do: FetchError.message(reason)
   defp probe_detail({:error, reason}) when is_atom(reason), do: Atom.to_string(reason)
   defp probe_detail(_other), do: "no answer"
 

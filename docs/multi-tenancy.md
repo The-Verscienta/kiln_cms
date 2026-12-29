@@ -118,14 +118,18 @@ artifacts and their reference graph, media, categories and tags, dynamic
 content types and custom fields, forms and submissions, webhooks and their
 deliveries, analytics, funnels and experiments, newsletter subscribers and
 sends, automation rules, document history, custom roles, and the org's
-settings (branding, public theme, editorial settings). Cache keys for these
+settings (branding, public theme, editorial settings,
+[registration](account-administration.md#close-registration-on-a-site), its own
+[human-verification keys](human-verification.md#a-sites-own-keys) and so on). Cache keys for these
 include the org id, and search results are filtered to the request's org.
 
 **Deployment-wide** (no `org_id`): user accounts and their sign-in methods
 (passwords, passkeys, SSO identities, tokens), API keys, outbound mail
 settings (sender and DKIM key — one per deployment), billing settings, the
 instance mail suppression list (a site on its own relay also keeps a
-suppression list of its own, per org), and federation replay protection.
+suppression list of its own, per org), the
+[keys that sign published content](provenance.md#key-rotation), and federation
+replay protection.
 
 So one person has **one account** across sites and belongs to orgs through
 `KilnCMS.Accounts.OrgMembership`, which carries their tier (`:admin` /
@@ -314,6 +318,13 @@ console is served on each org's own host, where `/editor/settings` shows no
 org can add a factor and remove passkeys, but cannot turn the authenticator
 app off or regenerate recovery codes, which only `/editor/settings` does
 ([Where second factors are managed](two-factor-auth.md#where-second-factors-are-managed)).
+
+Links in workflow and task mail go to the console of the site they are about:
+its console host when `KILN_CONSOLE_HOST` is set, otherwise the site's own host.
+Links for the default site use the installation's main address. Someone who is
+signed in only there has to sign in on the other site's host too. What the inbox
+says about someone's other sites depends on the console host as well
+([When you work on several sites](account-administration.md#when-you-work-on-several-sites)).
 
 On a **multi-org** deployment without it, an org admin's code injection can act
 with the session of any editor who opens that org's site signed in, a platform

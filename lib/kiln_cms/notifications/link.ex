@@ -45,6 +45,15 @@ defmodule KilnCMS.Notifications.Link do
   document: `content_id` is the endpoint's id. They link to `/editor/webhooks`,
   where its deliveries, last error and Disabled badge are.
 
+  ## A restricted file that is still public links to the media library
+
+  `:restricted_file_still_public` is about a media item: `content_id` is the
+  item's id. It links to `/media` with the item's drawer open, which
+  says which of its earlier public files are left and offers to try again.
+  For an item in the trash that page opens the trash, where the item says
+  the same. A notice about an item that was already gone when it was written
+  links to the library alone.
+
   ## A registration notice links to the queue
 
   `:registration_pending` (#2251) is about a site's registration queue, not a
@@ -149,6 +158,12 @@ defmodule KilnCMS.Notifications.Link do
   def editor_path(%{event: event}) when event in [:webhook_failing, :webhook_disabled],
     do: ~p"/editor/webhooks"
 
+  def editor_path(%{event: :restricted_file_still_public, details: %{"item" => "gone"}}),
+    do: ~p"/media"
+
+  def editor_path(%{event: :restricted_file_still_public, content_id: id}),
+    do: ~p"/media?#{[id: id]}"
+
   def editor_path(%{event: event}) when event in [:backup_failed, :backup_partly_offsite],
     do: ~p"/editor/backups"
 
@@ -232,7 +247,8 @@ defmodule KilnCMS.Notifications.Link do
              :security_alert,
              :security_notice,
              :webhook_failing,
-             :webhook_disabled
+             :webhook_disabled,
+             :restricted_file_still_public
            ],
       do: KilnCMSWeb.Endpoint.url() <> editor_path(subject)
 

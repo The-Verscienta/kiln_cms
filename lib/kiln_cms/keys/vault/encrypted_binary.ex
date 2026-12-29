@@ -13,7 +13,7 @@ defmodule KilnCMS.Keys.Vault.EncryptedBinary do
 
   The stored bytes are the vault's wire format, the same as a `Ciphertext`
   column's, so `KilnCMS.Keys.Vault.encrypted_attributes/0` lists both types
-  and `mix kiln.vault.reencrypt` walks both across a `SECRET_KEY_BASE`
+  (and `KilnCMS.Keys.Vault.Seal`) and `mix kiln.vault.reencrypt` walks them across a `SECRET_KEY_BASE`
   rotation.
 
   ## A value that does not decrypt loads as `nil`

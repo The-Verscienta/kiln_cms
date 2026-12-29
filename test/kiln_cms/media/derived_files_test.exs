@@ -372,13 +372,15 @@ defmodule KilnCMS.Media.DerivedFilesTest do
     handler = "derived-files-#{System.unique_integer([:positive])}"
     on_exit(fn -> :telemetry.detach(handler) end)
 
-    # From the item's UPDATE on, no table is found.
+    # From the last statement of the gate's transaction on, no table is found.
+    # That statement is the insert of the job that deletes the public files
+    # (`KilnCMS.Media.PublicCopyRemoval`), which follows the item's UPDATE.
     :ok =
       :telemetry.attach(
         handler,
         [:kiln_cms, :repo, :query],
         fn _event, _measurements, %{query: query}, _config ->
-          if query =~ ~s(UPDATE "media_items"),
+          if query =~ ~r/INSERT INTO .*"oban_jobs"/,
             do: KilnCMS.Repo.query!("SET LOCAL search_path TO pg_catalog")
         end,
         nil
@@ -401,9 +403,12 @@ defmodule KilnCMS.Media.DerivedFilesTest do
       log = capture_log(fn -> gate!(item) end)
 
       for key <- [item.storage_key, poster_key] do
+        # No longer "until it is deleted by hand": the job queued with the gate
+        # deletes it (`KilnCMS.Media.PublicCopyRemoval`).
         assert log =~
-                 "Media #{item.id}: the file #{key} in the operator's store, public copy is no longer used " <>
-                   "but could not be deleted (:eio)"
+                 "Media #{item.id} was restricted to an audience, but the file #{key} it used before " <>
+                   "in the operator's store, public copy could not be deleted (:eio), so it can " <>
+                   "still be fetched at its old address. A queued job tries again."
 
         assert public?(root, key)
       end

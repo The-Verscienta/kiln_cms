@@ -1405,7 +1405,10 @@ defmodule KilnCMS.Mail do
   # Scrub anything address-shaped from an inspected error term so recipient
   # PII in 5xx reject texts doesn't leak into telemetry, logs, or the stored
   # Oban cancel reason. Keeps the structure/SMTP status useful for debugging.
-  defp redact_reason(reason), do: reason |> inspect() |> redact_addresses()
+  # An adapter that posts to a mail service's API answers with the HTTP
+  # client's error, which can quote the header that holds the API key.
+  defp redact_reason(reason),
+    do: reason |> KilnCMS.FetchError.strip_client() |> inspect() |> redact_addresses()
 
   defp redact_addresses(text),
     do: String.replace(text, ~r/[\w.!#$%&'*+\/=?^`{|}~-]+@[\w.-]+/, "[address redacted]")

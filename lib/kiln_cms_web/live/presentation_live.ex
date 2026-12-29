@@ -19,12 +19,14 @@ defmodule KilnCMSWeb.PresentationLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.AccessHold
   @behaviour KilnCMSWeb.RoleExpiry
 
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.TypedBlocks
   alias KilnCMS.Collab
   alias KilnCMSWeb.InlineEditing
+  alias KilnCMSWeb.InlineResend
   alias KilnCMSWeb.Presentation
   alias KilnCMSWeb.PreviewLive
   alias KilnCMSWeb.VariantLookup
@@ -152,19 +154,72 @@ defmodule KilnCMSWeb.PresentationLive do
     end
   end
 
+  # The text typed into the pane, which its browser keeps
+  # (`assets/js/inline_regions.js`). It brings it to a new process too.
+  @impl KilnCMSWeb.RoleExpiry
+  def resend_event(_socket), do: "resend_blocks"
+
+  # After a time in which the person's access couldn't be read
+  # (`KilnCMSWeb.AccessHold`). A Save stored then becomes the lock's basis; the pane
+  # keeps what it shows, which may be newer. Over anybody else's save since, the page
+  # is in conflict.
+  @impl KilnCMSWeb.AccessHold
+  def access_restored(%{assigns: %{conflict: true}} = socket, _missed), do: socket
+  def access_restored(socket, %{stored: []}), do: socket
+
+  def access_restored(socket, %{stored: [write]}) do
+    case fetch(socket) do
+      {:ok, %{lock_version: version} = record} when version == write.to ->
+        adopt_stored(assign(socket, :record, record), write.changes)
+
+      {:error, error} ->
+        raise Ash.Error.to_error_class(error)
+
+      :gone ->
+        flag_gone(socket)
+
+      _saved_since ->
+        flag_conflict(socket)
+    end
+  end
+
+  defp adopt_stored(socket, written) do
+    stored? = pending_changes(socket) == written
+    socket = push_event(socket, "presentation:refresh", %{})
+
+    if stored? do
+      socket
+      |> assign(:scalar_changes, %{})
+      |> assign(:save_state, :saved)
+      |> broadcast_preview()
+      |> clear_flash(:error)
+      |> put_flash(:info, gettext("Saved."))
+    else
+      broadcast_preview(socket)
+    end
+  end
+
+  defp pending_changes(%{assigns: assigns}) do
+    assigns.scalar_changes
+    |> Map.new(fn {field, value} -> {String.to_existing_atom(field), value} end)
+    |> Map.put(:blocks, assigns.block_inputs)
+  end
+
+  defp flag_conflict(socket) do
+    socket
+    |> assign(:conflict, true)
+    |> assign(:save_state, :unsaved)
+    |> put_flash(:error, gettext("This content changed elsewhere. Reload before saving."))
+  end
+
   defp reread(socket),
     do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(socket) end)
 
   defp do_save(socket) do
-    changes =
-      socket.assigns.scalar_changes
-      |> Map.new(fn {field, value} -> {String.to_existing_atom(field), value} end)
-      |> Map.put(:blocks, socket.assigns.block_inputs)
-
     case InlineEditing.write_changes(
            socket.assigns.record,
            :update,
-           changes,
+           pending_changes(socket),
            socket.assigns.actor
          ) do
       {:ok, record} ->
@@ -186,11 +241,7 @@ defmodule KilnCMSWeb.PresentationLive do
         if fetch(socket) == :gone do
           {:noreply, flag_gone(socket)}
         else
-          {:noreply,
-           socket
-           |> assign(:conflict, true)
-           |> assign(:save_state, :unsaved)
-           |> put_flash(:error, gettext("This content changed elsewhere. Reload before saving."))}
+          {:noreply, flag_conflict(socket)}
         end
 
       {:error, _error} ->
@@ -244,14 +295,7 @@ defmodule KilnCMSWeb.PresentationLive do
   # A document scalar input (title/excerpt) changed.
   def handle_event("update_scalar", %{"field" => field, "value" => value}, socket)
       when field in @scalar_fields and is_binary(value) do
-    {:noreply,
-     socket
-     |> update(:scalar_changes, &Map.put(&1, field, value))
-     |> update(:editing, fn
-       {:scalar, ^field, _old} -> {:scalar, field, value}
-       other -> other
-     end)
-     |> assign(:save_state, :unsaved)}
+    {:reply, %{taken: true}, put_scalar(socket, field, value)}
   end
 
   # A contenteditable region (InlineText/InlineRichText hook) pushed a new value.
@@ -260,17 +304,23 @@ defmodule KilnCMSWeb.PresentationLive do
   # why that one shape matters.
   def handle_event("update_block", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and (is_binary(value) or is_map(value)) do
-    case block_index(socket, id) do
-      {:ok, index, field} ->
-        inputs = InlineEditing.put_block_field(socket.assigns.block_inputs, index, field, value)
+    case put_block(socket, id, value) do
+      {:ok, socket} -> {:reply, %{taken: true}, socket}
+      # A block that is no longer in the document.
+      :error -> {:reply, %{taken: true}, socket}
+    end
+  end
 
-        {:noreply,
-         socket
-         |> assign(:block_inputs, inputs)
-         |> assign(:save_state, :unsaved)}
+  # The text the browser sends again (`KilnCMSWeb.InlineResend`). A new process has
+  # no pane open, and Save is in it, so the last text taken in opens there.
+  def handle_event("resend_blocks", params, socket) do
+    {socket, taken} = InlineResend.take(socket, params, &put_text/3)
 
-      :error ->
-        {:noreply, socket}
+    if params["rejoined"] == true and taken != [] and is_nil(socket.assigns.editing) do
+      {:noreply, socket} = taken |> List.last() |> as_payload() |> open_edit_field(socket)
+      {:reply, %{taken: taken}, socket}
+    else
+      {:reply, %{taken: taken}, socket}
     end
   end
 
@@ -380,6 +430,39 @@ defmodule KilnCMSWeb.PresentationLive do
   # thread and task changes) is for the block editor.
   def handle_info(_collab_traffic, socket), do: {:noreply, socket}
 
+  # What a region or the scalar input sends under the id it goes by.
+  defp put_text(socket, field, value) when field in @scalar_fields do
+    if is_binary(value) and scalar_supported?(socket, field),
+      do: {:ok, put_scalar(socket, field, value)},
+      else: :error
+  end
+
+  defp put_text(socket, id, value), do: put_block(socket, id, value)
+
+  defp put_scalar(socket, field, value) do
+    socket
+    |> update(:scalar_changes, &Map.put(&1, field, value))
+    |> update(:editing, fn
+      {:scalar, ^field, _old} -> {:scalar, field, value}
+      other -> other
+    end)
+    |> assign(:save_state, :unsaved)
+  end
+
+  defp put_block(socket, id, value) do
+    case block_index(socket, id) do
+      {:ok, index, field} ->
+        inputs = InlineEditing.put_block_field(socket.assigns.block_inputs, index, field, value)
+        {:ok, socket |> assign(:block_inputs, inputs) |> assign(:save_state, :unsaved)}
+
+      :error ->
+        :error
+    end
+  end
+
+  defp as_payload(field) when field in @scalar_fields, do: %{"field" => field}
+  defp as_payload(id), do: %{"block" => id}
+
   defp open_edit_field(%{"block" => block_id} = payload, socket) when is_binary(block_id) do
     case Enum.find(socket.assigns.blocks, &(&1.id == block_id and &1.field != nil)) do
       nil -> {:noreply, assign(socket, :editing, {:unsupported, payload["field"] || "content"})}
@@ -480,9 +563,17 @@ defmodule KilnCMSWeb.PresentationLive do
     ~H"""
     <div class="flex h-[calc(100vh-4rem)] flex-col">
       <%!-- The presentation console wraps no layout component, so the console's
-            environment strip can never reach it — it has to be drawn here (#469). --%>
+            environment strip can never reach it — it has to be drawn here (#469).
+            So do the messages, and the notice that nothing is being taken in. --%>
       <KilnCMSWeb.Layouts.environment_banner />
-      <div class="flex items-center justify-between border-b border-base-300 bg-base-100 px-4 py-2">
+      <KilnCMSWeb.Layouts.flash_group flash={@flash} />
+      <div
+        id="presentation-bar"
+        phx-hook="InlineUnsaved"
+        data-state={@save_state}
+        data-version={@record.lock_version}
+        class="flex items-center justify-between border-b border-base-300 bg-base-100 px-4 py-2"
+      >
         <div class="flex items-center gap-3">
           <.link navigate={~p"/editor/content/#{@kind}/#{@record.id}"} class="text-sm underline">
             {gettext("Full editor")}
@@ -561,13 +652,14 @@ defmodule KilnCMSWeb.PresentationLive do
               </button>
             </div>
             <div class="min-h-0 flex-1 overflow-auto p-4">
-              <form id="scalar-edit-form" phx-change="update_scalar" phx-submit="save">
-                <input type="hidden" name="field" value={field} />
+              <form id="scalar-edit-form" phx-submit="save">
                 <input
+                  id={"scalar-#{field}"}
+                  phx-hook="InlineField"
+                  data-kiln-block-id={field}
                   type="text"
                   name="value"
                   value={value}
-                  phx-debounce="200"
                   class="field-input w-full"
                   aria-label={field}
                 />

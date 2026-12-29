@@ -127,6 +127,20 @@ defmodule KilnCMS.Backups.PluginUnansweredTest do
       end
     end
 
+    test "a crash is named by its kind, without the message" do
+      quoted = "the message"
+
+      assert Answers.ask([
+               fn -> raise quoted end,
+               fn -> throw({:no, quoted}) end,
+               fn -> exit({:no, quoted}) end
+             ]) == [
+               {:failed, "crashed (raised RuntimeError)"},
+               {:failed, "crashed (throw: :no)"},
+               {:failed, "crashed (exit: :no)"}
+             ]
+    end
+
     test "fields/0 and label/0 cost only themselves" do
       for mode <- @breaks do
         MuteDestinations.mute!(Mute, :fields, mode)

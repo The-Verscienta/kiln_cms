@@ -179,11 +179,12 @@ defmodule KilnCMS.Backups.DestinationTest do
 
         assert message =~ "Fake.put/3"
         refute message =~ @secret, "for #{mode}"
-        assert message =~ "***"
       end
 
       assert {:error, message} = Destination.call(fake_config(%{"mode" => "raise"}), :test, [])
-      assert message =~ "raised: the store blew up holding ***"
+      # Its kind: a message can quote the request, whose headers hold the key.
+      assert message =~ "raised: RuntimeError"
+      refute message =~ "blew up"
     end
 
     test "an adapter that returns something else is an error that shows none of it" do
@@ -201,7 +202,7 @@ defmodule KilnCMS.Backups.DestinationTest do
       assert message == "the bucket is gone for token=***"
       assert Destination.permanent?({:permanent, message})
 
-      # A term in place of the message is inspected and scrubbed, the tag kept.
+      # Of a term in place of the message only its tag is kept.
       assert {:error, {:permanent, inspected}} =
                Destination.call(fake_config(%{"mode" => "permanent_term"}), :put, [%{}, []])
 
@@ -241,7 +242,7 @@ defmodule KilnCMS.Backups.DestinationTest do
           assert {:error, message} =
                    Destination.call(fake_config(%{"mode" => "task_raise"}), :put, [%{}, []])
 
-          assert message =~ "crashed: upload worker crashed"
+          assert message =~ "crashed: RuntimeError"
           refute message =~ @secret
         end)
 

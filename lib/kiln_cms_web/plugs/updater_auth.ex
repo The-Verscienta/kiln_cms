@@ -8,9 +8,9 @@ defmodule KilnCMSWeb.Plugs.UpdaterAuth do
   The token is found the way `KilnCMSWeb.Plugs.ApiKeyAuth.presented_key/1`
   finds a key: under a `Bearer` scheme in any case, in any `authorization`
   value, the first `kilnup_…` deciding. `KilnCMS.Security.UpdaterAuth` judges
-  it against `conn.remote_ip`, the client address every other credential
-  check uses (`KilnCMSWeb.Plugs.ClientIp`, which is what knows about
-  proxies).
+  it against `KilnCMSWeb.Plugs.ClientIp.access_ip/1`, the client address every
+  other credential check uses: unknown, which a bound credential refuses, when
+  a proxy did not say who the client is.
 
   ## One refusal
 
@@ -35,6 +35,7 @@ defmodule KilnCMSWeb.Plugs.UpdaterAuth do
   alias KilnCMS.Security.UpdaterAuth
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.BearerAuth
+  alias KilnCMSWeb.Plugs.ClientIp
 
   @token_prefix UpdaterAuth.token_prefix()
 
@@ -45,7 +46,11 @@ defmodule KilnCMSWeb.Plugs.UpdaterAuth do
   def call(conn, _opts) do
     with {:ok, token} <- presented_token(conn),
          {:ok, updater} <-
-           UpdaterAuth.authenticate(token, conn.remote_ip, Recorder.request_context(conn)) do
+           UpdaterAuth.authenticate(
+             token,
+             ClientIp.access_ip(conn),
+             Recorder.request_context(conn)
+           ) do
       Ash.PlugHelpers.set_actor(conn, updater)
     else
       :error -> refuse(conn)

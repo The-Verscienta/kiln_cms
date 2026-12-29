@@ -105,7 +105,9 @@ config :kiln_cms, KilnCMS.Provenance,
 - [ ] Set `KILN_PROVENANCE_ENABLED=true`. A signing key alone is **not** enough:
       without it the key signs history anchors and `/api/provenance/*` still 404s.
 - [ ] Verify — `GET /api/provenance/public-key` returns the key, and a published
-      item's `GET /api/provenance/:type/:slug/verify` returns `"verified": true`.
+      item's `GET /api/provenance/verify/:type/:slug` returns `"status": "verified"`.
+      Content published before the key was there is `unsigned` until it is
+      [fired again](provenance.md#content-with-no-manifest).
 - [ ] Rotation: each signature records the `key_id` that made it and verifies
       against **that** key, not the current one. So before you retire a key, add
       its public half to `KILN_PROVENANCE_RETIRED_KEY_FILES` — and only then

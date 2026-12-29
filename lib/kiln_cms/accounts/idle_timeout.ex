@@ -195,6 +195,30 @@ defmodule KilnCMS.Accounts.IdleTimeout do
   def tier_matters?(policy), do: timeout_seconds(policy, :admin) != timeout_seconds(policy, :none)
 
   @doc """
+  The shortest timeout, in seconds, that any account could be held to on a site
+  with `policy`; `nil` when none is set.
+  """
+  @spec shortest_seconds(Policy.t()) :: pos_integer() | nil
+  def shortest_seconds(policy), do: timeout_seconds(policy, :admin)
+
+  @doc """
+  A tier to judge a session by when the account's own cannot be read, if every
+  tier would get the same verdict after `idle` seconds: `:admin` for a session
+  still inside the shortest timeout, `:none` for one past the general timeout.
+  `nil` in between, where the verdict depends on the tier.
+  """
+  @spec tier_for_any(Policy.t(), integer() | nil) :: :admin | :none | nil
+  def tier_for_any(policy, idle) do
+    general = timeout_seconds(policy, :none)
+
+    cond do
+      is_nil(idle) or idle < shortest_seconds(policy) -> :admin
+      is_integer(general) and idle >= general -> :none
+      true -> nil
+    end
+  end
+
+  @doc """
   How stale `last_used_at` must be before a use writes it again: a tenth of the
   timeout, between 30 seconds and five minutes. `nil` (no timeout) is the
   session list's five minutes.
@@ -534,7 +558,7 @@ defmodule KilnCMS.Accounts.IdleTimeout do
   Note that the session `jti` (and its remember-me row) was used on the site
   `org_id`, at most once per `touch_interval/1` of `timeout`. Best-effort.
   """
-  @spec touch(Token.t(), Ash.UUID.t(), pos_integer() | nil, map()) :: :ok
+  @spec touch(Token.t(), Ash.UUID.t(), pos_integer() | nil, map()) :: :ok | :error
   def touch(%Token{} = row, org_id, timeout, labels) do
     KilnCMS.Accounts.Sessions.record_use(
       [row.jti | List.wrap(row.remember_me_jti)],

@@ -61,6 +61,7 @@ defmodule KilnCMS.Search.MeilisearchWorker do
   import Ecto.Query, only: [from: 2]
 
   alias KilnCMS.CMS
+  alias KilnCMS.FetchError
   alias KilnCMS.Search.Meilisearch
   alias KilnCMS.Search.Meilisearch.SiteInstance
 
@@ -251,7 +252,7 @@ defmodule KilnCMS.Search.MeilisearchWorker do
     detail =
       if reason in [:unavailable, :credentials_unreadable],
         do: SiteInstance.describe_error(reason),
-        else: "it failed: #{inspect(reason, limit: 10, printable_limit: 200)}"
+        else: "it failed: #{FetchError.describe(reason)}"
 
     Logger.warning("Holding Meilisearch indexing for site #{org_id}: #{detail}")
     {:error, "held: #{detail}"}
@@ -269,6 +270,7 @@ defmodule KilnCMS.Search.MeilisearchWorker do
   end
 
   # Surface real transport failures so Oban retries; treat disabled/missing as done.
-  defp ok({:error, reason}), do: {:error, reason}
+  # The instance's answer stays out of the job: `FetchError` keeps its status.
+  defp ok({:error, reason}), do: {:error, FetchError.strip(reason)}
   defp ok(_), do: :ok
 end

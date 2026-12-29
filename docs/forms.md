@@ -473,18 +473,19 @@ You need the **admin** role: the Forms pages are admin-only.
    The hint under **Machine name** links to this section (**How renaming
    works**).
 6. If the **Confirmations** subject or body used the field's old token, the
-   panel also says *The autoresponder now uses [field:full_name] where it used
-   [field:string].* (with the two names). Kiln has rewritten the template in
+   panel also says *The autoresponder now uses [field:topic] where it used
+   [field:select].* (with the two names). Kiln has rewritten the template in
    the same save; see
    [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename).
 
-For example, renaming `string` to `full_name` on a contact form that has two
-entries and an autoresponder subject of `Thanks, [field:string]!`: the preview
-shows `full_name` under the field, the panel says *Saved.*, *2 entries
-already received keep the old key “string”.* and *The autoresponder now uses
-[field:full_name] where it used [field:string].*, the **Confirmations** tab
-shows `Thanks, [field:full_name]!`, and the next submission is stored as
-`{"full_name": "…"}` while the two earlier ones stay `{"string": "…"}`.
+For example, renaming the dropdown `select` to `topic` on a contact form that
+has two entries and an autoresponder subject of `Your question about
+[field:select]`: the preview shows `topic` under the field, the panel says
+*Saved.*, *2 entries already received keep the old key “select”.* and *The
+autoresponder now uses [field:topic] where it used [field:select].*, the
+**Confirmations** tab shows `Your question about [field:topic]`, and the next
+submission is stored as `{"topic": "…"}` while the two earlier ones stay
+`{"select": "…"}`.
 
 How the entries line is worked out:
 
@@ -581,7 +582,8 @@ confirmation email from then on, because no field has that name any more.
   earlier, or by a rename before this release, is not repaired, and it does not
   hold up the rename of a different field. Fix it in the **Confirmations** tab;
   while the autoresponder is on, that tab refuses to save until every token
-  names a current field.
+  names a current field whose answer the email may repeat
+  ([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
 
 The **Confirmations** tab says so under its list of tokens: *Renaming a
 field updates its token here; a field used here can't be deleted while
@@ -682,7 +684,11 @@ such a field (admin role):
 The message is in the language you use the console in, like the rest of the
 builder. So are the **Confirmations** tab's own refusals: *can't be blank
 while the autoresponder is on* and *unknown token(s) [field:nope] — supported:
-[form-name], [field:email]* (the tokens themselves are never translated).
+[form-name], [field:email]* (the tokens themselves are never translated). A
+token for a field the form has, but whose answer this email never repeats, is
+refused with *[field:message] can't be used: this email never repeats text a
+visitor typed*
+([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
 
 With the autoresponder off, a field is deleted even if the template names it.
 The token then stays in the template, and the tab refuses to save with the
@@ -691,6 +697,12 @@ autoresponder switched back on until you remove or replace it.
 Moving a field to another form (changing its `form_id`, which the builder does
 not offer) is refused the same way while the old form's autoresponder is on and
 uses the field's token, with an error on `form_id`.
+
+Changing a field's **Type** is refused in the same way when the email could
+repeat the field's answer before and couldn't afterwards, for example a
+dropdown turned into a single line of text. Under **Type** the panel says *the
+autoresponder uses [field:topic], and never repeats this type of field: remove
+it from the Confirmations template first*.
 
 ### Pre-select an option with a default value
 
@@ -776,6 +788,11 @@ fix the setting its error names (in this example, enter at least one line
 under **Options — one per line**), and drag again. A field copied just
 before such a refusal is kept, sharing its original's place in the order
 until the reorder succeeds.
+
+A drag that would put another email field before the one the form's
+confirmation email names is refused too, with *Couldn't save the new order, so
+nothing was moved: the autoresponder uses [field:email], …*
+([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
 
 ### Fix a field named website
 
@@ -874,6 +891,8 @@ no field can be named `locale` again.
 | is reserved for the submission's language | The machine name `locale` is the param a submission's language is recorded from, so no field of any type can take it, whether you add, rename or retype a field. A field that already has it is refused a change of **Type** too; give it another machine name first. See [Fix a field named locale](#fix-a-field-named-locale). |
 | Couldn't save the new order, so nothing was moved. Fix the field “topic” and try again: … | Shown when you drag a field: one of the fields that moved was refused, so no field was moved. See [Reorder fields and copy a field](#reorder-fields-and-copy-a-field). |
 | The autoresponder uses [field:email]: remove it from the Confirmations template first. | Shown when you delete a field: the autoresponder is on and its subject or body uses this field's token. See [Delete a field the autoresponder uses](#delete-a-field-the-autoresponder-uses). |
+| the autoresponder uses [field:email], and only the form's first email field is filled in there: … | Shown when a change would put another email field before the one the confirmation names: adding, retyping, renaming or dragging a field. See [Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat). |
+| the autoresponder uses [field:topic], and never repeats this type of field: … | Shown when you change a field's **Type**: the autoresponder is on and uses this field's token, and it doesn't repeat answers of the new type. See [Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat). |
 
 An error that belongs to no input in the panel, such as a permission error,
 shows as a message at the corner of the screen instead. A refused change to
@@ -1443,9 +1462,12 @@ with any folder path and control characters removed. Everything that shows
 or sends an entry carries that name and nothing more:
 
 - the notification email, when it holds the answers;
-- the autoresponder: a `[field:…]` token of a file field is the name;
 - the `form.submitted` webhook: `"cv": "Jane Doe.pdf"`;
 - the entries CSV (**Export CSV**).
+
+The autoresponder doesn't carry it: a visitor chooses a file's name, so the
+file field has no token
+([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
 
 None of them attaches the file or links to it. The only way to the file is
 the **Entries** tab. [Duplicating a form](#duplicate-a-form) copies the file
@@ -1695,7 +1717,10 @@ decide who will check the **Entries** tab.
 This setting changes the notification only. Answers can still leave Kiln in:
 
 - **The visitor's confirmation email**, when its subject or text uses
-  `[field:…]` tokens. When you choose the link on such a form, the
+  `[field:…]` tokens. It never repeats text a visitor typed, only choices,
+  numbers, dates and the visitor's own address
+  ([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
+  When you choose the link on such a form, the
   **Notifications** tab says so: *This form's confirmation email still sends
   the visitor the answers its text names with [field:…]. Change that on the
   Confirmations tab.* See [Autoresponder](#autoresponder-468).
@@ -2424,6 +2449,13 @@ What the message can say besides:
   field it no longer has. The copy is made, with its autoresponder off; a
   renamed `website` or `locale` token is still rewritten. Fix the template in
   the copy's **Confirmations** tab and switch it on there.
+- *The copy's autoresponder stays off: its template uses [field:message], and
+  this email never repeats text a visitor typed. …* The original's template
+  was saved by an older release that still accepted the token. The copy is
+  made, with its autoresponder off. Remove the token in the copy's
+  **Confirmations** tab and switch the autoresponder on there; do the same in
+  the original, whose confirmations leave that token empty
+  ([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat)).
 - *The copy's autoresponder stays off: its subject or body is blank. Fill
   both in the copy's settings to turn it on.* The original's autoresponder is
   on with an empty subject or body. The copy is made, with its autoresponder
@@ -2546,6 +2578,9 @@ What can go wrong:
 The builder's **Embed** tab hands out a one-line snippet
 (`<script src=".../embed.js" data-kiln-form="<slug>">`) that drops a
 self-sizing iframe of `GET /forms/<slug>/embed` onto a third-party page.
+While the form is inactive, the tab says what visitors get instead: “Form not
+found”, or your [message while closed](#say-why-a-form-is-closed) if you saved
+one.
 
 **Choosing the form's language.** Without anything else the embedded form is
 in the site's default language. On a multilingual site, add
@@ -2966,13 +3001,17 @@ and its fields as they are then (#2992). So a confirmation is not sent if,
 between the submit and the job, the autoresponder was switched off, or the
 `:email` field was deleted or renamed (the stored submission keeps the old
 field name, so it no longer has a value under the new one). It goes to the
-address stored in the submission, never one carried in the job.
+address stored in the submission, never one carried in the job, and only to
+the one its [sending limits](#how-often-an-autoresponder-is-sent) were counted
+for: if the form's first email field is another one by then, or the value under
+it is not an address, nothing is sent.
 
 Subject and body are `Kiln.Tokens` patterns using the same `[token]` bracket
 syntax as slug/alias patterns (`KilnCMS.Slug.Pattern`), not `{{field}}`
-mustache — one substitution syntax across the app. Available tokens are every
-declared field as `[field:<name>]`, plus `[form-name]`; the tab lists them
-live as a hint. Under that list the tab says what the **Fields** tab does to
+mustache — one substitution syntax across the app. Available tokens are
+`[form-name]` and `[field:<name>]` for each field whose answer may be repeated
+([Answers the autoresponder may repeat](#answers-the-autoresponder-may-repeat));
+the tab lists them live as a hint. Under that list the tab says what the **Fields** tab does to
 those tokens: *Renaming a field updates its token here; a field used here
 can't be deleted while confirmations are on.* (See
 [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)
@@ -2995,6 +3034,59 @@ autoresponder is on and uses its token
 so every writer of `FormField` gets them, not only the builder. See
 [Autoresponder tokens follow a rename](#autoresponder-tokens-follow-a-rename)
 and [Delete a field the autoresponder uses](#delete-a-field-the-autoresponder-uses).
+
+### Answers the autoresponder may repeat
+
+Text a visitor typed is not repeated in the automatic reply. Anyone can enter
+any address in a form, so a reply that repeated typed text could be used to
+send a message of the visitor's own to somebody else, from your site. Only
+answers whose content Kiln itself limits have a token:
+
+| Field type | In the confirmation |
+| --- | --- |
+| Dropdown, radio buttons, checkbox group | The chosen options, as written in the field's **Options** |
+| Number, Number (range), rating | The number, up to 15 digits before the decimal point and 32 characters in all; a longer one is left empty |
+| Checkbox | `true` or `false` |
+| Date, time, date and time | As stored, such as `2026-12-01T14:30` |
+| Email | The form's **first** email field only, only when the confirmation goes to that address, and only when the part before the `@` is at most 64 letters, digits, dots, underscores and hyphens |
+| Single line text, paragraph text, phone, web address, hidden field, file upload, any other email field | Never: no token |
+
+An address such as `ada+news@example.com` still gets its confirmation, with
+nothing where the token is. Many mail providers deliver `ada+anything@` to
+`ada`, so what follows a `+`, or another symbol, may be text for somebody else.
+
+A field type added by a later release has no token until that release says it
+may be repeated (`KilnCMS.Forms.Autoresponder.echoable?/2`).
+
+The rule holds twice. The **Confirmations** tab refuses to save a token that
+isn't allowed while the autoresponder is on. When the email is sent, such a
+token is left empty whatever the saved template holds, and an allowed field's
+stored answer is checked against the field as it is then: an answer that is
+no longer one of the options, or a word left from when the field took text, is
+left empty too.
+
+A change to the form's fields that would empty a token the confirmation uses
+is refused while the autoresponder is on: a new type the email can't repeat,
+or another email field placed before the first one, by adding, retyping,
+renaming or dragging a field. The message says *the autoresponder uses
+[field:email], and only the form's first email field is filled in there: remove
+it from the Confirmations template first*. After a refused drag the preview goes
+back to the saved order.
+
+**A template saved by an older release** may still hold a token for typed
+text, such as `Thanks, [field:name]!`. Its confirmations still go out, with
+nothing where the token is (`Thanks, !`). To find and fix them (admin role):
+
+1. Open **Forms** (`/editor/forms`) and click a form that sends confirmations.
+2. Open the **Confirmations** tab. If the saved template holds such a token,
+   a warning under **Body** says *The saved subject or body uses
+   [field:name]. Kiln now leaves that empty in the email. Remove it and save.*
+3. Reword the **Subject** and **Body** without the token and click **Save**.
+   The warning goes.
+
+To greet people without their name, write *Thank you for getting in touch.*
+What a visitor wrote is still in the form's entries, the notification email
+and the `form.submitted` webhook.
 
 ### How often an autoresponder is sent
 

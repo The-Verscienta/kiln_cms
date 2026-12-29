@@ -148,6 +148,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   alias KilnCMS.Backups.Destination
   alias KilnCMS.Blocks
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.FetchError
   alias KilnCMS.JsonSchemaValidator
   alias KilnCMS.SchemaExport
   alias KilnCMS.Security.Posture.Registry
@@ -305,6 +306,11 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   #     declared?) skips that part instead of reporting it twice;
   #   * `problems` - one line for each of those.
   #
+  # What a callback raised is quoted (`messages: true`), here and in
+  # `run_steps/2`: this is the author's terminal, and nothing read here is a
+  # call that may make a request, such as an image backend's `check/0` or a
+  # backup destination's `test/1`.
+  #
   # A callback the plugin doesn't export is in none of them: one the core needs
   # is `missing_problems/1`'s to report.
   defp read_manifests(plugins, callbacks, opts) do
@@ -320,7 +326,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     asked
     |> Enum.map(fn {plugin, callback} -> fn -> apply(plugin, callback, []) end end)
-    |> Registry.bounded_read(timeout)
+    |> Registry.bounded_read(timeout, messages: true)
     |> Enum.zip(asked)
     |> Enum.reduce(%{plugins: plugins, answers: %{}, unread: MapSet.new(), problems: []}, fn
       {result, {plugin, callback} = key}, read ->
@@ -391,7 +397,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
         Enum.each(steps, &run_step(&1, tag, caller))
       end
     end)
-    |> Registry.bounded_read(timeout)
+    |> Registry.bounded_read(timeout, messages: true)
     |> Enum.zip_with(tagged, fn result, {tag, subject, steps} ->
       {done, last} = finished(tag, %{}, nil)
       {done, step_problems(result, subject, steps, last, timeout)}
@@ -1159,7 +1165,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   defp backend_name(mod) do
     mod.name()
   rescue
-    error -> {:raised, Exception.message(error)}
+    error -> {:raised, FetchError.crash_message(:error, error)}
   end
 
   defp usable_backend_name?(name),
@@ -1294,7 +1300,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     raw =
       plugins
       |> Enum.map(fn plugin -> fn -> raw_security_checks(plugin) end end)
-      |> Registry.bounded_read(timeout)
+      |> Registry.bounded_read(timeout, messages: true)
       |> Enum.zip_with(plugins, fn result, plugin ->
         {plugin, checks_read(result, timeout)}
       end)
@@ -1328,7 +1334,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
     described =
       unique
       |> Enum.map(fn {_plugin, mod} -> fn -> Kiln.Security.Check.describe(mod) end end)
-      |> Registry.bounded_read(timeout)
+      |> Registry.bounded_read(timeout, messages: true)
       |> Enum.zip_with(unique, fn result, {plugin, mod} ->
         {plugin, mod, check_read(result, timeout)}
       end)
@@ -1395,11 +1401,11 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
       {:ok, []}
     end
   rescue
-    error -> {:error, "raised: " <> Exception.message(error)}
+    error -> {:error, "raised: " <> FetchError.crash_message(:error, error)}
   catch
     # A throw or an exit is the plugin's fault too: reported, not a crash of
     # the whole doctor run.
-    kind, reason -> {:error, "#{kind}: #{inspect(reason)}"}
+    kind, reason -> {:error, FetchError.crash_message(kind, reason)}
   end
 
   # ── block :json render vs exported schema (#937) ───────────────────────────
@@ -1512,7 +1518,7 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
 
     :ok
   rescue
-    e -> {:error, Exception.message(e)}
+    e -> {:error, FetchError.crash_message(:error, e)}
   end
 
   defp block_render_problems(plugin, module, defs, document) do
@@ -1945,7 +1951,8 @@ defmodule Mix.Tasks.Kiln.Plugins.Doctor do
   # `field_type_divergence/2`) — kept as one template so the phrasing doesn't
   # drift between them.
   defp raised_problem(plugin, subject, action, exception) do
-    ["#{name(plugin)}: #{subject} raised while #{action} (#{Exception.message(exception)})"]
+    why = FetchError.crash_message(:error, exception)
+    ["#{name(plugin)}: #{subject} raised while #{action} (#{why})"]
   end
 
   # A synthetic probe `definition` inevitably leaves most `FieldDefinition`

@@ -281,6 +281,38 @@ defmodule KilnCMS.Challenge.SiteSettings do
     end
   end
 
+  @doc """
+  Whether the site's own settings can be used now, as far as this server can
+  tell without asking the provider (`KilnCMS.Challenge.UnusableSettings.status/1`).
+
+  `{:ok, provider, saved_at}` when the provider is one the site may use and the
+  secret decrypts. `:not_in_force` when no form is checked with keys of the
+  site's own: it has none, turned the check off, or the operator has it off for
+  forms. `:error` when the row can't be read. Reads the row now, never the cache.
+  """
+  @spec own_settings(Ash.UUID.t()) ::
+          {:ok, String.t(), DateTime.t()}
+          | {:unusable, String.t(), :provider_gone | :secret_unreadable}
+          | :not_in_force
+          | :error
+  def own_settings(org_id) when is_binary(org_id) do
+    if Challenge.forms_allowed?(),
+      do: org_id |> row() |> own_settings_state(),
+      else: :not_in_force
+  end
+
+  defp own_settings_state({:ok, %SiteChallengeSettings{mode: :inherit, provider: provider} = row})
+       when is_binary(provider) do
+    cond do
+      unusable?(row, :provider_gone) -> {:unusable, provider, :provider_gone}
+      unusable?(row, :secret_unreadable) -> {:unusable, provider, :secret_unreadable}
+      true -> {:ok, provider, row.updated_at}
+    end
+  end
+
+  defp own_settings_state({:ok, _none_or_off}), do: :not_in_force
+  defp own_settings_state(:error), do: :error
+
   defp unusable?(row, :provider_gone),
     do: Challenge.site_config(row.org_id, row.provider, row.site_key) == :provider_gone
 

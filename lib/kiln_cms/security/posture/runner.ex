@@ -36,6 +36,8 @@ defmodule KilnCMS.Security.Posture.Runner do
 
   alias Kiln.Security.Check.Context
   alias Kiln.Security.Check.Result
+  alias KilnCMS.ErrorSummary
+  alias KilnCMS.FetchError
   alias KilnCMS.Security.Posture.Entry
 
   @supervisor KilnCMS.Security.Posture.TaskSupervisor
@@ -84,11 +86,11 @@ defmodule KilnCMS.Security.Posture.Runner do
         # A boundary: the check is third-party code, and its failure is a row
         # on the page, not a crash of the report. Logged, never shown.
         error ->
-          log_crash(descriptor, :error, Exception.format(:error, error, __STACKTRACE__))
+          log_crash(descriptor, :error, error, __STACKTRACE__)
           {:crashed, :error}
       catch
         kind, reason ->
-          log_crash(descriptor, kind, Exception.format(kind, reason, __STACKTRACE__))
+          log_crash(descriptor, kind, reason, __STACKTRACE__)
           {:crashed, kind}
       end
 
@@ -98,10 +100,11 @@ defmodule KilnCMS.Security.Posture.Runner do
     {outcome, duration}
   end
 
-  defp log_crash(descriptor, kind, formatted) do
+  # A check may ask a service, so what it raised can quote the request.
+  defp log_crash(descriptor, kind, reason, stacktrace) do
     Logger.error(
       "Security posture check #{descriptor.id} (#{inspect(descriptor.module)}) failed with #{kind}:\n" <>
-        formatted
+        FetchError.crash(kind, reason) <> "\n" <> ErrorSummary.stacktrace(stacktrace)
     )
   end
 
@@ -149,7 +152,7 @@ defmodule KilnCMS.Security.Posture.Runner do
       Logger.error(
         "Security posture check #{descriptor.id} (#{inspect(descriptor.module)}) answered a " <>
           "result that could not be sanitized:\n" <>
-          Exception.format(:error, error, __STACKTRACE__)
+          FetchError.message(error) <> "\n" <> ErrorSummary.stacktrace(__STACKTRACE__)
       )
 
       :error

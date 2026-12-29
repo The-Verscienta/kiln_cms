@@ -133,10 +133,14 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     _error -> []
   end
 
+  # Access that can't be read is no answer: the card waits with what was typed
+  # (`KilnCMSWeb.AccessHold`) rather than be refused.
   defp can_write?(ct, record, actor, tenant) do
     ContentTypes.can_write?(ct, record, actor, tenant: tenant) == true
   rescue
-    _error -> false
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      false
   end
 
   defp read(ct, id, actor, tenant) do
@@ -149,7 +153,9 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
       _none -> :error
     end
   rescue
-    _error -> :error
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      :error
   end
 
   # ── the component ────────────────────────────────────────────────────────
@@ -587,7 +593,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferenceInline do
     end
   rescue
     error in [Ash.Error.Invalid, Ash.Error.Forbidden, Ash.Error.Unknown] ->
-      rejected(socket, error)
+      rejected(socket, KilnCMSWeb.AccessHold.raise_unreadable(error))
   end
 
   defp saved(socket, before) do

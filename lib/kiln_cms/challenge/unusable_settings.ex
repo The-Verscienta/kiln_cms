@@ -67,11 +67,21 @@ defmodule KilnCMS.Challenge.UnusableSettings do
 
   Only a submission is noticed. While the provider is gone, a form that
   requires a file is drawn closed, so a site with no other form that asks for
-  the check hears only when something is posted to it all the same.
+  the check is alerted only when something is posted to it all the same.
 
   Best effort: a failure is logged and never reaches the visitor.
   That holds only for a caller outside a transaction, as `KilnCMS.Forms.submit/3`
   is: inside one, a failure here would roll back the caller's work with it.
+
+  ## Without a submission
+
+  `status/1` answers for the site's security posture page
+  (`KilnCMS.Security.Posture.Checks.SiteHumanVerification`, #4097): it reads
+  the settings when asked, records nothing and asks no provider. That a secret
+  is refused only the provider can say, so for that it goes by the event the
+  site has since its settings were last saved. A refusal nobody has run into
+  yet, or one found after another reason's event, is not seen; one the provider
+  has since taken back is, until the settings are saved with a change.
   """
 
   require Logger
@@ -82,6 +92,41 @@ defmodule KilnCMS.Challenge.UnusableSettings do
   alias KilnCMS.Security.Recorder
 
   @type_name :form_check_unusable
+
+  @doc """
+  Whether the site's own settings can be used, without asking the provider
+  (see "Without a submission" above): `{:usable, provider}`,
+  `{:unusable, provider, reason}`, or `:not_in_force` when no form is checked
+  with keys of the site's own. `{:error, :settings}` or `{:error, :log}` when
+  the settings or the security log can't be read, which says nothing either way.
+
+  At most two reads, and nothing is written.
+  """
+  @spec status(Ash.UUID.t()) ::
+          {:usable, String.t()}
+          | {:unusable, String.t(), SiteSettings.unusable()}
+          | :not_in_force
+          | {:error, :settings | :log}
+  def status(org_id) when is_binary(org_id) do
+    case SiteSettings.own_settings(org_id) do
+      {:ok, provider, saved_at} -> refused_since(org_id, provider, saved_at)
+      :error -> {:error, :settings}
+      unusable_or_not_in_force -> unusable_or_not_in_force
+    end
+  end
+
+  defp refused_since(org_id, provider, saved_at) do
+    case Security.form_check_unusable_events(saved_at, read_opts(org_id)) do
+      {:ok, [%{metadata: %{"reason" => "secret_refused"}} | _]} ->
+        {:unusable, provider, :secret_refused}
+
+      {:ok, _none_or_another_reason} ->
+        {:usable, provider}
+
+      {:error, _unreadable} ->
+        {:error, :log}
+    end
+  end
 
   @doc """
   Record that a check of `form`, begun at `checked_at`, found its site's settings
@@ -153,17 +198,10 @@ defmodule KilnCMS.Challenge.UnusableSettings do
     end
   end
 
-  # `authorize_with: :error`: a refused read must not look like "no event yet"
-  # and record one for every submission.
   defp reported(org_id, reason, checked_at) do
     case SiteSettings.unusable_since(org_id, reason, checked_at) do
       {:ok, saved_at} ->
-        events =
-          Security.form_check_unusable_events!(saved_at,
-            actor: Security.system(),
-            tenant: org_id,
-            authorize_with: :error
-          )
+        events = Security.form_check_unusable_events!(saved_at, read_opts(org_id))
 
         if events == [], do: :unreported, else: :already_recorded
 
@@ -172,6 +210,11 @@ defmodule KilnCMS.Challenge.UnusableSettings do
         not_in_force
     end
   end
+
+  # `authorize_with: :error`: a refused read must not look like "no event yet",
+  # which would record one for every submission, and pass `status/1`.
+  defp read_opts(org_id),
+    do: [actor: Security.system(), tenant: org_id, authorize_with: :error]
 
   defp exit_text(reason), do: Exception.format_exit(reason)
 

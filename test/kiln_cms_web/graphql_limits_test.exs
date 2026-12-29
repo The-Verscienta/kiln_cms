@@ -750,6 +750,219 @@ defmodule KilnCMSWeb.GraphqlLimitsTest do
     end
   end
 
+  describe "one response key, one field" do
+    # What the rule protects: execution merges the two and keeps one field's
+    # arguments, so the pair must never reach the price.
+    test "one key with two sets of arguments is refused, whichever comes first", %{conn: conn} do
+      small = "a: publishedPosts(limit: 1) { results { title slug excerpt locale state } }"
+      large = "a: publishedPosts(limit: 25) { results { id } }"
+
+      for query <- ["{ #{small} #{large} }", "{ #{large} #{small} }"] do
+        refused = gql(conn, %{query: query})
+        refute Map.has_key?(refused, "data")
+
+        assert messages(refused) == [
+                 ~s(Fields conflict: "a" asks for "publishedPosts" more than once with ) <>
+                   "different arguments. Give each its own alias"
+               ]
+      end
+    end
+
+    test "one key for two fields is refused", %{conn: conn} do
+      assert messages(gql(conn, %{query: "{ a: health a: __typename }"})) == [
+               ~s(Fields conflict: "a" names both "__typename" and "health". ) <>
+                 "Give each its own alias"
+             ]
+
+      # A plain name is a response key too.
+      assert [message] = messages(gql(conn, %{query: "{ health health: __typename }"}))
+      assert message =~ "Fields conflict"
+    end
+
+    test "the same field with the same arguments may repeat", %{conn: conn} do
+      query = """
+      query($n: Int) {
+        publishedPosts(limit: $n, offset: 0) { results { title } }
+        publishedPosts(offset: 0, limit: $n) { results { id title } }
+      }
+      """
+
+      body = gql(conn, %{query: query, variables: %{n: 2}})
+      assert %{"data" => %{"publishedPosts" => %{"results" => _}}} = body
+      refute Map.has_key?(body, "errors")
+    end
+
+    test "a conflict is found through fragments and below merged parents" do
+      for {query, conflict?} <- [
+            # Inline fragments and spreads, on the same type.
+            {"{ ... { a: publishedPosts(limit: 1) { count } } a: publishedPosts(limit: 2) { count } }",
+             true},
+            {"{ ...A ...B } #{on_root("A", 1)} #{on_root("B", 2)}", true},
+            {"{ ...A ...B } #{on_root("A", 1)} #{on_root("B", 1)}", false},
+            {"{ ...C } fragment C on RootQueryType { ...A ...B } #{on_root("A", 1)} #{on_root("B", 2)}",
+             true},
+            # The parents agree and are merged, so their children meet.
+            {twice("relatedPosts(limit: 1) { id }", "relatedPosts(limit: 9) { title }"), true},
+            {twice("relatedPosts(limit: 9) { id }", "relatedPosts(limit: 9) { title }"), false},
+            # The parents have keys of their own, so their children never meet.
+            {~s|{ x: postBySlug(slug: "s", locale: "en") { relatedPosts(limit: 1) { id } }
+                  y: postBySlug(slug: "s", locale: "en") { relatedPosts(limit: 9) { id } } }|,
+             false}
+          ] do
+        assert conflict?(query) == conflict?, query
+      end
+    end
+
+    test "only fields that can meet are compared" do
+      for {selection, conflict?} <- [
+            # A value is one type or the other.
+            {"... on StringValue { v: value } ... on IntValue { v: value }", false},
+            {"... on ListValue { v: items { name } } ... on GroupValue { v: fields { name } }",
+             false},
+            # An interface's fragment runs for every type.
+            {"v: name ... on StringValue { v: value }", true},
+            {"... on CustomFieldValue { v: name } ... on StringValue { v: value }", true},
+            {"... on StringValue { v: name } ... on StringValue { v: value }", true},
+            {"... on StringValue { ... on CustomFieldValue { v: name } v: value }", true}
+          ] do
+        query =
+          ~s|{ postBySlug(slug: "s", locale: "en") { fields(names: ["a"]) { #{selection} } } }|
+
+        assert conflict?(query) == conflict?, selection
+      end
+    end
+
+    test "arguments are compared as they are written" do
+      filter = fn text -> "a: publishedPosts(filter: #{text}) { count }" end
+
+      for {one, two, conflict?} <- [
+            {~s|{title: {eq: "x"}, slug: {eq: "y"}}|, ~s|{slug: {eq: "y"}, title: {eq: "x"}}|,
+             false},
+            {~s|{title: {eq: "x"}}|, ~s|{title: {eq: "z"}}|, true},
+            {~s|{title: {in: ["x", "y"]}}|, ~s|{title: {in: ["y", "x"]}}|, true},
+            {"$f", "$f", false},
+            {"$f", "$g", true},
+            {"$f", ~s|{title: {eq: "x"}}|, true}
+          ] do
+        # A declared variable that nothing uses is an error of its own.
+        vars =
+          for v <- ["$f", "$g"], v in [one, two], do: "#{v}: PostFilterInput"
+
+        head = if vars == [], do: "query", else: "query(#{Enum.join(vars, ", ")})"
+        query = "#{head} { #{filter.(one)} #{filter.(two)} }"
+
+        assert conflict?(query) == conflict?, "#{one} beside #{two}"
+      end
+
+      # Left out is not the same as written out.
+      assert conflict?("{ a: publishedPosts { count } a: publishedPosts(limit: 25) { count } }")
+      refute conflict?("{ a: publishedPosts { count } a: publishedPosts { results { id } } }")
+    end
+
+    test "a field under a directive is compared like any other" do
+      assert conflict?(
+               "{ a: publishedPosts(limit: 1) @skip(if: true) { count } " <>
+                 "a: publishedPosts(limit: 2) { count } }"
+             )
+    end
+
+    test "every operation of a batched body is checked", %{conn: conn} do
+      assert [_ok, second] =
+               gql(conn, [%{query: "{ health }"}, %{query: "{ a: health a: __typename }"}])
+
+      refute Map.has_key?(second["payload"], "data")
+      assert [message] = messages(second["payload"])
+      assert message =~ "Fields conflict"
+    end
+
+    test "the socket refuses it too" do
+      ref = push_doc(socket!(), "{ a: health a: __typename }")
+      assert_reply ref, :error, reply
+      assert inspect(reply) =~ "Fields conflict"
+    end
+
+    @too_large ["Document is too large: its fragments repeat too many fields"]
+
+    # `depth` fragments that each hold the next under two keys, down to `leaf`:
+    # 2^depth selections of it once merged.
+    defp doubling(depth, leaf) do
+      chain =
+        Enum.map_join(1..depth, "\n", fn n ->
+          "fragment F#{n} on Post { a: relatedPosts { ...F#{n + 1} } b: relatedPosts { ...F#{n + 1} } }"
+        end)
+
+      ~s|fragment R on RootQueryType { postBySlug(slug: "s", locale: "en") { ...F1 } } | <>
+        "#{chain} fragment F#{depth + 1} on Post { #{leaf} }"
+    end
+
+    test "a document whose fragments multiply is refused" do
+      assert phase_errors("{ ...R } " <> doubling(9, "id")) == []
+      assert phase_errors("{ ...R } " <> doubling(20, "id")) == @too_large
+    end
+
+    test "its operations share one bound, and the first refusal is the only one" do
+      operations = Enum.map_join(1..30, " ", &"query Q#{&1} { ...R }")
+      document = operations <> " " <> doubling(9, "id")
+      assert phase_errors(document, operation_name: "Q1") == @too_large
+    end
+
+    test "a spread counts towards the bound, repeated or not" do
+      leaf = String.duplicate("...L ", 100) <> "id"
+      document = "{ ...R } " <> doubling(9, leaf) <> " fragment L on Post { id }"
+      assert phase_errors(document) == @too_large
+    end
+
+    test "long names and strings are compared whole" do
+      long = String.duplicate("x", 500)
+
+      field = fn key, last ->
+        ~s|#{key}: publishedPosts(customSort: "#{long}#{last}") { count }|
+      end
+
+      refute conflict?("{ #{field.("a", "1")} #{field.("a", "1")} }")
+      assert conflict?("{ #{field.("a", "1")} #{field.("a", "2")} }")
+      assert conflict?("{ #{field.(long, "1")} #{field.(long, "2")} }")
+      refute conflict?("{ #{field.(long <> "1", "1")} #{field.(long <> "2", "2")} }")
+    end
+  end
+
+  defp on_root(name, limit),
+    do: "fragment #{name} on RootQueryType { a: publishedPosts(limit: #{limit}) { count } }"
+
+  defp twice(one, two) do
+    ~s|{ postBySlug(slug: "s", locale: "en") { #{one} }
+         postBySlug(slug: "s", locale: "en") { #{two} } }|
+  end
+
+  defp conflict?(query) do
+    case phase_errors(query) do
+      [] -> false
+      ["Fields conflict: " <> _] -> true
+    end
+  end
+
+  # What the phase says about `query`, run where the pipelines run it. The rest
+  # of the document must be valid, or the case tests something else.
+  defp phase_errors(query, opts \\ []) do
+    phases =
+      KilnCMSWeb.GraphqlSchema
+      |> Absinthe.Pipeline.for_document(opts)
+      |> Absinthe.Pipeline.before(Absinthe.Phase.Document.Validation.Result)
+
+    {:ok, blueprint, _phases} = Absinthe.Pipeline.run(query, phases)
+
+    {_blueprint, invalid} =
+      Absinthe.Blueprint.prewalk(blueprint, [], fn
+        %{errors: errors} = node, acc -> {node, Enum.map(errors, & &1.message) ++ acc}
+        node, acc -> {node, acc}
+      end)
+
+    assert invalid == [], query
+
+    {:ok, %{operations: operations}} = GraphqlLimits.OneFieldPerKey.run(blueprint, [])
+    for operation <- operations, error <- operation.errors, do: error.message
+  end
+
   describe "relationship lists" do
     test "are priced per row, so a list nested in itself runs out of budget", %{conn: conn} do
       # 5 × 5 × 5 × title, then the post: 126.

@@ -3705,6 +3705,10 @@ defmodule KilnCMS.Search do
   # the truncation the old post-read `Enum.take/2` did after loading every row.
   # `context` is set before `for_read` so the action's prepares can see it —
   # that is how a precomputed query vector reaches `Content.semantic_sort/1`.
+  # The tenant goes to `for_read` too, not only to the read: the alias and
+  # compound legs' prepares read the site's flagged names
+  # (`KilnCMS.CMS.NameFields`) when the query is built, and a query built
+  # without its tenant would be given the default site's.
   defp run_leg(resource, action, args, read_opts, context \\ %{}, load \\ []) do
     resource
     |> Ash.Query.new()
@@ -3712,7 +3716,7 @@ defmodule KilnCMS.Search do
     |> Ash.Query.load(load)
     |> Ash.Query.limit(@hybrid_candidates)
     |> Ash.Query.set_context(context)
-    |> Ash.Query.for_read(action, args)
+    |> Ash.Query.for_read(action, args, Keyword.take(read_opts, [:tenant]))
     |> Ash.read!(read_opts)
   end
 

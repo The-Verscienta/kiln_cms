@@ -1782,7 +1782,8 @@ defmodule KilnCMSWeb.Layouts do
   end
 
   # Shown by `assets/js/connection_notice.js` while a page can't be judged again
-  # after a temporary role ended (`KilnCMSWeb.RoleExpiry`).
+  # after a temporary role ended (`KilnCMSWeb.RoleExpiry`), or its session
+  # (`KilnCMSWeb.IdleSession`) or access (`KilnCMSWeb.AccessHold`) can't be judged.
   defp undecided_notice(assigns) do
     ~H"""
     <div id="undecided-notice" role="status" class="fixed top-3 right-3 z-50" hidden>

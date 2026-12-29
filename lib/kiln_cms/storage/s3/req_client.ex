@@ -60,8 +60,10 @@ defmodule KilnCMS.Storage.S3.ReqClient do
            body: response.body
          }}
 
+      # ExAws logs the reason and hands it on, and the client quotes a header
+      # it won't send, such as a session token.
       {:error, reason} ->
-        {:error, %{reason: reason}}
+        {:error, %{reason: KilnCMS.FetchError.strip(reason)}}
     end
   end
 

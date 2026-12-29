@@ -285,7 +285,7 @@ defmodule KilnCMS.CMS.SearchableFields do
       warn_once(
         extractor,
         what,
-        "failed (#{Exception.format_banner(kind, reason)}); using the default"
+        "failed (#{KilnCMS.FetchError.crash(kind, reason)}); using the default"
       )
 
       fallback
@@ -312,7 +312,7 @@ defmodule KilnCMS.CMS.SearchableFields do
   end
 
   defp strings(value, acc) when is_binary(value) do
-    case KilnCMS.PlainText.from_html(value) do
+    case value |> KilnCMS.CMS.TextFormat.readable() |> KilnCMS.PlainText.from_html() do
       "" -> acc
       text -> [text | acc]
     end

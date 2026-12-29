@@ -30,7 +30,10 @@ defmodule KilnCMSWeb.Plugs.IdleTimeout do
       the token row included.
 
   A row that cannot be read leaves the request as `load_from_session` found
-  it: the check fails open, logged.
+  it: the check fails open, logged. A **tier** that cannot be read, on a site
+  whose timeout depends on it, does not: a public page is served signed out,
+  with the session untouched, and anything else is a 503
+  (`KilnCMSWeb.UnreadableMembership`).
   """
   import Plug.Conn
 
@@ -38,6 +41,7 @@ defmodule KilnCMSWeb.Plugs.IdleTimeout do
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Accounts.Token
   alias KilnCMS.Security.Recorder
+  alias KilnCMSWeb.UnreadableMembership
 
   @secure? Application.compile_env(:kiln_cms, :secure_session_cookie, false)
   @remember_me_cookie to_string(KilnCMSWeb.SessionCookie.remember_me_key(@secure?))
@@ -48,10 +52,14 @@ defmodule KilnCMSWeb.Plugs.IdleTimeout do
   def init(mode) when mode in [:remember_me, :notice, :read_only], do: mode
 
   @doc false
-  def call(conn, {:session, opts}), do: session(conn, opts)
+  def call(conn, {:session, opts}),
+    do: UnreadableMembership.request(conn, fn -> session(conn, opts) end)
+
   def call(conn, :remember_me), do: remember_me(conn)
   def call(conn, :notice), do: notice(conn)
-  def call(conn, :read_only), do: read_only(conn)
+
+  def call(conn, :read_only),
+    do: UnreadableMembership.request(conn, fn -> read_only(conn) end)
 
   # --- :session ----------------------------------------------------------------
 

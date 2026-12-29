@@ -80,6 +80,29 @@ defmodule Mix.Tasks.Kiln.Plugins.DoctorBlockingTest do
     end
   end
 
+  test "a client's error is named without the request, and a long message is cut" do
+    defmodule QuotingPlugin do
+      use Kiln.Plugin
+
+      @client %Req.HTTPError{protocol: :http1, reason: {:invalid_request_target, "/quoted"}}
+
+      def blocks, do: raise(@client)
+      def security_checks, do: raise(@client)
+      def nav_items, do: raise("one\ntwo " <> String.duplicate("a", 5_000))
+    end
+
+    found = problems([QuotingPlugin])
+    assert length(found) == 3
+    refute Enum.any?(found, &(&1 =~ "/quoted"))
+
+    for callback <- ["blocks/0", "security_checks/0"],
+        do: assert(Enum.any?(found, &(&1 =~ callback and &1 =~ "invalid_request_target")))
+
+    assert nav = Enum.find(found, &(&1 =~ "nav_items/0"))
+    assert nav =~ "raised one two aaa"
+    assert String.length(nav) < 400
+  end
+
   test "every callback blocking at once costs one deadline, and one line each" do
     found = problems(for callback <- Doctor.callbacks(), do: plugin(Blocks, callback))
     assert length(found) == length(Doctor.callbacks())

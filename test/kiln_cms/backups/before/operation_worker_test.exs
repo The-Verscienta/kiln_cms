@@ -22,6 +22,7 @@ defmodule KilnCMS.Backups.Before.OperationWorkerTest do
   alias KilnCMS.{Accounts, Backups, CMS, Repo}
   alias KilnCMS.Backups.{Before, DirId}
   alias KilnCMS.Backups.Before.{Operations, OperationWorker}
+  alias KilnCMS.Test.FailingReads
 
   @moduletag :capture_log
 
@@ -78,6 +79,19 @@ defmodule KilnCMS.Backups.Before.OperationWorkerTest do
   defp trashed?(page, org, actor) do
     query = [filter: [id: page.id], select: [:id]]
     CMS.list_trashed_pages!(actor: actor, tenant: org, query: query) != []
+  end
+
+  # An admin of this site by membership alone.
+  defp site_admin!(org) do
+    user = KilnCMS.Test.BackupSchedules.user(:viewer)
+
+    Ash.Seed.seed!(Accounts.OrgMembership, %{
+      organization_id: org.id,
+      user_id: user.id,
+      role: :admin
+    })
+
+    user
   end
 
   defp empty_args(org, actor, extra \\ %{}) do
@@ -188,6 +202,20 @@ defmodule KilnCMS.Backups.Before.OperationWorkerTest do
       assert {:cancel, :malformed} =
                perform_job(OperationWorker, Map.delete(empty_args(org, admin), "ref"))
 
+      assert trashed?(page, org, admin)
+    end
+
+    test "an admin whose tier can't be read deletes nothing, and isn't called demoted",
+         %{org: org, admin: admin} do
+      page = trashed!(admin, 600)
+      args = empty_args(org, site_admin!(org))
+
+      assert {:cancel, {:read_actor, _kind} = reason} =
+               FailingReads.error_reads(:org_membership, fn ->
+                 perform_job(OperationWorker, args)
+               end)
+
+      assert Before.describe(reason) =~ "The database couldn't be read"
       assert trashed?(page, org, admin)
     end
 

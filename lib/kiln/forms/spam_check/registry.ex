@@ -18,6 +18,7 @@ defmodule Kiln.Forms.SpamCheck.Registry do
   require Logger
 
   alias Kiln.Forms.SpamCheck.Context
+  alias KilnCMS.FetchError
 
   @type outcome :: {module(), Kiln.Forms.SpamCheck.outcome()}
 
@@ -60,12 +61,12 @@ defmodule Kiln.Forms.SpamCheck.Registry do
     |> Enum.filter(&valid_outcome?/1)
   rescue
     exception ->
-      Logger.error("Spam check #{inspect(module)} raised: #{Exception.message(exception)}")
+      Logger.error("Spam check #{inspect(module)} raised: #{FetchError.message(exception)}")
 
       []
   catch
     kind, reason ->
-      Logger.error("Spam check #{inspect(module)} #{kind}: #{inspect(reason)}")
+      Logger.error("Spam check #{inspect(module)} #{FetchError.crash(kind, reason)}")
       []
   end
 
@@ -81,7 +82,10 @@ defmodule Kiln.Forms.SpamCheck.Registry do
        do: true
 
   defp valid_outcome?({module, other}) do
-    Logger.error("Spam check #{inspect(module)} returned a malformed outcome: #{inspect(other)}")
+    Logger.error(
+      "Spam check #{inspect(module)} returned a malformed outcome: #{FetchError.describe(other)}"
+    )
+
     false
   end
 

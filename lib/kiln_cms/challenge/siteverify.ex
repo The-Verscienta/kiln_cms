@@ -28,6 +28,11 @@ defmodule KilnCMS.Challenge.Siteverify do
 
   A `5xx` or `429` is unavailable; any other non-`200` status is a refusal. A
   body that is not the expected JSON is unavailable.
+
+  The codes are read only in a `200`. Turnstile sends `invalid-input-secret`
+  with a `400`, so a wrong operator's secret refuses every token;
+  `noticing_secret_refusal/2` is how that gets logged, and `secret_refusals/1`
+  how a site's own keys get the other reading.
   """
 
   @doc """
@@ -85,6 +90,22 @@ defmodule KilnCMS.Challenge.Siteverify do
   end
 
   defp read_secret_refusal(answer), do: answer
+
+  @doc """
+  `post`, with `notify` called when a client-error answer names the secret as
+  the problem. The answer goes through unchanged, so `verify/4` still refuses.
+  Used with the operator's keys (`KilnCMS.Challenge`), where reading a wrong
+  secret as an outage would let sign-ins through. `notify` runs inside the
+  check and must not raise: a check that crashes counts as an outage.
+  """
+  @spec noticing_secret_refusal(post(), (-> term())) :: post()
+  def noticing_secret_refusal(post, notify) do
+    fn url, fields ->
+      answer = post.(url, fields)
+      if read_secret_refusal(answer) != answer, do: notify.()
+      answer
+    end
+  end
 
   @doc """
   `secret_refusals/1`, and anything that judged neither the secret nor the

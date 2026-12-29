@@ -48,16 +48,25 @@ defmodule KilnCMSWeb.SecondFactorGate do
   use KilnCMSWeb, :verified_routes
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.Scoping.LookupError
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Security.AuthEvents
+  alias KilnCMSWeb.PageHold
   alias KilnCMSWeb.Plugs.ConsoleHost
   alias Phoenix.LiveView
+
+  require Logger
 
   @key :kiln_second_factor
 
   # The longest a page sleeps before looking again while in grace. A grace
   # period can be 90 days; a timer that long would outlive a deploy anyway.
   @max_wait_ms :timer.hours(24)
+
+  # How soon a page looks again when the account's tier could not be read, and
+  # the spread that keeps every open page from asking at the same moment.
+  @retry_ms 60_000
+  @retry_jitter_ms 5_000
 
   @doc "The setup page, sending the account on to `return_to` (a local path) afterwards."
   @spec setup_path(String.t() | nil, keyword()) :: String.t()
@@ -155,7 +164,8 @@ defmodule KilnCMSWeb.SecondFactorGate do
 
   `user` may have been loaded before an enrolment in another tab; a held
   answer is confirmed against the account as it is now, so a page that
-  outlived the enrolment does not bounce it.
+  outlived the enrolment does not bounce it. An account that cannot be re-read
+  stays held.
   """
   @spec held?(Accounts.User.t() | nil, Ash.UUID.t() | nil, keyword()) :: boolean()
   def held?(user, org_id, opts \\ [])
@@ -228,24 +238,21 @@ defmodule KilnCMSWeb.SecondFactorGate do
     if Keyword.get(opts, :fresh?, false) do
       true
     else
-      case reload(user) do
-        %Accounts.User{} = fresh ->
+      # The account the session or token already names, re-read as itself (the
+      # `User` read policy admits self) to see whether it has enrolled since.
+      case Accounts.get_user(user.id, actor: user, not_found_error?: false) do
+        {:ok, %Accounts.User{} = fresh} ->
           match?({:enforced, _}, TwoFactorRequirement.status(fresh, org_id, opts))
 
         # Deleted since: whatever loaded it is about to find out; holding it
         # here changes nothing.
-        nil ->
+        {:ok, nil} ->
           false
-      end
-    end
-  end
 
-  # The account the session or token already names, re-read as itself (the
-  # `User` read policy admits self) to see whether it has enrolled since.
-  defp reload(user) do
-    case Accounts.get_user(user.id, actor: user, not_found_error?: false) do
-      {:ok, fresh} -> fresh
-      _error -> nil
+        # Not known, so the hold stands.
+        {:error, _error} ->
+          true
+      end
     end
   end
 
@@ -347,7 +354,7 @@ defmodule KilnCMSWeb.SecondFactorGate do
     Phoenix.PubSub.subscribe(KilnCMS.PubSub, TwoFactorRequirement.topic(org_id))
 
     socket
-    |> LiveView.put_private(@key, %{org_id: org_id, timer: nil})
+    |> LiveView.put_private(@key, %{org_id: org_id, timer: nil, unread: nil})
     |> arm(status)
     |> LiveView.attach_hook(:second_factor_gate, :handle_info, &handle_info/2)
   end
@@ -355,26 +362,56 @@ defmodule KilnCMSWeb.SecondFactorGate do
   defp handle_info({:second_factor_policy_changed, policy}, %{private: %{@key => _}} = socket),
     do: recheck(socket, policy: policy)
 
-  defp handle_info(:second_factor_deadline, %{private: %{@key => _}} = socket),
-    do: recheck(socket, [])
+  defp handle_info(:second_factor_deadline, %{private: %{@key => state}} = socket),
+    do: recheck(socket, state.unread || [])
 
   defp handle_info(_message, socket), do: {:cont, socket}
 
   # The policy message reaches every LiveView of the site, hooked or not, and
   # is halted here only because this hook is what it was sent for.
-  defp recheck(%{private: %{@key => state}} = socket, opts) do
+  #
+  # When the account's tier cannot be read, the page stays as it is (it is
+  # neither held nor freed on a guess, and its status and deadline are not
+  # moved) and looks again soon, with the policy it was told about. A raise
+  # here would close every open page of the site at once.
+  defp recheck(socket, opts) do
+    judge(socket, opts)
+  rescue
+    error in LookupError -> {:halt, look_again(socket, opts, error)}
+  end
+
+  defp judge(%{private: %{@key => state}} = socket, opts) do
     user = socket.assigns.current_user
 
     if held?(user, state.org_id, opts) do
       {:halt, hold(socket)}
     else
       status = TwoFactorRequirement.status(user, state.org_id, opts)
-
-      {:halt,
-       socket
-       |> Phoenix.Component.assign(:second_factor_status, status)
-       |> arm(status)}
+      {:halt, socket |> show(status) |> arm(status)}
     end
+  end
+
+  # A new status draws the page, which would put older text over what was typed
+  # while the page is held; it is worked out again after that, from the policy
+  # there is then. The one this was told of may no longer be the latest.
+  defp show(socket, status) do
+    cond do
+      status == socket.assigns.second_factor_status -> socket
+      PageHold.held?(socket) -> PageHold.keep(socket, :second_factor_deadline)
+      true -> Phoenix.Component.assign(socket, :second_factor_status, status)
+    end
+  end
+
+  # `unread` holds the options of the check that is owed, `nil` when none is:
+  # the first failure is logged, not every retry.
+  defp look_again(%{private: %{@key => state}} = socket, opts, error) do
+    if is_nil(state.unread),
+      do: Logger.warning("Second-factor re-check put off: #{Exception.message(error)}")
+
+    if state.timer, do: Process.cancel_timer(state.timer)
+    wait = @retry_ms + :rand.uniform(@retry_jitter_ms)
+    timer = Process.send_after(self(), :second_factor_deadline, wait)
+    LiveView.put_private(socket, @key, %{state | timer: timer, unread: opts})
   end
 
   defp arm(%{private: %{@key => state}} = socket, status) do
@@ -390,7 +427,7 @@ defmodule KilnCMSWeb.SecondFactorGate do
           nil
       end
 
-    LiveView.put_private(socket, @key, %{state | timer: timer})
+    LiveView.put_private(socket, @key, %{state | timer: timer, unread: nil})
   end
 
   defp org_id(%{assigns: %{current_org: %{id: id}}}) when is_binary(id), do: id

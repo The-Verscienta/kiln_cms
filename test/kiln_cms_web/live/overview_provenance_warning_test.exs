@@ -114,6 +114,21 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
     assert html =~ "can&#39;t be decrypted, so a new one can&#39;t be generated"
   end
 
+  test "a stored key Kiln refuses gets its own advice, not Generate", %{conn: conn} do
+    {:ok, :generated} = Provenance.ensure_key(KilnCMS.Test.Upgrades.user(:admin))
+    KilnCMS.Test.ProvenanceKeys.unseal_rsa_key!()
+
+    {:ok, view, html} = conn |> log_in(:admin) |> live(~p"/editor/overview")
+    assert html =~ "the stored signing key is refused"
+    refute html =~ "there is no provenance signing key"
+    assert has_element?(view, "#overview-provenance-unverified", "outside the database")
+    refute has_element?(view, "#overview-provenance-undecryptable")
+    refute has_element?(view, "#overview-provenance-generate")
+
+    html = render_click(view, "generate_provenance_key", %{})
+    assert html =~ "already stored but refused"
+  end
+
   test "an editor sees nothing: the key is not theirs to set", %{conn: conn} do
     {:ok, _view, html} = conn |> log_in(:editor) |> live(~p"/editor/overview")
     refute html =~ "served unsigned"

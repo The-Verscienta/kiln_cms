@@ -62,8 +62,16 @@ defmodule KilnCMSWeb.Endpoint do
   # #1183 follow-up) are what `KilnCMSWeb.SocketJoinBudget` keys the join
   # budget's client address off — the same pair `/live` already carries, and
   # for the same reason: a socket has no `conn.remote_ip` to read.
+  #
+  # `max_frame_size` pins the size of one websocket frame at the request-body
+  # cap `/gql` has (`Plug.Parsers`' `:length` below): the socket runs the same
+  # documents, mutations included. Without it the limit is the adapter's
+  # default. It bounds a single frame only. A message split across
+  # continuation frames is bounded by Bandit's `max_fragmented_message_size`,
+  # which `socket` does not pass through, so that stays Bandit's default; and
+  # the long-poll transport reads its body under Plug's own default.
   socket "/ws/gql", KilnCMSWeb.GraphqlSocket,
-    websocket: [connect_info: [:uri, :peer_data, :x_headers]],
+    websocket: [connect_info: [:uri, :peer_data, :x_headers], max_frame_size: 8_000_000],
     longpoll: [connect_info: [:uri, :peer_data, :x_headers]]
 
   # Collaborative-editing CRDT prototype (token-authenticated; joins refuse
@@ -261,10 +269,13 @@ defmodule KilnCMSWeb.Endpoint do
   # only where `CLIENT_IP_HEADER` is honoured, copies the platform's
   # client-address header into it, so `/live`, `/ws/collab` and `/ws/bridge`
   # can see the client on Fly.io and App Platform (#2494, ADR 0115). See
-  # `KilnCMSWeb.Plugs.ClientIp.forward_platform_header/1`.
+  # `KilnCMSWeb.Plugs.ClientIp.forward_platform_header/1`. The same way,
+  # `x-kiln-forwarded` tells them whether the request carried a forwarding
+  # header, `Forwarded:` included (`mark_forwarding/1`, ADR 0123).
   def call(conn, opts) do
     conn
     |> KilnCMSWeb.Plugs.ClientIp.forward_platform_header()
+    |> KilnCMSWeb.Plugs.ClientIp.mark_forwarding()
     |> super(opts)
   end
 

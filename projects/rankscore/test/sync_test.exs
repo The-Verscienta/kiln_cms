@@ -400,6 +400,58 @@ defmodule Rankscore.SyncTest do
     refute Enum.any?(CMS.ContentTypes.all(), &(&1.domain == Rankscore.Imports))
   end
 
+  describe "an error that quotes a request or a row" do
+    setup do
+      # What production logs. At `:debug` Ecto logs every query's parameters.
+      level = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: level) end)
+    end
+
+    test "a hero image whose request raises is noted by its kind", ctx do
+      start(ctx.config)
+      Req.Test.stub(KilnCMS.Media.Ingest, fn _conn -> raise ArgumentError, "S3NTINEL" end)
+      add(ctx.api, article = article(%{"hero_image_url" => "https://img.test/S3NTINEL.png"}))
+
+      log = capture_log(fn -> start(ctx.config) end)
+
+      assert row(ctx.org, article).note =~
+               "The hero image was not imported: the fetch crashed: ArgumentError"
+
+      refute row(ctx.org, article).note <> log =~ "S3NTINEL"
+    end
+
+    test "a crash is noted and logged by its kind", ctx do
+      start(ctx.config)
+      Req.Test.stub(KilnCMS.Media.Ingest, &Plug.Conn.send_resp(&1, 200, @png))
+
+      # Recording the hero image now fails, and the database quotes the row.
+      Repo.query!("""
+      CREATE FUNCTION rankscore_test_refuse() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'refused: S3NTINEL'; END $$
+      """)
+
+      Repo.query!("""
+      CREATE TRIGGER rankscore_test_refuse BEFORE UPDATE ON rankscore_articles
+      FOR EACH ROW WHEN (NEW.hero_media_id IS NOT NULL)
+      EXECUTE FUNCTION rankscore_test_refuse()
+      """)
+
+      add(
+        ctx.api,
+        article =
+          article(%{"hero_image_url" => "https://img.test/hero.png"})
+      )
+
+      log = capture_log(fn -> start(ctx.config) end)
+
+      assert %{status: :failed, note: "the import crashed: " <> kind} = row(ctx.org, article)
+      assert kind =~ "Error"
+      assert log =~ "sync.ex:"
+      refute kind <> log =~ "S3NTINEL"
+    end
+  end
+
   test "the key is never logged", ctx do
     answer(ctx.api, :list, 401)
     log = capture_log(fn -> assert {:error, _} = Sync.run(ctx.config) end)

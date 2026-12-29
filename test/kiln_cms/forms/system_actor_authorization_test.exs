@@ -276,7 +276,9 @@ defmodule KilnCMS.Forms.SystemActorAuthorizationTest do
       submission =
         CMS.create_form_submission!(%{form_id: form.id, data: %{"email" => "v@x.test"}},
           authorize?: false,
-          tenant: org_id()
+          tenant: org_id(),
+          # As `Forms.submit/3` passes them, for the entry's `limit_email`.
+          context: %{kiln_form_fields: Autoresponder.fields_for_form(form.id, org_id())}
         )
 
       args = %{"form_id" => form.id, "org_id" => org_id(), "submission_id" => submission.id}
@@ -295,13 +297,14 @@ defmodule KilnCMS.Forms.SystemActorAuthorizationTest do
 
       assert_raise Ash.Error.Forbidden, fn ->
         Forms.with_actor(nil, fn ->
-          Autoresponder.definitions_for_form(form.id, "Contact", false, org_id())
+          Autoresponder.fields_for_form(form.id, org_id())
         end)
       end
 
       names =
         form.id
-        |> Autoresponder.definitions_for_form("Contact", false, org_id())
+        |> Autoresponder.fields_for_form(org_id())
+        |> Autoresponder.definitions("Contact", false)
         |> Kiln.Tokens.names()
 
       assert "field:email" in names

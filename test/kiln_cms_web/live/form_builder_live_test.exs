@@ -827,6 +827,110 @@ defmodule KilnCMSWeb.FormBuilderLiveTest do
     assert updated.autoresponder_body == "<p>We got it, from [form-name].</p>"
   end
 
+  test "the confirmations tab lists only the tokens it may repeat, and says why",
+       %{conn: conn} do
+    {form, _fields, lv, _html} =
+      builder(conn, authed_user(:admin), %{}, [
+        %{name: "email", label: "Email", field_type: :email},
+        %{name: "message", label: "Message", field_type: :text},
+        %{name: "topic", label: "Topic", field_type: :select, options: ["a"]}
+      ])
+
+    lv |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"])) |> render_click()
+
+    tokens = lv |> element("#cf-ar-tokens") |> render()
+    assert tokens =~ "[form-name], [field:email], [field:topic]"
+    refute tokens =~ "field:message"
+
+    assert lv |> element("#cf-ar-tokens-why") |> render() =~
+             "Text a visitor typed is never repeated"
+
+    refute has_element?(lv, "#cf-ar-withheld")
+    assert has_element?(lv, "#cf-ar-email-token")
+
+    html =
+      lv
+      |> form("section form[phx-submit=save_form]", %{
+        form: %{
+          autoresponder_enabled: "true",
+          autoresponder_subject: "Thanks",
+          autoresponder_body: "You wrote [field:message]"
+        }
+      })
+      |> render_submit()
+
+    assert html =~ "[field:message] can&#39;t be used"
+    refute html =~ "unknown token"
+    refute CMS.get_form!(form.id, authorize?: false).autoresponder_enabled
+  end
+
+  test "the confirmations tab names a saved token that is now sent empty", %{conn: conn} do
+    admin = authed_user(:admin)
+
+    {form, _fields, _lv, _html} =
+      builder(conn, admin, %{}, [
+        %{name: "email", label: "Email", field_type: :email},
+        %{name: "message", label: "Message", field_type: :text}
+      ])
+
+    # Saved by a release that still accepted the token.
+    Ash.Seed.update!(form, %{
+      autoresponder_enabled: true,
+      autoresponder_subject: "Thanks",
+      autoresponder_body: "To [field:email]: [field:message]"
+    })
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms/#{form.id}")
+    lv |> element(~s(#form-builder-tabs button[phx-value-tab="confirmations"])) |> render_click()
+
+    notice = lv |> element("#cf-ar-withheld") |> render()
+    assert notice =~ "uses [field:message]"
+    refute notice =~ "field:email"
+
+    lv
+    |> form("section form[phx-submit=save_form]", %{
+      form: %{autoresponder_body: "To [field:email]"}
+    })
+    |> render_submit()
+
+    refute has_element?(lv, "#cf-ar-withheld")
+  end
+
+  test "an email field dragged before the one the confirmation names goes back, saying why",
+       %{conn: conn} do
+    admin = authed_user(:admin)
+
+    {form, [email, work], _lv, _html} =
+      builder(conn, admin, %{}, [
+        %{name: "email", label: "Email", field_type: :email, position: 0},
+        %{name: "work", label: "Work", field_type: :email, position: 1}
+      ])
+
+    CMS.update_form!(
+      form,
+      %{
+        autoresponder_enabled: true,
+        autoresponder_subject: "Thanks",
+        autoresponder_body: "To [field:email]"
+      },
+      actor: admin
+    )
+
+    {:ok, lv, _html} = conn |> log_in(admin) |> live(~p"/editor/forms/#{form.id}")
+    html = render_hook(lv, "reorder", %{"order" => [work.id, email.id]})
+
+    assert html =~ "Couldn&#39;t save the new order, so nothing was moved"
+    assert html =~ "the autoresponder uses [field:email], and only the form&#39;s first email"
+
+    # The canvas is a new node, showing the saved order.
+    assert {at_email, _} = :binary.match(html, "canvas-field-name-#{email.id}")
+    assert {at_work, _} = :binary.match(html, "canvas-field-name-#{work.id}")
+    assert at_email < at_work
+
+    assert Enum.map(CMS.form_fields_for!(form.id, authorize?: false), & &1.name) ==
+             ["email", "work"]
+  end
+
   test "the confirmations tab rejects an unknown token", %{conn: conn} do
     {form, [], lv, _html} = builder(conn, authed_user(:admin))
 

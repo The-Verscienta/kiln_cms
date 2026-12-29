@@ -251,6 +251,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
             id={"link-task-#{@block_id}"}
             name="link_task_id"
             phx-change="block_task_link"
+            data-writes-at-once
             class="field-input text-xs"
           >
             <option value="">{gettext("Choose a task…")}</option>

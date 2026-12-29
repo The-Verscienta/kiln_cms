@@ -753,6 +753,13 @@ config :kiln_cms, :stranded_release_item_sweep_on_boot, true
 # key exists, or on a runtime without ML-DSA-65.
 config :kiln_cms, :ml_dsa_key_generation_on_boot, true
 
+# Whether booting enqueues the repair of formatted text values
+# (`KilnCMS.CMS.FormattedValuesRepair`, #3944): what a field held when an
+# earlier release made it formatted text is stored as a save would store it.
+# Ten minutes after boot, one at a time; a run that finds nothing to repair
+# writes nothing.
+config :kiln_cms, :formatted_values_repair_on_boot, true
+
 # Enterprise SSO via OpenID Connect (#331). Compile-time gate (like
 # :registration_enabled's route conditional): `enabled: false` (default) means
 # no SSO strategy is compiled — no sign-in button, no OAuth routes, zero

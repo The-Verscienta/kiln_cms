@@ -184,19 +184,22 @@ defmodule KilnCMS.Accounts.ApiKeyReuse do
     :reuse_detected
   end
 
-  # The event, and with it the required `api_key_abuse` alert. Rescued here
+  # The event, and with it the required `api_key_abuse` alert. An owner whose
+  # site cannot be read is an error, not another site's event. Rescued here
   # rather than by `check/2`'s blanket rescue, so that a failure still falls
   # back to the mail.
   defp record_reuse(key, revoked, context) do
-    Recorder.record(:api_key_reuse_detected,
-      tenant: ApiKeyTrip.owner_org_id(key),
-      user: nil,
-      target_type: "api_key",
-      target_id: key.id,
-      metadata: %{"name" => key.name, "revoked" => length(revoked)},
-      request: context[Recorder.context_key()],
-      alert_required: true
-    )
+    with {:ok, org_id} <- ApiKeyTrip.owner_org_id(key) do
+      Recorder.record(:api_key_reuse_detected,
+        tenant: org_id,
+        user: nil,
+        target_type: "api_key",
+        target_id: key.id,
+        metadata: %{"name" => key.name, "revoked" => length(revoked)},
+        request: context[Recorder.context_key()],
+        alert_required: true
+      )
+    end
   rescue
     error -> {:error, error}
   end

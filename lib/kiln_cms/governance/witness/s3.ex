@@ -43,6 +43,7 @@ defmodule KilnCMS.Governance.Witness.S3 do
   """
   @behaviour KilnCMS.Governance.Witness
 
+  alias KilnCMS.FetchError
   alias KilnCMS.Governance.Witness
 
   @impl true
@@ -75,7 +76,7 @@ defmodule KilnCMS.Governance.Witness.S3 do
           {:error, :already_published}
 
         {:error, reason} ->
-          {:error, reason}
+          {:error, FetchError.strip(reason)}
       end
     end
   end
@@ -89,7 +90,7 @@ defmodule KilnCMS.Governance.Witness.S3 do
       |> case do
         {:ok, %{body: body}} -> {:ok, body}
         {:error, {:http_error, 404, _response}} -> {:error, :not_published}
-        {:error, reason} -> {:error, reason}
+        {:error, reason} -> {:error, FetchError.strip(reason)}
       end
     end
   end
@@ -108,7 +109,7 @@ defmodule KilnCMS.Governance.Witness.S3 do
       |> then(&{:ok, &1})
     end
   rescue
-    error -> {:error, error}
+    error -> {:error, FetchError.strip(error)}
   end
 
   @impl true

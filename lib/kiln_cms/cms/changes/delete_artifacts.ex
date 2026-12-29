@@ -20,6 +20,12 @@ defmodule KilnCMS.CMS.Changes.DeleteArtifacts do
   something, so it is the one case this has to get right. `invalidate/4` is the
   same call the publish path makes; the referrers re-fire, `Fragments.expand/3`
   finds the target no longer published, and it expands to nothing.
+
+  The wave is marked as a withdrawal (`References.invalidate/5`'s
+  `withdrawal: true`). A referrer's cached HTML payload carries the target's
+  body under the referrer's own key, which this document's own bust does not
+  name, so each re-fire drops that key on every node
+  (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the page").
   """
   use Ash.Resource.Change
 
@@ -51,9 +57,17 @@ defmodule KilnCMS.CMS.Changes.DeleteArtifacts do
     attempt("referrer invalidation", record, fn ->
       # Seeded with this document, exactly as the publish path seeds it, so a
       # self-referencing document doesn't re-enqueue itself forever.
-      References.invalidate(record.org_id, type, record.id, [
-        References.key(type, record.id)
-      ])
+      #
+      # `withdrawal: true`: every action carrying this change takes the
+      # document away from readers, so each referrer's cached page is dropped
+      # on every node, not only on the one that runs its re-fire.
+      References.invalidate(
+        record.org_id,
+        type,
+        record.id,
+        [References.key(type, record.id)],
+        withdrawal: true
+      )
     end)
 
     attempt("search de-index", record, fn -> deindex(record, type) end)

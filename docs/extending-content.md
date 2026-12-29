@@ -189,8 +189,14 @@ UI" workflow, scoped to fields.
   the editor shows TipTap with a short toolbar (paragraphs, bold, italic,
   links, bulleted and numbered lists), and the HTML is sanitized on write to
   the rich-text block's allow-list (`KilnCMS.CMS.TextFormat`). Text with no
-  markup, a value that is JSON data, and markup the sanitizer removes nothing
-  from are stored byte for byte; the editor
+  markup, and well-formed markup that uses only what the allow-list keeps, are
+  stored byte for byte; anything else is stored as the sanitizer writes it. In a
+  value that is JSON data, each `<` is written as `\u003c`, which decodes to the
+  same data. A `<` that starts no tag is markup to the sanitizer as well: `a < b`
+  is stored as `a &lt; b`. Shown as HTML it looks the same, but a client that
+  prints the field as plain text shows `&lt;`; give that client `deliver_plain`
+  (below). The JSON:API, GraphQL and MCP serve the text in the same form, also
+  from a record an earlier release wrote. The editor
   keeps the plain textarea for JSON data, and seeds TipTap from plain text by
   paragraph. Opening a record never rewrites a value: only an edit does.
   `format: :plain` keeps the textarea and stores the text as typed, for a
@@ -590,6 +596,59 @@ the field again to see its type.
 - The field's other rules (**Required**, a minimum, a number of items) are not
   applied to the converted values. They apply when the field is next written.
 - A flexible field can't change type, and no field can become one.
+
+**Plain text to formatted text.** Switching a text field's **Editing** from
+**Plain text** to **Formatted text** keeps the type, but converts the stored
+values the same way: each one goes through the clean-up a save of formatted text
+does. Text that has nothing to clean up is left as it is and not counted. If
+some values would change, Kiln asks *Make Notes formatted text?* with the same
+numbers, and **Make it formatted** goes ahead. Switching back to plain text changes no stored value.
+
+#### Values stored by earlier releases
+
+Earlier releases left the values as typed when a field was switched, and stored
+some malformed markup unchanged in any formatted text field. A job
+(`KilnCMS.CMS.FormattedValuesRepair`) finds the values that a save would store
+differently now, on every site, and stores them as the save would. It starts
+about ten minutes after each start of Kiln.
+
+**If Kiln refuses your stored signing key after the upgrade,
+[accept the key first](provenance.md#if-kiln-refuses-the-stored-rsa-key).** Every
+document the job renders again while the key is refused loses its signature.
+
+**Run it yourself right after you upgrade**, once every node runs the new
+release. Until it has finished, published documents are delivered as the earlier
+release rendered them, with the old text in them. Do the same after you restore
+an older backup. You need shell access to the running release. The first command
+only shows what would change:
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.repair_formatted_values(dry_run: true)'
+```
+
+```bash
+bin/kiln_cms rpc 'KilnCMS.Release.repair_formatted_values()'
+```
+
+- It works through 500 records at a time and keeps what it has done. If it is
+  stopped, run it again and it goes on with the rest.
+- Published documents it changed, and their translations, are rendered again.
+  Webhook endpoints and the change feed hear about each one, now and then more
+  than once in a long run. The site's CDN is purged when the documents queued so
+  far are done, so a long run can purge it several times. A site you build from webhooks rebuilds those
+  pages; one you build by hand has to be built again.
+- It writes nothing else. It logs each field at info, with the number of records
+  and the first ids.
+- What the clean-up takes out stays in the document's
+  [version history](working-copy.md#comparing-and-restoring-versions) if a version
+  was saved with it. History shows text as it was saved then, so don't print a
+  field from it as HTML without cleaning it.
+- It also stores a `<` that starts no tag as `&lt;`, so `a < b` becomes
+  `a &lt; b`. A client that prints the field as plain text, not as HTML, shows
+  `&lt;` from then on.
+- A filter with a `<` in it stops matching these values, because it compares the
+  stored text. Filter for `a &lt; b` instead of `a < b`, and for `\u003c` in a
+  text field that holds JSON.
 
 **Text that holds JSON.** If a text field holds a list or rows written as JSON
 (`["mint","sage"]`), don't change its type to a list or a group: the values would
@@ -2485,7 +2544,10 @@ What to know before relying on it:
 - **Rules.** A source the type cannot take is dropped on save, and a source
   clears the fixed default. A copy must name another top-level, single-valued
   field of the same type that does not itself copy, and a private field can
-  only be copied into another private one.
+  only be copied into another private one. So you can't make a field private
+  while a public field copies it: change that field's default first. A field
+  import may change both at once. If a copy
+  like that was saved before Kiln refused it, it copies nothing.
 
 ### Lay out custom fields as tabs, fieldsets or columns
 
@@ -2646,6 +2708,26 @@ each **Sections of** panel links here.
 The page lists the sections as they were when it loaded. A layout you set for
 a section another admin has since emptied (by renaming or deleting its last
 field) is not kept; reload to see the current list.
+
+### Field settings a newer release wrote
+
+After a rollback, a field can hold a setting that only the newer release knows.
+Its row under **Fields** then carries the badge *newer setting*, and the field
+goes on working with a fallback:
+
+| Setting | Until you choose another value |
+|---|---|
+| **Editing** | Text is cleaned when it is saved, and editors see it with its tags |
+| **Width** | The field takes the full row |
+| **Across locales** | Each translation keeps its own value |
+| **Default comes from** | Nothing is filled in |
+| What happens when a linked record is deleted for good | It can't be deleted for good |
+| **For search engines, the linked records are** | Nothing in particular |
+
+Edit the field to see the stored value. Saving another setting keeps it, so it
+works again once you upgrade. Choosing one of the listed values replaces it.
+The details for developers are in
+[New values in an atom column](releasing.md#new-values-in-an-atom-column).
 
 ### Layouts a newer release wrote
 
@@ -2883,12 +2965,10 @@ chosen input. A sub-field offers only what a row can draw:
 - **No tags or checkboxes.** A sub-field holds one value, never a list
   (`multiple` is cleared on every sub-field), so a select sub-field is always
   **One choice**.
-- **One line needs a plain-text sub-field.** The sub-field form has no
-  **Editing** choice, so a text sub-field you add there is formatted text and
-  has no cards. A sub-field made plain through field sync
-  ([field-sync.md](field-sync.md)) or a code interface call
-  (`format: :plain`) shows the **Several lines** and **One line** cards in its
-  form, and takes `widget: "single_line"` in the same write.
+- **One line needs a plain-text sub-field.** A text sub-field starts as
+  formatted text, which has no cards. Choose **Plain text** under **Editing** in
+  its form and the **Several lines** and **One line** cards appear. Changing it
+  back later [converts the stored values](#change-the-type-of-a-field).
 - **Plugin inputs don't arise.** A sub-field is one of the plain types (or,
   in an item type, a flexible field, a media field or a relationship); a
   plugin field type can't be one.
@@ -2927,7 +3007,8 @@ input in its own form too. Its line in the list carries the same badge.
 - **The input shows on both sides.** Each connected record's row in the
   content editor draws it, and so does **Edit details** on the
   record at the other end, where the relationship has a reverse field.
-- **Plain text starts on one line**, as a connection's row has always drawn
+- **Plain text starts on one line** (choose **Plain text** under **Editing** in
+  the link field's form first), as a connection's row has always drawn
   it. A value that holds a line break opens in a several-lines box, so saving
   it does not drop the breaks.
 - **A number keeps its number box**, even with a minimum and a maximum.
@@ -5106,7 +5187,9 @@ artifacts does nothing about those. The re-fire wave was originally wired to
 the publish path only, so a withdrawn fragment kept being served by every page
 embedding it — to anonymous callers, through feeds, static export and the
 newsletter (#917). `Changes.DeleteArtifacts` now enqueues the same wave the
-publish path does.
+publish path does. A wave that a withdrawal started drops each embedding page
+from the cache of every node; one from an ordinary edit does so only on the node
+that runs the job.
 
 ### Point-in-time reads
 

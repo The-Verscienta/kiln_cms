@@ -210,7 +210,9 @@ generic reading skips the `_`-prefixed keys of any map that has both `_id` and
 Flipping the flag, or deleting a flagged
 field, re-fires the type's published documents so the index catches up; a
 draft catches up on its next save. `names_record` is separate: it makes the
-value a *name* (the alias leg's phrase match), not body text.
+value a *name* (the alias leg's phrase match), not body text. It counts for the
+records of the type that sets it, on that site: a field of the same name on
+another type is not a name there unless that type sets it too (since 1.19).
 
 A field flagged both `searchable` and `names_record` is stored once, wherever
 its text first appears. If its value equals the record's SEO title, SEO

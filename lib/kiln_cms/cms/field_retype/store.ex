@@ -40,6 +40,14 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   go on meanwhile, so the number is for showing and for a limit, and the
   conversion counts again.
 
+  ## The repair
+
+  `holding/2`, `unclean/4` and `clean/5` serve
+  `KilnCMS.CMS.FormattedValuesRepair`, which changes no definition: the first two
+  find the records with a value that a given function changes, without a lock, and
+  the third rewrites those and no others. The caller hands them the ids in
+  batches.
+
   ## What counts as one value
 
   The live map and the working copy of a record usually hold the same values,
@@ -96,7 +104,8 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
       place: place,
       table: table,
       resource: resource,
-      limits: limits
+      limits: limits,
+      cast: &FieldRetype.convert(&1, from, to)
     }
 
     guarded(fn ->
@@ -118,13 +127,121 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   """
   @spec count(struct(), struct(), Place.t(), tuple()) :: {:ok, tally()} | {:error, String.t()}
   def count(from, to, place, {table, _filter, _params} = target) do
-    state = %{from: from, to: to, place: place, table: table}
+    state = %{place: place, table: table, cast: &FieldRetype.convert(&1, from, to)}
 
     keep_nothing = fn _converted, _tally, _state -> :ok end
 
     guarded(fn ->
       with {:ok, ids} <- carrying(place, target, ""), do: pages(ids, state, keep_nothing)
     end)
+  end
+
+  @doc """
+  The ids, in order, of the records with a value at `place`, on the record or on
+  one of its edges. Takes no lock.
+  """
+  @spec holding(Place.t(), tuple()) :: {:ok, [binary()]} | {:error, String.t()}
+  def holding(place, target) do
+    guarded(fn ->
+      with {:ok, carrying} <- carrying(place, target, ""),
+           {:ok, linked} <- linked(place, target),
+           do: {:ok, (carrying ++ linked) |> Enum.uniq() |> Enum.sort()}
+    end)
+  end
+
+  @doc """
+  Those of the records `ids` names with a value at `place` that `clean` changes,
+  on the record or on one of its edges. Takes no lock and writes nothing.
+  """
+  @spec unclean([binary()], Place.t(), tuple(), (term() -> term())) ::
+          {:ok, [binary()]} | {:error, String.t()}
+  def unclean(ids, place, {table, _filter, _params}, clean) do
+    state = %{place: place, table: table, cast: cleaner(clean)}
+
+    guarded(fn ->
+      with {:ok, converted, changes} <- cleaned(ids, state, ""),
+           do: {:ok, changed_ids(converted, changes)}
+    end)
+  end
+
+  @doc """
+  Puts each value at `place` through `clean` on the records `ids` names, and
+  answers the ids of those it changed. A record that holds nothing to change any
+  more is not written, nor one that has left `target` since its id was read: an
+  entry of another type may hold another field's value under the same name.
+
+  Must run in a transaction, which has to be rolled back on an error, with the
+  advisory locks of the top-level field held.
+  """
+  @spec clean([binary()], Place.t(), tuple(), module(), (term() -> term())) ::
+          {:ok, [binary()]} | {:error, String.t()}
+  def clean(ids, place, {table, _filter, _params} = target, resource, clean) do
+    state = %{place: place, table: table, resource: resource, cast: cleaner(clean)}
+
+    guarded(fn ->
+      with {:ok, ids} <- lock_rows(ids, target),
+           {:ok, converted, changes} <- cleaned(ids, state, "FOR UPDATE"),
+           touched = changed_ids(converted, changes),
+           :ok <- converted |> Enum.filter(&(row_id(&1) in touched)) |> write(state),
+           :ok <- update_edges(changes, place),
+           do: {:ok, touched}
+    end)
+  end
+
+  defp cleaner(clean) do
+    fn value ->
+      case clean.(value) do
+        ^value -> {:ok, :keep, FieldRetype.none()}
+        cleaned -> {:ok, {:put, cleaned}, FieldRetype.none()}
+      end
+    end
+  end
+
+  # The records with what becomes of each, and the edges to change.
+  defp cleaned(ids, state, lock) do
+    with {:ok, rows} <- read(ids, state),
+         {:ok, converted, _tally} <- convert_rows(rows, nothing_lost(), state),
+         {:ok, edges} <- edges(ids, state.place, lock),
+         {:ok, changes} <- edge_changes(edges, %{}, state),
+         do: {:ok, converted, changes}
+  end
+
+  defp changed_ids(converted, changes) do
+    edges = MapSet.new(changes, fn {_id, source_id, _bound} -> source_id end)
+
+    for {_row, outcomes, _casts} = row <- converted,
+        outcomes != {:keep, :keep} or row_id(row) in edges,
+        do: row_id(row)
+  end
+
+  defp row_id({[id | _row], _outcomes, _casts}), do: id
+
+  # The records whose edges carry the value of a link field. The record itself
+  # may not: an edge can be behind.
+  # sobelow_skip ["SQL.Query"]
+  defp linked({:link, field, name}, {table, filter, params}) do
+    sql = """
+    SELECT DISTINCT source_id
+      FROM content_links
+     WHERE kind = 'reference' AND field = $1 AND metadata ? $2::text
+       AND source_id IN (SELECT id FROM #{table} WHERE true#{filter.(2)})
+    """
+
+    with {:ok, %{rows: rows}} <-
+           Repo.query(sql, [field, name | params], Repo.statement_options()),
+         do: {:ok, Enum.map(rows, &hd/1)}
+  end
+
+  defp linked(_place, _target), do: {:ok, []}
+
+  # sobelow_skip ["SQL.Query"]
+  defp lock_rows(ids, {table, filter, params}) do
+    sql = """
+    SELECT id FROM #{table} WHERE id = ANY($1::uuid[])#{filter.(1)} ORDER BY id FOR UPDATE
+    """
+
+    with {:ok, %{rows: rows}} <- Repo.query(sql, [ids | params], Repo.statement_options()),
+         do: {:ok, Enum.map(rows, &hd/1)}
   end
 
   @doc "The tally of a change that loses nothing."
@@ -268,7 +385,7 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
         {outcome, %{acc | seen: [value | acc.seen]}}
 
       _new ->
-        case FieldRetype.convert(value, state.from, state.to) do
+        case state.cast.(value) do
           {:ok, outcome, lost} ->
             casts = Map.put(acc.casts, value, {outcome, lost})
             {outcome, %{acc | casts: casts, seen: [value | acc.seen]}}
@@ -366,27 +483,33 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
   # An edge's `metadata` mirrors the `"link"` map of a live connection, so its
   # value becomes what the connection's did. One no longer in the record (the
   # edge was behind) is converted here, and one that fails goes.
-  # sobelow_skip ["SQL.Query"]
-  defp write_metadata(converted, %{place: {:link, field, name}} = state) do
+  defp write_metadata(converted, %{place: {:link, _field, _name} = place} = state) do
     casts = for {[id | _row], _outcomes, casts} <- converted, into: %{}, do: {id, casts}
 
+    with {:ok, edges} <- edges(Map.keys(casts), place, "FOR UPDATE"),
+         {:ok, changes} <- edge_changes(edges, casts, state),
+         do: update_edges(changes, place)
+  end
+
+  defp write_metadata(_converted, _state), do: :ok
+
+  # sobelow_skip ["SQL.Query"]
+  defp edges(source_ids, {:link, field, name}, lock) do
     sql = """
     SELECT id, source_id, metadata -> $2::text
       FROM content_links
      WHERE kind = 'reference' AND field = $1 AND metadata ? $2::text
        AND source_id = ANY($3::uuid[])
      ORDER BY id
-       FOR UPDATE
+     #{lock}
     """
 
-    with {:ok, %{rows: edges}} <-
-           Repo.query(sql, [field, name, Map.keys(casts)], Repo.statement_options()),
-         {:ok, changes} <- edge_changes(edges, casts, state) do
-      update_metadata(changes, name)
-    end
+    with {:ok, %{rows: rows}} <-
+           Repo.query(sql, [field, name, source_ids], Repo.statement_options()),
+         do: {:ok, rows}
   end
 
-  defp write_metadata(_converted, _state), do: :ok
+  defp edges(_source_ids, _place, _lock), do: {:ok, []}
 
   defp edge_changes(edges, casts, state) do
     Enum.reduce_while(edges, {:ok, []}, fn [id, source_id, value], {:ok, changes} ->
@@ -395,16 +518,16 @@ defmodule KilnCMS.CMS.FieldRetype.Store do
       case convert_value(value, acc, state) do
         {_outcome, %{error: reason}} when reason != nil -> {:halt, {:error, reason}}
         {:keep, _acc} -> {:cont, {:ok, changes}}
-        {outcome, _acc} -> {:cont, {:ok, [{id, bound(outcome)} | changes]}}
+        {outcome, _acc} -> {:cont, {:ok, [{id, source_id, bound(outcome)} | changes]}}
       end
     end)
   end
 
-  defp update_metadata([], _name), do: :ok
+  defp update_edges([], _place), do: :ok
 
-  defp update_metadata(changes, name) do
-    {ids, bound} = Enum.unzip(changes)
-    {actions, values} = Enum.unzip(bound)
+  defp update_edges(changes, {:link, _field, name}) do
+    ids = for {id, _source_id, _bound} <- changes, do: id
+    {actions, values} = changes |> Enum.map(&elem(&1, 2)) |> Enum.unzip()
 
     """
     UPDATE content_links AS l

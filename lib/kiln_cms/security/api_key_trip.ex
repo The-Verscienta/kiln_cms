@@ -183,24 +183,42 @@ defmodule KilnCMS.Security.ApiKeyTrip do
   @doc """
   The org an API key's platform event is recorded in: the owner's one active
   site, read as the owner (the self-only read admits it), else the default
-  org. Several sites, none, or a read that fails: the default org. `key`
-  needs its `:user` loaded. Never the site a request names.
+  org (several sites, or none). `key` needs its `:user` loaded. Never the site
+  a request names.
+
+  `{:error, error}` when the read fails: the owner may well have one site, and
+  its event does not belong in another site's log. The caller reports it
+  instead (`unattributed/3`, or its own alert).
   """
-  @spec owner_org_id(ApiKey.t() | map()) :: Ash.UUID.t()
+  @spec owner_org_id(ApiKey.t() | map()) :: {:ok, Ash.UUID.t()} | {:error, term()}
   def owner_org_id(%{user: %Accounts.User{id: user_id} = owner}) do
     case Accounts.list_memberships_for_user(user_id, actor: owner, authorize_with: :error) do
       {:ok, memberships} ->
         case Enum.filter(memberships, &(&1.status == :active)) do
-          [only] -> only.organization_id
-          _none_or_several -> Accounts.default_org_id()
+          [only] -> {:ok, only.organization_id}
+          _none_or_several -> {:ok, Accounts.default_org_id()}
         end
 
-      {:error, _refused} ->
-        Accounts.default_org_id()
+      {:error, error} ->
+        {:error, error}
     end
   end
 
-  def owner_org_id(_key), do: Accounts.default_org_id()
+  def owner_org_id(_key), do: {:ok, Accounts.default_org_id()}
+
+  @doc """
+  Say in the server log, at error level, that `type` about the API key `key_id`
+  is in no site's security log, because its owner's site could not be read.
+  `detail` is what the event would have carried besides. Names the key by its
+  id only. Always `:ok`.
+  """
+  @spec unattributed(atom(), Ash.UUID.t(), String.t()) :: :ok
+  def unattributed(type, key_id, detail) do
+    Logger.error(
+      "Security event #{type} for API key #{key_id} (#{detail}) not recorded: " <>
+        "the site of the key's owner could not be read."
+    )
+  end
 
   @doc false
   # Test seam: forget every key.
@@ -279,8 +297,21 @@ defmodule KilnCMS.Security.ApiKeyTrip do
     # this node verified (`remember/2`), and only its own name is recorded.
     case Accounts.get_api_key(key_id, authorize?: false, load: [:user, :valid]) do
       {:ok, %ApiKey{valid: true} = key} ->
+        record(key, bucket, request)
+
+      {:error, %Ash.Error.Unknown{}} ->
+        unattributed(:api_key_rate_limited, key_id, "bucket #{bucket}")
+
+      _gone_revoked_or_expired ->
+        :ok
+    end
+  end
+
+  defp record(key, bucket, request) do
+    case owner_org_id(key) do
+      {:ok, org_id} ->
         Recorder.record_sampled(:api_key_rate_limited,
-          tenant: owner_org_id(key),
+          tenant: org_id,
           user: nil,
           target_type: "api_key",
           target_id: key.id,
@@ -291,8 +322,8 @@ defmodule KilnCMS.Security.ApiKeyTrip do
           request: request
         )
 
-      _gone_revoked_or_expired ->
-        :ok
+      {:error, _unreadable} ->
+        unattributed(:api_key_rate_limited, key.id, "bucket #{bucket}")
     end
   end
 

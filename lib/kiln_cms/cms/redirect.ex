@@ -30,7 +30,10 @@ defmodule KilnCMS.CMS.Redirect do
     # The same surface as the JSON:API above.
     queries do
       get :redirect, :read
-      list :redirects, :read, paginate_with: nil
+      # Priced by what it filters by as well as by its rows.
+      list :redirects, :read,
+        paginate_with: nil,
+        complexity: {KilnCMSWeb.GraphqlLimits, :query_complexity}
     end
 
     mutations do

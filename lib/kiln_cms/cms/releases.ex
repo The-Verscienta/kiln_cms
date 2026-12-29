@@ -81,6 +81,7 @@ defmodule KilnCMS.CMS.Releases do
   """
   require Logger
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.RestoreVersion
@@ -307,7 +308,9 @@ defmodule KilnCMS.CMS.Releases do
     Enum.map(rows, &{&1.id, found[&1.content_id]})
   rescue
     # The content type was retired since the item was added.
-    _error -> Enum.map(rows, &{&1.id, nil})
+    error ->
+      Scoping.raise_unreadable(error)
+      Enum.map(rows, &{&1.id, nil})
   end
 
   defp classify_resolved(_item, nil), do: {:error, "content no longer exists"}

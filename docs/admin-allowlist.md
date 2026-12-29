@@ -251,6 +251,7 @@ confirmation (see "Confirming a change that narrows the list").
 | This list doesn't include your current address, `<ip>`. Add it, or a range that contains it, so you aren't locked out. | Your address is not in any entry. **Add my address** fixes it. |
 | This list must include both of your current addresses, `<ip>` and `<ip>`. Add them, or ranges that contain them, so you aren't locked out. | Your page loaded over one address and its live connection arrived over another (a dual-stack network using IPv4 for one and IPv6 for the other). Both are checked on every visit, so both must be listed. |
 | Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. ... | See "Behind a proxy". |
+| The proxy in front of Kiln didn't say where this page's live connection comes from, so any list would lock you out of the console. ... | The page loaded normally, but its live connection came through a proxy whose header names no visitor. List only the proxies' own addresses in `TRUSTED_PROXIES`, and check `TRUSTED_PROXY_HEADER`. A pending list can't be confirmed from here either. |
 | Your address could not be determined, so this list can't be checked against it. Reload the page and try again. | The page has no record of the address it was loaded from. Reloading fixes it. |
 
 Turning the list off is always accepted.
@@ -326,16 +327,40 @@ The allowlist judges the address `KilnCMSWeb.Plugs.ClientIp` resolves, the same
 one the rate limits and the block list use. Behind a reverse proxy that is the
 proxy's address unless the proxy is declared:
 
-- Behind your own proxy (Coolify, Traefik, nginx, a load balancer), set
-  `TRUSTED_PROXIES`.
+- Behind your own proxy (Coolify, Traefik, nginx, a load balancer), list every
+  hop in `TRUSTED_PROXIES`, private addresses included, and set
+  `TRUSTED_PROXY_HEADER` if the proxy writes a header other than
+  `X-Forwarded-For`
+  ([Behind your own proxy](deploy-platforms.md#behind-your-own-proxy)).
 - On Fly.io, Railway or DigitalOcean App Platform, set `CLIENT_IP_HEADER` (the
   provided `fly.toml` and `.do/app.yaml` already do).
+- With nothing in front of Kiln (no proxy, load balancer or CDN), set
+  `TRUSTED_PROXIES=none`. The connecting address is then the visitor's, whatever
+  headers a request carries, and neither refusal below for a forwarding header
+  applies. Don't set it behind a CDN or load balancer: the page would take that
+  address for yours, and a list holding it would let everyone in.
 
-See [Environment variables](environment-variables.md) for both. When a
-forwarding header arrives and neither is set, the allowlist page shows **Kiln
+See [Environment variables](environment-variables.md) for all three. When a
+forwarding header arrives and neither is set, or it comes from an address
+`TRUSTED_PROXIES` doesn't list, the allowlist page shows **Kiln
 can't see your real address.** and refuses to save a list. The same happens
 when a proxy on your side (a corporate proxy) adds `X-Forwarded-For` to your
-requests.
+requests. If visitors otherwise connect to Kiln directly, `TRUSTED_PROXIES=none`
+ends that.
+
+**When Kiln can't tell who the visitor is, a list refuses them.** That happens
+when a listed proxy sends no address, or one that can't be read, when the
+visitor's own address is inside a range `TRUSTED_PROXIES` lists, when a
+forwarding header comes from an address `TRUSTED_PROXIES` doesn't list, on a
+platform with `CLIENT_IP_HEADER` when that header is missing, and on any other
+host where `CLIENT_IP_HEADER` is set (Kiln ignores it there) without
+`TRUSTED_PROXIES` when a forwarding header arrives. The visitor is
+refused even if the proxy's own address is on the list, because everyone behind
+the proxy has it
+([ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md)).
+The refusal page then shows the proxy's address. If this shuts out every admin,
+see [Recovering from a lock-out](#recovering-from-a-lock-out) and fix the proxy
+settings before you turn the list back on.
 
 ### On Fly.io and DigitalOcean App Platform
 
@@ -351,9 +376,10 @@ A page and its live connection must both come from a listed address. If your
 network gives you both IPv4 and IPv6, the page and the live connection may use
 different ones. List both.
 
-When a live connection can't see your address (behind a proxy of your own
-that sets only the `Forwarded:` header, or on a request that reached Kiln
-without the platform's header), Kiln relies on the address the page's own
+When a live connection can't see your address (with
+`TRUSTED_PROXY_HEADER=forwarded`, because live connections never receive that
+header, or on a request that reached Kiln without a proxy's or the platform's
+header), Kiln relies on the address the page's own
 HTTP request was admitted from. It accepts that address for **5 minutes**
 after the page loaded. After that, a reconnect or a move to another console
 page reloads the page in full, and the reload is checked again. If you are
@@ -565,7 +591,7 @@ production build; in development set the same thing from IEx.
 | You see | Meaning |
 |---|---|
 | "Not available from this network" on a network you expected to work | The address on that page is not on the list. Compare it with the entries. A dual-stack network may be using the other address family: add its IPv6 range or IPv4 address too. |
-| Everyone is refused, including admins in the office | Kiln is probably seeing a proxy's address and the list holds the office address, or the reverse. Check `TRUSTED_PROXIES` / `CLIENT_IP_HEADER`, then recover (see above). |
+| Everyone is refused, including admins in the office | Kiln is probably seeing a proxy's address and the list holds the office address, or the reverse. Check `TRUSTED_PROXIES`, `TRUSTED_PROXY_HEADER` and `CLIENT_IP_HEADER`, then recover (see above). After an upgrade, a private hop may be missing from `TRUSTED_PROXIES`: private addresses must be listed too ([how to check](deploy-platforms.md#checking-what-kiln-sees)). |
 | "Temporarily unavailable" (`503`) on the console and sign-in | The list could not be read. Check the database and the log line above. The public site is unaffected. |
 | A console page reloads by itself every few minutes | The live connection can't see your address, so it is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). On Fly.io or App Platform, check that `CLIENT_IP_HEADER` is set and honoured (the log says so once if it is refused). |
 | "Editing together isn't available from this network" after opening a document | The page's address is listed and its collaboration connection's is not. List both your IPv4 and your IPv6 address. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
@@ -578,6 +604,7 @@ production build; in development set the same thing from IEx.
 | "The new list doesn't include your current address, `<ip>`, so it can't be confirmed from here." | Your address changed between loading the page and confirming, which is what the confirmation is there to catch. The current list still applies. Confirm from a listed network, or discard the list and save one that includes this address. |
 | "Kiln is seeing a proxy's address, not yours, so it can't tell whether the new list admits you." | The request to confirm carried a forwarding header that nothing is configured to trust. Fix the proxy settings (see "Behind a proxy"), then save the list again. |
 | "The new list doesn't include `<ip>`, the address of this page's live connection, so confirming it would lock you out of the console." | Your network has both IPv4 and IPv6 and the new list has only one of them. Discard it, then save a list with both. |
+| "The proxy in front of Kiln didn't say where this page's live connection comes from" | The page loaded normally, but its live connection came through a proxy that `TRUSTED_PROXIES` lists and whose header names no visitor. List only the proxies' own addresses, and check `TRUSTED_PROXY_HEADER` ([how to check](deploy-platforms.md#checking-what-kiln-sees)). |
 | "Kiln couldn't check the address of this page's live connection." | The page was open too long, or the request did not come from it. Reload the page, then confirm again. |
 | "The current list changed after the new one was saved, or Kiln was being upgraded at the time." | The new list was compared with a current list that is no longer in force. The current list still applies. Save the new list again, then confirm it. |
 | **Confirm new list** is disabled | The new list doesn't include an address you are at. Confirm from a listed network, add your address and save again, or **Discard**. |

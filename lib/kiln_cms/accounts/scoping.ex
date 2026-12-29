@@ -45,14 +45,57 @@ defmodule KilnCMS.Accounts.Scoping do
   site, the default org included — but on its own site it resolves to no tier,
   no audiences, a `:denied` scope and an empty grant, exactly what a foreign
   org gets.
+
+  **A membership that cannot be read is not "no membership".** Every function
+  here that looks one up raises `KilnCMS.Accounts.Scoping.LookupError` when the
+  read fails, instead of answering from the account's own columns or as for a
+  foreign org. An answer would be a wrong one either way: too much for a member
+  whose site narrows them, and too little for the callers that ask "is this an
+  editor?" in order to restrict one (the field grants, the second-factor
+  requirement). Nothing is memoized, so the next call reads again, and nothing
+  here retries: the caller may be inside a transaction the failure aborted.
+  In a policy check, a change or a preparation the raise fails the action; at
+  the web layer it is a 503, from the action or from here alike, except on the
+  public delivery routes (`KilnCMSWeb.UnreadableMembership`). Two functions
+  answer instead: `audiences/2`, `[]` (it only ever adds, and public pages ask
+  it), and `fetch_tier/2`, `{:error, error}`, for a job that would otherwise
+  act on the wrong answer.
   """
 
   require Ash.Expr
   require Ash.Query
+  require Logger
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Organization
   alias KilnCMS.Accounts.RoleGrant
+
+  defmodule LookupError do
+    @moduledoc """
+    Raised when an account's memberships could not be read, so its tier, scope
+    or grants on a site are unknown (`KilnCMS.Accounts.Scoping`).
+
+    The message names the ids and the kind of error only: the error itself can
+    quote the query. An Ash error itself, so an action that fails on it keeps it
+    as it is inside `Ash.Error.Unknown`, and a caller can tell it by its type.
+
+    `plug_status: 503`, which `Ash.Error.Unknown` takes over from the errors it
+    holds: the same request may succeed a moment later, and it is neither a
+    refusal nor a missing page. `KilnCMSWeb.AshLookupErrors` says the same to
+    the APIs.
+    """
+    use Splode.Error,
+      fields: [:user_id, :org_id, :kind, plug_status: 503],
+      class: :unknown
+
+    @type t :: %__MODULE__{}
+
+    @impl true
+    def message(%{user_id: user_id, org_id: org_id, kind: kind}) do
+      "the memberships of user #{inspect(user_id)} could not be read for " <>
+        "org #{inspect(org_id)} (#{kind})"
+    end
+  end
 
   @axes [:editable_types, :readable_types]
 
@@ -306,6 +349,10 @@ defmodule KilnCMS.Accounts.Scoping do
 
   Anonymous callers short-circuit to `[]` without a lookup — the delivery hot path
   never pays for this.
+
+  A membership that cannot be read is `[]` too, logged: unlike the rest of this
+  module it does not raise. An empty list grants nothing, and a signed-in
+  reader keeps the public pages. Not memoized, so the next call reads again.
   """
   @spec audiences(map() | nil, org_subject()) :: [atom()]
   def audiences(nil, _subject), do: []
@@ -323,6 +370,10 @@ defmodule KilnCMS.Accounts.Scoping do
       :unaffiliated -> []
       :foreign_org -> []
     end
+  rescue
+    error in LookupError ->
+      Logger.warning("Reading as no audiences: #{Exception.message(error)}")
+      []
   end
 
   # Atoms only: an audience this release does not know (a
@@ -363,12 +414,46 @@ defmodule KilnCMS.Accounts.Scoping do
   A loaded `role` is always the standing tier, and a LiveView holds the actor it
   mounted with, so the grant's expiry has to be compared with the clock now
   rather than trusted from any earlier read.
+
+  Raises `LookupError` when the memberships cannot be read: `:none` always
+  means the account holds no tier here. `fetch_tier/2` answers the error.
   """
   @spec effective_tier(
           map() | nil,
           org_subject()
         ) :: :admin | :editor | :viewer | :none
   def effective_tier(actor, subject), do: elem(tier_source(actor, subject), 0)
+
+  @doc """
+  `effective_tier/2` as `{:ok, tier}`, or `{:error, %LookupError{}}` when the
+  memberships cannot be read. For a job or a step that acts on the tier for
+  good, or has its own way to report "not now": it must never record "not an
+  admin" or "not a member" from a read that failed.
+  """
+  @spec fetch_tier(map() | nil, org_subject()) ::
+          {:ok, :admin | :editor | :viewer | :none} | {:error, Exception.t()}
+  def fetch_tier(actor, subject) do
+    {:ok, effective_tier(actor, subject)}
+  rescue
+    error in LookupError -> {:error, error}
+  end
+
+  @doc "Whether `error` is a `LookupError`, or an Ash error that holds one."
+  @spec lookup_error?(term()) :: boolean()
+  def lookup_error?(%LookupError{}), do: true
+
+  def lookup_error?(%{__exception__: true, errors: errors}) when is_list(errors),
+    do: Enum.any?(errors, &lookup_error?/1)
+
+  def lookup_error?(_other), do: false
+
+  @doc """
+  Raises `error` when it is or holds a `LookupError`, and gives it back otherwise. For
+  a broad rescue around something done as the actor: what it answers instead ("not
+  found", "not allowed") would be wrong when nobody could tell.
+  """
+  @spec raise_unreadable(error) :: error when error: term()
+  def raise_unreadable(error), do: if(lookup_error?(error), do: raise(error), else: error)
 
   @typedoc "Which branch of `effective_tier/2` decided a tier."
   @type tier_source :: :platform | :member | :legacy | :none
@@ -468,7 +553,7 @@ defmodule KilnCMS.Accounts.Scoping do
   @spec tier_source_for_membership(map(), org_subject(), map() | nil) ::
           sourced_tier()
   def tier_source_for_membership(%{} = user, org, membership),
-    do: decide(user, fn -> {subject_org_id(org), loaded_affiliation(user, membership)} end)
+    do: decide(user, fn -> with_loaded_affiliation(user, org, membership) end)
 
   @doc """
   The changes ahead in `effective_tier/2` as the live grants behind it expire —
@@ -502,8 +587,10 @@ defmodule KilnCMS.Accounts.Scoping do
   @doc "`tier_changes/2` from an already-read membership, as `tier_source_for_membership/3`."
   @spec tier_changes_for_membership(map(), org_subject(), map() | nil) ::
           [tier_change()]
-  def tier_changes_for_membership(%{} = user, org, membership),
-    do: changes(user, subject_org_id(org), loaded_affiliation(user, membership))
+  def tier_changes_for_membership(%{} = user, org, membership) do
+    {org_id, affiliation} = with_loaded_affiliation(user, org, membership)
+    changes(user, org_id, affiliation)
+  end
 
   # The one decision every entry point shares. `resolve` returns `{org_id,
   # affiliation}` and is a thunk so the platform branch — most policy checks'
@@ -541,14 +628,19 @@ defmodule KilnCMS.Accounts.Scoping do
     end
   end
 
-  defp loaded_affiliation(_user, %{} = membership), do: {:member, membership}
+  defp with_loaded_affiliation(user, org, membership) do
+    org_id = subject_org_id(org)
+    {org_id, loaded_affiliation(user, org_id, membership)}
+  end
+
+  defp loaded_affiliation(_user, _org_id, %{} = membership), do: {:member, membership}
 
   # No membership on this org: whether the user holds one elsewhere decides
   # foreign-org vs legacy — asked now, not from the memo.
-  defp loaded_affiliation(%{id: user_id}, nil) when is_binary(user_id),
-    do: if(any_membership?(user_id), do: :foreign_org, else: :unaffiliated)
+  defp loaded_affiliation(%{id: user_id}, org_id, nil) when is_binary(user_id),
+    do: if(any_membership?(user_id, org_id), do: :foreign_org, else: :unaffiliated)
 
-  defp loaded_affiliation(_user, nil), do: :unaffiliated
+  defp loaded_affiliation(_user, _org_id, nil), do: :unaffiliated
 
   defp changes(actor, org, affiliation) do
     membership =
@@ -947,32 +1039,66 @@ defmodule KilnCMS.Accounts.Scoping do
 
   defp affiliation(_actor, _org_id), do: :unaffiliated
 
+  # Raises `LookupError` when either read fails, which also skips the memo.
   defp resolve_affiliation(user_id, org_id) do
     # authorize?: false — this IS the authorization: the policy checks call it
     # to resolve the actor's tier, so it cannot itself be authorized without
     # recursing. It must also never be refused: a filtered membership read
     # would answer "no membership" and resolve to the legacy global role
     # instead of the per-site one.
-    case Accounts.get_org_membership(user_id, org_id,
-           authorize?: false,
-           not_found_error?: false,
-           load: [:custom_role]
-         ) do
-      {:ok, %{} = membership} -> {:member, membership}
-      _ -> if any_membership?(user_id), do: :foreign_org, else: :unaffiliated
+    membership =
+      lookup!(user_id, org_id, fn ->
+        Accounts.get_org_membership(user_id, org_id,
+          authorize?: false,
+          not_found_error?: false,
+          load: [:custom_role]
+        )
+      end)
+
+    cond do
+      membership -> {:member, membership}
+      any_membership?(user_id, org_id) -> :foreign_org
+      true -> :unaffiliated
     end
   end
 
-  defp any_membership?(user_id) do
+  # `org_id` only names the question in the error.
+  defp any_membership?(user_id, org_id) do
     # authorize?: false — part of the tier resolution the policy checks call
     # (see `resolve_affiliation/2`), so it cannot be authorized without
     # recursing, and a refused read would demote a foreign-org member to
     # `:unaffiliated`.
-    case Accounts.list_memberships_for_user(user_id, authorize?: false, query: [limit: 1]) do
-      {:ok, [_ | _]} -> true
-      _ -> false
+    lookup!(user_id, org_id, fn ->
+      Accounts.list_memberships_for_user(user_id, authorize?: false, query: [limit: 1])
+    end) != []
+  end
+
+  # What a membership read found, or `LookupError`. A failure arrives as an
+  # error, a raise or (a connection pool that is gone) an exit, and all three
+  # mean the same: not known.
+  defp lookup!(user_id, org_id, read) do
+    result =
+      try do
+        read.()
+      rescue
+        error -> {:error, error}
+      catch
+        :exit, _reason -> {:error, :exit}
+      end
+
+    case result do
+      {:ok, found} ->
+        found
+
+      {:error, error} ->
+        raise LookupError, user_id: user_id, org_id: org_id, kind: error_kind(error)
     end
   end
+
+  # The type only: an Ash error's text can quote the query and its values.
+  defp error_kind(%module{}), do: inspect(module)
+  defp error_kind(:exit), do: "exit"
+  defp error_kind(_other), do: "error"
 
   defp memo(key, fun) do
     now = System.monotonic_time(:millisecond)
@@ -987,6 +1113,17 @@ defmodule KilnCMS.Accounts.Scoping do
         Process.put(key, {value, now})
         value
     end
+  end
+
+  @doc """
+  Drop what this process remembers of the actor's membership on `subject`, so
+  the next question reads it. For a long-lived process about to do something
+  that a change of the last few seconds must already stop.
+  """
+  @spec forget(map(), org_subject()) :: :ok
+  def forget(%{id: user_id}, subject) do
+    Process.delete({__MODULE__, user_id, subject_org_id(subject)})
+    :ok
   end
 
   # Config-overridable so tests (which mutate memberships/roles mid-process)

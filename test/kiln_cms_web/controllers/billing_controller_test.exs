@@ -424,11 +424,18 @@ defmodule KilnCMSWeb.BillingControllerTest do
         {:error, {:http_status, 402, %{"error" => %{"message" => "SECRET-ACCOUNT-DETAIL"}}}}
       )
 
-      conn = post(conn, ~p"/billing/checkout", %{"tier" => t.slug})
+      {conn, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          post(conn, ~p"/billing/checkout", %{"tier" => t.slug})
+        end)
 
       assert redirected_to(conn) == ~p"/membership"
       refute Phoenix.Flash.get(conn.assigns.flash, :error) =~ "SECRET-ACCOUNT-DETAIL"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "payment provider"
+
+      # Nor is it logged: the status says what went wrong.
+      assert log =~ "provider call failed: {:http_status, 402}"
+      refute log =~ "SECRET-ACCOUNT-DETAIL"
     end
   end
 

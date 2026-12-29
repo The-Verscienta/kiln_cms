@@ -23,6 +23,8 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
   alias KilnCMS.Test.HookedStorage
 
   @down {:error, {:http_error, 503, %{status_code: 503, body: ""}}}
+  # What a job keeps of it: the status, not the answer.
+  @down_kept {:error, {:http_error, 503}}
 
   setup do
     root = tmp_dir("pub")
@@ -474,7 +476,8 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
         HookedStorage.install(%{fetch: {:error, reason}, fetch_range: {:error, reason}})
 
         capture_log(fn ->
-          expected = if cleared?, do: :ok, else: {:error, reason}
+          # The job keeps the store's status, not its answer.
+          expected = if cleared?, do: :ok, else: {:error, {:http_error, 404}}
           assert {worker, reason, run(worker, item)} == {worker, reason, expected}
         end)
 
@@ -660,7 +663,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       item = waiting!(5)
       HookedStorage.install(%{fetch_range: @down})
 
-      capture_log(fn -> assert @down = run(AVWorker, item) end)
+      capture_log(fn -> assert @down_kept = run(AVWorker, item) end)
       assert reload(item).derive_pending_since == item.derive_pending_since
     end
 
@@ -678,7 +681,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
            end}
       })
 
-      capture_log(fn -> assert @down = run(VariantWorker, item) end)
+      capture_log(fn -> assert @down_kept = run(VariantWorker, item) end)
 
       assert Agent.get(count, & &1) == 3
       assert files(root) == [item.storage_key]
@@ -692,7 +695,7 @@ defmodule KilnCMS.Media.DeriveSweepWorkerTest do
       :ok = Derivation.request(item)
       HookedStorage.install(%{store: @down})
 
-      capture_log(fn -> assert @down = run(AVWorker, item) end)
+      capture_log(fn -> assert @down_kept = run(AVWorker, item) end)
 
       half = reload(item)
       assert half.duration_seconds

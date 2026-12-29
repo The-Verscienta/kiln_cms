@@ -89,7 +89,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
   def handle_async(:check, {:exit, reason}, socket) do
     {:noreply,
      assign(socket,
-       check: {:error, Exception.format_exit(reason)},
+       check: {:error, KilnCMS.FetchError.crash(:exit, reason)},
        checked_at: DateTime.utc_now()
      )}
   end

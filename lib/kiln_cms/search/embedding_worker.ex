@@ -39,6 +39,7 @@ defmodule KilnCMS.Search.EmbeddingWorker do
       states: [:scheduled, :available, :retryable, :suspended]
     ]
 
+  alias KilnCMS.FetchError
   alias KilnCMS.Search
   alias KilnCMS.Search.DocumentChunkIndexer
 
@@ -109,7 +110,7 @@ defmodule KilnCMS.Search.EmbeddingWorker do
   defp write_embedding(record, _org_id, nil), do: clear_embedding(record)
 
   defp write_embedding(record, org_id, text) do
-    with {:ok, vector} <- Search.embed_document(text),
+    with {:ok, vector} <- embed(text),
          {:ok, _record} <-
            record
            |> Ash.Changeset.for_update(:set_embedding, %{embedding: vector},
@@ -123,6 +124,10 @@ defmodule KilnCMS.Search.EmbeddingWorker do
       :ok
     end
   end
+
+  # A configured adapter may ask a service over HTTP: the job keeps what
+  # failed, not the request.
+  defp embed(text), do: text |> Search.embed_document() |> FetchError.strip_result()
 
   # Off (the default), nothing is read or written — the knob's contract is
   # that turning it off changes no stored vector. An embed failure is

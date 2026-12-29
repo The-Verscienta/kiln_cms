@@ -10,6 +10,7 @@ defmodule KilnCMS.Challenge.TurnstileTest do
 
   @moduletag :capture_log
 
+  import ExUnit.CaptureLog
   import KilnCMS.ChallengeFixtures
 
   alias KilnCMS.Challenge
@@ -91,6 +92,48 @@ defmodule KilnCMS.Challenge.TurnstileTest do
   test "a wrong secret is the operator's problem: unavailable, not a refusal", %{config: config} do
     answer(%{"success" => false, "error-codes" => ["invalid-input-secret"]})
     assert verify(config) == {:error, {:unavailable, :not_configured}}
+  end
+
+  # What Cloudflare really sends for a wrong secret (#4016).
+  test "a wrong secret answered with a 400 refuses, arms nothing and is logged once", %{
+    config: config
+  } do
+    KilnCMS.Accounts.ThrottleStore.Local.set(
+      :challenge_secret_rejected_logged,
+      :timer.minutes(1),
+      0
+    )
+
+    answer(%{"success" => false, "error-codes" => ["invalid-input-secret"]}, 400)
+
+    log =
+      capture_log(fn ->
+        assert verify(config) == {:error, :invalid}
+        assert verify(config) == {:error, :invalid}
+      end)
+
+    refute Challenge.outage?()
+    assert log =~ "(turnstile): the provider says the secret key is wrong"
+    assert log |> String.split("the secret key is wrong") |> length() == 2
+    refute log =~ "test-secret"
+  end
+
+  test "a 400 about the token says nothing about the secret", %{config: config} do
+    KilnCMS.Accounts.ThrottleStore.Local.set(
+      :challenge_secret_rejected_logged,
+      :timer.minutes(1),
+      0
+    )
+
+    log =
+      capture_log(fn ->
+        for body <- [%{"success" => false, "error-codes" => ["invalid-input-response"]}, "no"] do
+          answer(body, 400)
+          assert verify(config) == {:error, :invalid}
+        end
+      end)
+
+    refute log =~ "secret key"
   end
 
   test "a 5xx, a provider error or a non-JSON body is unavailable", %{config: config} do

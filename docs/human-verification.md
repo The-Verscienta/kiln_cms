@@ -148,8 +148,9 @@ Turnstile is recommended because it asks less of everyone:
   on sign-in. A reCAPTCHA v2 token carries no such binding: within its two
   minutes, it can be spent once on any of this deployment's checks.
 - **Of the operator.** A wrong Turnstile secret is reported as a wrong
-  secret. Google answers a wrong reCAPTCHA secret the way it answers a bad
-  token, so Kiln can only refuse every check (see
+  secret, so the log names it. Google answers a wrong reCAPTCHA secret the way
+  it answers a bad token, so Kiln can only infer it. As both answer today,
+  every check is refused until the secret is right (see
   [What can go wrong](#what-can-go-wrong)).
 
 Choose reCAPTCHA when the deployment already holds reCAPTCHA keys or cannot
@@ -204,6 +205,9 @@ first.
    address. The fourth attempt is refused with "Complete the
    human-verification check below, then sign in again." and the widget
    appears. Solve it and sign in with the right password.
+
+   If a solved check is refused with "didn't pass" every time, look in the log
+   for "the provider says the secret key is wrong".
 
 Sign-in and registration are both `adaptive` once all three of provider, site
 key and secret are set. To change that:
@@ -653,7 +657,8 @@ itself whether it is up:
   refused as before: "Complete the human-verification check below, then sign
   in again." A provider that times out (the 3-second `deadline`), cannot be
   reached, answers `5xx` or `429`, answers something that is not the expected
-  JSON, or reports the secret as wrong, or a secret that cannot be read
+  JSON, or reports a wrong secret in a `200` answer (Cloudflare uses a `400`,
+  which is a refusal), or a secret that cannot be read
   (no request is sent then), starts the 60-second `outage_window`
   above. That attempt then goes on to the password check (a registration is
   let through), with the same limits as any other attempt during an outage.
@@ -690,9 +695,14 @@ usual. Each node probes on its own, and a restarted node may probe at once.
 To turn the probe off and go back to waiting for a submitted token to fail,
 set `outage_probe: false` (see [Thresholds and timeouts](#thresholds-and-timeouts)).
 
-Google reports a wrong reCAPTCHA secret with the same code as a bad token, so
-with reCAPTCHA a wrong secret is a refusal, not an outage: nobody gets
-through, and nothing is let through within these limits either.
+A wrong secret is a refusal, not an outage, as Cloudflare and Google answer
+one today: nobody gets through, and nothing is let through within these limits
+either. Cloudflare names the secret in a `400` answer, so the log says so at
+once. Should a provider name it in a `200` answer instead, Kiln counts that as
+the provider being unavailable: sign-ins are let through within these limits,
+and the log says "could not use its secret key". Google reports a wrong reCAPTCHA secret with the same code as a bad
+token, so there Kiln logs it only after many refusals
+([What can go wrong](#what-can-go-wrong)).
 
 ## When this server cannot run the check
 
@@ -1342,8 +1352,8 @@ To pass the visitor's address on:
    the relay's address, and every proxy in front of Kiln (see
    [`TRUSTED_PROXIES`](environment-variables.md#server-and-networking)).
    Kiln reads `X-Forwarded-For` from the right and takes the first address
-   that is not a listed proxy or a private range. A relay on a public
-   address must be listed, or Kiln takes the relay's address.
+   that is not a listed proxy. Every relay and proxy must be listed, private
+   addresses included, or Kiln takes its address for the visitor's.
 
 With `TRUSTED_PROXIES` unset, Kiln ignores `X-Forwarded-For`, so every
 relayed submission carries the relay's address. On a platform where
@@ -1384,7 +1394,7 @@ Before you set the variable, open **Security posture**:
 | Saving is refused with "can't be turned on: human verification isn't available for this site's forms. A site admin can set it up on the Human verification page, unless the operator has turned it off." | What the form would have used went away between loading the tab and saving: the operator's provider, the site's own settings, or the operator's permission. Reload the page and read the line under the box. |
 | Every entry from a headless site is **Held**, and the log says "A form submission's human-verification token was solved on "www.example.org", which this deployment does not serve; it was held as spam. If that is your own site, add it to CHALLENGE_HOSTNAMES." | That host is not in `CHALLENGE_HOSTNAMES`. Logged at most once a minute per node. With the site's own keys the line starts "Human verification for site" and the site's id instead, and says the host "is not one of the site's hosts": see [Which hostnames count](#which-hostnames-count). |
 | Every entry from a headless site is **Held** as "sent without completing the check", and nothing is logged | The front end is not sending `_kiln_challenge` (or the provider's own field, such as `g-recaptcha-response`). |
-| Entries are **Held** as "the check couldn't be verified" | Kiln could not reach the provider, the Turnstile secret is wrong, [this server could not run the check](#when-this-server-cannot-run-the-check), or the site's own settings [can't be used](#when-the-settings-cannot-be-used). The badge is the same for all four. A site admin can open **Human verification** (`/editor/human-verification`) to check the last. Otherwise check `kiln_cms.challenge.verify.stop.count` with `action="form"` by `result` ([Observability](observability.md#human-verification)). |
+| Entries are **Held** as "the check couldn't be verified" | Kiln could not reach the provider or read its own secret key, [this server could not run the check](#when-this-server-cannot-run-the-check), or the site's own settings [can't be used](#when-the-settings-cannot-be-used). The badge is the same for all four. A site admin can open **Human verification** (`/editor/human-verification`) to check the last. Otherwise check `kiln_cms.challenge.verify.stop.count` with `action="form"` by `result` ([Observability](observability.md#human-verification)). |
 | With reCAPTCHA, every visitor who ticked the box gets the form back with "The human-verification check didn't pass. Complete it again, then send the form." | Most likely a wrong secret key (`CHALLENGE_SECRET_KEY`, or the site's own on **Human verification**): Google answers it as if the token were bad, so nothing can pass. See the reCAPTCHA rows in [What can go wrong](#what-can-go-wrong). |
 | A visitor's first click on the submit button does nothing but show "Complete the check above, then send again." | Expected with an interactive check such as reCAPTCHA's checkbox. A second click sends, and the submission is held for review if the check was not completed. |
 | An embedded form draws no widget, and its entries are all **Held** | The embed's script `/assets/js/challenge_static.js` is missing: a custom asset build that skipped the `kiln_challenge_embed` esbuild profile. |
@@ -1509,7 +1519,9 @@ site's settings and its keys.
 If a site's own settings are saved but can't be used, its forms never quietly
 stop asking, and never fall back to the operator's keys. What they are sent is
 held in Spam for review. Spam is deleted after `spam_retention_days` (30 days
-by default), so review it before then.
+by default), so review it before then. The site's
+[Security posture](security-posture.md#site-human-verification)
+page lists the problem too.
 
 | What happened | On the form | Entries | What to do |
 |---|---|---|---|
@@ -1587,8 +1599,9 @@ recorded while the alert was off does not alert when you turn it back on.
 
 ### What does not send the alert
 
-The alert needs a submission: Kiln finds the problem when someone sends a form
-that asks for a check. An entry held in Spam raises it, and so does a refused
+The alert needs a submission: it is sent when someone sends a form that asks for
+a check. [Security posture](security-posture.md#site-human-verification)
+shows a missing provider or an unreadable secret key without one. An entry held in Spam raises it, and so does a refused
 submission with a file, or one sent from the site or an embed to a form that is
 closed because it requires a file and the provider is no longer available. A
 submission that trips the honeypot raises nothing.
@@ -1681,8 +1694,9 @@ has every site's settings removed. Why it works this way:
 | The widget says "The human-verification check could not load." with no line about a content blocker | The script loaded, but the widget itself reported an error or refused to draw: this host missing from the provider's key, or a blocker that stops only the provider's frame, not its script. With reCAPTCHA, also a site key Google does not accept; its own widget says so (see the next row). |
 | reCAPTCHA's widget shows "ERROR for site owner:" and a reason, such as "Invalid site key" | Google refused the site key on this host: a wrong `CHALLENGE_SITE_KEY`, a key that is not a v2 checkbox key, a host missing from the key's domains, or Google's published test site key, which no longer renders (see [Trying it on a development machine](#trying-it-on-a-development-machine)). |
 | Every solved check is refused with "didn't pass" | Kiln refused the hostname the provider reported. Sign-in pages served on a host Kiln does not know as one of its own (behind a proxy that rewrites the host) need it in `CHALLENGE_HOSTNAMES`. A plugin's provider that reports no hostname at all has every token refused. |
-| With reCAPTCHA, every solved check is refused with "didn't pass", and the log says "Human verification (recaptcha): all 20 reCAPTCHA checks Google answered on this node in the current 5-minute window were refused as invalid" | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln refuses every token instead of logging "could not use its secret key"; nobody is let through. Each node logs that line when Google refused every one of at least 20 checks it answered in a 5-minute window (windows start on the clock: :00, :05, :10…), at most once per window; fewer checks, or a single pass, logs nothing. Junk tokens a script posts to a public form, while no real visitor passes, can raise it too. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
-| The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot connect to the provider (an egress firewall, say), or the Turnstile secret is wrong or unreadable: a wrong secret is not caught at boot. Some problems on this server count the same way (see [What still counts as the provider being down](#what-still-counts-as-the-provider-being-down)). Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the connection, and `crashed` a check that crashed, for example because it couldn't load the CA certificates. |
+| With Turnstile, every solved check is refused with "didn't pass", and the log says "Human verification (turnstile): the provider says the secret key is wrong" | `CHALLENGE_SECRET_KEY` isn't the secret of the widget that `CHALLENGE_SITE_KEY` names. Nobody who must pass the check can sign in, register or send a form until you correct it and restart, or replace the contents of the file `CHALLENGE_SECRET_KEY_FILE` names, which needs no restart. If you can't fix it at once, `KILN_CHALLENGE_DISABLED=1` and a restart turn every check off. Each node logs the line at most once a minute, when a check is asked for. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"`. |
+| With reCAPTCHA, every solved check is refused with "didn't pass", and the log says "Human verification (recaptcha): all 20 reCAPTCHA checks Google answered on this node in the current 5-minute window were refused as invalid" | First check `CHALLENGE_SECRET_KEY`. Google answers a wrong secret with the same code as a bad token (`invalid-input-response`), so Kiln can't tell the two apart; nobody is let through. Each node logs that line when Google refused every one of at least 20 checks it answered in a 5-minute window (windows start on the clock: :00, :05, :10…), at most once per window; fewer checks, or a single pass, logs nothing. Junk tokens a script posts to a public form, while no real visitor passes, can raise it too. The other causes: a token from a v3 key (its answer carries a score, which Kiln refuses), or the hostname as in the row above. `kiln_cms.challenge.verify.stop.count` shows `result="invalid"` for the first two and `hostname_mismatch` for the third. |
+| The widget appears, but sign-ins go through whether or not it was solved, and the `fail_open` decision count climbs | Kiln cannot verify tokens, so it is treating the provider as down (see [When the provider is down](#when-the-provider-is-down)). Either the server cannot connect to the provider (an egress firewall, say), or the server can't read the secret key's file, or the provider named the secret as wrong in a `200` answer (Cloudflare uses a `400`, which refuses instead). For the last two the log says "could not use its secret key". Some problems on this server count the same way (see [What still counts as the provider being down](#what-still-counts-as-the-provider-being-down)). Check `kiln_cms.challenge.verify.stop.count` by `result`: `not_configured` is the secret, `timeout` or `transport` the connection, and `crashed` a check that crashed, for example because it couldn't load the CA certificates. |
 | During a provider outage, sign-ins without a solved widget are refused with "Complete the human-verification check below, then sign in again." for up to half a minute, then let through | The node had not yet seen the provider fail. It probes at most once every 30 seconds (`outage_probe_interval`), and not within 30 seconds of a real answer to a sign-in or registration; see [When nothing has seen the provider fail yet](#when-nothing-has-seen-the-provider-fail-yet). With a plugin's provider there is no probe, so the refusals last until a submitted token comes back unavailable. |
 | The widget never loads (a blocker, say), but sign-in goes through, and `kiln_cms.challenge.probe.stop.count` shows `timeout`, `transport`, `http_status`, `malformed_response` or `not_configured` | The probe found the provider unavailable from this server, so the attempt was let through as during any outage. If the provider is up for everyone else, look at the server's path to it: `timeout` or `transport` is usually the connection (an egress firewall, say), `not_configured` the secret. Any other `result` never lets an attempt through. |
 | "The human-verification check is unavailable right now." on sign-in or registration, and the log says "Human verification could not run on this node (...)" | This server could not run the check. The log names the reason. Look it up in [When this server cannot run the check](#when-this-server-cannot-run-the-check). Don't assume another way to sign in will work until it is fixed. |

@@ -8,13 +8,16 @@ defmodule KilnCMS.Forms.WrongHostHoldTest do
   reported host.
 
   `async: false`: `KilnCMS.ChallengeFixtures.enable!/1` and
-  `KilnCMS.Test.SecurityAlerts.enable/0` write application env.
+  `KilnCMS.Test.SecurityAlerts.enable/0` write application env, and one test
+  stands in for the repo in `Ecto.Repo.Registry`.
   """
   use KilnCMS.DataCase, async: false
 
   @moduletag :capture_log
 
+  import ExUnit.CaptureLog
   import KilnCMS.ChallengeFixtures
+  import KilnCMS.Test.FailingReads, only: [around_reads: 5]
 
   alias KilnCMS.CMS
   alias KilnCMS.Forms
@@ -136,6 +139,62 @@ defmodule KilnCMS.Forms.WrongHostHoldTest do
 
     assert held_events() == []
     assert WrongHostHold.record(%{id: nil, org_id: nil}) == :error
+  end
+
+  test "an alert that can't be claimed keeps no event, so the next hold tries again", ctx do
+    Repo.query!(
+      "ALTER TABLE security_alert_dispatches ADD CONSTRAINT refuse_4097 " <>
+        "CHECK (kind <> 'form_held_wrong_host')"
+    )
+
+    assert {:ok, %{challenge: :wrong_host, status: :spam, id: id}} =
+             submit(ctx.form, "wrong-host")
+
+    # The visitor's entry is kept; the event and its alert are not.
+    assert %{form_id: form_id} = Repo.get!(CMS.FormSubmission, id)
+    assert form_id == ctx.form.id
+    assert held_events() == []
+    assert SecurityAlerts.dispatches() == []
+
+    Repo.query!("ALTER TABLE security_alert_dispatches DROP CONSTRAINT refuse_4097")
+
+    assert {:ok, %{challenge: :wrong_host}} = submit(ctx.form, "wrong-host")
+    assert [%{target_id: target}] = held_events()
+    assert target == ctx.form.id
+    assert [%{"kind" => "form_held_wrong_host"}] = SecurityAlerts.dispatches()
+  end
+
+  # A call to a pool that has stopped is an exit, which `rescue` doesn't catch.
+  test "a connection that can't be had never reaches the visitor", ctx do
+    {dead, ref} = spawn_monitor(fn -> :ok end)
+    assert_receive {:DOWN, ^ref, :process, ^dead, _reason}
+
+    # The real repo with that process as its pool, for the reads of the security
+    # log only. This process stands in for the repo's, so the registry forgets it
+    # when the test ends.
+    real = Repo.get_dynamic_repo()
+    meta = %{Ecto.Repo.Registry.lookup(real) | pid: dead}
+    :ok = Ecto.Repo.Registry.associate(self(), nil, meta)
+    stopped = self()
+
+    log =
+      capture_log(fn ->
+        around_reads(
+          :event,
+          fn -> Repo.put_dynamic_repo(stopped) end,
+          fn -> Repo.put_dynamic_repo(real) end,
+          fn ->
+            assert {:ok, %{challenge: :wrong_host, status: :spam}} =
+                     submit(ctx.form, "wrong-host")
+          end,
+          action: :form_wrong_host_hold
+        )
+      end)
+
+    assert log =~ "Could not record a form's first wrong-host hold"
+    assert log =~ "no process"
+    refute log =~ ctx.form.id
+    assert held_events() == []
   end
 
   test "it raises one form_held_wrong_host alert: bell, mail and webhook", ctx do

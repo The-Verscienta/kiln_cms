@@ -38,9 +38,15 @@ defmodule KilnCMS.Storage do
   the call reaches the backend that holds its file. A backend has no private
   storage (images are never gated): the private functions refuse it with
   `{:error, :private_unsupported}`.
+
+  An adapter answers `{:error, reason}` with an atom or a tagged tuple
+  (`{:http_error, 503, response}`). What Kiln logs, or keeps in a job, is
+  `strip_error/1` of it: the tag, with a status or an atom beside it. A reason
+  that is only text becomes `:unnamed_error`, for it could quote a request.
   """
 
   alias Kiln.ImageBackend.Registry, as: ImageBackends
+  alias KilnCMS.FetchError
   alias KilnCMS.Storage.{BackendTarget, Local, LocalVolume, Profile, S3, SiteProfiles}
 
   @doc "Persist the file at `source_path` under `key`; returns `{:ok, key}`."
@@ -523,6 +529,19 @@ defmodule KilnCMS.Storage do
   end
 
   def missing(_reason, _at, _copy), do: nil
+
+  @doc """
+  A read's or write's `{:error, reason}`, as a caller may log it or return it
+  from a job: `KilnCMS.FetchError.strip/1`, so an S3 store's answer is its
+  status alone. An exception that isn't the HTTP client's (a refused write to
+  the item's row, say) comes back as it is.
+
+  Ask `not_found?/1` and `missing/3` first: they read the answer.
+  """
+  @spec strip_error(term()) :: term()
+  def strip_error(%{__exception__: true} = error), do: FetchError.strip_client(error)
+  def strip_error({:error, reason}), do: {:error, strip_error(reason)}
+  def strip_error(reason), do: FetchError.strip(reason)
 
   defp missing_locally(copy) do
     case LocalVolume.status(copy) do

@@ -63,7 +63,10 @@ defmodule KilnCMS.Backups.Run do
   identity: the importer upserts on it and a run it did not make is never
   modified. The one exception is an imported row the importer recorded as
   "Interrupted" whose stamp later turned out complete (#2846): it is
-  rewritten once, through `:reevaluate_interrupted`.
+  rewritten once, through `:reevaluate_interrupted`. The same action moves
+  an imported row between `succeeded` and `failed` ("empty checksum
+  sidecar", `empty_sidecar_error/0`) as the sidecar on disk is found empty
+  or repaired (#4099), and then writes nothing but the status and the error.
 
   ## Rewrites of a finished row are locked (#2846)
 
@@ -174,6 +177,28 @@ defmodule KilnCMS.Backups.Run do
   @doc "The error an import interrupted mid-backup records (`KilnCMS.Backups.Importer`)."
   @spec interrupted_import_error() :: String.t()
   def interrupted_import_error, do: @interrupted_import_error
+
+  @empty_sidecar_error "empty checksum sidecar"
+
+  @doc """
+  What is wrong with a backup beside a 0-byte `.sha256` (#4099), in the words
+  the importer and a rescan of the destinations share: `scripts/restore.sh`
+  refuses it.
+  """
+  @spec empty_sidecar_error() :: String.t()
+  def empty_sidecar_error, do: @empty_sidecar_error
+
+  @repaired_sidecar_message "Judged again: the empty checksum sidecar was repaired. " <>
+                              "Its checksums were not compared with the files"
+
+  @doc """
+  The log line of an imported run judged good again after its empty sidecar
+  was repaired (#4099). `KilnCMS.Backups.Retention` looks for it: nobody has
+  compared the new checksums with the data, so such a run never costs an older
+  backup its place.
+  """
+  @spec repaired_sidecar_message() :: String.t()
+  def repaired_sidecar_message, do: @repaired_sidecar_message
 
   actions do
     defaults [:read]
@@ -429,7 +454,9 @@ defmodule KilnCMS.Backups.Run do
     # importer's new outcome replaces the old one, once. Never the stamp, the
     # origin, `started_at` or `keep_days`. The guard (still that Interrupted
     # row, no file of it marked pruned) and the log line are
-    # `ReevaluateInterrupted`, on the row as locked.
+    # `ReevaluateInterrupted`, on the row as locked. Also an imported row
+    # whose checksum sidecar was found empty, or repaired since (#4099): the
+    # guard then lets the status and the error change, and nothing else.
     update :reevaluate_interrupted do
       accept [:status, :error, :components, :finished_at, :artifacts]
       require_atomic? false
@@ -640,7 +667,7 @@ defmodule KilnCMS.Backups.Run do
     # backup, it never writes the run itself. `note_resume_refused` (#2539) is
     # the worker saying on the row that a requested resume couldn't run.
     # `reevaluate_interrupted` (#2846) is the importer correcting its own
-    # Interrupted row.
+    # Interrupted row, or one beside an empty checksum sidecar (#4099).
     policy action([
              :start,
              :skip,

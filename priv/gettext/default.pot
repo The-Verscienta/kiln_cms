@@ -1920,6 +1920,11 @@ msgstr ""
 msgid "%{widget} is not an editor input for this field (use one of: %{allowed})"
 msgstr ""
 
+#: lib/kiln_cms/cms/validations/form_autoresponder_tokens.ex
+#, elixir-autogen, elixir-format
+msgid "%{withheld} can't be used: this email never repeats text a visitor typed — supported: %{supported}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/nav_badge.ex
 #, elixir-autogen, elixir-format
 msgid "(%{count} open)"
@@ -2576,6 +2581,11 @@ msgstr ""
 msgid "A file can't be sent this way. Use the form on its own page."
 msgstr ""
 
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "A file's earlier public copy could not be deleted"
+msgstr ""
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "A fixed value"
@@ -3107,6 +3117,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "A signing key is already stored but can't be decrypted, so a new one can't be generated."
+msgstr ""
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "A signing key is already stored but refused, so a new one can't be generated."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -4953,9 +4968,19 @@ msgstr ""
 msgid "An app icon must be under %{max} MB; that one is larger."
 msgstr ""
 
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "An earlier public copy of this file is still reachable"
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/page_html.ex
 #, elixir-autogen, elixir-format
 msgid "An editor can write and edit content, manage media and use the editing tools, but cannot change site settings."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "An email address is left out when the part before the @ has a + or another symbol, except dots, hyphens and underscores. The email is still sent."
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -5875,6 +5900,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
 msgid "Automatic"
+msgstr ""
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "Automatic blocking skips some requests."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -9424,6 +9454,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Couldn't test that destination."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Couldn't try again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/social_live.ex
@@ -15173,6 +15208,11 @@ msgstr ""
 msgid "Human verification isn't available on this deployment. Ask the operator to configure it."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "Human verification on this site's forms"
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "Human verification saved."
@@ -15337,6 +15377,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "If this user exists in our system, you will be contacted with password reset instructions shortly."
+msgstr ""
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "If visitors connect to Kiln directly, with no proxy, load balancer or CDN in front of it, the fix is TRUSTED_PROXIES=none."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -16504,9 +16549,29 @@ msgstr ""
 msgid "Kiln also stores a key it generated, which doesn't sign while one is mounted:"
 msgstr ""
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
+msgstr ""
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't tell whether a forwarding header, such as X-Forwarded-For, comes from a proxy or from the visitor, so requests that carry one are not counted. A scanner can send that header itself."
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln could not confirm that the public copy it had before it was restricted is deleted. It may still be fetched at its old address."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln could not delete the public copy this file had before it was restricted to an audience. Anyone who has its old address can still fetch it there:"
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
@@ -16542,6 +16607,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/social_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln posts at most once per document per account per publish, and never retries an announcement whose outcome was unclear — a duplicate post cannot be taken back."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln tries again for a few hours and then stops. If this stays, check that the media storage is reachable and try again, or delete these files from the storage by hand."
 msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/release.ex
@@ -17431,14 +17501,29 @@ msgstr ""
 msgid "Mail the published piece to newsletter subscribers."
 msgstr ""
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Make %{label} formatted text?"
+msgstr ""
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Make a slug from"
 msgstr ""
 
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Make it formatted"
+msgstr ""
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "Make sure visitors get the newest version right away."
+msgstr ""
+
+#: lib/kiln_cms_web/live/field_definition_live.ex
+#, elixir-autogen, elixir-format
+msgid "Making %{label} formatted text…"
 msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/anti_virus.ex
@@ -23066,6 +23151,11 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the stored signing key is refused."
+msgstr ""
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: there is no provenance signing key."
 msgstr ""
 
@@ -28657,6 +28747,11 @@ msgstr ""
 msgid "Still in grace"
 msgstr ""
 
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Still public"
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Still saving the related records. Try again when they are done."
@@ -28761,6 +28856,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "Stored now"
+msgstr ""
+
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Stored provenance signing key accepted"
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -29445,6 +29545,11 @@ msgstr ""
 msgid "Text"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Text a visitor typed is never repeated in this email, because anyone could use the form to send their own message to someone else's address."
+msgstr ""
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Text after"
@@ -29516,6 +29621,11 @@ msgstr ""
 msgid "Thank you"
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Thanks for contacting us: [form-name]"
+msgstr ""
+
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format
 msgid "Thanks for joining!"
@@ -29524,11 +29634,6 @@ msgstr ""
 #: lib/kiln_cms_web/live/account_live.ex
 #, elixir-autogen, elixir-format
 msgid "Thanks for joining! Your membership is being activated."
-msgstr ""
-
-#: lib/kiln_cms_web/live/form_builder_live.ex
-#, elixir-autogen, elixir-format
-msgid "Thanks for reaching out, [field:name]!"
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/form_controller.ex
@@ -29900,6 +30005,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "That item can't be moved by dragging."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "That item is in the trash."
 msgstr ""
 
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
@@ -30499,7 +30609,9 @@ msgstr ""
 msgid "The connection check crashed. Check the server logs."
 msgstr ""
 
+#: lib/kiln_cms_web/inline_resend.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/typing_feedback.ex
 #, elixir-autogen, elixir-format
 msgid "The connection dropped before all of your changes were saved, and some could not be restored. Check your text, and any blocks or related items you added, moved or removed."
 msgstr ""
@@ -30532,6 +30644,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_live.ex
 #, elixir-autogen, elixir-format
 msgid "The copy's autoresponder stays off: its template names a field the copy doesn't have (%{tokens})."
+msgstr ""
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "The copy's autoresponder stays off: its template uses %{tokens}, and this email never repeats text a visitor typed. Remove it in the copy's settings, then turn the autoresponder on."
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -31305,6 +31422,21 @@ msgstr ""
 msgid "The oldest covers history up to %{at}."
 msgstr ""
 
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "The operator can fix this. On Fly.io, Railway or DigitalOcean App Platform, set CLIENT_IP_HEADER. Behind your own proxies, set TRUSTED_PROXIES to their addresses. Set it to none only if visitors connect to Kiln directly, with no proxy, load balancer or CDN in front."
+msgstr ""
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "The operator can fix this: CLIENT_IP_HEADER is set, but Kiln can't use it on this server, and its log says why. On Fly.io, Railway or DigitalOcean App Platform, correct that. Behind your own proxies, set TRUSTED_PROXIES to their addresses. If visitors connect to Kiln directly, with no proxy, load balancer or CDN in front, remove CLIENT_IP_HEADER and set TRUSTED_PROXIES to none."
+msgstr ""
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
+msgid "The operator can fix this: TRUSTED_PROXIES has an entry that Kiln can't read. It must hold only the addresses of your proxies, or only the word none if visitors connect to Kiln directly, with no proxy, load balancer or CDN in front."
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_challenge_live.ex
 #, elixir-autogen, elixir-format
 msgid "The operator has turned human verification off for forms, so keys can't be added or changed here. You can still turn it off for this site, or remove saved keys."
@@ -31527,9 +31659,29 @@ msgstr ""
 msgid "The provider refused the secret key. Check it and enter it again."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "The provider refused this site's saved secret key when a form was sent, so entries to forms that ask for a check are held in Spam. Enter the key again."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "The provider this site chose is available, and its saved secret key can be read."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "The provider this site chose is no longer available, so entries to forms that ask for a check are held in Spam. Choose another provider, or remove the keys."
+msgstr ""
+
 #: lib/kiln_cms_web/live/site_sso_live.ex
 #, elixir-autogen, elixir-format
 msgid "The provider's OpenID Connect issuer, exactly as its discovery document states it. Must be https://."
+msgstr ""
+
+#: lib/kiln_cms_web/live/admin_allowlist_live.ex
+#, elixir-autogen, elixir-format
+msgid "The proxy in front of Kiln didn't say where this page's live connection comes from, so any list would lock you out of the console. Check that TRUSTED_PROXIES lists only your proxies' own addresses, and that TRUSTED_PROXY_HEADER names the header your proxy writes. Then reload the page."
 msgstr ""
 
 #: lib/kiln_cms/security/posture/checks/transport.ex
@@ -31540,6 +31692,21 @@ msgstr ""
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "The public address of one item, with {slug}, {locale} or {id} where they go. It must start with https:// and answer without a sign-in or a redirect."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "The public copy it had before it was restricted could not be deleted and can still be fetched"
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "The public copy it had before it was restricted could not be deleted and can still be fetched at its old address."
+msgstr ""
+
+#: lib/kiln_cms_web/notification_text.ex
+#, elixir-autogen, elixir-format
+msgid "The public copy it had before it was restricted could not be deleted and can still be fetched at its old address. The item itself is no longer in the media library: the server log names the files."
 msgstr ""
 
 #: lib/kiln_cms_web/live/compliance_live.ex
@@ -31668,6 +31835,11 @@ msgstr ""
 msgid "The saved secret key can't be read. Re-enter it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "The saved subject or body uses %{tokens}. Kiln now leaves that empty in the email. Remove it and save."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "The scheduler (KILN_BACKUP_SCHEDULER_CRON) can go %{gap} between runs, longer than this schedule's interval, so some of its backups are skipped: only the latest one due runs."
@@ -31713,6 +31885,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "The security alert settings could not be saved."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "The security log could not be read, so it isn't known whether the provider refused this site's secret key."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex
@@ -31850,6 +32027,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
 msgid "The site's field definitions changed since this preview. Nothing was applied; review the updated changes."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "The site's human-verification settings could not be read."
 msgstr ""
 
 #: lib/kiln_cms/security/alert_text.ex
@@ -32732,6 +32914,7 @@ msgstr ""
 msgid "This content was restored from the trash. Reload to keep editing. Copy anything you typed since it was trashed first: Reload replaces it."
 msgstr ""
 
+#: lib/kiln_cms_web/inline_resend.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "This content was saved elsewhere while you were offline. A text block reloaded the saved version; the edits you made to it since were not applied."
@@ -33370,7 +33553,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
-msgid "This request arrived with a forwarding header, but no trusted proxies are configured (TRUSTED_PROXIES), so Kiln sees your proxy's address, not the visitor's. Blocks would then match the proxy, and the check that stops you blocking yourself cannot be relied on. Set TRUSTED_PROXIES before adding blocks."
+msgid "This request arrived with a forwarding header from an address that TRUSTED_PROXIES does not list, so Kiln sees your proxy's address, not the visitor's. Blocks would then match the proxy, and the check that stops you blocking yourself cannot be relied on. List the proxy in TRUSTED_PROXIES before adding blocks."
 msgstr ""
 
 #: lib/kiln_cms_web/live/automation_live.ex
@@ -33731,6 +33914,11 @@ msgstr ""
 msgid "This site's content is indexed into the deployment's Meilisearch instance."
 msgstr ""
 
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "This site's forms don't use human-verification keys of its own."
+msgstr ""
+
 #: lib/kiln_cms/security/alert_text.ex
 #, elixir-autogen, elixir-format
 msgid "This site's human-verification settings can't be used"
@@ -33814,6 +34002,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site's robots.txt rules could not be read. Reload the page and try again."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "This site's saved secret key can't be read, so entries to forms that ask for a check are held in Spam. Enter the key again."
 msgstr ""
 
 #: lib/kiln_cms_web/live/security_log_live.ex
@@ -34392,6 +34585,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/controllers/offline_controller.ex
+#: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Try again"
 msgstr ""
@@ -34420,6 +34614,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/locale_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "Try these locales, in order"
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Trying again to delete the earlier public copy. Reopen the item in a minute."
+msgstr ""
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Trying…"
 msgstr ""
 
 #: lib/kiln_cms_web/live/calendar_live.ex
@@ -35816,6 +36020,11 @@ msgstr ""
 msgid "We can't find the internet"
 msgstr ""
 
+#: lib/kiln_cms_web/access_hold.ex
+#, elixir-autogen, elixir-format
+msgid "We couldn't check your access for a moment, so your last action may not have gone through. Check whether it did before you try again."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/billing_controller.ex
 #, elixir-autogen, elixir-format
 msgid "We couldn't check your registration on this site just now. Please try again."
@@ -36426,6 +36635,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "Which version of Kiln this site is running, and how to update it."
+msgstr ""
+
+#: lib/kiln_cms/security/posture/checks/site_human_verification.ex
+#, elixir-autogen, elixir-format
+msgid "While a site's own human-verification settings can't be used, what visitors send to forms that ask for a check is held in Spam or refused."
 msgstr ""
 
 #: lib/kiln_cms_web/live/security_log_live.ex
@@ -37498,7 +37712,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/live/api_key_live.ex
 #, elixir-autogen, elixir-format
-msgid "Your connection to this page arrived with a forwarding header, but neither TRUSTED_PROXIES nor CLIENT_IP_HEADER is in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
+msgid "Your connection to this page arrived with a forwarding header, but not from a proxy that TRUSTED_PROXIES lists, and CLIENT_IP_HEADER is not in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
 msgstr ""
 
 #: lib/kiln_cms_web/live/account_live.ex
@@ -39260,6 +39474,11 @@ msgstr ""
 msgid "is past its review date"
 msgstr ""
 
+#: lib/kiln_cms/cms/validations/default_source.ex
+#, elixir-autogen, elixir-format
+msgid "is private, and the public field %{fields} copies it as its default; change that default first"
+msgstr ""
+
 #: lib/kiln_cms_web/live/automation_live/wording.ex
 #, elixir-autogen, elixir-format
 msgid "is published"
@@ -40634,6 +40853,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "the XML could not be parsed"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/autoresponder_field_in_use.ex
+#, elixir-autogen, elixir-format
+msgid "the autoresponder uses %{token}, and never repeats this type of field: remove it from the Confirmations template first"
+msgstr ""
+
+#: lib/kiln_cms/cms/validations/autoresponder_field_in_use.ex
+#, elixir-autogen, elixir-format
+msgid "the autoresponder uses %{token}, and only the form's first email field is filled in there: remove it from the Confirmations template first"
 msgstr ""
 
 #: lib/kiln_cms/cms/validations/autoresponder_field_in_use.ex

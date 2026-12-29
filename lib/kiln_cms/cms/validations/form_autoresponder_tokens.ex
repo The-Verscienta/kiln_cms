@@ -1,11 +1,16 @@
 defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
   @moduledoc """
   Config-time enforcement for `Form.autoresponder_subject`/`.autoresponder_body`
-  (#468): both must use only `Kiln.Tokens` known to this form (its own
-  `[field:<name>]`s, plus `[form-name]`), and — the same "keep the existing
+  (#468): both must use only `Kiln.Tokens` known to this form (a
+  `[field:<name>]` for each of its fields whose value may be repeated, plus
+  `[form-name]`), and — the same "keep the existing
   validation approach" the slug pattern engine already follows — both must be
   non-blank while `autoresponder_enabled` is true. Disabled, they may be
   blank or even reference a token that no longer exists; nothing renders them.
+
+  A token for a field the form does have, but whose value is never repeated in
+  this mail (`KilnCMS.Forms.Autoresponder.echoable?/2`: text a visitor types),
+  is refused with a reason of its own, apart from an unknown token's.
 
   Only runs when this changeset actually touches one of the three
   autoresponder attributes. Without that guard, saving an unrelated tab
@@ -22,7 +27,7 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
   template there would let a stale token left by an earlier delete refuse
   the rename of a different field.
 
-  Both refusals are translated here, in the acting admin's locale (#2561); the
+  The refusals are translated here, in the acting admin's locale (#2561); the
   token lists are interpolated, not translated. The errors' `field`s stay
   `:autoresponder_subject`/`:autoresponder_body`:
   `KilnCMS.Forms.Duplicate` matches on them.
@@ -68,35 +73,50 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokens do
   defp check_templates(_changeset, _subject, _body, false), do: :ok
 
   defp check_templates(changeset, subject, body, true) do
-    definitions =
-      Autoresponder.definitions_for_form(
-        changeset.data.id,
-        Ash.Changeset.get_attribute(changeset, :name) || "",
-        false,
-        changeset.tenant
-      )
+    fields = Autoresponder.fields_for_form(changeset.data.id, changeset.tenant)
+    name = Ash.Changeset.get_attribute(changeset, :name) || ""
+    definitions = Autoresponder.definitions(fields, name, false)
 
-    with :ok <- check_tokens(:autoresponder_subject, subject, definitions) do
-      check_tokens(:autoresponder_body, body, definitions)
+    with :ok <- check_tokens(:autoresponder_subject, subject, fields, definitions) do
+      check_tokens(:autoresponder_body, body, fields, definitions)
     end
   end
 
-  defp check_tokens(_field, nil, _definitions), do: :ok
-
-  defp check_tokens(field, value, definitions) do
+  defp check_tokens(field, value, fields, definitions) do
     case Tokens.validate(value, definitions) do
       :ok ->
         :ok
 
-      {:error, unknown} ->
+      {:error, refused} ->
+        withheld = Autoresponder.withheld_tokens(value, fields)
+        unknown = Enum.reject(refused, &(&1 in withheld))
+        supported = token_list(Tokens.names(definitions))
+
+        # Both, when the template holds both: one error each.
         {:error,
-         field: field,
-         message:
-           gettext("unknown token(s) %{unknown} — supported: %{supported}",
-             unknown: token_list(unknown),
-             supported: token_list(Tokens.names(definitions))
-           )}
+         for message <- [withheld(withheld, supported), unknown(unknown, supported)], message do
+           [field: field, message: message]
+         end}
     end
+  end
+
+  defp withheld([], _supported), do: nil
+
+  defp withheld(tokens, supported) do
+    gettext(
+      "%{withheld} can't be used: this email never repeats text a visitor typed — supported: %{supported}",
+      withheld: token_list(tokens),
+      supported: supported
+    )
+  end
+
+  defp unknown([], _supported), do: nil
+
+  defp unknown(tokens, supported) do
+    gettext("unknown token(s) %{unknown} — supported: %{supported}",
+      unknown: token_list(tokens),
+      supported: supported
+    )
   end
 
   defp token_list(names), do: Enum.map_join(names, ", ", &"[#{&1}]")

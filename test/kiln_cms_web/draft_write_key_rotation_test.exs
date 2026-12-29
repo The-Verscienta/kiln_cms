@@ -301,6 +301,24 @@ defmodule KilnCMSWeb.DraftWriteKeyRotationTest do
       end)
     end
 
+    test "an owner whose site can't be read: no other site's event, and the plain mail", ctx do
+      age(ctx.new_id)
+      flush_mail()
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+            assert :reuse_detected = ApiKeyReuse.check(ctx.secret)
+          end)
+        end)
+
+      assert log =~ "mailing the platform admins directly"
+      assert reuse_events() == []
+      assert [] = live_in(ctx.key.id)
+      drain_oban()
+      assert_email_sent(fn mail -> mail.subject =~ "was used after it was rotated" end)
+    end
+
     test "a dead lineage alarms nobody: repeats send no more mail", ctx do
       age(ctx.new_id)
 

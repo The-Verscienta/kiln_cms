@@ -149,6 +149,29 @@ defmodule KilnCMSWeb.ContentEditorBodyUploadTest do
       assert [%{filename: "late.png"}] = CMS.list_media_items!(actor: admin)
     end
 
+    # `KilnCMSWeb.AccessHold`.
+    test "a picture that arrives while the person's access can't be read is stored once it can be",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      pg = page(admin)
+      {lv, _html} = open(conn, authed_user(:editor), pg)
+      input = png_input(lv, "late.png")
+
+      KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+        render_upload(input, "late.png")
+        render(lv)
+      end)
+
+      assert_push_event(lv, "kiln:undecided", _payload)
+      assert CMS.list_media_items!(actor: admin) == []
+
+      send(lv.pid, :kiln_access_check)
+      render(lv)
+      render(lv)
+      assert [%{filename: "late.png"}] = CMS.list_media_items!(actor: admin)
+      refute render(lv) =~ "Couldn&#39;t upload"
+    end
+
     test "a dropped image stands in the list while it uploads, then becomes an image block after its anchor",
          %{conn: conn} do
       admin = authed_user(:admin)

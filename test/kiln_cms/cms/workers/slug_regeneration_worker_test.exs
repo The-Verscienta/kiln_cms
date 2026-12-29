@@ -101,6 +101,27 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorkerTest do
     assert_received {:slug_regen_canceled, :not_an_admin}
   end
 
+  test "an admin whose tier can't be read: failed, nothing renamed, not called demoted" do
+    page = stale_page(user(:admin))
+    admin = user(:viewer)
+
+    Ash.Seed.seed!(Accounts.OrgMembership, %{
+      organization_id: org_id(),
+      user_id: admin.id,
+      role: :admin
+    })
+
+    assert KilnCMS.Test.FailingReads.error_reads(:org_membership, fn -> perform(admin.id) end) ==
+             {:error,
+              "could not read the account that started the run: KilnCMS.Accounts.Scoping.LookupError"}
+
+    assert slug(page, user(:admin)) == "regen-worker-before"
+    assert_received {:slug_regen_canceled, :actor_unreadable}
+
+    assert :ok = perform(admin.id)
+    assert slug(page, user(:admin)) == "regen-worker-after"
+  end
+
   test "an admin of another site only: canceled, nothing renamed" do
     admin = user(:admin)
     page = stale_page(admin)

@@ -72,7 +72,7 @@ defmodule KilnCMS.Provenance.MlDsaKeyTest do
       {:ok, rsa} = Signing.generate(:rsa)
 
       for pem <- ["not a key", Signing.private_to_pem(rsa)] do
-        store!(public_only(), %{private_key_encrypted: Vault.encrypt(pem)})
+        store!(public_only(), %{private_key_encrypted: Vault.seal(pem)})
         assert_no_key(:rejected)
         Repo.delete_all(SigningKey)
       end
@@ -80,7 +80,7 @@ defmodule KilnCMS.Provenance.MlDsaKeyTest do
 
     @tag :ml_dsa
     test "with another key's private half is :rejected, though both are Kiln's" do
-      other = ml_dsa_key() |> Signing.private_to_pem() |> Vault.encrypt()
+      other = ml_dsa_key() |> Signing.private_to_pem() |> Vault.seal()
       store_pair!(ml_dsa_key(), %{private_key_encrypted: other})
       assert_no_key(:rejected)
     end
@@ -103,6 +103,21 @@ defmodule KilnCMS.Provenance.MlDsaKeyTest do
 
       store!(public_only(), %{private_key_encrypted: "whatever"})
       assert_no_key(:undecryptable)
+    end
+
+    @tag :ml_dsa
+    test "has a private half that opens only as a seal" do
+      row = store_pair!(ml_dsa_key())
+      assert MlDsaKey.status() == :available
+      assert Vault.decrypt(row.private_key_encrypted) == {:error, :decrypt_failed}
+    end
+
+    @tag :ml_dsa
+    test "with the RSA row's sealed key for a private half is :rejected" do
+      {:ok, rsa} = Signing.generate(:rsa)
+      sealed = rsa |> Signing.private_to_pem() |> Vault.seal()
+      store_pair!(ml_dsa_key(), %{private_key_encrypted: sealed})
+      assert_no_key(:rejected)
     end
 
     @tag :ml_dsa

@@ -117,8 +117,9 @@ defmodule KilnCMS.Billing.Providers.Stripe do
       {:ok, %Req.Response{status: status, body: body}} ->
         {:error, {:http_status, status, body}}
 
+      # The client quotes a header it won't send, and one holds the secret key.
       {:error, reason} ->
-        {:error, reason}
+        {:error, KilnCMS.FetchError.strip(reason)}
     end
   end
 

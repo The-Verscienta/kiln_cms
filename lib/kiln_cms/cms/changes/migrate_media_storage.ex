@@ -56,6 +56,18 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   its node is killed or because it runs in a job stopped by its timeout: that
   leaves a file under a random key that no row names.
 
+  ## The public files of a newly restricted item
+
+  Until they are deleted, the original and the poster of an item that was just
+  restricted can be fetched by anyone who has their old addresses. So their
+  delete is not left to this process alone: the job that does it
+  (`KilnCMS.Media.PublicCopyRemoval`) is inserted in the action's transaction
+  (`after_action`), which makes it exist exactly when the write committed. It
+  retries a store that refuses, and says so on the item when it can't. The
+  delete after the commit is still tried here first, so the files normally go
+  at once. The private copy an un-gate leaves behind is nobody's to fetch, and
+  is deleted here only.
+
   Which file to copy, which files to delete and whether the item is moving at
   all are read from the row inside the action, never from the caller's record
   (see `migrate/1`). A poster recorded by a job that finishes after the gate is
@@ -73,7 +85,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   use Ash.Resource.Change
 
   alias KilnCMS.CMS.Changes.LockMediaRow
-  alias KilnCMS.Media.{StoreProbe, VariantFiles}
+  alias KilnCMS.Media.{PublicCopyRemoval, StoreProbe, VariantFiles}
   alias KilnCMS.Storage
 
   require Logger
@@ -90,6 +102,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       changeset
       |> Ash.Changeset.put_context(@copy_key, copy_key(changeset.data))
       |> Ash.Changeset.before_action(&migrate/1)
+      |> Ash.Changeset.after_action(&queue_public_copy_removal/2)
       |> Ash.Changeset.after_transaction(&cleanup_old_blob/2)
       |> Ash.Changeset.after_transaction(&discard_copy/2)
       |> Ash.Changeset.after_transaction(&requeue_poster_if_ungated/2)
@@ -104,6 +117,34 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
   defp mark_volume(_changeset, result) do
     if match?({:ok, _record}, result), do: Storage.LocalVolume.establish_all()
     result
+  end
+
+  # In the transaction, so the job is there if and only if the item was
+  # restricted (see the moduledoc). `changeset.data` is the row as `settle/2`
+  # locked it.
+  defp queue_public_copy_removal(changeset, record) do
+    case earlier_public_keys(changeset.data, record) do
+      [] -> :ok
+      keys -> changeset.data |> PublicCopyRemoval.job(keys) |> Oban.insert!()
+    end
+
+    {:ok, record}
+  end
+
+  # The public files `before` named that `record`, restricted by this write,
+  # no longer does: its original, and what its `variants` listed (a video's
+  # poster, cleared on the way in). `[]` for a write that did not move the
+  # original out of public storage.
+  defp earlier_public_keys(before, record) do
+    if record.audience != :public and is_binary(before.storage_key) and
+         before.storage_key != record.storage_key do
+      [
+        before.storage_key
+        | VariantFiles.keys(before.variants) -- VariantFiles.keys(record.variants)
+      ]
+    else
+      []
+    end
   end
 
   defp copy_key(item), do: Storage.generate_key(item.filename || item.storage_key || "")
@@ -308,7 +349,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
           {:error, "couldn't relocate storage: #{reason}"}
 
         {:error, reason} ->
-          {:error, "couldn't relocate storage: #{inspect(reason)}"}
+          {:error, "couldn't relocate storage: #{inspect(Storage.strip_error(reason))}"}
       end
     after
       File.rm(tmp)
@@ -341,7 +382,7 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       # The log only: a store's answer can name its credentials' account.
       Logger.error(
         "Media #{item.id}: its new copy in #{Storage.describe(item, copy)} could not be " <>
-          "read back, so its audience was not changed: #{inspect(reason)}"
+          "read back, so its audience was not changed: #{inspect(Storage.strip_error(reason))}"
       )
 
       {:error, "its #{copy} copy could not be read back"}
@@ -379,12 +420,13 @@ defmodule KilnCMS.CMS.Changes.MigrateMediaStorage do
       if record.audience == :public do
         VariantFiles.delete(old_key, :private, changeset.data)
       else
-        VariantFiles.delete(old_key, :public, changeset.data)
-        # The row's `variants` were cleared on the way in (#494); the blobs
-        # they named are public objects that outlive the map unless something
-        # deletes them, and this is the same post-commit point the original
-        # is deleted at.
-        VariantFiles.delete_unlisted(changeset.data.variants, record.variants, record)
+        # The original, and the files the row's `variants` named until they
+        # were cleared on the way in (#494). The first try only: the job
+        # queued with the write deletes whatever is left.
+        PublicCopyRemoval.attempt_now(
+          changeset.data,
+          earlier_public_keys(changeset.data, record)
+        )
       end
     end
 

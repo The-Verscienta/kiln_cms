@@ -2822,6 +2822,7 @@ defmodule KilnCMSWeb.EditorLive do
                 <form
                   id="content-columns-form"
                   phx-change="set_columns"
+                  data-writes-at-once
                   phx-auto-recover="ignore"
                   class="space-y-2"
                 >

@@ -27,7 +27,7 @@ defmodule KilnCMSWeb.Plugs.McpSurface do
   media (or anything else guarded this way) as a relationship needs its own
   guard.
 
-  The key is top-level context, not `shared`: a change that builds its own
+  The `kiln_surface` key is top-level context, not `shared`: a change that builds its own
   changeset (the working copy's `:update` probe in
   `KilnCMS.CMS.Changes.StageWorkingFields`) does not carry it, which is what
   lets `save_*_working_copy` validate its held fields through `:update`.
@@ -43,6 +43,7 @@ defmodule KilnCMSWeb.Plugs.McpSurface do
       (Ash.PlugHelpers.get_context(conn) || %{})
       |> Map.merge(KilnCMS.Security.Recorder.context(conn))
       |> Map.put(:kiln_surface, :mcp)
+      |> KilnCMS.CMS.Preparations.CleanFormattedText.mark()
 
     Ash.PlugHelpers.set_context(conn, context)
   end

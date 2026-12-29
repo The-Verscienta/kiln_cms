@@ -50,6 +50,29 @@ defmodule KilnCMS.CMS.FieldRetypeRaceTest do
     assert value(high, ctx) == 7
   end
 
+  test "a first value built as plain text is refused once the field is formatted", ctx do
+    note = field!(%{name: unique("note"), field_type: :text, format: :plain}, ctx.opts)
+    typed = "<p>Hi<script>x</script></p>"
+    [low, high] = posts!([%{note.name => typed}, %{}], ctx.opts)
+
+    blocker = block(low)
+
+    formatting =
+      hold(blocker, fn ->
+        CMS.update_field_definition(note, %{format: :rich, rewrite_at_most: 1}, ctx.opts)
+      end)
+
+    saving =
+      waiting(fn -> CMS.update_post(high, %{custom_fields: %{note.name => typed}}, ctx.opts) end)
+
+    release(blocker)
+
+    assert {:ok, %{format: :rich}} = Task.await(formatting, 10_000)
+    assert stale?(Task.await(saving, 10_000))
+    refute row(low).custom_fields[note.name] =~ "script"
+    refute Map.has_key?(row(high).custom_fields, note.name)
+  end
+
   test "a value saved while the change waits for its row is the one converted", ctx do
     [post] = posts!([%{ctx.count.name => "5"}], ctx.opts)
 

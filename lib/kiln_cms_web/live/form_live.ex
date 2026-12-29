@@ -308,13 +308,25 @@ defmodule KilnCMSWeb.FormLive do
     do: Enum.find_value(socket.assigns.forms, "", &(&1.id == id && &1.name))
 
   # The copy commits either way; its autoresponder only stays off when the
-  # original's template names a field the copy doesn't have (or is blank).
+  # original's template names a field the copy doesn't have or one the email
+  # never repeats (or is blank).
   defp put_autoresponder_note(socket, {:off, []}) do
     put_flash(
       socket,
       :error,
       gettext(
         "The copy's autoresponder stays off: its subject or body is blank. Fill both in the copy's settings to turn it on."
+      )
+    )
+  end
+
+  defp put_autoresponder_note(socket, {:withheld, tokens}) do
+    put_flash(
+      socket,
+      :error,
+      gettext(
+        "The copy's autoresponder stays off: its template uses %{tokens}, and this email never repeats text a visitor typed. Remove it in the copy's settings, then turn the autoresponder on.",
+        tokens: Enum.map_join(tokens, ", ", &"[#{&1}]")
       )
     )
   end

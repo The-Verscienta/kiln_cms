@@ -186,10 +186,19 @@ defmodule KilnCMS.Demo.Blobs do
   # not satisfiable" — it exists, so it isn't missing.
   defp probe(fetch_range, key) do
     case fetch_range.(key, 0, 0) do
-      {:ok, _range} -> :found
-      {:error, {:range_not_satisfiable, _total}} -> :found
-      {:error, :range_not_satisfiable} -> :found
-      {:error, reason} -> if Storage.not_found?(reason), do: :missing, else: {:unchecked, reason}
+      {:ok, _range} ->
+        :found
+
+      {:error, {:range_not_satisfiable, _total}} ->
+        :found
+
+      {:error, :range_not_satisfiable} ->
+        :found
+
+      {:error, reason} ->
+        if Storage.not_found?(reason),
+          do: :missing,
+          else: {:unchecked, Storage.strip_error(reason)}
     end
   rescue
     error -> {:unchecked, Exception.message(error)}

@@ -6,18 +6,23 @@ defmodule KilnCMS.Provenance.Settings do
   can still mount one (`KILN_PROVENANCE_KEY_FILE`, or the
   `KILN_PROVENANCE_PRIVATE_KEY` variable the compiled config names), and that
   wins. A fresh install that sets neither gets one from `/setup`: an RSA-2048
-  PEM generated here and stored AES-256-GCM-encrypted under
-  `secret_key_base` (`KilnCMS.Keys.Vault`), the same at-rest model as the
-  database-provider DKIM key, and rotated with it by
+  PEM generated here and stored sealed under `secret_key_base`
+  (`KilnCMS.Keys.Vault.seal/1`) in `sealed_private_key`, and rotated with it by
   `mix kiln.vault.reencrypt`.
+
+  Releases up to 1.18.1 stored it in `private_key_encrypted` instead. Such a key is
+  refused (`KilnCMS.Provenance.StoredRsaKey`) until an operator has it accepted by
+  its id, which is what `:trust` does. That column is empty from then on. It can't
+  be `NULL`, and it stays because those releases read it.
 
   There is no rotate action on purpose. The row holds one key, and history
   anchors, checkpoints and version signatures rest on it as well as manifests.
   An operator who wants another key mounts it: this one then stays here, and
   `KilnCMS.Provenance.KeyRegistry` lists it as retired, so what it signed keeps
-  verifying. If no secret opens it any more, register its public half
-  (`public_key_pem`) only after checking its key id against a copy kept outside
-  the database (`docs/provenance.md`). The ML-DSA-65 keys are in
+  verifying, once it is accepted if it came from an earlier release. If no secret
+  opens it any more, register its public half (`public_key_pem`) only after
+  checking its key id against a copy kept outside the database
+  (`docs/provenance.md`). The ML-DSA-65 keys are in
   `KilnCMS.Provenance.SigningKey`, which has a `:rotate`.
 
   The one thing that removes the row is the staging scrub
@@ -34,6 +39,8 @@ defmodule KilnCMS.Provenance.Settings do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias KilnCMS.Provenance.Settings.Changes
+
   postgres do
     table "provenance_settings"
     repo KilnCMS.Repo
@@ -46,16 +53,45 @@ defmodule KilnCMS.Provenance.Settings do
     # that signed manifests is never silently replaced.
     create :generate do
       accept []
-      change KilnCMS.Provenance.Settings.Changes.GenerateKey
+      change Changes.GenerateKey
+    end
+
+    # Accept the stored key, named by the id worked out from it. For one that is
+    # refused (`KilnCMS.Release.trust_provenance_rsa_key/1`).
+    update :trust do
+      accept []
+      require_atomic? false
+
+      argument :key_id, :string,
+        allow_nil?: false,
+        constraints: [max_length: KilnCMS.Limits.identifier()]
+
+      change get_and_lock_for_update()
+      change Changes.TrustKey
+
+      change {KilnCMS.Security.Changes.Record,
+              type: :provenance_key_trusted,
+              scope: :instance,
+              mode: :in_transaction,
+              target: &__MODULE__.target/2,
+              metadata: &__MODULE__.metadata/2}
     end
   end
 
   policies do
     # PLATFORM-admin only: tenant-less, like `Mail.Settings` (#419). `/setup`
     # generates the key as the admin it has just created.
-    policy always() do
+    policy action([:read, :generate]) do
       authorize_if KilnCMS.Accounts.Checks.PlatformAdmin
     end
+
+    # The operator's at a shell on the server, and nobody's in the console: a
+    # platform admin's account must not be enough to have a key accepted.
+    policy action(:trust) do
+      authorize_if {KilnCMS.Checks.SystemActor, subsystem: :release_provenance_keys}
+    end
+
+    # Any action not named above matches no policy and is forbidden.
   end
 
   attributes do
@@ -68,8 +104,15 @@ defmodule KilnCMS.Provenance.Settings do
       writable? false
     end
 
+    # Only a key from release 1.18.1 or earlier. Otherwise empty (`<<>>`).
     attribute :private_key_encrypted, KilnCMS.Keys.Vault.Ciphertext do
       allow_nil? false
+      sensitive? true
+      writable? false
+    end
+
+    # `nil` until a key from an earlier release is accepted.
+    attribute :sealed_private_key, KilnCMS.Keys.Vault.Seal do
       sensitive? true
       writable? false
     end
@@ -94,4 +137,11 @@ defmodule KilnCMS.Provenance.Settings do
   identities do
     identity :singleton_row, [:singleton]
   end
+
+  @doc false
+  def target(row, _changeset), do: {"provenance_settings", row.id}
+
+  @doc false
+  # Only a shell on the server gets this far, and there is nobody to name there.
+  def metadata(row, _changeset), do: %{key_id: row.key_id, via: "release"}
 end

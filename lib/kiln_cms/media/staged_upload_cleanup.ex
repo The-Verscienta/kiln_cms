@@ -59,7 +59,7 @@ defmodule KilnCMS.Media.StagedUploadCleanup do
   def perform(%Oban.Job{args: %{"key" => "direct-uploads/" <> _ = key} = args}) do
     case KilnCMS.Storage.delete_private(key, store(args)) do
       :ok -> :ok
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, KilnCMS.Storage.strip_error(reason)}
     end
   end
 

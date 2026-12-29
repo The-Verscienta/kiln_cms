@@ -695,6 +695,7 @@ defmodule KilnCMS.CMS do
       define :excuse_media_strip_attempt, action: :excuse_strip_attempt
       define :list_media_strip_due, action: :strip_due, args: [:requested_before, :now]
       define :release_media_quarantine, action: :release_quarantine
+      define :note_media_public_copies, action: :note_public_copies
       define :adopt_media_item_into_image_backend, action: :adopt_into_image_backend
       define :list_expired_quarantined_media, action: :quarantine_expired, args: [:cutoff]
       define :purge_quarantined_media_item, action: :purge_quarantined

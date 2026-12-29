@@ -75,10 +75,14 @@ defmodule KilnCMS.Search.Warmup do
         Logger.info("search warm-up done in #{System.monotonic_time(:millisecond) - started} ms")
 
       {:ok, {:error, reason}} ->
-        Logger.warning("search warm-up failed, serving anyway: #{inspect(reason)}")
+        Logger.warning(
+          "search warm-up failed, serving anyway: #{KilnCMS.FetchError.describe(reason)}"
+        )
 
       {:exit, reason} ->
-        Logger.warning("search warm-up crashed, serving anyway: #{inspect(reason)}")
+        Logger.warning(
+          "search warm-up crashed, serving anyway: #{KilnCMS.FetchError.describe(reason)}"
+        )
 
       nil ->
         Logger.warning("search warm-up passed #{timeout()} ms, serving anyway")

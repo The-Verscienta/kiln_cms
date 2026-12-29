@@ -230,7 +230,8 @@ defmodule KilnCMS.Accounts.SiteSso do
   rescue
     # Assent raises on some malformed provider answers (a JWKS entry JOSE
     # cannot read, say). A provider's bad answer is a failed sign-in, not a 500.
-    exception -> {:error, {:provider, Exception.message(exception)}}
+    # Only what it raised: the message can quote the answer or the request.
+    exception -> {:error, {:provider, KilnCMS.FetchError.describe(exception)}}
   end
 
   defp assent_config(provider, discovery, redirect_uri) do

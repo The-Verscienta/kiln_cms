@@ -142,7 +142,8 @@ Move everything off an audience before you take it out of the list. Whatever
 still holds it keeps loading, and so do the pages that list it, but it fails
 closed:
 
-- **A document or a file** is read by staff only.
+- **A document or a file** is read by staff only, and a document has no paywall
+  teaser.
 - **A tier** grants nothing and isn't sold: the join page leaves it out and
   checkout refuses it. Someone who already pays for it keeps paying, and a
   checkout already open can still be paid, so retire the tier and sort these out
@@ -152,13 +153,44 @@ closed:
 - **A person who has it** can open nothing with it. If they paid for it and their
   membership ends meanwhile, it is taken off their account for good.
 
-The tier table's constraint lists the audiences too, so the migration that
-narrows it fails while any tier, retired ones included, still holds the old one.
-A tier's audience can't be changed, and a tier that has ever had a member can't be
-deleted. If such a tier holds the audience, retire the tier and keep the audience
-in the list.
+1. **Find what holds it.** The database is the quickest place to look. For an
+   audience called `premium`, on an installation with only the built-in types
+   and types made in the console:
 
-If you removed an audience too early, put it back in the list and rebuild.
+   ```sql
+   SELECT 'page' AS kind, org_id, id, title AS name FROM pages WHERE audience = 'premium'
+   UNION ALL SELECT 'post', org_id, id, title FROM posts WHERE audience = 'premium'
+   UNION ALL SELECT 'entry', org_id, id, title FROM entries WHERE audience = 'premium'
+   UNION ALL SELECT 'file', org_id, id, filename FROM media_items WHERE audience = 'premium'
+   UNION ALL SELECT 'segment', org_id, id, name FROM newsletter_segments WHERE audience = 'premium'
+   UNION ALL SELECT 'tier', org_id, id, name FROM billing_membership_tiers WHERE audience = 'premium';
+   ```
+
+   Add a line for each content type your project defines in code. The list
+   includes what is in the trash.
+2. **Choose another audience** for each document in the content editor. A file's
+   audience has no field in the console: your project's own code
+   changes it, with `KilnCMS.CMS.update_media_item/3`.
+3. **Deal with the tiers.** The table's `CHECK` constraint lists the audiences, so
+   a migration that narrows it fails while any tier, retired ones included,
+   still holds the old one, and a tier's audience can't be changed. Delete the
+   tier on `/editor/billing`, which deletes its newsletter segment too. A tier
+   that has members, past ones included, can't be deleted: retire it and keep the
+   audience in the list.
+4. **Take it out of the list**, recompile, run `mix ash.codegen` and
+   `mix ash.migrate`, and deploy.
+
+If you removed an audience too early, put it back in the list and rebuild. Until
+then the editor's **Audience** select still shows the stored value, and saving
+other changes keeps it. Duplicating, translating or importing such a document,
+or restoring one of its versions, is refused until you choose an audience from
+the list. An audience a person holds is dropped the next time their audiences are
+changed or their paid membership starts or ends, and the
+[security log](security-events.md#what-is-recorded) names it.
+
+**If an audience was removed on 1.18 or earlier,** check the audience of the
+documents edited since, and set it again where it's wrong. The upgrade doesn't
+change it for you.
 
 ## The provider seam
 

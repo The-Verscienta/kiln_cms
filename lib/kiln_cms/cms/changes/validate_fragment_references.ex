@@ -37,6 +37,7 @@ defmodule KilnCMS.CMS.Changes.ValidateFragmentReferences do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.Blocks.Columns
   alias KilnCMS.Blocks.Fragment
   alias KilnCMS.CMS.ContentTypes
@@ -122,7 +123,9 @@ defmodule KilnCMS.CMS.Changes.ValidateFragmentReferences do
     # A malformed id (an importer's junk, a hand-crafted API payload) is a
     # miss, not a 500 on a content write — `Fragments.read_target_live/4`
     # takes the same posture for the same reason.
-    _ -> false
+    error ->
+      Scoping.raise_unreadable(error)
+      false
   end
 
   # Entries share one table (D17): a bare id read could otherwise cross

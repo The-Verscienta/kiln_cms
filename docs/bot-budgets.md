@@ -474,9 +474,10 @@ these steps confirm it can work where you deploy.
    node's `/etc/resolv.conf` (inside a container, the container's), as PTR, A
    and AAAA queries. A firewall or network policy that allows only HTTPS out
    blocks them.
-2. **Behind a reverse proxy or a load balancer, set `TRUSTED_PROXIES`** (or, on
-   Fly.io, Railway or DigitalOcean App Platform, `CLIENT_IP_HEADER`); see
-   [Environment variables](environment-variables.md#server-and-networking).
+2. **Behind a reverse proxy or a load balancer, list every hop in
+   `TRUSTED_PROXIES`**, private addresses included (or, on Fly.io, Railway or
+   DigitalOcean App Platform, set `CLIENT_IP_HEADER`); see
+   [Behind your own proxy](deploy-platforms.md#behind-your-own-proxy).
    Without it every request seems to come from the proxy, which is not a
    crawler's address, so no claim can be checked. Claims then stay "not
    proven": they keep the search-engine ceiling up to the browser limit, but a

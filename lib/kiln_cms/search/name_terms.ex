@@ -223,24 +223,34 @@ defmodule KilnCMS.Search.NameTerms do
     |> Ash.Query.new()
     |> Ash.Query.filter(state == :published)
     |> Ash.Query.select([:id])
-    |> Ash.Query.calculate(:name_terms_names, {:array, :string}, name_texts(names))
+    |> Ash.Query.calculate(
+      :name_terms_names,
+      {:array, :string},
+      name_texts(names, resource, org_id)
+    )
     # authorize?: false — terms only steer rewrites; the compound leg reads under the caller's policies
     |> Ash.read!(tenant: org_id, authorize?: false)
     |> Enum.flat_map(&(&1.calculations.name_terms_names || []))
     |> Enum.reject(&is_nil/1)
   end
 
-  defp name_texts(names) do
+  # Each flagged field is read from `NameFields.row_fields/3`: on the shared
+  # entry tier, a row's own `custom_fields` only where its type flags the
+  # field. A same-named field of another dynamic type may be private, and
+  # its value must not become a name term.
+  defp name_texts(names, resource, org_id) do
     Enum.reduce(names, expr(fragment("ARRAY[lower(unaccent(?))]", title)), fn name, acc ->
+      fields = KilnCMS.CMS.NameFields.row_fields(resource, org_id, name)
+
       expr(
         fragment(
           "? || coalesce((SELECT array_agg(lower(unaccent(value))) FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(? -> ?::text) = 'array' THEN ? -> ?::text ELSE jsonb_build_array(coalesce(? ->> ?::text, '')) END)), ARRAY[]::text[])",
           ^acc,
-          custom_fields,
+          ^fields,
           ^name,
-          custom_fields,
+          ^fields,
           ^name,
-          custom_fields,
+          ^fields,
           ^name
         )
       )

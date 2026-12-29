@@ -108,6 +108,102 @@ defmodule KilnCMS.CMS.DynamicDefaultsTest do
     end
   end
 
+  # The pair no save allows, as an older release could store it.
+  defp stored_public_copy!(admin) do
+    src = field!(admin, %{name: name("src")})
+    copy = field!(admin, %{name: name("c"), default_source: :copy_of, default_field: src.name})
+    Ash.Seed.update!(src, %{private: true})
+    {src, copy}
+  end
+
+  describe "a source that turns private" do
+    test "is refused while a public field copies it", %{admin: admin} do
+      src = field!(admin, %{name: name("src")})
+
+      copy =
+        field!(admin, %{
+          name: name("c"),
+          label: "Teaser",
+          default_source: :copy_of,
+          default_field: src.name
+        })
+
+      assert message(fn ->
+               CMS.update_field_definition!(src, %{private: true}, actor: admin)
+             end) =~ "the public field Teaser copies it"
+
+      # Any other edit of the source still saves.
+      assert %{label: "Renamed"} =
+               CMS.update_field_definition!(src, %{label: "Renamed"}, actor: admin)
+
+      CMS.update_field_definition!(copy, %{private: true}, actor: admin)
+
+      src = CMS.get_field_definition!(src.id, actor: admin)
+      assert %{private: true} = CMS.update_field_definition!(src, %{private: true}, actor: admin)
+    end
+
+    test "can't take a name that a public field's default still holds", %{admin: admin} do
+      src = field!(admin, %{name: name("src")})
+      field!(admin, %{name: name("c"), default_source: :copy_of, default_field: src.name})
+      CMS.destroy_field_definition!(src, actor: admin)
+
+      assert message(fn -> field!(admin, %{name: src.name, private: true}) end) =~ "copies it"
+
+      other = field!(admin, %{name: name("other"), private: true})
+
+      assert message(fn ->
+               CMS.update_field_definition!(other, %{name: src.name}, actor: admin)
+             end) =~ "copies it"
+
+      assert %{private: false} = field!(admin, %{name: src.name})
+    end
+
+    test "copies nothing into a public field stored before that", %{admin: admin} do
+      {src, copy} = stored_public_copy!(admin)
+
+      post = create!(admin, %{src.name => "secret"})
+      assert post.custom_fields[src.name] == "secret"
+      refute post.custom_fields[copy.name]
+
+      # The writer's own value is theirs to give.
+      set = create!(admin, %{src.name => "secret", copy.name => "shown"})
+      assert set.custom_fields[copy.name] == "shown"
+    end
+
+    test "its own dynamic default is not copied either", %{admin: admin} do
+      src =
+        field!(admin, %{name: name("src"), field_type: :datetime, default_source: :now})
+
+      copy =
+        field!(admin, %{
+          name: name("c"),
+          field_type: :datetime,
+          default_source: :copy_of,
+          default_field: src.name
+        })
+
+      Ash.Seed.update!(src, %{private: true})
+
+      post = create!(admin, %{})
+      assert post.custom_fields[src.name]
+      refute post.custom_fields[copy.name]
+    end
+
+    test "a private field may still copy it", %{admin: admin} do
+      src = field!(admin, %{name: name("src"), private: true})
+
+      copy =
+        field!(admin, %{
+          name: name("c"),
+          private: true,
+          default_source: :copy_of,
+          default_field: src.name
+        })
+
+      assert create!(admin, %{src.name => "kept"}).custom_fields[copy.name] == "kept"
+    end
+  end
+
   describe "on create" do
     test "today and now fill a blank or absent field; a supplied value wins", %{admin: admin} do
       day = field!(admin, %{name: name("day"), field_type: :date, default_source: :today})

@@ -693,6 +693,7 @@ defmodule KilnCMSWeb.SeoBulkLive do
           id="seo-bulk-form"
           phx-change="edit"
           phx-submit="save"
+          data-drafts={to_string(@offset > 0 and @dirty_count > 0)}
         >
           <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-base-100/90 py-2 backdrop-blur">
             <p class="text-sm text-base-content/70">

@@ -51,6 +51,7 @@ defmodule KilnCMS.Security.Posture.Registry do
 
   require Logger
 
+  alias KilnCMS.FetchError
   alias KilnCMS.Security.Posture.Checks
 
   @core [
@@ -60,6 +61,7 @@ defmodule KilnCMS.Security.Posture.Registry do
     Checks.SecurityAlerts,
     Checks.AdminAllowlist,
     Checks.BreachedPasswords,
+    Checks.SiteHumanVerification,
     Checks.OperatorSecondFactor,
     Checks.Transport,
     Checks.PostQuantum,
@@ -174,9 +176,15 @@ defmodule KilnCMS.Security.Posture.Registry do
   follow them, and its `Logger.metadata/0` (#3846), so what a plugin logs
   keeps the request's `request_id`. `read/1` keeps its supervised tasks: it
   also needs to know when no task is free.
+
+  `why` names what a function raised, threw or exited with, not its message,
+  which can quote a request (`KilnCMS.FetchError.crash/2`). With
+  `messages: true` it is `KilnCMS.FetchError.crash_message/2`: for
+  `mix kiln.plugins.doctor` alone, which shows it to the plugin's author.
   """
-  @spec bounded_read([(-> term())], pos_integer()) :: [bounded()]
-  def bounded_read(funs, timeout \\ @describe_timeout) when is_list(funs) do
+  @spec bounded_read([(-> term())], pos_integer(), keyword()) :: [bounded()]
+  def bounded_read(funs, timeout \\ @describe_timeout, opts \\ []) when is_list(funs) do
+    say = if opts[:messages], do: &FetchError.crash_message/2, else: &FetchError.crash/2
     caller = self()
     callers = [caller | Process.get(:"$callers", [])]
     metadata = Logger.metadata()
@@ -186,16 +194,16 @@ defmodule KilnCMS.Security.Posture.Registry do
         ref = make_ref()
 
         {pid, monitor} =
-          spawn_monitor(fn -> reader(caller, ref, {callers, metadata}, timeout, fun) end)
+          spawn_monitor(fn -> reader(caller, ref, {callers, metadata, say}, timeout, fun) end)
 
         {ref, pid, monitor}
       end)
 
     deadline = System.monotonic_time(:millisecond) + timeout
-    Enum.map(started, &collect(&1, deadline))
+    Enum.map(started, &collect(&1, deadline, say))
   end
 
-  defp reader(caller, ref, {callers, metadata}, timeout, fun) do
+  defp reader(caller, ref, {callers, metadata, say}, timeout, fun) do
     Process.put(:"$callers", callers)
     Logger.metadata(metadata)
     {:ok, timer} = :timer.kill_after(timeout)
@@ -204,14 +212,14 @@ defmodule KilnCMS.Security.Posture.Registry do
       try do
         {:ok, fun.()}
       catch
-        kind, reason -> {:error, {:crashed, crash(kind, reason)}}
+        kind, reason -> {:error, {:crashed, crash(kind, reason, say)}}
       end
 
     :timer.cancel(timer)
     send(caller, {ref, result})
   end
 
-  defp collect({ref, pid, monitor}, deadline) do
+  defp collect({ref, pid, monitor}, deadline, say) do
     wait = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
@@ -220,7 +228,7 @@ defmodule KilnCMS.Security.Posture.Registry do
         result
 
       {:DOWN, ^monitor, :process, _pid, reason} ->
-        down(reason)
+        down(reason, say)
     after
       wait ->
         Process.exit(pid, :kill)
@@ -238,13 +246,11 @@ defmodule KilnCMS.Security.Posture.Registry do
   end
 
   # Its own kill timer fired first.
-  defp down(:killed), do: {:error, :timeout}
-  defp down(reason), do: {:error, {:crashed, crash(:exit, reason)}}
+  defp down(:killed, _say), do: {:error, :timeout}
+  defp down(reason, say), do: {:error, {:crashed, crash(:exit, reason, say)}}
 
-  defp crash(:error, reason),
-    do: "raised " <> Exception.message(Exception.normalize(:error, reason, []))
-
-  defp crash(kind, reason), do: "#{kind}: #{inspect(reason, limit: 5, printable_limit: 80)}"
+  defp crash(:error, reason, say), do: "raised " <> say.(:error, reason)
+  defp crash(kind, reason, say), do: say.(kind, reason)
 
   @doc """
   What `plugin` contributes. Tolerant: no callback (an older SDK), a raising
@@ -383,7 +389,7 @@ defmodule KilnCMS.Security.Posture.Registry do
   defp describe(module) do
     Kiln.Security.Check.describe(module)
   catch
-    kind, reason -> {:error, ["reading it failed with #{kind}: #{inspect(reason, limit: 5)}"]}
+    kind, reason -> {:error, ["reading it failed: " <> FetchError.crash(kind, reason)]}
   end
 
   # Runs each group's `fun` in its own task and answers, in order, `{:ok,
@@ -413,7 +419,7 @@ defmodule KilnCMS.Security.Posture.Registry do
           {:ok, list} -> {:ok, list}
           nil -> unread(label, :timeout, "it took longer than #{timeout} ms")
           {:exit, :killed} -> unread(label, :timeout, "it took longer than #{timeout} ms")
-          {:exit, reason} -> unread(label, :crashed, "it failed: #{inspect(reason, limit: 5)}")
+          {:exit, reason} -> unread(label, :crashed, "it failed: #{FetchError.describe(reason)}")
         end
     end)
   end

@@ -7,7 +7,12 @@ defmodule KilnCMSWeb.GraphqlSchema do
   # GraphQL surface purely via `config/project.exs` — no core edit. The default
   # keeps a clean core build referencing only domains that exist in this repo.
   use AshGraphql,
-    domains: Application.compile_env(:kiln_cms, :content_domains, [KilnCMS.CMS])
+    domains: Application.compile_env(:kiln_cms, :content_domains, [KilnCMS.CMS]),
+    action_middleware: [{KilnCMSWeb.Graphql.MembershipCheck, []}]
+
+  # A mutation pays for the `customFilter` / `customWhere` it takes, as a list
+  # does: ash_graphql has no `complexity` option for one.
+  @pipeline_modifier KilnCMSWeb.GraphqlLimits.MutationPrice
 
   require KilnCMSWeb.Graphql.ContentRecord.Notation
   require KilnCMSWeb.Graphql.ReferenceWrites.Notation
@@ -185,7 +190,13 @@ defmodule KilnCMSWeb.GraphqlSchema do
   @impl Absinthe.Schema
   def context(context) do
     ash_context = Map.get(context, :context) || %{}
-    Map.put(context, :context, Map.put(ash_context, :kiln_api_surface, :graphql))
+
+    ash_context =
+      ash_context
+      |> Map.put(:kiln_api_surface, :graphql)
+      |> KilnCMS.CMS.Preparations.CleanFormattedText.mark()
+
+    Map.put(context, :context, ash_context)
   end
 
   mutation do

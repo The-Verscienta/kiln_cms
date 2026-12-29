@@ -38,6 +38,7 @@ defmodule KilnCMS.Backups.Destination.Answers do
   """
 
   alias KilnCMS.Backups.DestinationConfig.Fields
+  alias KilnCMS.FetchError
   alias KilnCMS.Security.Posture.Registry
 
   # How long the plugins' callbacks get, all at once: they are constant, or
@@ -180,7 +181,10 @@ defmodule KilnCMS.Backups.Destination.Answers do
     end)
   end
 
-  @doc "An unread callback in the words of `mix kiln.plugins.doctor`."
+  @doc """
+  An unread callback in the words of `mix kiln.plugins.doctor`, but for the
+  message of what it raised, which is for that task alone: this is logged.
+  """
   @spec describe(unread()) :: String.t()
   def describe(%{callback: callback, why: :timed_out}),
     do: "#{callback}/0 did not answer within #{timeout()} ms"
@@ -196,18 +200,16 @@ defmodule KilnCMS.Backups.Destination.Answers do
     Process.flag(:trap_exit, true)
     fun.()
   rescue
-    error -> {:failed, "crashed (raised #{Exception.message(error)})"}
+    error -> {:failed, "crashed (raised #{FetchError.crash(:error, error)})"}
   catch
     :exit, reason ->
       if own_timeout?(reason),
         do: :timed_out,
-        else: {:failed, "crashed (exit: #{brief(reason)})"}
+        else: {:failed, "crashed (#{FetchError.crash(:exit, reason)})"}
 
     :throw, value ->
-      {:failed, "crashed (throw: #{brief(value)})"}
+      {:failed, "crashed (#{FetchError.crash(:throw, value)})"}
   end
-
-  defp brief(term), do: inspect(term, limit: 5, printable_limit: 80)
 
   # Its own wait ran out before ours: `GenServer.call/3` and `Task.await/2`
   # exit with `{:timeout, call}`, and awaiting a task that did wraps it once

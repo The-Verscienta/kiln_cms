@@ -11,6 +11,8 @@ defmodule Rankscore.Sync do
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
+  alias KilnCMS.ErrorSummary
+  alias KilnCMS.FetchError
   alias KilnCMS.Media.Ingest
   alias Rankscore.Client
   alias Rankscore.Config
@@ -134,10 +136,10 @@ defmodule Rankscore.Sync do
     error ->
       Logger.error(
         "RankScore article #{row.article_id}: " <>
-          Exception.format(:error, error, __STACKTRACE__)
+          describe(error) <> "\n" <> ErrorSummary.stacktrace(__STACKTRACE__)
       )
 
-      fail(row, "the import crashed: #{Exception.message(error)}", context)
+      fail(row, "the import crashed: #{describe(error)}", context)
   end
 
   defp create_draft(row, attrs, note, context) do
@@ -204,7 +206,7 @@ defmodule Rankscore.Sync do
     error ->
       Logger.error(
         "RankScore article #{row.article_id}: " <>
-          Exception.format(:error, error, __STACKTRACE__)
+          describe(error) <> "\n" <> ErrorSummary.stacktrace(__STACKTRACE__)
       )
   end
 
@@ -282,8 +284,25 @@ defmodule Rankscore.Sync do
   defp describe({:http_status, status}), do: "the server answered #{status}"
   defp describe({:request_failed, reason}), do: "the request failed: #{reason}"
   defp describe(reason) when is_binary(reason), do: reason
-  defp describe(error) when is_exception(error), do: Exception.message(error)
-  defp describe(other), do: inspect(other)
+  # `Ingest`'s own words: it takes the kind of error, not its message.
+  defp describe({:unsafe_url, reason}) when is_binary(reason), do: "the URL #{reason}"
+  defp describe({:fetch_crashed, kind}) when is_binary(kind), do: "the fetch crashed: #{kind}"
+
+  # Ash's own message says what is wrong with the post. Any other exception's
+  # may quote a request, whose headers hold the API key, or a row.
+  defp describe(error) when is_exception(error) do
+    case FetchError.strip_client(error) do
+      ^error ->
+        if ErrorSummary.foreign?(error),
+          do: ErrorSummary.describe(error),
+          else: Exception.message(error)
+
+      stripped ->
+        FetchError.message(stripped)
+    end
+  end
+
+  defp describe(other), do: FetchError.describe(other)
 
   defp clip(text), do: String.slice(text, 0, @note_length)
 end

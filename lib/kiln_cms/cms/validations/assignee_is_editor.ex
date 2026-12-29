@@ -24,6 +24,9 @@ defmodule KilnCMS.CMS.Validations.AssigneeIsEditor do
   The tier is half the question. `AssigneeReadsContentType` asks the other
   half: whether the assignee's editorial read scope covers the task's content
   type, so a task on a page is not handed to an editor scoped to posts.
+
+  An assignee who cannot be read is that error, not "must be an editor": the
+  task is still refused, and a caller that can try again knows it may.
   """
   use Ash.Resource.Validation
 
@@ -34,28 +37,25 @@ defmodule KilnCMS.CMS.Validations.AssigneeIsEditor do
   def validate(changeset, _opts, _context) do
     assignee_id = Ash.Changeset.get_attribute(changeset, :assignee_id)
 
-    cond do
-      is_nil(assignee_id) ->
-        :ok
-
-      editor_or_admin?(assignee_id, changeset) ->
-        :ok
-
-      true ->
-        {:error, field: :assignee_id, message: "must be an editor or admin"}
+    case assignee_id && editor_or_admin(assignee_id, changeset) do
+      nil -> :ok
+      {:ok, true} -> :ok
+      {:ok, false} -> {:error, field: :assignee_id, message: "must be an editor or admin"}
+      {:error, error} -> {:error, error}
     end
   end
 
-  defp editor_or_admin?(user_id, changeset) do
+  defp editor_or_admin(user_id, changeset) do
     # authorize?: false — kept on purpose (#1659). The caller is an editor
     # assigning a task to SOMEONE ELSE, and `User` is readable only by its
     # owner, so a caller-actor read would refuse every assignee but themselves.
     # A system grant on `User` would be a standing read of every account on
     # the deployment, for one primary-key lookup. The bypass also cannot fail
-    # open: it cannot be refused, and any miss or error below is a rejection.
-    case Ash.get(User, user_id, authorize?: false) do
-      {:ok, user} -> Scoping.effective_tier(user, changeset) in [:editor, :admin]
-      _ -> false
+    # open: it cannot be refused, a miss is a rejection and an error an error.
+    case Ash.get(User, user_id, authorize?: false, not_found_error?: false) do
+      {:ok, nil} -> {:ok, false}
+      {:ok, user} -> {:ok, Scoping.effective_tier(user, changeset) in [:editor, :admin]}
+      {:error, error} -> {:error, error}
     end
   end
 end

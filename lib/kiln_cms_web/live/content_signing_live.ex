@@ -266,6 +266,8 @@ defmodule KilnCMSWeb.ContentSigningLive do
         "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
       )
 
+  defp rsa_text(:unverified, _enabled?), do: ContentSigningPhrases.rsa_unverified()
+
   # Generating is refused while signing is off, so it isn't offered then.
   defp rsa_text(:missing, true),
     do:

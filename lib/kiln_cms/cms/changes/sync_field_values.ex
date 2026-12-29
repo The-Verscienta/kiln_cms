@@ -5,8 +5,8 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   its key, **renaming** one moves the values to the new key, and flipping a
   media, reference or select field's `multiple` flag **reshapes** its values
   between a single value and a list (a gallery, a list of references, several
-  terms). Changing a field's **type** converts its values
-  (`KilnCMS.CMS.FieldRetype`, #3881).
+  terms). Changing a field's **type**, or plain text into formatted text,
+  converts its values (`KilnCMS.CMS.FieldRetype`, #3881).
 
   The first two otherwise leave records holding a key no definition declares, and
   such a key is on borrowed time. `Changes.ApplyCustomFields` folds the stored
@@ -50,6 +50,10 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   than rewriting them in one SQL statement (`KilnCMS.CMS.FieldRetype.Store`),
   because the casts are Elixir, plugin types' included.
 
+    * **Plain text made formatted counts.** The type stays `:text`, but what
+      the field holds is read as HTML from then on, so each value goes through
+      the sanitizer a save would use. The other way round changes nothing: the
+      stored markup is shown as it is.
     * **What would be lost is refused.** A value the new type cannot hold is
       removed, and one that cannot be converted back is rewritten. Either
       refuses the update with exact numbers
@@ -262,16 +266,31 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
   end
 
   @doc """
-  Whether `changeset` changes the type of a field, and so converts its stored
-  values. An item type is no field: it has items, and is always a group.
+  Whether `changeset` changes the type of a field, or makes its plain text
+  formatted, and so converts its stored values. An item type is no field: it
+  has items, and is always a group.
   """
   @spec converts?(Ash.Changeset.t()) :: boolean()
   def converts?(%{action_type: :update} = changeset) do
-    Ash.Changeset.changing_attribute?(changeset, :field_type) and
-      not FieldDefinition.item_type?(changeset.data)
+    not FieldDefinition.item_type?(changeset.data) and
+      (Ash.Changeset.changing_attribute?(changeset, :field_type) or
+         formats?(changeset.data, %{
+           field_type: Ash.Changeset.get_attribute(changeset, :field_type),
+           format: Ash.Changeset.get_attribute(changeset, :format)
+         }))
   end
 
   def converts?(_changeset), do: false
+
+  @doc """
+  Whether changing `from` into `to` makes a plain text field a formatted one:
+  its values were stored as typed, and are read as HTML from then on.
+  """
+  @spec formats?(map(), map()) :: boolean()
+  def formats?(%{field_type: :text} = from, %{field_type: :text} = to),
+    do: not FieldDefinition.sanitized_text?(from) and FieldDefinition.sanitized_text?(to)
+
+  def formats?(_from, _to), do: false
 
   @doc """
   What changing the field `from` into `to` would lose of its stored values
@@ -308,9 +327,23 @@ defmodule KilnCMS.CMS.Changes.SyncFieldValues do
       |> Ash.Changeset.around_transaction(&with_retype_timeout/2)
       |> Ash.Changeset.before_action(&refuse_stale_type/1)
     else
-      changeset
+      refuse_stale_format(changeset)
     end
   end
+
+  # Whether a field made formatted holds plain text to convert is read from the
+  # definition in hand, so one that has changed since it was read is refused
+  # even where that one held no text.
+  defp refuse_stale_format(%{action_type: :update} = changeset) do
+    if Ash.Changeset.changing_attribute?(changeset, :format) and
+         FieldDefinition.sanitized_text?(%{
+           format: Ash.Changeset.get_attribute(changeset, :format)
+         }),
+       do: Ash.Changeset.before_action(changeset, &refuse_stale_type/1),
+       else: changeset
+  end
+
+  defp refuse_stale_format(changeset), do: changeset
 
   defp with_retype_timeout(changeset, callback),
     do: KilnCMS.Repo.with_timeout(@retype_timeout, fn -> callback.(changeset) end)

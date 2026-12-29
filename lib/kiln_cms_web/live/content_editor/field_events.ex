@@ -17,6 +17,9 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
 
   import Phoenix.LiveView, only: [cancel_async: 2, push_event: 3, start_async: 3]
 
+  alias KilnCMS.ErrorSummary
+  alias KilnCMS.FetchError
+
   require Logger
 
   @reply "kiln:field_reply"
@@ -68,7 +71,7 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
 
       {:ok, {ref, other}} ->
         Logger.warning(
-          "handle_input_event/3 for field #{inspect(field)} returned #{inspect(other)}; " <>
+          "handle_input_event/3 for field #{inspect(field)} returned #{FetchError.describe(other)}; " <>
             "expected {:ok, reply} or {:error, message}"
         )
 
@@ -89,7 +92,8 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
     kind, reason ->
       Logger.warning(
         "#{inspect(module)}.handle_input_event/3 for field #{inspect(definition.name)} " <>
-          "failed: " <> Exception.format(kind, reason, __STACKTRACE__)
+          "failed: " <>
+          FetchError.crash(kind, reason) <> "\n" <> ErrorSummary.stacktrace(__STACKTRACE__)
       )
 
       :failed

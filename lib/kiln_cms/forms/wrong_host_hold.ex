@@ -38,8 +38,17 @@ defmodule KilnCMS.Forms.WrongHostHold do
   entry's values, and not the host the provider reported, which anyone can
   choose by solving a check on a site of their own.
 
+  ## When it fails
+
+  The event is written only together with its alert: when the alert can't be
+  claimed (a database error), neither is kept, and the form's next wrong-host
+  hold tries again. An event without its alert would keep that form silent
+  until retention pruned it.
+
   Best effort: called after the entry is stored, and a failure is logged and
-  never reaches the visitor.
+  never reaches the visitor, whose entry stays held as it was. That holds only
+  for a caller outside a transaction, as `KilnCMS.Forms.submit/3` is: inside
+  one, a failure here would roll back the caller's work with it.
   """
 
   require Logger
@@ -63,8 +72,13 @@ defmodule KilnCMS.Forms.WrongHostHold do
       record_once(form)
     end
   rescue
-    error ->
-      failed(error)
+    error -> failed(error)
+  catch
+    # A connection that can't be had exits rather than raises. The visitor's
+    # entry is stored, so nothing here may fail the request. Only the checkout's
+    # inner reason is logged: its arguments carry the query's parameters (#3314).
+    :exit, {reason, {DBConnection.Holder, :checkout, _args}} -> failed(exit_text(reason))
+    :exit, reason -> failed(exit_text(reason))
   end
 
   def record(_form), do: failed(ArgumentError.exception("a form without an id and an org_id"))
@@ -81,11 +95,14 @@ defmodule KilnCMS.Forms.WrongHostHold do
     end
   end
 
+  # `alert_required`: the event is what keeps later holds quiet, so one whose
+  # alert could not be claimed must not be written.
   defp record_event!(form) do
     case Recorder.record(@type_name,
            tenant: form.org_id,
            target_type: "form",
            target_id: form.id,
+           alert_required: true,
            metadata: %{form_id: form.id, form_slug: form.slug}
          ) do
       {:ok, _event} -> :recorded
@@ -105,6 +122,8 @@ defmodule KilnCMS.Forms.WrongHostHold do
     ) != []
   end
 
+  defp exit_text(reason), do: Exception.format_exit(reason)
+
   defp failed(error) do
     Logger.warning(
       "Could not record a form's first wrong-host hold as a security event: " <>
@@ -115,5 +134,6 @@ defmodule KilnCMS.Forms.WrongHostHold do
   end
 
   defp error_term(%{__exception__: true} = error), do: error
+  defp error_term(text) when is_binary(text), do: RuntimeError.exception(text)
   defp error_term(other), do: RuntimeError.exception(inspect(other))
 end

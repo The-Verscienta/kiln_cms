@@ -97,6 +97,7 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
             KILN_METRICS_ENABLED KILN_METRICS_PORT KILN_METRICS_BIND KILN_METRICS_TOKEN
             OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL OTEL_SERVICE_NAME
             PUBLIC_BASE_URL PHX_HOST TENANT_BASE_HOST
+            TRUSTED_PROXIES TRUSTED_PROXY_HEADER
             RENDER_EXTERNAL_HOSTNAME RAILWAY_PUBLIC_DOMAIN FLY_APP_NAME
           ) ++ Map.keys(@prod_env)
 
@@ -479,6 +480,71 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
 
     test "an on-spelling writes on" do
       assert reject_invalid_bearer("true") == true
+    end
+  end
+
+  describe "TRUSTED_PROXIES and TRUSTED_PROXY_HEADER (ADR 0123)" do
+    defp proxies(vars),
+      do: vars |> eval() |> Keyword.fetch!(:kiln_cms) |> Keyword.take(proxy_keys())
+
+    defp proxy_keys, do: [:trusted_proxies, :trusted_proxy_header]
+
+    test "unset: no proxy, and X-Forwarded-For once there is one" do
+      assert Enum.sort(proxies(%{})) ==
+               [trusted_proxies: [], trusted_proxy_header: {:header, "x-forwarded-for"}]
+    end
+
+    test "the list is trimmed and the header name is taken in any case" do
+      config =
+        proxies(%{
+          "TRUSTED_PROXIES" => "10.0.0.0/8, 172.16.0.0/12,\n",
+          "TRUSTED_PROXY_HEADER" => " X-Real-IP "
+        })
+
+      assert config[:trusted_proxies] == ["10.0.0.0/8", "172.16.0.0/12"]
+      assert config[:trusted_proxy_header] == {:header, "x-real-ip"}
+    end
+
+    test "blank is unset; a value with no entry in it is a list that does not parse" do
+      for blank <- ["", " ", "\n"],
+          do: assert(proxies(%{"TRUSTED_PROXIES" => blank})[:trusted_proxies] == [])
+
+      for value <- [",", " , ,\n"] do
+        assert [entry] = proxies(%{"TRUSTED_PROXIES" => value})[:trusted_proxies]
+        assert {:error, _reason} = KilnCMS.Security.Cidr.parse(entry)
+      end
+    end
+
+    test "none, in any case and trimmed, is stored as the one entry none" do
+      for value <- ["none", "NONE", "None", " none ", "none\n"] do
+        assert proxies(%{"TRUSTED_PROXIES" => value})[:trusted_proxies] == ["none"],
+               inspect(value)
+      end
+    end
+
+    test "none beside anything else is a list that does not parse, never none" do
+      for value <- [
+            "none,10.0.0.0/8",
+            "10.0.0.0/8, NONE",
+            "none,",
+            ",none",
+            "none,none",
+            "none x"
+          ] do
+        entries = proxies(%{"TRUSTED_PROXIES" => value})[:trusted_proxies]
+
+        assert entries not in [[], ["none"]], inspect(value)
+
+        assert Enum.any?(entries, &(KilnCMS.Security.Cidr.parse(&1) == {:error, :invalid})),
+               inspect(value)
+      end
+    end
+
+    test "an unknown header boots, and is refused rather than read as the default" do
+      assert {:refused, "true-client-ip", reason} =
+               proxies(%{"TRUSTED_PROXY_HEADER" => "True-Client-IP"})[:trusted_proxy_header]
+
+      assert reason =~ "TRUSTED_PROXY_HEADER"
     end
   end
 

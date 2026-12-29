@@ -142,7 +142,10 @@ defmodule KilnCMS.Media.Derivatives do
       :ok
     else
       error ->
-        Logger.warning("Could not keep media transform #{key}: #{inspect(error)}")
+        Logger.warning(
+          "Could not keep media transform #{key}: #{inspect(Storage.strip_error(error))}"
+        )
+
         :error
     end
   end

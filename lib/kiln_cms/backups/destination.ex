@@ -37,6 +37,7 @@ defmodule KilnCMS.Backups.Destination do
   alias KilnCMS.Backups.{Artifact, DestinationConfig, RcloneRemote, Redact, RunDestination}
   alias KilnCMS.Backups.Destination.{Answers, Local, Rclone, S3, Sftp, Webdav}
   alias KilnCMS.Backups.DestinationConfig.Fields
+  alias KilnCMS.FetchError
 
   require Logger
 
@@ -1066,8 +1067,9 @@ defmodule KilnCMS.Backups.Destination do
   end
 
   # A raising, throwing or exiting adapter is a failed call. Nothing of the
-  # config is in what this returns: an exception's message is the adapter's
-  # own text, and it is scrubbed below like any other error.
+  # config is in what this returns: an HTTP client's error says what failed
+  # without quoting the request, and any other is its kind alone. A sentence
+  # for the operator is what `{:error, message}` is for; it is scrubbed below.
   defp guarded(module, fun, args) do
     case {fun, apply(module, fun, args)} do
       {_fun, :ok} -> :ok
@@ -1078,24 +1080,24 @@ defmodule KilnCMS.Backups.Destination do
       {_fun, _other} -> {:error, "#{name(module, fun, args)} returned an unexpected value"}
     end
   rescue
-    error -> {:error, "#{name(module, fun, args)} raised: #{Exception.message(error)}"}
+    error -> {:error, "#{name(module, fun, args)} raised: #{FetchError.message(error)}"}
   catch
     :exit, reason -> {:error, "#{name(module, fun, args)} exited: #{exit_reason(reason)}"}
-    :throw, value -> {:error, "#{name(module, fun, args)} threw: #{inspect(value)}"}
+    :throw, value -> {:error, "#{name(module, fun, args)} threw: #{FetchError.describe(value)}"}
   end
 
   defp name(module, fun, args), do: "#{inspect(module)}.#{fun}/#{length(args)}"
 
-  # The exception's message, never its stacktrace: a frame can carry a
-  # function's arguments, and an adapter's arguments are its config.
+  # What was raised, never its stacktrace: a frame can carry a function's
+  # arguments, and an adapter's arguments are its config.
   defp exit_reason({error, stacktrace}) when is_exception(error) and is_list(stacktrace),
-    do: Exception.message(error)
+    do: FetchError.message(error)
 
   defp exit_reason({{error, stacktrace}, _call}) when is_exception(error) and is_list(stacktrace),
-    do: Exception.message(error)
+    do: FetchError.message(error)
 
-  defp exit_reason({reason, stacktrace}) when is_list(stacktrace), do: inspect(reason)
-  defp exit_reason(reason), do: inspect(reason)
+  defp exit_reason({reason, stacktrace}) when is_list(stacktrace), do: FetchError.describe(reason)
+  defp exit_reason(reason), do: FetchError.describe(reason)
 
   defp duration(ms) when rem(ms, 60_000) == 0 and ms > 0, do: "#{div(ms, 60_000)} min"
   defp duration(ms) when rem(ms, 1000) == 0 and ms > 0, do: "#{div(ms, 1000)} s"
@@ -1113,9 +1115,9 @@ defmodule KilnCMS.Backups.Destination do
     do: {:permanent, Redact.text(message, env, 500)}
 
   defp scrub_reason({:permanent, other}, env),
-    do: {:permanent, Redact.text(inspect(other), env, 500)}
+    do: {:permanent, Redact.text(FetchError.describe(other), env, 500)}
 
   defp scrub_reason(reason, _env) when is_atom(reason), do: reason
   defp scrub_reason({:timeout, call, _ms} = reason, _env) when is_binary(call), do: reason
-  defp scrub_reason(reason, env), do: Redact.text(inspect(reason), env, 500)
+  defp scrub_reason(reason, env), do: Redact.text(FetchError.message(reason), env, 500)
 end

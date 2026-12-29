@@ -295,9 +295,28 @@ defmodule KilnCMS.Security.Posture.RegistryTest do
                  500
                )
 
-      assert raised =~ "boom"
+      assert raised == "raised RuntimeError"
       assert thrown =~ "throw: :up"
       assert exited =~ "exit: :gone"
+    end
+
+    test "messages: true quotes what was raised, but not a client's error" do
+      client = %Req.HTTPError{protocol: :http1, reason: {:invalid_request_target, "/quoted"}}
+      funs = [fn -> raise "the\nmessage" end, fn -> throw("thrown") end, fn -> raise client end]
+
+      assert [
+               {:error, {:crashed, "raised the message"}},
+               {:error, {:crashed, ~s(throw: "thrown")}},
+               {:error, {:crashed, "raised " <> stripped}}
+             ] = Registry.bounded_read(funs, 500, messages: true)
+
+      assert stripped =~ "invalid_request_target"
+      refute stripped =~ "/quoted"
+
+      assert [{:error, {:crashed, "raised RuntimeError"}}, {:error, {:crashed, thrown}}, _client] =
+               Registry.bounded_read(funs, 500)
+
+      refute thrown =~ "thrown"
     end
 
     # The critic's case: a plain linked task would take the caller (a LiveView

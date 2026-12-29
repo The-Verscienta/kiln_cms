@@ -139,7 +139,8 @@ defmodule KilnCMS.Search.Eval.Retriever do
         raise "#{path} at #{base_url} answered #{status} for #{inspect(row.query)}"
 
       {:error, reason} ->
-        raise "#{path} at #{base_url} failed for #{inspect(row.query)}: #{inspect(reason)}"
+        raise "#{path} at #{base_url} failed for #{inspect(row.query)}: " <>
+                KilnCMS.FetchError.describe(reason)
     end
   end
 

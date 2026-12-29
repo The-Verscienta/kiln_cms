@@ -221,7 +221,7 @@ defmodule KilnCMSWeb.FormLiveTest do
         form_id: form.id,
         name: "website",
         label: "Website",
-        field_type: :string,
+        field_type: :boolean,
         position: 1
       })
 
@@ -302,7 +302,7 @@ defmodule KilnCMSWeb.FormLiveTest do
         form_id: form.id,
         name: "locale",
         label: "Language",
-        field_type: :string,
+        field_type: :boolean,
         position: 1
       })
 
@@ -378,13 +378,13 @@ defmodule KilnCMSWeb.FormLiveTest do
         form_id: form.id,
         name: "website",
         label: "Website",
-        field_type: :string,
+        field_type: :boolean,
         position: 0
       })
 
       gone =
         CMS.create_form_field!(
-          %{form_id: form.id, name: "gone", label: "Gone", field_type: :string, position: 1},
+          %{form_id: form.id, name: "gone", label: "Gone", field_type: :boolean, position: 1},
           actor: admin
         )
 
@@ -418,6 +418,31 @@ defmodule KilnCMSWeb.FormLiveTest do
       assert field_names(copy) == ["website_2"]
       refute copy.autoresponder_enabled
       assert copy.autoresponder_subject == "[field:website_2] about [field:gone]"
+    end
+
+    test "a template naming text a visitor types leaves the copy's autoresponder off, saying why",
+         %{conn: conn} do
+      admin = authed_user(:admin)
+      form = CMS.create_form!(%{name: "Text", slug: "fl-dup-text"}, actor: admin)
+
+      CMS.create_form_field!(
+        %{form_id: form.id, name: "message", label: "Message", field_type: :text},
+        actor: admin
+      )
+
+      # Saved by a release that still accepted the token.
+      Ash.Seed.update!(form, %{
+        autoresponder_enabled: true,
+        autoresponder_subject: "About [field:message]",
+        autoresponder_body: "Thanks."
+      })
+
+      html = duplicate(conn, admin, form)
+
+      assert html =~
+               "The copy&#39;s autoresponder stays off: its template uses [field:message], and this email never repeats text a visitor typed."
+
+      refute copy_of(form).autoresponder_enabled
     end
 
     # The flash renders through `Exception.message/1`, which interpolates an

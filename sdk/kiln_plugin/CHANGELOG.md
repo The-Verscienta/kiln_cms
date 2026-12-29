@@ -13,7 +13,7 @@ read for a plugin contract:
 Releases are tagged `kiln_plugin-vX.Y.Z` in the
 [KilnCMS repository](https://github.com/The-Verscienta/kiln_cms).
 
-## Unreleased
+## 1.9.0
 
 ### Changed
 
@@ -23,6 +23,13 @@ Releases are tagged `kiln_plugin-vX.Y.Z` in the
   backup as incomplete when it rescans the destination. Additive: an adapter
   that always tells the size needs no change, and earlier KilnCMS releases
   accept `nil` too.
+- **`Kiln.Tokens` logs a resolver that raises or exits by its kind, not its
+  message.** A message can quote a request the resolver made. The return value
+  is the same as before.
+- **The docs of `Kiln.ImageBackend` and `Kiln.BackupDestination` say what
+  KilnCMS shows and logs of an error.** Answer with an atom or a tagged tuple.
+  From KilnCMS 1.19 only an error's kind is kept, except for a backup
+  destination's sentence for the admin and what `check/0` answers.
 
 ## 1.8.1
 

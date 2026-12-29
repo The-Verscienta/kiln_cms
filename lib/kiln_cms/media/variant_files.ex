@@ -8,7 +8,9 @@ defmodule KilnCMS.Media.VariantFiles do
   These deletes follow a write that has already happened, so a store that
   refuses one does not fail anything. No row names the file any more and
   nothing retries the delete, so it is logged with the key and the item for an
-  operator to act on. A job that ends between storing a file and recording it
+  operator to act on. The one delete that is retried is of the public files of
+  an item that was restricted to an audience, which stay reachable until they
+  are gone: `KilnCMS.Media.PublicCopyRemoval`. A job that ends between storing a file and recording it
   without the chance to clean up, because its node is killed or because it is
   stopped by its timeout, leaves one no row names, and nothing logs that.
   """
@@ -124,7 +126,7 @@ defmodule KilnCMS.Media.VariantFiles do
       {:error, reason} ->
         Logger.warning(
           "Media #{item.id}: the file #{key} in #{Storage.describe(item, visibility)} is no longer used " <>
-            "but could not be deleted (#{inspect(reason)}). It stays there until it is " <>
+            "but could not be deleted (#{inspect(Storage.strip_error(reason))}). It stays there until it is " <>
             "deleted by hand."
         )
     end
@@ -133,9 +135,14 @@ defmodule KilnCMS.Media.VariantFiles do
   defp remove(key, :public, item), do: Storage.delete(key, item)
   defp remove(key, :private, item), do: Storage.delete_private(key, item)
 
-  defp keys(variants) when is_map(variants) do
+  @doc """
+  The keys of the files a `variants` map names. Tolerant of a malformed or
+  absent map, as `delete_unlisted/3` is.
+  """
+  @spec keys(term()) :: [String.t()]
+  def keys(variants) when is_map(variants) do
     for {_label, %{"key" => key}} <- variants, is_binary(key), do: key
   end
 
-  defp keys(_variants), do: []
+  def keys(_variants), do: []
 end

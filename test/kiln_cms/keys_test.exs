@@ -26,6 +26,13 @@ defmodule KilnCMS.KeysTest do
 
       assert {:error, :decrypt_failed} = Vault.decrypt(tampered)
       assert {:error, :decrypt_failed} = Vault.decrypt("too short")
+      assert {:error, :decrypt_failed} = Vault.unseal("too short")
+    end
+
+    test "a seal and a secret don't open as each other" do
+      assert {:ok, "same"} = Vault.unseal(Vault.seal("same"))
+      assert {:error, :decrypt_failed} = Vault.unseal(Vault.encrypt("same"))
+      assert {:error, :decrypt_failed} = Vault.decrypt(Vault.seal("same"))
     end
   end
 

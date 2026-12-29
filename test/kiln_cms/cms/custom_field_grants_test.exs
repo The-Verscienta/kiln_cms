@@ -465,4 +465,26 @@ defmodule KilnCMS.CMS.CustomFieldGrantsTest do
       assert stored.working_fields["custom_fields"]["notes"] == "held"
     end
   end
+
+  test "a write answers nothing when the writer's grants can't be read after it", %{post: post} do
+    # The change's own hooks, run as after the commit.
+    answer = fn actor ->
+      changeset =
+        post
+        |> Ash.Changeset.new()
+        |> Ash.Changeset.set_tenant(post.org_id)
+        |> KilnCMS.CMS.Changes.MaskHiddenFields.change([], %{actor: actor, authorize?: true})
+
+      fn -> Enum.reduce(changeset.after_transaction, {:ok, post}, & &1.(changeset, &2)) end
+    end
+
+    for actor <- [editor(), editor(nil, []), editor(nil, ["custom_fields.secret"])] do
+      hooks = answer.(actor)
+      assert {:ok, _record} = hooks.()
+
+      KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+        assert_raise KilnCMS.Accounts.Scoping.LookupError, hooks
+      end)
+    end
+  end
 end

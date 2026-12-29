@@ -188,6 +188,21 @@ defmodule KilnCMS.Demo.BlobsTest do
                {:ok, %{missing: ~w(card-gone.webp gone.png), unchecked: []}}
     end
 
+    test "a store that refuses to say is reported by its status" do
+      Ash.Seed.seed!(MediaItem, %{
+        filename: "a.png",
+        url: "/uploads/a.png",
+        storage_key: "a.png"
+      })
+
+      KilnCMS.Test.HookedStorage.install(%{
+        fetch_range: {:error, {:http_error, 403, %{status_code: 403, body: "S3NTINEL"}}}
+      })
+
+      assert Blobs.check_files() ==
+               {:ok, %{missing: [], unchecked: [{"a.png", {:http_error, 403}}]}}
+    end
+
     test "with no media, nothing is missing" do
       assert Blobs.check_files() == {:ok, %{missing: [], unchecked: []}}
     end

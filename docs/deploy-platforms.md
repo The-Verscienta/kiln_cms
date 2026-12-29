@@ -86,7 +86,7 @@ Deploy on Railway button for it can go in the README.
    `pg_dump` 18 can back it up ([Backups](#backups)). The plain Railway Postgres template has
    no pgvector and will fail the first migration.
 2. **App service.** Add a service from the Docker image
-   `ghcr.io/the-verscienta/kiln_cms:1.18.1` with these variables:
+   `ghcr.io/the-verscienta/kiln_cms:1.19.0` with these variables:
 
    | Variable | Value |
    |----------|-------|
@@ -217,8 +217,9 @@ the things the verification drill will confirm.
 
 Kiln's per-IP rate limits (sign-in brute-force protection included) need the
 real client address. Behind a proxy on your own server, Kiln takes it from
-`X-Forwarded-For`, but only when the proxy's address is listed in
-`TRUSTED_PROXIES`. None of these four platforms documents the address range
+`X-Forwarded-For` (or the header `TRUSTED_PROXY_HEADER` names), but only when
+the proxy's address is listed in `TRUSTED_PROXIES`; see
+[Behind your own proxy](#behind-your-own-proxy). None of these four platforms documents the address range
 its proxy connects from, so the templates leave `TRUSTED_PROXIES` unset:
 guessing a range risks trusting addresses that aren't the proxy. DigitalOcean
 also puts its own ingress address in `X-Forwarded-For`, so even a correct
@@ -238,18 +239,23 @@ their own, and `CLIENT_IP_HEADER` tells Kiln to read it (#1548):
 one is safe only when every request reaches the app through the platform's
 proxy, which sets or overwrites it. So Kiln honours `CLIENT_IP_HEADER` only when
 the platform's own variables are present too. Copied into a deployment
-anywhere else, it is ignored, and Kiln logs one error saying why. On
+anywhere else, it is ignored, and Kiln logs one error saying why. Unless
+`TRUSTED_PROXIES` lists proxies, the admin allowlist and API keys bound to networks
+then refuse every request with a forwarding header, because the setting says
+there is a proxy and Kiln can't tell who is behind it. On
 DigitalOcean the check is weaker: App Platform injects no variable of its own,
 so the marker is the `${APP_ID}` binding, which only App Platform resolves.
 Don't set `APP_ID` by hand.
 
 How the header is used:
 
-- **It wins over `TRUSTED_PROXIES`** when both are set.
+- **It wins over `TRUSTED_PROXIES`** when both are set; the list isn't read.
 - **A request without the header**, or with anything other than one address
-  in it, falls back to the normal rules. That covers health probes, and a
-  request from another app on the platform's private network, which doesn't
-  pass through the proxy. That private path is the one residual risk: Kiln
+  in it, has no known visitor. Rate limits count the address that connected,
+  and the [admin allowlist](admin-allowlist.md) and API keys bound to networks
+  refuse the request, even when that address is on their list. That covers
+  health probes, and a request from another app on the platform's private
+  network, which doesn't pass through the proxy. That private path is the one residual risk: Kiln
   can't tell a header the proxy wrote from one a neighbouring app wrote
   itself, so another app on the same private network (on Fly, any app in your
   organization) could pick its own rate-limit bucket. The public internet
@@ -276,13 +282,16 @@ How the header is used:
 
 - **An API key bound to its own networks is judged on this address too.**
   Where Kiln sees only the proxy's address (Render, or Fly, Railway and
-  DigitalOcean with `CLIENT_IP_HEADER` unset or refused), such a key is
+  DigitalOcean with `CLIENT_IP_HEADER` unset), such a key is
   refused from everywhere, with the answer an invalid key gets, unless its
   networks include the proxy's own address: then it is accepted from anywhere.
+  With `CLIENT_IP_HEADER` set but refused, and no `TRUSTED_PROXIES` that
+  resolves the visitor, a request with a forwarding header is refused whatever
+  the key's networks; one without is judged on the address that connected.
   Get the client address right before you bind a key. The form that creates
   the key warns when the admin's own connection arrives with a forwarding
-  header and neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` is set and
-  honoured. On Render, leave a key's networks empty.
+  header, but not from a proxy `TRUSTED_PROXIES` lists, and
+  `CLIENT_IP_HEADER` isn't honoured. On Render, leave a key's networks empty.
 
 **Render** documents neither a proxy range nor a header of its own, so a
 Render deployment keeps one shared bucket per deployment, and Kiln logs a
@@ -297,6 +306,108 @@ platform without `CLIENT_IP_HEADER` or `TRUSTED_PROXIES`), no claim can be
 verified, so search engines are held to the browser rate instead of the
 `KILN_BOT_BUDGET_SEARCH_ENGINE_PERCENT` default of 200%. Nothing errors. See
 [Verified search engines](bot-budgets.md#verified-search-engines).
+
+### Behind your own proxy
+
+This is for a proxy you run or rent yourself: nginx, Caddy, Traefik, Coolify, a
+cloud load balancer. The rule is in
+[ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md).
+
+1. **List every hop in `TRUSTED_PROXIES`.** Only a listed address counts as a
+   proxy. Private addresses must be listed too: the Docker network, the load
+   balancer's subnet, `127.0.0.1` for a proxy on the same host as a Kiln that
+   doesn't run in a container.
+
+   ```sh
+   # A load balancer in front of a proxy that reaches Kiln over a Docker network:
+   TRUSTED_PROXIES=192.0.2.10,172.18.0.0/16
+   ```
+
+   List the proxies' own addresses, not a wide range such as `10.0.0.0/8`:
+
+   - Anything on a listed address can say who the visitor is.
+   - **A visitor whose own address is inside a listed range is taken for a
+     proxy.** Kiln then finds no visitor in the header, and the admin allowlist
+     and API keys bound to networks refuse them. That typically hits staff on an
+     office or VPN network.
+2. **Find out which header your proxy writes itself.** Caddy, Traefik, HAProxy
+   with `option forwardfor` and the cloud load balancers write
+   `X-Forwarded-For`, which is what Kiln reads by default. nginx writes nothing
+   until you tell it to:
+
+   ```nginx
+   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   ```
+
+   If your proxy writes only `X-Real-IP`, `X-Client-IP` or `Forwarded`, set
+   `TRUSTED_PROXY_HEADER` to that name. **Don't skip this step**: such a proxy
+   passes the visitor's own `X-Forwarded-For` through, and Kiln would believe
+   it.
+3. **Restart, then check it** as below.
+
+### No proxy at all
+
+If visitors connect to Kiln directly, on a server of your own with nothing in
+front, set `TRUSTED_PROXIES=none`. Kiln then ignores forwarding headers without
+wondering whether a proxy sent them, and
+[smart 404 blocking](ip-blocking.md#with-no-proxy-in-front) counts requests that
+carry one.
+
+- **Never on the four platforms above.** Each puts its own proxy in front.
+- **Never behind a CDN or load balancer**, one with a public address included. Each
+  is a proxy, and under `none` all its visitors count as one: they share one
+  rate-limit bucket, an allowlist or key network that holds its address admits
+  them all, and smart 404 blocking can block it.
+- **On its own.** `none` beside an address contradicts itself, so nothing is
+  trusted and Kiln logs one error.
+- **Not with `CLIENT_IP_HEADER`.** Where that is honoured, it decides and `none`
+  has no effect. Where it is refused, one setting says there is a proxy and the
+  other that there is none, so the admin allowlist and API keys bound to networks
+  refuse every request with a forwarding header. Remove `CLIENT_IP_HEADER`.
+
+### Checking what Kiln sees
+
+From a machine outside your network, whose public address you know, send a
+sign-in that fails, with a made-up address in every header:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://cms.example.com/api/auth/sign_in \
+  -H 'Content-Type: application/json' \
+  -H 'X-Forwarded-For: 192.0.2.99' -H 'X-Real-IP: 192.0.2.99' \
+  -H 'X-Client-IP: 192.0.2.99' -H 'Forwarded: for=192.0.2.99' \
+  -d '{"email": "nobody@example.com", "password": "not-a-password"}'
+```
+
+Then open the site's [security log](security-events.md) and find the **Failed
+sign-in**. Its address must be the machine's own.
+
+| It shows | What to do |
+|---|---|
+| The machine's address | Nothing. The setup is right. |
+| Your proxy's address, or a private one | Add that address to `TRUSTED_PROXIES`, or name the header your proxy writes in `TRUSTED_PROXY_HEADER`. |
+| `192.0.2.99` | The proxy passes the visitor's own header through. Name the header the proxy writes itself in `TRUSTED_PROXY_HEADER`, or make it overwrite or append to `X-Forwarded-For`. |
+
+The application log helps as well. Each of these is logged once per node, and
+none names an address:
+
+| The log says | Meaning |
+|---|---|
+| "TRUSTED_PROXIES is unset" | A proxy is in front and Kiln doesn't know it, or a visitor sent the header. List the proxy, or set `none` if [there is none](#no-proxy-at-all). |
+| "TRUSTED_PROXIES is none", and a forwarding header "arrived from a loopback or private address" | There almost certainly is a proxy. List every hop instead of `none`. |
+| "arrived from a private address that TRUSTED_PROXIES does not list" (or "public", "loopback"; once for each) | A hop is missing from the list, or something reaches Kiln without the proxy. |
+| "sent a forwarding header, but not x-forwarded-for" | The proxy writes another header. Set `TRUSTED_PROXY_HEADER`. |
+| "sent x-forwarded-for, but it names no visitor" | Every address in the header is on the list, or it can't be read. Usually a range in `TRUSTED_PROXIES` covers the visitors' own addresses. List only the proxies. |
+| "named one client in x-forwarded-for and another in x-real-ip" | One of the two is not the proxy's. Check which one it writes. If it writes the first and passes the second through, a visitor who sent the second causes this line, and nothing needs changing. |
+| "TRUSTED_PROXY_HEADER=... is not a header Kiln can read" | A spelling Kiln doesn't know. No header is believed until you fix it. |
+| "TRUSTED_PROXIES could not be parsed" | One entry isn't an address or a range, or `none` stands beside another entry. Nothing is trusted until you fix it. |
+
+One mistake is not logged: a listed proxy that sends no forwarding header at all.
+A load balancer's health checks look the same, so Kiln can't tell them apart. The
+sign-in check above shows it: the address is your proxy's.
+
+While Kiln can't tell who a visitor is, the public site works as usual, rate
+limits count the proxy as one client, and the admin allowlist and API keys bound
+to networks refuse the request.
 
 ## Upgrading
 

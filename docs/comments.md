@@ -45,7 +45,8 @@ just those blocks. It hides the rest with CSS rather than removing them, so
 every block's fields still save while you work through the list.
 `?threads=unresolved` opens straight into that view; `?comment=<block_id>`
 opens straight onto one block's thread (the same deep link the preview's pins
-and the task emails use).
+use, and so do the emails about comments and tasks, unless they
+[leave the details out](#emails-about-your-content)).
 
 Editor/admin only, like the rest of the content editor, and for an editor only
 on the content types their read scope covers (see *Who can see a discussion*
@@ -64,8 +65,10 @@ says so when it is back
 
 The pin shows stacked initials for any teammate currently focused on that
 block, and the open panel shows "… is typing…" while somebody is writing into
-it. Both are **advisory** — nothing locks a block, and edits stay
-last-write-wins with PaperTrail behind them. Both are also entirely ephemeral:
+it. Both only tell you who is there: neither locks the block. The text and
+number fields inside it are reserved one by one for the person typing in them
+([When you take over a field](working-copy.md#when-you-take-over-a-field)).
+Both are also entirely ephemeral:
 block focus is one nullable field in the existing `editing:<kind>:<id>`
 Presence meta, so a reconnect re-tracks at document level and the browser
 re-sends on the next focus, and typing is a transient PubSub message that
@@ -201,11 +204,43 @@ They stay visible, too, which is the part that took work:
 - the editor renders a **Discussions on removed blocks** section beneath the
   block tree, so the thread can still be read and closed out;
 - `/editor/tasks` labels the row **removed block**;
-- the assignment email says the block has since been removed.
+- the assignment email says the block has since been removed (unless this
+  installation's emails [leave the details out](#emails-about-your-content)).
 
 An orphaned thread that simply stopped rendering would be the worst outcome:
 still stored, still counted everywhere, invisible to the one person who could
 close it.
+
+## Emails about your content
+
+Kiln emails you about reviews, publishing, comments and tasks:
+
+| Email | Who gets it |
+|---|---|
+| A page was submitted for review | The site's admins, except the person who submitted it |
+| A page went live, or was returned with changes requested | Its author |
+| A comment, a resolved discussion or an @mention | The people on that discussion and the page's author, or the person named (see *Notifications and @mentions* below) |
+| A task was assigned to you, and a daily list of tasks due soon or overdue | The person who holds the task |
+
+Turn off the ones you don't want under **Email notifications** on your settings
+page (`/editor/settings`). Task emails are always sent.
+
+**If the email only says "New notification in Kiln",** your installation leaves
+the details out of its mail, because mail passes through servers Kiln doesn't
+control. Every event then sends the same email. To see what it is about:
+
+1. Click **Open your inbox** in the email. Sign in if Kiln asks.
+2. The inbox (`/editor/inbox`) lists what happened. Open the row to go to the
+   page or the discussion.
+
+The daily list says "You have open tasks in Kiln" instead, and **View your
+tasks** opens your task list. Your settings page says so too, under
+**Email notifications**. The operator decides this for the whole installation
+([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)).
+
+**The link opens the site the page belongs to.** Before 1.19, every link opened
+the installation's main address, where a page of another site can't be found. If
+you have only signed in at the main address, sign in once more on the site's own.
 
 ## How it works
 
@@ -320,8 +355,11 @@ close it.
 
   One switch covers all of it — **Comments** under notification preferences —
   and the email links straight to the thread (`?comment=<block_id>`), the same
-  deep link the preview's pins use. Only a short excerpt of the body travels;
-  the conversation stays in the editor.
+  deep link the preview's pins use, on the console of the site the document
+  belongs to. Only a short excerpt of the body travels;
+  the conversation stays in the editor. Where `KILN_WORKFLOW_MAIL_CONTENTS` is
+  `minimal`, not even that: the email links to the inbox instead
+  ([Emails about your content](#emails-about-your-content)).
 - **Nested (columns child) blocks** carry their own stable ids and so *can*
   be commented on in principle, but nothing in the editor UI currently treats
   a nested block's id as an independently addressable comment target beyond

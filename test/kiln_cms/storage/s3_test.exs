@@ -376,7 +376,7 @@ defmodule KilnCMS.Storage.S3Test do
 
           {"DELETE", %{"uploadId" => upload_id}} ->
             send(test_pid, {:mp, :abort, upload_id})
-            Plug.Conn.send_resp(conn, abort, "")
+            Plug.Conn.send_resp(conn, abort, "S3NTINEL")
         end
       end)
     end
@@ -454,7 +454,8 @@ defmodule KilnCMS.Storage.S3Test do
 
       assert_received {:mp, :abort, "up-1"}
       assert log =~ "up-1"
-      assert log =~ "could not be aborted"
+      assert log =~ "could not be aborted: {:http_error, 404}"
+      refute log =~ "S3NTINEL"
     end
 
     test "an initiate refused by the bucket fails before any part is sent" do

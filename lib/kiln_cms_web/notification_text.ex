@@ -129,6 +129,10 @@ defmodule KilnCMSWeb.NotificationText do
   def headline(%{event: :withdrawn_page_still_shown}),
     do: gettext("A withdrawn page was still shown")
 
+  # Actor-less: the media pipeline decided (`KilnCMS.Media.PublicCopyRemoval`).
+  def headline(%{event: :restricted_file_still_public}),
+    do: gettext("A file's earlier public copy could not be deleted")
+
   # An event this module has no sentence for — one a newer node wrote during a
   # rolling deploy, say. A neutral line rather than a crash of the whole bell;
   # the test holds every event this release knows to its own sentence.
@@ -165,6 +169,26 @@ defmodule KilnCMSWeb.NotificationText do
       {:error, _reason} ->
         stored
     end
+  end
+
+  # Said in the reader's language: all that varies is whether the item is
+  # still in the library (`KilnCMS.Media.PublicCopyRemoval`).
+  def excerpt(%{event: :restricted_file_still_public, details: %{"item" => "gone"}}) do
+    gettext(
+      "The public copy it had before it was restricted could not be deleted and can still be fetched at its old address. The item itself is no longer in the media library: the server log names the files."
+    )
+  end
+
+  def excerpt(%{event: :restricted_file_still_public, details: %{"item" => "unknown"}}) do
+    gettext(
+      "Kiln could not confirm that the public copy it had before it was restricted is deleted. It may still be fetched at its old address."
+    )
+  end
+
+  def excerpt(%{event: :restricted_file_still_public}) do
+    gettext(
+      "The public copy it had before it was restricted could not be deleted and can still be fetched at its old address."
+    )
   end
 
   def excerpt(%{excerpt: excerpt}), do: excerpt

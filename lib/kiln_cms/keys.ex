@@ -159,6 +159,7 @@ defmodule KilnCMS.Keys do
   defp stored_provenance_key(fallback) do
     case KilnCMS.Provenance.stored_key() do
       {:ok, pem} -> {:ok, pem}
+      {:error, :unverified_stored_key} = refused -> refused
       {:error, _none} -> fallback
     end
   end
@@ -438,6 +439,9 @@ defmodule KilnCMS.Keys do
   def describe_error(:decrypt_failed),
     do:
       "stored key cannot be decrypted (was SECRET_KEY_BASE rotated without mix kiln.vault.reencrypt?) — regenerate or switch provider"
+
+  def describe_error(:unverified_stored_key),
+    do: "the stored signing key is not one Kiln is known to have put there"
 
   # Deliberately neutral: this registry now serves mail, provenance and billing
   # secrets, so naming one of them here would print a mail message on the

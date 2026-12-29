@@ -39,10 +39,9 @@ Everything else in this guide is optional.
    and `PHX_SERVER=true`.
 4. Start the container. It runs pending migrations, then serves on `PORT`
    (default `4000`).
-5. Put a TLS-terminating reverse proxy in front on 443, and set
-   `TRUSTED_PROXIES` so the app sees real client addresses.
-6. Register the first user at `/register`, then promote it to admin from a
-   release shell (below).
+5. Put a TLS-terminating reverse proxy in front on 443, and list its address in
+   `TRUSTED_PROXIES`, a private one too, so the app sees real client addresses.
+6. Create the first admin at `/setup` ("First admin", below).
 7. Point your restart-triggering healthcheck at `/live` and your load balancer
    or uptime monitor at `/up`.
 8. Schedule backups before you have anything to lose: host cron running
@@ -88,10 +87,15 @@ Two more that a real deployment almost always wants:
   request looks like it came from the proxy, so every rate-limit bucket
   collapses into one counter for the entire internet and the per-IP
   brute-force protection on `/sign-in` stops being per-IP. Nothing errors —
-  the app logs a warning once. Leave it unset **only** when the app is
-  internet-facing directly. Details and the private-range caveat are under
-  *server & networking* in
-  [`environment-variables.md`](environment-variables.md). On Fly.io, Railway
+  the app logs a warning once. When visitors connect to the app directly, set it
+  to `none`; a CDN or load balancer in front counts as a proxy even with a public
+  address, so not there ([No proxy at all](deploy-platforms.md#no-proxy-at-all)). List **every** hop, the Docker network and other
+  private ranges included: only a listed address counts as a proxy. List the
+  proxies' own addresses rather than a whole `10.0.0.0/8`, because a visitor
+  whose address is inside a listed range is taken for a proxy. Kiln reads
+  the visitor's address from `X-Forwarded-For`; if your proxy writes another
+  header instead, name it in **`TRUSTED_PROXY_HEADER`**. Steps and a check are in
+  [Behind your own proxy](deploy-platforms.md#behind-your-own-proxy). On Fly.io, Railway
   or DigitalOcean App Platform, set **`CLIENT_IP_HEADER`** instead; see
   [`deploy-platforms.md`](deploy-platforms.md#client-addresses-and-rate-limiting).
 
@@ -287,6 +291,9 @@ every boot re-runs `bin/migrate`, the order matters:
    in `priv/repo/migrations/`), and `to:` is **inclusive**: everything at or
    after that version is rolled back, so name the oldest one you want undone,
    not the one you want to return to.
+
+   A migration can refuse, when undoing it would destroy something that has no other
+   copy. The error says what, and what to do instead.
 3. **Then** switch the image tag back and start.
 
 If a migration failed partway and undoing it isn't enough, the boot's own
@@ -484,8 +491,9 @@ it must:
   proxy forwards as plain HTTP *without* that header is answered with a 301
   to `https://…` — which the proxy terminates and forwards again, forever
   (nginx does not add the header by default; Caddy and Traefik do);
-- forward `X-Forwarded-For`, and name the proxy in `TRUSTED_PROXIES` (above),
-  or rate limiting keys on the proxy's address and a site's
+- write `X-Forwarded-For` itself, appending the address that connected or
+  replacing what the visitor sent (or write the header you name in
+  `TRUSTED_PROXY_HEADER`), and be listed in `TRUSTED_PROXIES` (above), or rate limiting keys on the proxy's address and a site's
   [admin allowlist](admin-allowlist.md) sees everyone at the proxy's address
   (its page refuses to save a list while forwarded requests arrive untrusted);
 - pass WebSocket upgrades on `/live`, `/ws/*` — the editor is LiveView, and
@@ -774,11 +782,13 @@ cms.example.com {
 Caddy sends `X-Forwarded-For` and `X-Forwarded-Proto` and upgrades WebSockets
 by default; then set `TRUSTED_PROXIES` to the compose network's range
 (`docker network inspect kiln-prod_default` shows it — the host's loopback
-connections arrive from that bridge). Do **not**
+connections arrive from that bridge). It must be listed although it is private.
+Docker may give the network another range when it is re-created, so check it
+again after a `docker compose down`, or fix the subnet in the compose file. Do **not**
 re-publish the app on `0.0.0.0` to reach it from a proxy on another machine:
-a Docker-published port bypasses the host firewall, and with
-`TRUSTED_PROXIES` set the app honours `X-Forwarded-For` from whoever reaches
-it — bind a private interface instead, or run the proxy inside the compose
+a Docker-published port bypasses the host firewall, and Docker can hand on
+its connections from the bridge's own address, which `TRUSTED_PROXIES` lists,
+so the app would honour `X-Forwarded-For` from whoever reaches it — bind a private interface instead, or run the proxy inside the compose
 network.
 
 ## Platform notes
@@ -790,7 +800,9 @@ at image build, and the health check is `/live`. Everything above applies as
 is; environment goes in Coolify's application settings (turn on **Include
 Source Commit in Build** so the image records its commit — see
 [Building the image](#building-the-image)), and Coolify's Traefik
-is the proxy — set `TRUSTED_PROXIES` to its docker network range. The
+is the proxy — set `TRUSTED_PROXIES` to its docker network range
+(`docker network inspect coolify` shows it; often `10.0.x.0/24`), and add your
+CDN's ranges if one is in front. The
 per-release checklists under *Audits & release checklists* were written
 against this target and describe, per feature batch, what to verify after a
 Redeploy — nothing there changes how to deploy.
@@ -827,7 +839,10 @@ is the canonical list; in deploy order:
 - `dev_routes` off — it is; a `:prod` release refuses to boot otherwise.
 - Database TLS on (default), with `DATABASE_SSL_CACERTFILE` when the provider
   publishes a CA bundle.
-- `TRUSTED_PROXIES` set behind a proxy.
+- `TRUSTED_PROXIES` lists every hop behind a proxy, and
+  `TRUSTED_PROXY_HEADER` names the header it writes if that isn't
+  `X-Forwarded-For` ([check it](deploy-platforms.md#checking-what-kiln-sees)).
+  With no proxy, load balancer or CDN in front, it is `none`.
 - If the console should only be reachable from your own networks, a site
   admin turns on the [admin allowlist](admin-allowlist.md); know how to
   [recover from a lock-out](admin-allowlist.md#recovering-from-a-lock-out)
@@ -932,8 +947,8 @@ of work:
 
 ## Verifying the published image
 
-Each image published to `ghcr.io/the-verscienta/kiln_cms` from the first
-release after v1.18.1 carries a signed statement of where it was built
+Each image published to `ghcr.io/the-verscienta/kiln_cms` from v1.19.0 on
+carries a signed statement of where it was built
 ([#3909](https://github.com/The-Verscienta/kiln_cms/issues/3909)). Earlier
 images have none, and the command below fails for them.
 
@@ -976,7 +991,7 @@ What this does not tell you:
 
 A fork verifies against its own repository and workflow path.
 
-From the release after 1.18.1 the image carries a second statement, the
+From v1.19.0 on the image carries a second statement, the
 release manifest, which says whether the release is a security fix and
 what an updater may do with it. Add `--predicate-type
 https://kilncms.dev/attestations/release-manifest/v1` to the command to
@@ -998,6 +1013,16 @@ sections are where a release says if it needs more (a new required variable, a
 reindex, a backfill). Downstream projects that pin Kiln as a submodule move
 the pin with `mix kiln.update`, which prints those sections before it does —
 [`releasing.md`](releasing.md#updating-a-project-to-a-release).
+
+**Finding out about a release.** **Operations → System** (`/editor/system`,
+platform admins) shows "Update available" with the newer version when an
+admin opens it. A red **Security fix** badge beside it means that the
+release list on kilncms.dev marks that release as a security fix, and
+**Includes security fixes** that an earlier release you have not taken was
+one. The badge doesn't say that your installation is affected: the
+**Security notices** line on the same page does
+([Check whether a notice covers your Kiln](security-posture.md#security-notices-for-kiln)).
+Kiln doesn't upgrade itself, and the page has no button for it.
 
 **Copies of the scripts kept on a host.** A new image doesn't update a
 copy of `scripts/backup.sh` or `scripts/restore.sh` kept on a host for cron

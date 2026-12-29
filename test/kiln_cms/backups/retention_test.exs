@@ -33,7 +33,10 @@ defmodule KilnCMS.Backups.RetentionTest do
   # A db unit: the dump and its sidecar, `days` old.
   defp db(stamp, days, opts \\ []) do
     dump = file("kiln-db-#{stamp}.dump", :data, nil, days, Keyword.get(opts, :dump, []))
-    sidecar = file(Artifact.sidecar_name(:db, stamp), :sidecar, nil, days, [])
+
+    sidecar =
+      file(Artifact.sidecar_name(:db, stamp), :sidecar, nil, days, opts[:sidecar] || [])
+
     files = if Keyword.get(opts, :sidecar?, true), do: [dump, sidecar], else: [dump]
     unit(stamp, :db, files, opts)
   end
@@ -548,6 +551,159 @@ defmodule KilnCMS.Backups.RetentionTest do
     end
   end
 
+  describe "an empty checksum sidecar (#4099)" do
+    @empty [sidecar: [size: 0]]
+    @error KilnCMS.Backups.Run.empty_sidecar_error()
+
+    # What the importer makes of a cron-made backup beside one.
+    defp refused_run(kinds),
+      do: :imported |> then(&ok_run(kinds, &1)) |> Map.merge(%{status: :failed, error: @error})
+
+    test "makes a dump and a single archive incomplete, as it does a part set" do
+      refute Retention.complete?(db(@a, 0, @empty))
+      refute Retention.complete?(media(@a, 0, @empty))
+      refute Retention.complete?(media(@a, 0, [parts: 2] ++ @empty))
+
+      twin = file("kiln-db-#{@a}.dump.age", :data, nil, 0, [])
+      refute Retention.complete?(%{db(@a, 0, @empty) | files: [twin | db(@a, 0, @empty).files]})
+    end
+
+    test "the older good one is the last good, and the newer one still stays" do
+      units = [db(@a, 60), db(@b, 50), db(@c, 40, @empty)]
+
+      # As imported now, as imported before, and one the application made.
+      for run <- [refused_run([:db]), ok_run([:db], :imported), ok_run([:db])] do
+        plan = plan(units, %{@a => ok_run([:db]), @b => ok_run([:db]), @c => run})
+
+        assert %{
+                 delete: %{{@a, :db} => _},
+                 keep: %{{@b, :db} => :newest_verified, {@c, :db} => :empty_sidecar},
+                 last_good: %{db: @b},
+                 holds: %{db: [@b, @c]}
+               } = with_reasons(plan)
+      end
+    end
+
+    # Every sidecar an operator can leave beside a run that failed over an
+    # empty one, single archives and part sets, and rows that were Interrupted
+    # (failed over it once re-evaluated) or not judged yet.
+    test "nothing kept while the sidecar was whole is deleted, whatever is refused" do
+      stamps = [@a, @b, @c, @d]
+      both = [:db, :media]
+
+      policies = [
+        @policy,
+        %{@policy | schedules: [%{id: "s", kinds: both, keep_count: 2, keep_days: @k}]}
+      ]
+
+      kept = fn plan -> MapSet.new(plan.keep, &{&1.stamp, &1.kind}) end
+
+      for policy <- policies,
+          parts <- [1, 2],
+          bad <- [[@d], [@c], [@c, @d], [@b, @d], stamps],
+          bad_kind <- both,
+          sidecar <- [[size: 0], [size: 1], [size: 90], :gone],
+          run <- [refused_run(both), ok_run(both, :imported)],
+          # A row still good means nothing but an empty one was ever seen.
+          run.status == :failed or sidecar == [size: 0] do
+        opts = fn stamp, kind ->
+          cond do
+            stamp not in bad or kind != bad_kind -> []
+            sidecar == :gone -> [sidecar?: false]
+            true -> [sidecar: sidecar]
+          end
+        end
+
+        units = fn opts ->
+          Enum.flat_map(stamps, fn stamp ->
+            [
+              db(stamp, 60, opts.(stamp, :db)),
+              media(stamp, 60, [parts: parts] ++ opts.(stamp, :media))
+            ]
+          end)
+        end
+
+        before = Map.new(stamps, &{&1, ok_run(both, :imported)})
+        runs = Map.merge(before, Map.new(bad, &{&1, run}))
+
+        whole = fn _, _ -> [] end |> units.() |> plan(before, policy: policy)
+        plan = opts |> units.() |> plan(runs, policy: policy)
+        assert MapSet.subset?(kept.(whole), kept.(plan))
+
+        # And the newest good one survives, in the slot and for cron.
+        good = stamps |> Enum.reject(&(&1 in bad)) |> Enum.max(fn -> nil end)
+        assert plan.last_good[bad_kind] == good
+        if good, do: assert({good, bad_kind} in kept.(plan))
+        if good && Enum.max(bad) > good, do: assert(good in plan.holds[bad_kind])
+      end
+    end
+
+    test "a bad repair, or one not judged yet, takes no slot from the older good one" do
+      # The older one with no run row too: only rule 4 keeps it.
+      for size <- [1, 90], runs <- [%{@a => ok_run([:db], :imported)}, %{}] do
+        units = [db(@a, 60), db(@b, 50, sidecar: [size: size])]
+        plan = plan(units, Map.put(runs, @b, refused_run([:db])))
+        assert plan.delete == []
+        assert plan.last_good.db != @b
+        assert plan.holds.db == [@a, @b]
+        assert reasons(plan).keep[{@b, :db}] == :empty_sidecar
+      end
+    end
+
+    test "a part set beside an empty sidecar stays, whoever made it" do
+      units = [media(@a, 60, parts: 2), media(@b, 50, [parts: 2] ++ @empty)]
+
+      for run <- [refused_run([:media]), ok_run([:media])] do
+        plan = plan(units, %{@a => ok_run([:media]), @b => run})
+
+        assert %{{@a, :media} => :newest_verified, {@b, :media} => :empty_sidecar} =
+                 reasons(plan).keep
+
+        # Cron calls neither the newer one complete nor needs to.
+        assert @b in plan.holds.media
+      end
+    end
+
+    test "a keep count is filled by good backups, beside the refused one" do
+      policy = %{
+        @policy
+        | schedules: [%{id: "s", kinds: [:db], keep_count: 2, keep_days: @k}]
+      }
+
+      runs = Map.new([@a, @b, @c], &{&1, ok_run([:db], :imported)})
+      runs = Map.put(runs, @d, refused_run([:db]))
+      units = [db(@a, 60), db(@b, 60), db(@c, 60), db(@d, 60, @empty)]
+      plan = with_reasons(plan(units, runs, policy: policy))
+
+      assert %{{@a, :db} => _} = plan.delete
+      assert %{{@b, :db} => {:keep_count, ["s"]}, {@c, :db} => :newest_verified} = plan.keep
+      assert %{{@d, :db} => {:keep_count, ["s"]}} = plan.keep
+    end
+
+    test "the other kind of the run keeps its place, beside an older good one" do
+      units = [media(@a, 60), media(@b, 60), db(@b, 60, @empty)]
+      runs = %{@a => ok_run([:media], :imported), @b => refused_run([:db, :media])}
+
+      # The row doesn't say which kind's sidecar it failed over.
+      assert %{keep: %{{@a, :media} => :newest_verified, {@b, :media} => :empty_sidecar}} =
+               with_reasons(plan(units, runs))
+
+      policy = %{
+        @policy
+        | schedules: [%{id: "s", kinds: [:media], keep_count: 1, keep_days: @k}]
+      }
+
+      assert %{keep: %{{@b, :media} => {:keep_count, ["s"]}}} =
+               with_reasons(plan(units, runs, policy: policy))
+    end
+
+    test "with nothing good beside it, it stays, and is not the last good" do
+      plan = plan([db(@a, 60, @empty)], %{@a => refused_run([:db])})
+      assert %{keep: %{{@a, :db} => :empty_sidecar}, last_good: %{db: nil}} = with_reasons(plan)
+      assert plan.delete == []
+    end
+  end
+
   describe "encrypted (.age) units (#3824)" do
     defp age_file(name, role, part, days, opts \\ []),
       do: file(name, role, part, days, opts)
@@ -584,8 +740,9 @@ defmodule KilnCMS.Backups.RetentionTest do
       assert Retention.complete?(%{db(@a, 0) | files: [twin | db(@a, 0).files]})
 
       # An empty plaintext dump beside a whole .age one: the .age copy is whole.
-      empty = %{db(@a, 0) | files: [twin | Enum.map(db(@a, 0).files, &%{&1 | size: 0})]}
-      assert Retention.complete?(empty)
+      # (Not the shared sidecar: an empty one costs both, #4099.)
+      empty = db(@a, 0, dump: [size: 0])
+      assert Retention.complete?(%{empty | files: [twin | empty.files]})
 
       single_twin = age_file("kiln-media-#{@a}.tar.gz.age", :data, nil, 0)
       assert Retention.complete?(media(@a, 0, extra: [single_twin]))

@@ -130,6 +130,11 @@ What the log lines mean, and what to do:
 | "Media derive sweep: (store) did not answer (…); its items wait for the next run." (warning) | Bring the store back. The brackets hold the reason: `timeout`, `HTTP 503`, or "no such bucket, or an empty directory", which means a volume that isn't mounted or a wrong bucket name. The line repeats every run until the store answers. |
 | "Media (id) ((filename)) of site (id) has been waiting for its poster, duration or variants since (time) and is given up on after (n) more attempt(s). …" (error) | Fix the store the line names, then [ask again by hand](#process-media-again-by-hand). |
 | "Media (id): the file (key) in (store) is no longer used but could not be deleted (…). It stays there until it is deleted by hand." (warning) | Delete that key from that store. No item uses the file and nothing deletes it later. |
+| "Media (id) was restricted to an audience, but the file (key) it used before in (store) could not be deleted (…), so it can still be fetched at its old address." (warning), sometimes followed by "A queued job tries again." | Nothing yet: a job deletes it again later. See "The public copy of a restricted item" under [Gated documents](#gated-documents). |
+| "Media (id) was restricted to an audience, but (n) of the public files it used before could not be deleted after every attempt, and can still be fetched by anyone who has their old addresses. …" (error) | Fix the store, then use **Try again** on the item in the media library, or delete the keys the line lists from the store it names. |
+| "Media (id) was restricted to an audience, and after every attempt it is not known whether the public files it used before are deleted: the last attempt did not finish. …" (error) | The last attempt could not read the item or stopped part-way, usually because the database was away. Look for the keys the line lists in the store it names and delete any that are there, or use **Try again** on the item. |
+| "Media (id): the public files it used before it was restricted are deleted (…), but that could not be recorded on the item (…). …" (error) | The files are gone. If the item still says "Still public", use **Try again** to clear it. |
+| "PublicCopyRemoval refused a job whose arguments do not match media (id): …" (error) | The job named another site or storage profile than the item has, and deleted nothing. If the item says "Still public" in the media library, use **Try again** there. |
 | "Media (id): recording its derived files failed, and whether its row lists them could not be checked (…). …", or "changing its audience failed, and whether its row names the copy (key) in (store) could not be checked (…). …" (warning) | The database went away during the write. Once it is back, check whether the item still uses each key the line names, and delete the ones it doesn't from that store. |
 | "Media (id): could not record that it needs deriving (…). Its job is still queued, but nothing asks again if that job fails." (warning) | Nothing, unless the item ends up without its poster, duration or variants. Then ask again by hand. |
 | "media derive sweep failed for site (id): …" (error) | The other sites were still swept. The job fails too, naming the sites, and the next run tries again. If it repeats, the message says what is wrong. |
@@ -1127,7 +1132,8 @@ anywhere else.
 A private bucket setting that names the wrong bucket, if that bucket exists,
 answers "no such file" for every held upload. So Kiln leaves a small object,
 `kiln-store-marker`, in the private bucket after it has read a held upload from
-it, and records its id and the time (#4021). It is written once. The reaper deletes an upload
+it, or stored a [file sent with a form](forms.md#take-a-file-on-a-form) in it,
+and records its id and the time (#4021). It is written once. The reaper deletes an upload
 as gone only when the marker is there, and was recorded before the upload.
 Otherwise it keeps the upload and logs why.
 
@@ -1143,7 +1149,7 @@ Otherwise it keeps the upload and logs why.
   5. Remove `KILN_MEDIA_QUARANTINE_REAPER_CRON` and restart.
 - **Moving without them:** held uploads from before the move are kept until you
   delete them by hand. Run `KilnCMS.Release.trust_media_storage(:private)`
-  (above), and the next held upload marks the new bucket. This is for the
+  (above), and the next held upload or form file marks the new bucket. This is for the
   operator's bucket: a site's own can't be changed in place.
 - Uploads aren't refused because of a bucket's marker. One made while the wrong
   bucket was set has its file there. Copy such files over before you change the
@@ -1211,14 +1217,15 @@ an older release may hold such files. A stripped copy can still be in use
 while a deferred strip stores it, for up to that job's 2-hour limit, so
 delete only `kiln-poster-*` and `kiln-avstrip-*` files more than three hours
 old. The hourly [sweep](#after-a-storage-outage) deletes `kiln-poster-*` files
-after a day by itself, on the node it runs on, but never `kiln-avstrip-*`.
+after a day by itself, on the node it runs on, and `kiln-avstrip-*` files too since 1.19.
 
 ### Gated documents
 
 A document (not an image — v1 scopes the gate to the document library the
 issue asked for) can be restricted to a consumer-facing `audience`, the same
-tier published content already uses (`KilnCMS.CMS.Audiences`). Setting a
-non-`:public` audience — from the media library's item detail panel —
+tier published content already uses (`KilnCMS.CMS.Audiences`). The console
+shows a file's audience but has no field for it: your project's own code sets
+it, with `KilnCMS.CMS.update_media_item/3`. Setting a non-`:public` audience
 **relocates the underlying blob to private storage**:
 
 * **Local adapter**: a second directory (`priv/private_uploads` by default)
@@ -1244,6 +1251,61 @@ audience), serves the **original filename** rather than the UUID storage
 key, and bumps the aggregate, privacy-first `download_count` (no per-viewer
 identity — consistent with every other counter in this codebase).
 
+#### The public copy of a restricted item
+
+Restricting an item that is already uploaded copies its original to private
+storage and then deletes the public original, and a video's public poster
+with it. Until those are gone, anyone who kept the old address can still
+fetch them, so the delete does not depend on the request that restricted the
+item:
+
+1. The write that restricts the item queues a `KilnCMS.Media.PublicCopyRemoval`
+   job (queue `media`) in its own transaction. Either both are saved or
+   neither is.
+2. The files are deleted once straight after the write. If that works, the
+   job finds nothing left to do.
+3. If the store refuses, or takes longer than 15 seconds over one file, the
+   job fails and runs again with Oban's usual backoff: 10 attempts over
+   about four and a half hours. A file that is already gone counts as
+   deleted. With the Local adapter, nothing is deleted while the public
+   directory's volume isn't mounted, and the job waits for it.
+4. A job only deletes keys the item no longer uses. It reads the item first,
+   and stops without deleting anything if the item belongs to another site or
+   storage profile than the job says.
+
+One job per item and set of files waits at a time.
+
+From the first failed attempt the item's row lists the keys that are left
+(`media_items.leftover_public_keys`, not exposed over the APIs), and the
+media library shows it:
+
+* a **Still public** badge on the item in the library and in the trash;
+* in the item's detail panel, a notice with each old address and a **Try
+  again** button. In the trash the button is on the item's row.
+
+A later attempt that deletes the files clears both.
+
+When the last attempt fails, an error is logged and the site's admins get a
+bell notice, "A file's earlier public copy could not be deleted", that links
+to the item (to the trash, if that is where the item is). Nothing runs again
+by itself after that. Fix the store and use **Try again**, or delete the
+listed keys from the public store by hand. If the last attempt could not read
+the item at all, the notice says that Kiln could not confirm the copy is
+deleted.
+
+**Try again** can be used at any time, not only after the last attempt. It
+runs the item's waiting job now, where it would otherwise wait out its
+backoff, and queues a new job when none is waiting.
+
+**Delete permanently** on an item that still has such files queues their
+delete with the purge, whoever purges it. If that job also runs out of
+attempts the admins get the same notice, which then says the item is gone
+and that the server log names the files.
+
+One limit: a job that Oban stops at its time limit, or whose node stops
+mid-run, ends without logging or notifying on that attempt. The keys are
+still on the item from the attempts before it.
+
 An **image** can never be gated (its responsive-variant pipeline —
 `Media.VariantWorker` — assumes public storage throughout). Documents and
 A/V both can; gating an existing item requires private storage to be
@@ -1255,7 +1317,7 @@ stays in private storage and only staff can open it
 
 **Delete permanently** in the media trash (admins only) removes a gated
 item's private original along with its row (#3067), and likewise the private
-upload of a quarantined item someone moved to the trash. Until this release
+upload of a quarantined item someone moved to the trash. Before 1.12.1
 it deleted only the public key, where a gated item has nothing, and left the
 original in private storage with no row pointing at it. A public item's
 purge makes no private-storage call. If the private delete fails after the

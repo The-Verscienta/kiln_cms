@@ -41,6 +41,37 @@ defmodule KilnCMS.Webhooks.SafeUrl do
   def validate(_), do: {:error, dgettext_noop("errors", "must be a valid URL with a host")}
 
   @doc """
+  Whether an HTTP client would send a request for the path and query of
+  `url`: `:ok`, or `{:error, message}` when they hold a character that has to
+  be percent-encoded (a space, `|`, `{`, anything outside ASCII) or a `%` that
+  starts no encoding.
+
+  Mint's own rule, which it applies when a request is made: every byte is a
+  valid percent-encoding or passes `URI.char_unescaped?/1`. For a URL that is
+  being saved, so that what no delivery could use is refused there. Not part
+  of `validate/1`: a URL saved before the rule must not start to fail there.
+  """
+  @spec validate_target(String.t()) :: :ok | {:error, String.t()}
+  def validate_target(url) when is_binary(url) do
+    %URI{path: path, query: query} = url |> String.trim() |> URI.parse()
+
+    if sendable?(path || "") and sendable?(query || ""),
+      do: :ok,
+      else:
+        {:error,
+         dgettext_noop(
+           "errors",
+           "has a character in its path or query that must be percent-encoded"
+         )}
+  end
+
+  @hex ~c"0123456789abcdefABCDEF"
+
+  defp sendable?(<<?%, a, b, rest::binary>>) when a in @hex and b in @hex, do: sendable?(rest)
+  defp sendable?(<<byte, rest::binary>>), do: URI.char_unescaped?(byte) and sendable?(rest)
+  defp sendable?(<<>>), do: true
+
+  @doc """
   Like `validate/1`, but also resolves the host and returns the single validated
   IP address to connect to.
 

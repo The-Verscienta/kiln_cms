@@ -185,6 +185,11 @@ Anyone who can reach the console (editor or admin on the site) can do this.
 - **The accounts list says *Viewer*, but the person edits a site.** **Platform:**
   is the platform role. Their tier on a site is under **Sites** on the account
   page, or on that site's **Team** page.
+- **After a rollback, someone has no access and their role select shows a value
+  Kiln doesn't offer.** A newer release gave them a role this one doesn't know,
+  and an unknown role grants nothing. As a platform admin, choose a role for them
+  on their account page or on **Team**, or roll forward
+  ([New values in an atom column](releasing.md#new-values-in-an-atom-column)).
 
 ### When someone is turned away from a console page
 
@@ -891,8 +896,8 @@ To let someone back in who was left rejected:
 
 **Approve** isn't offered while their email address is unconfirmed. Ask them to
 [reset their password](#password-resets), which confirms it. Until they are
-approved they can't buy a paid membership on that site, and `/account` tells
-them "Your registration on (site) wasn't approved."
+approved they can't buy a paid membership on that site, and `/account` on that
+site's address tells them "Your registration on (site) wasn't approved."
 
 **They can come back through the site's own single sign-on.** If the site has
 its own provider, a person you removed who signs in through it is a *Viewer*
@@ -1475,9 +1480,12 @@ account is waiting. While their registration waits:
 
 - **They can sign in.** **Your account** (`/account`) says "Waiting for
   approval on (site). Until an administrator there approves your
-  registration, you can only read what's public on that site." It names the
-  site rather than saying "here", because `/account` may be read on another
-  site's host. A rejected registration reads "Your registration on (site)
+  registration, you can only read what's public on that site." A site's
+  own address shows the registration on that site only. Registrations on every
+  site are listed on a console address (`KILN_CONSOLE_HOST`), if there is one;
+  without one, each is shown on its own site's address. A sign-up made on an
+  open site before 1.18.0 may be waiting on the default site, and shows on the
+  default site's address. A rejected registration reads "Your registration on (site)
   wasn't approved.", with no reason. One the site's
   [expiry](#turn-away-unconfirmed-registrations-automatically) turned away
   reads differently, and tells them how to be considered again
@@ -3634,16 +3642,17 @@ the platform admins, even when it was sent from outside those networks
 ([self-rotation](headless-consumer-guide.md#keeping-the-key-alive-self-rotation)).
 
 **Behind a proxy, check the address first.** Kiln compares the networks with
-the address it resolves for the request. If neither `TRUSTED_PROXIES` nor
+the address it resolves for the request. List every proxy in front of Kiln in
+`TRUSTED_PROXIES`, private addresses included. A bound key is refused when a
+listed proxy doesn't say who the caller is, and when a request with a forwarding
+header comes from an address that isn't listed. If neither `TRUSTED_PROXIES` nor
 `CLIENT_IP_HEADER` is set, every request seems to come from the proxy, and a
 bound key is refused everywhere, or accepted from anywhere if its networks
 include the proxy's own address
 ([Client addresses and rate limiting](deploy-platforms.md#client-addresses-and-rate-limiting)).
 When you enter networks and Kiln notices this, the form says "Kiln may not see
 the caller's real address." You can still create the key. The form judges your
-own connection to the page, so API calls that take another path may differ. It
-also can't notice a proxy that sends only the `Forwarded` header, or a
-`TRUSTED_PROXIES` value that isn't a valid list of ranges. No warning doesn't
+own connection to the page, so API calls that take another path may differ. No warning doesn't
 prove the setting is right. If your host supports neither setting, as on
 Render, leave the networks empty.
 
@@ -3682,6 +3691,85 @@ What can go wrong when you create one:
 release ignores the networks, and a bound key works from anywhere again.
 Revoke such keys first if the limit matters.
 
+## Get push notifications on your devices
+
+Kiln can notify a phone or computer when content is submitted for review, and
+when something you wrote is published or sent back to you. The notification comes
+through the browser, so it arrives when Kiln isn't open.
+
+### Turn push on for a site
+
+A site needs a key before anyone can turn notifications on. The operator can set
+one for every site
+([Web Push](environment-variables.md#web-push-notifications-628)), or an admin of
+the site can make one:
+
+1. Open **Push notifications** under **Configure → Integrations**
+   (`/editor/site-push`). The page says whether the site has a key, uses the
+   deployment's, or has none.
+2. Select **Generate key**. You see "Key generated. New devices on this site use
+   it." There is nothing to copy.
+
+**Rotate key** on the same page removes every device that uses the current key.
+Each has to turn notifications on again.
+
+### Turn notifications on for a device
+
+Editors and admins do this on each device they want notified.
+
+1. On an iPhone or iPad, add Kiln to the home screen and open it from there. It
+   needs iOS 16.4 or later.
+2. Open **Your settings** (`/editor/settings`) and go to **Push notifications**.
+   If the section is missing, the site has no key yet.
+3. Select **Turn on for this device**, and allow notifications when the browser
+   asks. You see "Notifications are on for this device.", and the device is
+   listed under **Devices receiving notifications**.
+
+To stop, select **Turn off on this device**, or **Remove** beside a device you no
+longer have. Which events you hear about follows the **Review requested**,
+**Published** and **Changes requested** boxes under **Email notifications**:
+clearing one stops the email, the push and the inbox entry for it.
+
+### Choose how much a notification says
+
+The operator decides this for the whole installation, with `KILN_PUSH_PAYLOAD`:
+
+| Value | What the device shows | What a tap opens |
+|---|---|---|
+| `full` | What happened and the content type, such as "Review requested" and "Waiting for review: one page." | The content list |
+| `minimal` | "New notification" and "Open Kiln to see it.", for every event and site | The inbox |
+
+Neither shows a title or any text from the document. With the variable unset, it
+is `minimal` under `KILN_CRYPTO_PROFILE=pq_required` and `full` otherwise. The
+**Push notifications** section in **Your settings** says which one applies. The
+same profile makes workflow and task mail say as little
+([What workflow and task mail says](environment-variables.md#what-workflow-and-task-mail-says)),
+so tell your team before you switch: mail filters that match "Review requested"
+stop working.
+
+### When you work on several sites
+
+A notification reaches all your devices, whichever site it is about. With
+`minimal` it opens the inbox of the site the device was set up on, and that inbox
+lists only its own site's items. So the inbox (`/editor/inbox`) also shows where
+else you have something unread, for example "3 unread on Clinic B", with a link to
+that site's inbox. It counts the sites where you are a member and an editor or
+admin now.
+
+If the installation has several sites and no `KILN_CONSOLE_HOST`, it says only
+"You have unread notifications on another of your sites. Open that site's inbox to
+read them."
+
+### When a notification does not work
+
+| You see | Meaning |
+|---|---|
+| "This browser can't receive push notifications. …" | The browser has no support for it, or on an iPhone or iPad Kiln wasn't opened from the home screen. |
+| "Your browser is blocking notifications for this site. …" | Allow them in the browser's settings for the site, then try again. |
+| "This site's notification key has changed. Turn notifications on again." | An admin made or rotated the key while your page was open. |
+| Tapping a notification only brings Kiln to the front | Kiln was already open, and it doesn't leave a page you may be working on. Open the inbox yourself. |
+| "The saved private key can't be read. Rotate it." on the admin page | `SECRET_KEY_BASE` changed. The site's notifications are held until the key can be read again ([secrets-rotation.md](secrets-rotation.md#secret_key_base)) or an admin rotates it. |
+
 ## Removing an account
 
 `KilnCMS.Accounts.AccountRemoval.remove/3` is two decisions in one step: what
@@ -3707,10 +3795,10 @@ hundred.
 
 ### Why deletion is erasure
 
-There is no hard delete of a user row in Kiln. Seventeen tables reference
-`users` as of this writing — content bylines, task assignees and creators,
-comment authors, release creators, media uploaders — almost all with no
-`ON DELETE` clause, so a row delete is a foreign-key error rather than a clean
+There is no hard delete of a user row in Kiln. Twenty tables reference
+`users` as of this writing. Half of them, such as content bylines, task
+assignees and creators, comment authors, release creators and media uploaders,
+have no `ON DELETE` clause, so a row delete is a foreign-key error rather than a clean
 removal, and the cascades that would make it succeed are exactly the audit trail
 [retention](data-flows.md) keeps on purpose.
 

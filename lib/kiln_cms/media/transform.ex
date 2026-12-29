@@ -127,7 +127,7 @@ defmodule KilnCMS.Media.Transform do
         with {:error, reason} <- Storage.delete(key, site) do
           Logger.warning(
             "Media #{item.id}: an edit was refused, and its edited copy #{key} could not be " <>
-              "deleted from #{Storage.describe(item, :public)} (#{inspect(reason)}). It stays " <>
+              "deleted from #{Storage.describe(item, :public)} (#{inspect(Storage.strip_error(reason))}). It stays " <>
               "there until it is deleted by hand."
           )
         end

@@ -405,6 +405,77 @@ defmodule KilnCMSWeb.AdminAllowlistLiveTest do
       assert stored(site) == nil
     end
 
+    # The page itself loads from `@me`; only its live connection arrives this way.
+    for {name, peer, headers, says} <- [
+          {"an unlisted hop", {203, 0, 113, 99}, [{"x-kiln-forwarded", "1"}],
+           "a forwarding header arrived"},
+          {"a listed proxy whose header names nobody", {10, 9, 9, 9},
+           [{"x-forwarded-for", "10.9.9.7"}, {"x-kiln-forwarded", "1"}],
+           "didn&#39;t say where this page&#39;s live connection comes from"}
+        ] do
+      test "a live connection from #{name}: neither save nor confirm", %{conn: conn, site: site} do
+        restore_env(:trusted_proxies)
+        Application.put_env(:kiln_cms, :trusted_proxies, ["10.9.9.0/24"])
+        admin = user_of(site, :admin)
+
+        # Held by another admin: the new list admits `@me`, and the hop too.
+        {:ok, row} =
+          CMS.save_site_admin_allowlist(%{cidrs: ["203.0.113.0/24"]},
+            actor: user_of(site, :admin),
+            tenant: site.id,
+            context: %{client_ip: @me}
+          )
+
+        page = conn |> from(site, @me) |> log_in(admin) |> get(~p"/editor/admin-allowlist")
+        assert html_response(page, 200)
+
+        page =
+          Plug.Test.put_peer_data(page, %{
+            address: unquote(Macro.escape(peer)),
+            port: 1,
+            ssl_cert: nil
+          })
+
+        {:ok, lv, html} = live(%{page | req_headers: unquote(headers)})
+
+        assert has_element?(lv, "#admin-allowlist-proxy-warning")
+        assert html =~ unquote(says)
+        assert has_element?(lv, "#admin-allowlist-save[disabled]")
+        assert has_element?(lv, "#admin-allowlist-confirm[disabled]")
+
+        # The buttons are only the page's word: the server refuses both.
+        token =
+          html
+          |> LazyHTML.from_document()
+          |> LazyHTML.query("#admin-allowlist-live-address")
+          |> LazyHTML.attribute("value")
+          |> List.first()
+
+        assert {:ok, :refused} =
+                 KilnCMSWeb.AdminAllowlistConfirmation.verify(
+                   token,
+                   admin.id,
+                   site.id,
+                   row.pending_at
+                 )
+
+        confirmed =
+          build_conn()
+          |> from(site, @me)
+          |> log_in(admin)
+          |> post(~p"/editor/admin-allowlist/confirm", %{
+            "pending_at" => DateTime.to_iso8601(row.pending_at),
+            "live_address" => token
+          })
+
+        assert Phoenix.Flash.get(confirmed.assigns.flash, :error) =~ "Fix the proxy setup"
+        assert stored(site) == []
+
+        assert submit(lv, "203.0.113.0/24") =~ unquote(says)
+        assert stored(site) == []
+      end
+    end
+
     test "on a platform whose sockets never see the client, the save checks the address the page was served to",
          %{conn: conn, site: site} do
       restore_env(:client_ip_header)

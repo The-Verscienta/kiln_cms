@@ -67,6 +67,7 @@ defmodule KilnCMS.Staging.PluginScrub do
   Raw-migration tables with no Ash resource are not seen here: the scrub
   cannot know of them.
   """
+  alias KilnCMS.FetchError
   alias KilnCMS.Repo
   alias KilnCMS.Staging.Scrub
 
@@ -450,9 +451,9 @@ defmodule KilnCMS.Staging.PluginScrub do
       {:ok, []}
     end
   rescue
-    error -> {:error, "staging_scrub/0 raised: " <> Exception.message(error)}
+    error -> {:error, "staging_scrub/0 raised: " <> FetchError.message(error)}
   catch
-    kind, reason -> {:error, "staging_scrub/0 failed: #{inspect(kind)} #{inspect(reason)}"}
+    kind, reason -> {:error, "staging_scrub/0 failed: " <> FetchError.crash(kind, reason)}
   end
 
   defp entry({:purge, resource}, plugin, name, by_resource, core_tables) when is_atom(resource) do

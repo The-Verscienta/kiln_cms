@@ -29,9 +29,9 @@ defmodule KilnCMS.Forms.DuplicateTest do
     )
   end
 
-  defp field!(form, admin, name, position) do
+  defp field!(form, admin, name, position, type \\ :string) do
     CMS.create_form_field!(
-      %{form_id: form.id, name: name, label: name, field_type: :string, position: position},
+      %{form_id: form.id, name: name, label: name, field_type: type, position: position},
       actor: admin
     )
   end
@@ -189,8 +189,8 @@ defmodule KilnCMS.Forms.DuplicateTest do
   test "a field named like the honeypot is renamed, and the copy's tokens follow" do
     admin = user(:admin)
     form = form!(admin)
-    field!(form, admin, "email", 0)
-    legacy_field!(form, %{name: "website", position: 1})
+    field!(form, admin, "email", 0, :email)
+    legacy_field!(form, %{name: "website", position: 1, field_type: :boolean})
 
     form =
       CMS.update_form!(
@@ -214,8 +214,8 @@ defmodule KilnCMS.Forms.DuplicateTest do
   test "a template naming a field the copy lacks leaves its autoresponder off, and the rest commits" do
     admin = user(:admin)
     form = form!(admin)
-    field!(form, admin, "email", 0)
-    gone = field!(form, admin, "gone", 1)
+    field!(form, admin, "email", 0, :email)
+    gone = field!(form, admin, "gone", 1, :boolean)
 
     form =
       CMS.update_form!(
@@ -245,6 +245,28 @@ defmodule KilnCMS.Forms.DuplicateTest do
     refute copy.autoresponder_enabled
     assert copy.autoresponder_subject == "About [field:gone]"
     assert field_names(copy) == ["email"]
+  end
+
+  test "a template naming a field the email never repeats leaves the copy's autoresponder off" do
+    admin = user(:admin)
+    form = form!(admin)
+    field!(form, admin, "email", 0, :email)
+    field!(form, admin, "message", 1)
+
+    # Saved by a release that still accepted the token.
+    form =
+      Ash.Seed.update!(form, %{
+        autoresponder_enabled: true,
+        autoresponder_subject: "About [field:message]",
+        autoresponder_body: "Sent to [field:email]."
+      })
+
+    assert {:ok, %{copy: copy, autoresponder: {:withheld, ["field:message"]}}} =
+             Duplicate.run(form, actor: admin)
+
+    refute copy.autoresponder_enabled
+    assert copy.autoresponder_subject == "About [field:message]"
+    assert field_names(copy) == ["email", "message"]
   end
 
   test "a blank template leaves the copy's autoresponder off, with no tokens to name" do

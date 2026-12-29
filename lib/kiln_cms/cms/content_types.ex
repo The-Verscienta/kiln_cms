@@ -961,6 +961,18 @@ defmodule KilnCMS.CMS.ContentTypes do
     end
   end
 
+  @doc "The changeset `create!/3` runs, for a caller with a hook of its own to add."
+  @spec create_changeset(atom() | String.t(), map(), keyword()) :: Ash.Changeset.t()
+  def create_changeset(type, attrs, opts \\ []) do
+    case get!(type, org_from(opts)) do
+      %{source: :dynamic, definition: definition} ->
+        CMS.changeset_to_create_entry(Map.put(attrs, :type_definition_id, definition.id), opts)
+
+      _compiled ->
+        call(type, "changeset_to_create_#{atom(type, opts)}", [attrs, opts], opts)
+    end
+  end
+
   @doc """
   Whether `actor` may create a record of `type` with `attrs` — the generated
   `can_create_<type>?` helper behind `create!/3` (`can_create_entry?` scoped

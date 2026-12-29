@@ -159,7 +159,8 @@ defmodule KilnCMS.Accounts.Changes.CheckBreachedPassword do
 
   # Registration creates a viewer and bootstrap an admin; a change or a reset
   # is for the account the changeset holds.
-  # The tier read hits the database (`Scoping.effective_tier`): a failure there
+  # A tier the database did not answer is judged as an administrator's, the
+  # strictest (`PasswordPolicy.target_tier/2`). Anything else that goes wrong
   # is "could not tell", like every other lookup problem, never a 500 on a
   # password change.
   defp with_tier(changeset, action, org, fun) do

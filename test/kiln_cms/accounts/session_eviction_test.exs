@@ -57,6 +57,40 @@ defmodule KilnCMS.Accounts.SessionEvictionTest do
     refute_receive %Phoenix.Socket.Broadcast{topic: ^topic, event: "disconnect"}, 200
   end
 
+  # The actor is for the audit log. The policy is not what these tests ask about,
+  # and it takes an admin of the installation.
+  defp opts,
+    do: [actor: admin!(), authorize?: false, context: KilnCMS.AfterCommit.context()]
+
+  defp org_and_role! do
+    org =
+      Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{
+        name: "Org",
+        slug: "org-#{System.unique_integer([:positive])}"
+      })
+
+    role =
+      Ash.Seed.seed!(KilnCMS.Accounts.Role, %{
+        name: "Blog editor",
+        org_id: org.id,
+        editable_types: ["post", "page"]
+      })
+
+    {org, role}
+  end
+
+  defp member!(org, role_id) do
+    user = user!(:editor)
+
+    Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+      user_id: user.id,
+      organization_id: org.id,
+      role_id: role_id
+    })
+
+    user
+  end
+
   describe "a changed role" do
     alias KilnCMS.AfterCommit
 
@@ -374,6 +408,79 @@ defmodule KilnCMS.Accounts.SessionEvictionTest do
 
       {:ok, _narrowed} =
         Accounts.update_role(role, %{editable_types: ["page"]}, authorize?: false)
+
+      assert_evicted(member.id)
+    end
+
+    test "deleting a role evicts everyone who held it, and nobody else" do
+      {org, role} = org_and_role!()
+      [first, second] = for _ <- 1..2, do: member!(org, role.id)
+      other = member!(org, nil)
+      Enum.each([first, second, other], &watch(&1.id))
+
+      :ok = Accounts.destroy_role(role, actor: admin!(), authorize?: false)
+
+      assert_evicted(first.id)
+      assert_evicted(second.id)
+      refute_evicted(other.id)
+    end
+
+    test "a role change or deletion that rolls back evicts nobody" do
+      {org, role} = org_and_role!()
+      member = member!(org, role.id)
+      watch(member.id)
+
+      for write <- [
+            fn -> Accounts.update_role(role, %{editable_types: ["page"]}, opts()) end,
+            fn -> Accounts.destroy_role(role, opts()) end
+          ] do
+        assert {:error, :undone} =
+                 KilnCMS.AfterCommit.deferring(fn ->
+                   KilnCMS.Repo.transaction(fn ->
+                     refute match?({:error, _}, write.())
+                     KilnCMS.Repo.rollback(:undone)
+                   end)
+                 end)
+
+        refute_evicted(member.id)
+      end
+    end
+
+    # The audit log's write comes after the eviction is declared, and fails here.
+    test "a role change whose own transaction fails evicts nobody" do
+      {org, role} = org_and_role!()
+      member = member!(org, role.id)
+      watch(member.id)
+      admin = admin!()
+
+      KilnCMS.Security.with_actor(nil, fn ->
+        assert {:error, error} =
+                 Accounts.update_role(
+                   role,
+                   %{field_grants: %{"post" => ["title"]}},
+                   actor: admin,
+                   authorize?: false
+                 )
+
+        assert inspect(error.bread_crumbs) =~ "KilnCMS.Security.Event.record"
+      end)
+
+      assert Accounts.get_role!(role.id, authorize?: false).field_grants == role.field_grants
+      refute_evicted(member.id)
+    end
+
+    test "inside a larger transaction the eviction leaves once it commits" do
+      {org, role} = org_and_role!()
+      member = member!(org, role.id)
+      watch(member.id)
+
+      assert {:ok, _} =
+               KilnCMS.AfterCommit.deferring(fn ->
+                 KilnCMS.Repo.transaction(fn ->
+                   :ok = Accounts.destroy_role(role, opts())
+                   refute_evicted(member.id)
+                 end)
+               end)
 
       assert_evicted(member.id)
     end

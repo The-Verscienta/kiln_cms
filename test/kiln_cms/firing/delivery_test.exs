@@ -86,6 +86,14 @@ defmodule KilnCMS.Firing.DeliveryTest do
       assert Delivery.db_unavailable?(%{error: "** (DBConnection.ConnectionError) …"})
     end
 
+    test "a membership that couldn't be read, raw or in an Ash error" do
+      error =
+        KilnCMS.Accounts.Scoping.LookupError.exception(user_id: "u", org_id: "o", kind: "K")
+
+      assert Delivery.db_unavailable?(error)
+      assert Delivery.db_unavailable?(Ash.Error.to_error_class(error))
+    end
+
     test "does not treat a plain Postgrex.Error (a real SQL bug) as an outage" do
       # A constraint violation / bad type is a defect to surface, not a transient
       # outage — so it must NOT be classified as :unavailable.

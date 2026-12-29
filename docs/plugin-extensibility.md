@@ -143,8 +143,9 @@ policies or web layer is an overlay.
    (a block, a field type, an image backend, a backup destination, a
    verification provider) is checked under a deadline of five seconds, with a
    line naming the module and the step that blocked. The other checks still
-   run. The task compiles the project first, and compiling reads some of the
-   same callbacks with no deadline, so a plugin that blocks there hangs
+   run. A callback the core needs that a hand-written `@behaviour Kiln.Plugin`
+   leaves out is a line too (`my_plugin: oban_queues/0 is missing`). The task
+   compiles the project first, and compiling reads some of the same callbacks with no deadline, so a plugin that blocks there hangs
    `mix compile` instead.
 5. **Keep checking it after it ships** — **Operations → System → Plugins**
    (platform admins) compares each plugin from Hex with hex.pm (has the
@@ -177,6 +178,18 @@ policies or web layer is an overlay.
    local `kiln_plugin` requirement check still runs. See
    [Check your installed plugins](security-posture.md#check-your-installed-plugins)
    and [Plugin system §7](plugin-system-plan.md#7-plugin-health-checks-2244).
+
+**What Kiln keeps of a plugin's error.** An error can quote the request that
+failed, and with it a key or a private address. So since KilnCMS 1.19, what a
+spam check, an advisory check, an image backend, a posture check, a backup
+destination or a `staging_scrub/0` raises is logged, and shown where Kiln shows
+it, by its kind: `RuntimeError`, not its message. An HTTP client's own error
+keeps its message (`timeout`), because Kiln knows what it can hold. Of a returned reason Kiln
+keeps an atom, or the tag and status of a tuple (`{:http_status, 429}`), never
+a response body. Two answers are shown as written, because they are meant for a
+person: the string in a backup destination's `{:error, "…"}` and the one in an
+image backend's `check/0`. While you develop, `mix kiln.plugins.doctor` prints
+the message of what the callbacks it runs raise.
 
 The `mix kiln.gen.plugin <Name>` scaffold produces a distribution-shaped
 skeleton in `projects/<name>/`, registered in that directory's `project.exs`
@@ -513,6 +526,22 @@ this.handleEvent("kiln:undecided", ({send_again}) => {
 })
 ```
 
+A page waits in the same way, but without a limit, while the server can't tell
+whether the session has been idle too long. Async results then arrive with the
+messages, and the last patch is made up for. If the session is over, the page
+goes to sign-in. If it ended by going idle, a page that autosaves can store what
+it already had first, with the optional callback `save_taken_in/1` of
+`KilnCMSWeb.PageHold`. Write as the `:current_user` it is given, which has just
+been read again. After any other end the callback is not called.
+
+A page also waits, without a limit, when one of its own callbacks can't read
+what the person may do. This works for every LiveView and LiveComponent built
+with `use KilnCMSWeb, :live_view` or `:live_component`, as long as the callback
+lets the error through: if you rescue errors broadly, pass them to
+`KilnCMSWeb.AccessHold.raise_unreadable/1` first. Messages and async results run
+again afterwards. A click does not; the reader is told to check whether it went
+through.
+
 ##### Finish an upload that ends late
 
 An upload's progress callback runs even after the role has ended. If it writes,
@@ -651,6 +680,13 @@ What the core does with it:
   `{:unavailable, reason}` only when your service really could not answer:
   that is the one answer that can let a sign-in through, within the core's
   bounds.
+- **Tell a refused secret from a refused token.** When your service says that
+  the secret key itself is wrong, answer `{:error, {:unavailable,
+  :not_configured}}`, not `:invalid`. With a site's own keys (KilnCMS 1.19)
+  the form's entries are then held in Spam and the site's admins get the
+  [security alert](human-verification.md#get-your-forms-working-again-after-the-alert)
+  that names the cause. With `:invalid`, every visitor is told that they
+  didn't pass, and nobody hears why.
 - **Send every request with `:post`.** That is how the core can tell a
   problem on its own server (no free request slot, a failed lookup, no socket)
   from your service failing, whichever `:unavailable` reason you return. It
@@ -778,7 +814,11 @@ What the core holds an adapter to:
   `media`), so a restore finds them where `BACKUP_DIR` keeps them.
 - **Error text is shown to the admin**, after the core removes the
   destination's secret values from it. That is a backstop: never put a
-  secret in an error, a log line or `describe/1`.
+  secret in an error, a log line or `describe/1`. Answer with a sentence the
+  admin can act on, `{:error, "the bucket is gone"}`: since KilnCMS 1.19 only
+  the kind of any other reason, and of anything raised, is kept (*What Kiln
+  keeps of a plugin's error* in
+  [the catalog section](#2a-catalog-of-vetted-distributable-plugins)).
 - **Retention runs only when `supports/0` lists `:list` and `:delete`**
   (`use Kiln.BackupDestination` defaults it to `[]`), and deletes only files
   that an in-app backup of this server's backup directory (its

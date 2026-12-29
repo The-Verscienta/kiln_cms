@@ -223,7 +223,7 @@ defmodule KilnCMS.Search.DocumentChunkIndexer do
   defp embed(input) do
     case Search.embed_document(input) do
       {:ok, vector} -> {:ok, vector}
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, KilnCMS.FetchError.strip(reason)}
     end
   end
 

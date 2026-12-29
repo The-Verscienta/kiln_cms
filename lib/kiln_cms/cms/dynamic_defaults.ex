@@ -37,6 +37,12 @@ defmodule KilnCMS.CMS.DynamicDefaults do
       does not count it as a change while the payload left it blank. A value
       the editor *supplies* for it is judged as ever.
 
+  A public field never receives a private field's value: a `:copy_of` whose
+  source is private copies nothing unless the copying field is private too.
+  `Validations.DefaultSource` refuses a save that would make such a pair; this
+  holds for a pair stored before it did, or by a write that went round it. A
+  source that is no field this release can read copies nothing either.
+
   A source that yields nothing (no acting user, a locale that is not one of a
   select's options, a `:copy_of` whose source is blank) leaves the field
   empty, which `required` then reports like any other blank field.
@@ -149,21 +155,21 @@ defmodule KilnCMS.CMS.DynamicDefaults do
       else: locale
   end
 
-  defp value(%{default_source: :copy_of, default_field: source}, ctx, by_name) do
-    with false <- is_nil(source),
-         raw when not is_nil(raw) <- Map.get(ctx.supplied, source),
-         false <- blank_payload?(raw) do
-      raw
-    else
-      _none -> source_default(by_name[source], ctx, by_name)
+  defp value(%{default_source: :copy_of, default_field: name} = definition, ctx, by_name) do
+    source = by_name[name]
+
+    if copies_into?(source, definition) do
+      raw = Map.get(ctx.supplied, name)
+      if blank_payload?(raw), do: source_default(source, ctx, by_name), else: raw
     end
   end
+
+  defp copies_into?(nil, _definition), do: false
+  defp copies_into?(source, definition), do: not source.private or definition.private
 
   # A copy of a source the payload left blank is that source's own default —
   # one hop only (`Validations.DefaultSource` refuses a source that itself
   # copies).
-  defp source_default(nil, _ctx, _by_name), do: nil
-
   defp source_default(definition, ctx, by_name) do
     if FieldDefinition.default_source_of(definition) in [nil, :copy_of],
       do: nil,

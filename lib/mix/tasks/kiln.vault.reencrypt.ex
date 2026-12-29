@@ -3,8 +3,8 @@ defmodule Mix.Tasks.Kiln.Vault.Reencrypt do
 
   @moduledoc """
   Move database-stored key material (the DKIM key, social credentials, billing
-  secrets, the ActivityPub actor key — every `KilnCMS.Keys.Vault.Ciphertext`
-  column) from an old `SECRET_KEY_BASE` to the current one (#1487). The step
+  secrets, the ActivityPub actor key, the content-signing keys — every column
+  `KilnCMS.Keys.Vault.encrypted_attributes/0` lists) from an old `SECRET_KEY_BASE` to the current one (#1487). The step
   that makes rotating `SECRET_KEY_BASE` recoverable; see
   `docs/secrets-rotation.md` for the procedure around it.
 

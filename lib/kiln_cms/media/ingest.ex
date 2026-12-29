@@ -47,6 +47,7 @@ defmodule KilnCMS.Media.Ingest do
   alias KilnCMS.AVProcessor
   alias KilnCMS.CMS
   alias KilnCMS.DocumentProcessor
+  alias KilnCMS.FetchError
   alias KilnCMS.ImageProcessor
   alias KilnCMS.Media.Derivation
   alias KilnCMS.MediaKind
@@ -146,7 +147,8 @@ defmodule KilnCMS.Media.Ingest do
   `receive_timeout` is a gap between chunks, so without it a server trickling
   bytes can hold the call for as long as it likes. A download still running
   at the deadline is killed and gives `{:error, {:fetch_timeout, ms}}`, and one
-  that raises gives `{:error, {:fetch_crashed, message}}`. The bound stops
+  that raises gives `{:error, {:fetch_crashed, what}}`, naming what it
+  raised and not its message (`KilnCMS.FetchError`). The bound stops
   before anything is written: the sniff, the store and the `MediaItem` create
   run after it, so a killed fetch leaves no temp file, blob or row behind.
   A `:fetch_timeout` other than `nil` or a positive integer raises
@@ -838,7 +840,7 @@ defmodule KilnCMS.Media.Ingest do
       # yield giving up and the kill, and that reply is used as is.
       case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
         {:ok, result} -> result
-        {:exit, reason} -> {:error, {:fetch_crashed, Exception.format_exit(reason)}}
+        {:exit, reason} -> {:error, {:fetch_crashed, FetchError.describe(reason)}}
         nil -> {:error, {:fetch_timeout, ms}}
       end
     end
@@ -867,9 +869,10 @@ defmodule KilnCMS.Media.Ingest do
   defp guarded(fetch) do
     fetch.()
   rescue
-    error -> {:error, {:fetch_crashed, Exception.message(error)}}
+    # What kind of crash, never its message: that can quote the URL.
+    error -> {:error, {:fetch_crashed, FetchError.describe(error)}}
   catch
-    kind, value -> {:error, {:fetch_crashed, Exception.format_banner(kind, value)}}
+    _kind, value -> {:error, {:fetch_crashed, FetchError.describe(value)}}
   end
 
   # `SafeFetch`, not a bare `Req.get`. Validating a hostname and then handing

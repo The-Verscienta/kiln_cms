@@ -13,6 +13,13 @@ defmodule KilnCMSWeb.ErrorJSON do
   least context for reporting.
   """
 
+  # Told apart from a 503 with another cause, by the error's type.
   @doc false
+  def render("503.json" = template, %{reason: reason}) do
+    if KilnCMSWeb.AshLookupErrors.lookup_error?(reason),
+      do: KilnCMSWeb.AshLookupErrors.api_body(),
+      else: KilnCMSWeb.ApiError.body_from_template(template)
+  end
+
   def render(template, _assigns), do: KilnCMSWeb.ApiError.body_from_template(template)
 end

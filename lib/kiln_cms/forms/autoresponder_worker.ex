@@ -12,7 +12,10 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
   it runs (`KilnCMS.Forms.delivery_submission/2`) and asks
   `Autoresponder.eligible?/3` again against the form as it is then: a
   submission deleted or marked spam since, an autoresponder switched off, or
-  an email field removed or renamed since sends nothing.
+  an email field removed or renamed since sends nothing. Nor does one whose
+  form now names another answer as the recipient (an email field added or
+  retyped above the first): the mail goes only to the address its budget was
+  charged for (`Autoresponder.charged_for?/2`).
 
   A job queued by a release before 1.11 carried the `data` and the `to`
   address itself. This release no longer reads that shape (#3445): such a job
@@ -57,11 +60,14 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
     with {:ok, form, fields} <- responding_form(form_id, tenant),
          {:ok, submission} <- Forms.delivery_submission(submission_id, tenant),
          {true, to} <- Autoresponder.eligible?(form, submission.data, fields),
+         {:charged, _submission, true} <-
+           {:charged, submission, Autoresponder.charged_for?(submission, to)},
          :ok <- Mail.check_suppression(to, org_id: tenant) do
       deliver(job, form, fields, to, submission.data, tenant)
     else
       :skip -> :ok
       false -> :ok
+      {:charged, submission, false} -> other_address(job, submission, form_id, tenant)
       {:skip, :suppressed} -> suppressed(job, form_id, tenant)
       {:error, error} -> {:error, error}
     end
@@ -124,6 +130,21 @@ defmodule KilnCMS.Forms.AutoresponderWorker do
       _ ->
         :skip
     end
+  end
+
+  # The form's fields changed since the submission, and the first email field
+  # now holds an address no budget was charged for. Never the address itself.
+  defp other_address(%Oban.Job{id: id}, submission, form_id, tenant) do
+    reason =
+      if is_nil(submission.limit_email),
+        do: "the entry doesn't say which address was charged (stored by a release before 1.16)",
+        else: "the form's email field changed since the submission"
+
+    Logger.info(
+      "form autoresponder job #{id} not sent: #{reason} (form #{form_id}, org #{tenant})"
+    )
+
+    :ok
   end
 
   # The submitter's address is on the instance-wide suppression list or the

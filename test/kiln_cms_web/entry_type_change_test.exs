@@ -98,6 +98,55 @@ defmodule KilnCMSWeb.EntryTypeChangeTest do
     assert stored(entry.id) == %{"note" => "KEPT"}
   end
 
+  describe "text that is plain in the old type and formatted in the new one" do
+    @typed "<p>Hi<img src=x onerror=alert(1)></p>"
+
+    setup ctx do
+      for {type, format} <- [{ctx.closed, :plain}, {ctx.open, :rich}],
+          do: field!(ctx.admin, type, %{name: "body", field_type: :text, format: format})
+
+      clean = KilnCMS.CMS.TextFormat.sanitize(@typed)
+      refute clean =~ "onerror"
+      %{clean: clean, entry: entry!(ctx.admin, ctx.closed, %{"body" => @typed, "note" => "N"})}
+    end
+
+    test "is sanitized when the move sends no custom fields", ctx do
+      assert stored(ctx.entry.id)["body"] == @typed
+      CMS.update_entry!(ctx.entry, %{type_definition_id: ctx.open.id}, actor: ctx.editor)
+      assert stored(ctx.entry.id) == %{"body" => ctx.clean, "note" => "N"}
+    end
+
+    test "or sends others", ctx do
+      attrs = %{type_definition_id: ctx.open.id, custom_fields: %{"note" => "NEW"}}
+      CMS.update_entry!(ctx.entry, attrs, actor: ctx.admin)
+      assert stored(ctx.entry.id) == %{"body" => ctx.clean, "note" => "NEW"}
+    end
+
+    test "or is a debounced save", ctx do
+      ctx.entry
+      |> Ash.Changeset.for_update(:autosave, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
+      |> Ash.update!()
+
+      assert stored(ctx.entry.id)["body"] == ctx.clean
+    end
+
+    test "in unpublished changes too, which then publish without a conflict", ctx do
+      entry = CMS.publish_entry!(ctx.entry, %{}, actor: ctx.admin)
+      held = %{"custom_fields" => %{"body" => @typed <> "held", "note" => "N"}}
+      {:ok, entry} = CMS.save_entry_working_copy(entry, %{fields: held}, actor: ctx.admin)
+
+      moved = CMS.update_entry!(entry, %{type_definition_id: ctx.open.id}, actor: ctx.admin)
+      assert stored(entry.id)["body"] == ctx.clean
+
+      assert stored(entry.id, "working_fields")["custom_fields"]["body"] ==
+               KilnCMS.CMS.TextFormat.sanitize(@typed <> "held")
+
+      assert {:ok, _} = CMS.publish_entry_changes(moved, %{}, actor: ctx.admin)
+      refute stored(entry.id)["body"] =~ "onerror"
+      assert stored(entry.id)["body"] =~ "held"
+    end
+  end
+
   test "a value sent with the move is stored", ctx do
     entry = entry!(ctx.admin, ctx.closed, %{"code" => @canary, "note" => "KEPT"})
 

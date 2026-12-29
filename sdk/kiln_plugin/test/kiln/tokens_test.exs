@@ -32,6 +32,23 @@ defmodule Kiln.TokensTest do
       assert Tokens.expand("[shout]!", definitions(), %{}) == "!"
     end
 
+    test "a resolver that raises or exits expands to empty, logged by its kind only" do
+      for {resolve, text} <- [
+            {fn _token, _context -> raise "S3NTINEL" end, "raised: RuntimeError"},
+            {fn _token, _context -> exit({:down, "S3NTINEL"}) end, "resolver exited"},
+            {fn _token, _context -> exit(:down) end, "resolver exited: :down"}
+          ] do
+        definition = %{match: "a", resolve: resolve}
+
+        {expanded, log} =
+          ExUnit.CaptureLog.with_log(fn -> Tokens.expand("[a]!", [definition], %{}) end)
+
+        assert expanded == "!"
+        assert log =~ text
+        refute log =~ "S3NTINEL"
+      end
+    end
+
     test "a family definition (Regex match) resolves the variable part" do
       ctx = %{fields: %{"size" => "14mm"}}
       assert Tokens.expand("Size: [field:size]", definitions(), ctx) == "Size: 14mm"

@@ -311,6 +311,12 @@ Each problem is printed on its own line, and the task ends with
   Look at both when you bump `phoenix_live_view` or `phoenix`.
 
   `e2e/tests/editor_offline_text.spec.js` covers these two.
+
+  [`assets/js/untaken.js`](../assets/js/untaken.js) keeps what someone typed on
+  screen when a page that takes nothing in gets an older drawing late. It uses
+  public parts only: `onPatchStart` and the `phx:push` event with its
+  `lockComplete` promise. But it needs LiveView to run a patch and the events of
+  the same answer in one task. `e2e/tests/slow_line_undecided.spec.js` covers this.
 - **heroicons** are compiled into `hero-*` utility classes via the Tailwind
   plugin in [`assets/css/app.css`](../assets/css/app.css).
 

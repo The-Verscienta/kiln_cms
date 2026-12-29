@@ -14,8 +14,9 @@ defmodule KilnCMS.CMS.BustContentCacheClusterTest do
   test listens on `ClusterBust`'s topic, which is what every other node's
   subscriber hears.
 
-  A re-fire wave keeps the node-local bust on purpose (see `Cache.bust/3`),
-  and the last test holds it there.
+  A re-fire wave that no withdrawal started keeps the node-local bust on
+  purpose (see `Cache.bust/3`), and the last test holds it there.
+  `KilnCMS.Firing.RefireWithdrawalBustTest` covers the wave that does not.
   """
   # async: false — the shared, app-wide content cache and the cluster topic.
   use KilnCMS.DataCase, async: false
@@ -140,7 +141,7 @@ defmodule KilnCMS.CMS.BustContentCacheClusterTest do
     assert_broadcast(page)
   end
 
-  test "a re-fire busts this node only", %{admin: admin} do
+  test "a re-fire in an ordinary wave busts this node only", %{admin: admin} do
     page = live_page(admin)
     KilnCMS.DataCase.drain_oban()
 
@@ -153,7 +154,8 @@ defmodule KilnCMS.CMS.BustContentCacheClusterTest do
                "type" => "page",
                "id" => page.id,
                "visited" => ["page:origin"],
-               "through" => nil
+               "through" => nil,
+               "withdrawal" => false
              })
 
     # The wave did bust here...

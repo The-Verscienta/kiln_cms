@@ -135,7 +135,8 @@ defmodule KilnCMSWeb.TranslationsLive do
          gettext("Your role cannot copy this content's blocks, so it cannot be translated.")
        )}
 
-    _error ->
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
       {:noreply, put_flash(socket, :error, gettext("Couldn't create that translation."))}
   end
 

@@ -422,7 +422,8 @@ defmodule KilnCMS.Billing.Entitlements do
   # after an admin approves or adds the account — creates nothing either, but
   # syncs the audiences onto the membership the admin made. An unreadable
   # setting is an error, so the transition rolls back and Oban retries rather
-  # than granting unreviewed.
+  # than granting unreviewed. So is an account or a tier that cannot be read,
+  # rather than leaving out a membership that was paid for.
   defp create_missing(user_id, memberships, managed, by_org, unknown) do
     existing = MapSet.new(memberships, & &1.organization_id)
 
@@ -446,7 +447,7 @@ defmodule KilnCMS.Billing.Entitlements do
     case KilnCMS.Accounts.RegistrationPolicy.settings(org_id) do
       {:ok, %{registration_closed: closed?, approval_required: required?}}
       when closed? or required? ->
-        {:ok, let_in?(user_id, org_id)}
+        let_in(user_id, org_id)
 
       {:ok, _open} ->
         {:ok, true}
@@ -456,10 +457,10 @@ defmodule KilnCMS.Billing.Entitlements do
     end
   end
 
-  defp let_in?(user_id, org_id) do
-    case fetch_user(user_id) do
-      {:ok, user} -> KilnCMS.Accounts.Scoping.effective_tier(user, org_id) != :none
-      {:error, _reason} -> false
+  defp let_in(user_id, org_id) do
+    with {:ok, user} <- fetch_user(user_id),
+         {:ok, tier} <- KilnCMS.Accounts.Scoping.fetch_tier(user, org_id) do
+      {:ok, tier != :none}
     end
   end
 

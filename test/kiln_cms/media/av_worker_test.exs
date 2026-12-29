@@ -159,7 +159,7 @@ defmodule KilnCMS.Media.AVWorkerTest do
       HookedStorage.install(%{fetch_private_range: {:error, {:http_error, 500, %{}}}})
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert {:error, {:http_error, 500, _}} = perform(gated)
+        assert {:error, {:http_error, 500}} = perform(gated)
       end)
     end
 

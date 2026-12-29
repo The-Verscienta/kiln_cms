@@ -329,8 +329,8 @@ not trusted for everything it asserts:
   to another site, admits nobody, and the refusal reads exactly as for an
   address never invited. An existing account signs in as before and accepts
   its invitation with the link.
-- **New people can be made to wait for approval.** A site admin ticks **New
-  accounts from this site's single sign-on wait for approval too** on
+- **New people can be made to wait for approval.** A site admin ticks
+  **People who join through this site's single sign-on wait for approval too** on
   **Registrations** (`/editor/registrations`; off by default, separate from
   the password sign-up setting). A new account is then created and signed in
   with no access on any site, and its registration waits for an admin to

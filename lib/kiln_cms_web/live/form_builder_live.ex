@@ -23,6 +23,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   alias KilnCMS.CMS.Conditions
   alias KilnCMS.CMS.Errors.FormEntryLimit
   alias KilnCMS.CMS.FormField
+  alias KilnCMS.CMS.Validations.AutoresponderFieldInUse
   alias KilnCMS.CMS.Validations.FormFieldConfig
   alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Availability
@@ -1586,6 +1587,17 @@ defmodule KilnCMSWeb.FormBuilderLive do
     )
   end
 
+  defp refuse_order(socket, {:autoresponder, field}) do
+    socket
+    |> update(:canvas_rev, &(&1 + 1))
+    |> put_flash(
+      :error,
+      gettext("Couldn't save the new order, so nothing was moved: %{reason}",
+        reason: AutoresponderFieldInUse.not_first_message(field)
+      )
+    )
+  end
+
   defp refuse_order(socket, error) do
     socket
     |> update(:canvas_rev, &(&1 + 1))
@@ -2071,10 +2083,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
   # goes out only on a form with an email field (`Autoresponder.eligible?/3`).
   defp mails_answers_to_submitter?(%{autoresponder_enabled: true} = form, fields) do
     Enum.any?(fields, &(&1.field_type == :email)) and
-      Enum.any?(
-        [form.autoresponder_subject, form.autoresponder_body],
-        &String.contains?(&1 || "", "[field:")
-      )
+      Autoresponder.repeats_answers?(form, fields)
   end
 
   defp mails_answers_to_submitter?(_form, _fields), do: false
@@ -2115,6 +2124,15 @@ defmodule KilnCMSWeb.FormBuilderLive do
     Autoresponder.definitions(fields, form.name || "", false)
     |> Kiln.Tokens.names()
     |> Enum.map_join(", ", &"[#{&1}]")
+  end
+
+  # The tokens of the saved subject and body that are sent empty because this
+  # email never repeats their field, for the notice; `nil` when there are none.
+  defp withheld_token_list(form, fields) do
+    case Autoresponder.withheld_tokens(form, fields) do
+      [] -> nil
+      tokens -> Enum.map_join(tokens, ", ", &"[#{&1}]")
+    end
   end
 
   defp tab_label(:fields), do: gettext("Fields")
@@ -2350,6 +2368,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
         :if={@state.rows != [] and !@state.nested? and !@dangling?}
         id={"field-condition-form-#{@field.id}"}
         phx-change="update_condition"
+        data-writes-at-once
+        phx-auto-recover="ignore"
         class="space-y-2"
       >
         <input type="hidden" name="field_id" value={@field.id} />
@@ -2558,6 +2578,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
         class="space-y-4"
         phx-hook="UnsavedGuard"
         data-dirty={to_string(unsaved_keys(@form_draft, @form) != [])}
+        data-drafts={to_string(unsaved_keys(@form_draft, @form) != [])}
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -2882,6 +2903,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   :if={Logic.page_break?(selected)}
                   id={"field-settings-#{selected.id}"}
                   phx-change="update_field"
+                  data-writes-at-once
                   phx-submit="update_field"
                   phx-auto-recover="ignore"
                   class="space-y-3 text-sm"
@@ -2935,6 +2957,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   :if={!Logic.page_break?(selected)}
                   id={"field-settings-#{selected.id}"}
                   phx-change="update_field"
+                  data-writes-at-once
                   phx-submit="update_field"
                   phx-auto-recover="ignore"
                   class="space-y-3 text-sm"
@@ -3915,7 +3938,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   id="cf-ar-subject"
                   name="form[autoresponder_subject]"
                   value={shown(@form_draft, "autoresponder_subject", @form.autoresponder_subject)}
-                  placeholder={gettext("Thanks for reaching out, [field:name]!")}
+                  placeholder={gettext("Thanks for contacting us: [form-name]")}
                   phx-debounce="300"
                   class="field-input mt-1"
                 />
@@ -3930,9 +3953,37 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   class="field-input mt-1"
                 >{shown(@form_draft, "autoresponder_body", @form.autoresponder_body)}</textarea>
               </div>
-              <p class="text-xs text-base-content/70">
+              <p
+                :if={withheld = withheld_token_list(@form, @fields)}
+                id="cf-ar-withheld"
+                role="note"
+                class="flex items-start gap-1 text-xs text-warning-ink"
+              >
+                <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
+                <span>
+                  {gettext(
+                    "The saved subject or body uses %{tokens}. Kiln now leaves that empty in the email. Remove it and save.",
+                    tokens: withheld
+                  )}
+                </span>
+              </p>
+              <p id="cf-ar-tokens" class="text-xs text-base-content/70">
                 {gettext("Available tokens: %{tokens}",
                   tokens: autoresponder_token_hint(@form, @fields)
+                )}
+              </p>
+              <p id="cf-ar-tokens-why" class="text-xs text-base-content/70">
+                {gettext(
+                  "Text a visitor typed is never repeated in this email, because anyone could use the form to send their own message to someone else's address."
+                )}
+              </p>
+              <p
+                :if={Enum.any?(@fields, &(&1.field_type == :email))}
+                id="cf-ar-email-token"
+                class="text-xs text-base-content/70"
+              >
+                {gettext(
+                  "An email address is left out when the part before the @ has a + or another symbol, except dots, hyphens and underscores. The email is still sent."
                 )}
               </p>
               <%!-- What the Fields tab does to these tokens (#2561, #2343). --%>

@@ -91,7 +91,7 @@ const stampOf = el => formStamp(el.form)
 // A stamp is `<process>-<generation>-<saved content it was built from>`, the
 // last part empty in a conflict.
 const nonceOf = stamp => stamp?.split("-")[0]
-const generationOf = stamp => stamp?.split("-", 2).join("-")
+export const generationOf = stamp => stamp?.split("-", 2).join("-")
 const savedOf = stamp => stamp?.split("-")[2]
 const isSaved = el => el.form?.dataset?.dirty !== "true"
 
@@ -242,9 +242,11 @@ function dropUnfinishedPatches(form) {
 // server's stamp back, and goes over every input again. A date that patch took
 // away no longer counts, though its hook is only told after this.
 function withholdContent(form) {
+  if (behind || [...heldDates].some(hook => hook.el.isConnected)) withhold(form)
+}
+export function withhold(form) {
   const input = form.querySelector(STAMP)
-  const held = [...heldDates].some(hook => hook.el.isConnected)
-  if (input && (behind || held)) input.value = `${generationOf(input.value)}-`
+  if (input) input.value = `${generationOf(input.value)}-`
 }
 
 // Read out, once, that the focused field changed under the person.

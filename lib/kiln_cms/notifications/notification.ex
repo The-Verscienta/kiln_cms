@@ -381,7 +381,12 @@ defmodule KilnCMS.Notifications.Notification do
                     # showing the document (#3980), to the site's admins —
                     # `KilnCMS.Readback.StillShownNotice`. Anchored on the
                     # document; `details` names the check.
-                    :withdrawn_page_still_shown
+                    :withdrawn_page_still_shown,
+                    # A media item was restricted to an audience and the
+                    # public files it used before could not be deleted, to the
+                    # site's admins — `KilnCMS.Media.PublicCopyRemoval`.
+                    # `content_type` "media_item", `content_id` the item.
+                    :restricted_file_still_public
                   ]
     end
 

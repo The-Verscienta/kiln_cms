@@ -144,6 +144,7 @@ defmodule KilnCMS.Storage.S3 do
   # `KilnCMS.Storage` calls the arity-with-profile functions directly for a
   # site's store, whatever the operator's adapter is.
 
+  alias KilnCMS.FetchError
   alias KilnCMS.Storage.Profile
 
   @impl true
@@ -528,7 +529,7 @@ defmodule KilnCMS.Storage.S3 do
         if retryable_part_error?(reason) do
           Logger.warning(
             "S3 multipart upload #{part.upload_id} for #{part.key}: part #{n} failed " <>
-              "(#{inspect(reason)}); retrying, attempt #{attempt + 1} of #{part.limits.attempts}"
+              "(#{FetchError.describe(reason)}); retrying, attempt #{attempt + 1} of #{part.limits.attempts}"
           )
 
           Process.sleep(part.limits.backoff_ms * Integer.pow(2, attempt - 1))
@@ -602,7 +603,7 @@ defmodule KilnCMS.Storage.S3 do
 
       {:error, reason} ->
         Logger.warning(
-          "S3 multipart upload #{upload_id} for #{key} failed and could not be aborted: #{inspect(reason)}"
+          "S3 multipart upload #{upload_id} for #{key} failed and could not be aborted: #{FetchError.describe(reason)}"
         )
     end
   end

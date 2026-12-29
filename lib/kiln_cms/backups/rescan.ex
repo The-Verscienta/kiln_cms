@@ -84,7 +84,17 @@ defmodule KilnCMS.Backups.Rescan do
   """
   alias Kiln.BackupDestination.Config
   alias KilnCMS.Backups
-  alias KilnCMS.Backups.{Artifact, Destination, DestinationConfig, Importer, Redact, Retention}
+
+  alias KilnCMS.Backups.{
+    Artifact,
+    Destination,
+    DestinationConfig,
+    Importer,
+    Redact,
+    Retention,
+    Run
+  }
+
   alias KilnCMS.Backups.Destination.Answers
   alias KilnCMS.Repo
   alias KilnCMS.Security.Recorder
@@ -376,7 +386,7 @@ defmodule KilnCMS.Backups.Rescan do
       length(files) > @max_set_files -> "more than #{@max_set_files} files under one stamp"
       problem = Importer.set_problem(files, sidecar?) -> problem
       Enum.any?(files, &(&1.bytes == 0)) -> "empty artifact"
-      Enum.any?(sidecars, &(&1.bytes == 0 and &1.kind in kinds)) -> "empty checksum sidecar"
+      Enum.any?(sidecars, &(&1.bytes == 0 and &1.kind in kinds)) -> Run.empty_sidecar_error()
       true -> nil
     end
   end

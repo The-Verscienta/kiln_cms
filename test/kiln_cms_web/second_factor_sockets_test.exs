@@ -21,6 +21,7 @@ defmodule KilnCMSWeb.SecondFactorSocketsTest do
   alias KilnCMS.CMS
   alias KilnCMS.SecondFactorFixtures, as: Fixtures
   alias KilnCMSWeb.CollabSocket
+  alias KilnCMSWeb.GraphqlLimits.SocketSecondFactor
   alias KilnCMSWeb.GraphqlSocket
 
   @endpoint KilnCMSWeb.Endpoint
@@ -123,6 +124,30 @@ defmodule KilnCMSWeb.SecondFactorSocketsTest do
         %{errors: [%{extensions: %{code: "second_factor_required"}}]},
         1_000
       )
+    end
+
+    test "a document whose sender's membership can't be read is refused for now" do
+      site = org("sfs-gql-unread")
+      grace_policy!(site)
+      user = Fixtures.editor(site)
+
+      # The phase, in the test's own process: the reads fail only there.
+      run = fn ->
+        SocketSecondFactor.run(
+          %Absinthe.Blueprint{},
+          context: %{actor: user, tenant: site.id}
+        )
+      end
+
+      assert {:ok, %Absinthe.Blueprint{}} = run.()
+
+      assert {:replace, blueprint, [Absinthe.Phase.Document.Result]} =
+               KilnCMS.Test.FailingReads.error_reads(:org_membership, run)
+
+      assert [%{message: message, extra: %{code: "temporarily_unavailable"}}] =
+               blueprint.execution.validation_errors
+
+      refute message =~ user.id
     end
 
     test "a socket opened in grace is closed at the deadline" do

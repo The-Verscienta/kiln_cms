@@ -205,6 +205,21 @@ defmodule KilnCMSWeb.ApiKeyNetworksTest do
       assert Ash.PlugHelpers.get_actor(stream)
     end
 
+    test "a refusal whose owner's site can't be read is in no site's log", %{
+      key: key,
+      plaintext: plaintext
+    } do
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+            assert (@outside |> from(plaintext) |> get("/api/json/pages")).status == 401
+          end)
+        end)
+
+      assert refused_events(key.id) == []
+      assert log =~ "api_key_network_refused for API key #{key.id} (surface api) not recorded"
+    end
+
     test "from outside, those surfaces answer exactly what an invalid key gets", %{
       key: key,
       plaintext: plaintext

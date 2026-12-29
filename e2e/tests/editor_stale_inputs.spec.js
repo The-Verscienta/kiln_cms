@@ -257,6 +257,8 @@ test.describe("a focused input across another editor's save", () => {
     await page.locator("#takeover-confirm").click();
     await expect(input).toHaveValue("Words by B");
     await expect(input).toBeFocused();
+    // The text arrives with the holder's save, just before the field unlocks.
+    await expect(input).not.toHaveAttribute("readonly", /.*/);
     await autosaved(page, async () => {
       await caretToEnd(input);
       await page.keyboard.type(", and A");

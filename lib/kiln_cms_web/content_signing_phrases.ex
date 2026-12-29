@@ -56,6 +56,14 @@ defmodule KilnCMSWeb.ContentSigningPhrases do
         "The key is revoked or can't be used, and the server log says which. Mount a new one and set KILN_PROVENANCE_ML_DSA_KEY_FILE to its path."
       )
 
+  @doc "What to do about a stored RSA key Kiln refuses (`KilnCMS.Provenance.StoredRsaKey`)."
+  @spec rsa_unverified() :: String.t()
+  def rsa_unverified,
+    do:
+      gettext(
+        "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
+      )
+
   @doc "Why a rotation or a deletion is refused (`KilnCMS.Provenance.Errors.SigningKeyRefused`)."
   @spec refusal(SigningKeyRefused.reason()) :: String.t()
   def refusal(:disabled),

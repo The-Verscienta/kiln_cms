@@ -336,8 +336,11 @@ Assignment goes to the **content's author** when they are still an editor —
 "the person who wrote it should re-read it" — and falls back to the rule's
 `assignee_id` otherwise, which is what makes the rule usable on imported content
 with no author, or content whose author has since left. If neither can hold a
-task, nothing is created and the sweep logs it; a scheduled job does not die
-over a misconfigured rule.
+task, nothing is created and the job logs it; a scheduled job does not die
+over a misconfigured rule. If Kiln can't read whether they can hold it, or
+whether a review task is already open, nothing is created either and the job
+tries again, so a database outage doesn't lose the task or give it to somebody
+else.
 
 **Idempotent per {content, kind}.** The sweep re-fires every day a record stays
 overdue — that is what makes it a reminder rather than a one-shot notification

@@ -578,7 +578,7 @@ blocks. Additive — PaperTrail snapshots remain as the publish anchor.
    payload, inserted_at`), append-only, indexed by `{document_id, seq}`.
 2. **Emit events** from the editor block ops + prose patches (Phase F) — one event
    per mutation. The same struct is broadcast on PubSub and inserted.
-3. **Fold/replay**: `KilnCMS.History.replay(document_id, upto: seq | timestamp)`
+3. **Fold/replay**: `KilnCMS.History.replay(document_type, document_id, upto: seq | timestamp)`
    reconstructs the block tree at a point in time.
 4. **Time-travel preview**: a read-only editor/preview mode that renders a replayed
    state (reuse Phase D preview firing mode over the replayed tree).

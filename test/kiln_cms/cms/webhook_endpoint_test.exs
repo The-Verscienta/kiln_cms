@@ -101,6 +101,73 @@ defmodule KilnCMS.CMS.WebhookEndpointTest do
              )
   end
 
+  describe "a URL no client would send" do
+    @unsendable [
+      "https://example.test/ho ok",
+      "https://example.test/hôok",
+      "https://example.test/a|b",
+      "https://example.test/{id}",
+      "https://example.test/%zz",
+      "https://example.test/%4",
+      "https://example.test/a?q=a b",
+      "https://example.test/a?q=\"b\""
+    ]
+
+    test "is refused when an endpoint is created, without quoting it" do
+      admin = admin()
+
+      for url <- @unsendable do
+        assert {:error, %Ash.Error.Invalid{errors: [error]} = invalid} =
+                 CMS.create_webhook_endpoint(%{url: url}, actor: admin),
+               url
+
+        assert error.field == :url
+        assert error.message =~ "must be percent-encoded"
+        refute Exception.message(invalid) =~ url
+      end
+    end
+
+    test "is refused when an endpoint's URL changes" do
+      admin = admin()
+      endpoint = CMS.create_webhook_endpoint!(%{url: "https://example.test/a"}, actor: admin)
+
+      for url <- @unsendable do
+        assert {:error, %Ash.Error.Invalid{}} =
+                 CMS.update_webhook_endpoint(endpoint, %{url: url}, actor: admin)
+      end
+
+      assert CMS.get_webhook_endpoint!(endpoint.id, actor: admin).url == endpoint.url
+    end
+
+    test "saved before the rule, leaves the rest of the endpoint editable" do
+      endpoint =
+        Ash.Seed.seed!(WebhookEndpoint, %{
+          url: "https://example.test/ho ok",
+          secret_encrypted: KilnCMS.Keys.Vault.encrypt("s3cret"),
+          events: ["page.published"],
+          active: true
+        })
+
+      # The console's form sends the URL back with the field that changed.
+      for attrs <- [%{active: false}, %{active: true, url: endpoint.url}] do
+        updated = CMS.update_webhook_endpoint!(endpoint, attrs, actor: admin())
+        assert updated.active == attrs.active
+      end
+    end
+
+    test "everything a client sends is accepted" do
+      admin = admin()
+
+      for url <- [
+            "https://example.test",
+            "https://example.test/a%20b%C3%A9/(c);d=1,2/~e_f-g.h!$&'*+:@",
+            "https://example.test/a?b[]=1&c=%7B%7D#frag ment"
+          ] do
+        assert CMS.create_webhook_endpoint!(%{url: url}, actor: admin).url == url
+      end
+    end
+  end
+
   describe "rotate_secret (#2347)" do
     defp endpoint!(admin, opts \\ []) do
       CMS.create_webhook_endpoint!(

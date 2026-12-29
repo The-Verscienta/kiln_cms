@@ -178,11 +178,24 @@ defmodule KilnCMSWeb.ApiKeyProxyWarningLiveTest do
     refute has_element?(lv, @warning)
   end
 
+  test "appears when TRUSTED_PROXIES does not list the peer, or does not parse", %{
+    conn: conn,
+    admin: admin
+  } do
+    for proxies <- [["192.0.2.0/24"], ["10.0.0.0/33"]] do
+      Application.put_env(:kiln_cms, :trusted_proxies, proxies)
+      lv = open(conn, admin, [{"x-forwarded-for", "198.51.100.1"}])
+      type_networks(lv, "198.51.100.0/24")
+      assert has_element?(lv, @warning), "no warning with #{inspect(proxies)}"
+    end
+  end
+
   test "is absent once a trusted proxy or a platform header is configured", %{
     conn: conn,
     admin: admin
   } do
     for {key, value} <- [
+          # The peer has to be on the list (ADR 0123); ConnCase's are in 10/8.
           trusted_proxies: ["10.0.0.0/8"],
           client_ip_header: {:header, "fly-client-ip"}
         ] do

@@ -238,16 +238,17 @@ defmodule KilnCMS.Seo do
   defp safe_draft(generator, route, document, opts) do
     case generator.draft(document, generator_opts(route, opts)) do
       {:ok, %Draft{} = draft} -> {:ok, draft |> Draft.normalize() |> stamp(route)}
-      {:error, reason} -> {:error, reason}
-      other -> {:error, {:unexpected, other}}
+      {:error, reason} when is_binary(reason) -> {:error, reason}
+      {:error, reason} -> {:error, KilnCMS.FetchError.strip(reason)}
+      other -> {:error, {:unexpected, KilnCMS.FetchError.strip(other)}}
     end
   rescue
     exception ->
-      Logger.error("SEO draft generator crashed: #{Exception.message(exception)}")
+      Logger.error("SEO draft generator crashed: #{KilnCMS.FetchError.describe(exception)}")
       {:error, :crashed}
   catch
     :exit, reason ->
-      Logger.error("SEO draft generator exited: #{inspect(reason)}")
+      Logger.error("SEO draft generator exited: #{KilnCMS.FetchError.describe(reason)}")
       {:error, :crashed}
   end
 

@@ -1,7 +1,9 @@
 defmodule KilnCMS.Provenance.Settings.Changes.GenerateKey do
   @moduledoc """
   Fills a new `KilnCMS.Provenance.Settings` row with a fresh RSA-2048 key:
-  the PEM encrypted at rest, its public half and its `key_id` in the clear.
+  the PEM sealed (`KilnCMS.Provenance.StoredRsaKey`), its public half and its
+  `key_id` in the clear. `private_key_encrypted`, where earlier releases kept the
+  key, is left empty.
   """
   use Ash.Resource.Change
 
@@ -16,7 +18,8 @@ defmodule KilnCMS.Provenance.Settings.Changes.GenerateKey do
     public_key = Keys.rsa_public_key(private_key)
 
     changeset
-    |> Ash.Changeset.force_change_attribute(:private_key_encrypted, Vault.encrypt(pem))
+    |> Ash.Changeset.force_change_attribute(:sealed_private_key, Vault.seal(pem))
+    |> Ash.Changeset.force_change_attribute(:private_key_encrypted, <<>>)
     |> Ash.Changeset.force_change_attribute(:public_key_pem, Keys.rsa_public_key_pem(public_key))
     |> Ash.Changeset.force_change_attribute(
       :key_id,

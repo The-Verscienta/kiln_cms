@@ -6,6 +6,21 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
   form by changing `form_id`. Either would leave every confirmation from then
   on rendering that token as `""`.
 
+  Any other write that would empty a token the template uses is refused on the
+  same terms (`KilnCMS.Forms.Autoresponder.lost_fields/3` compares the form's
+  fields before and after it):
+
+    * retyping the field to one whose value that email never repeats, a
+      dropdown turned into a text field, say;
+    * putting an email field before the form's first one, whose token is the
+      only email one that is filled in: by a create, a retype, a move from
+      another form, a new `position`, or a rename that sorts it earlier.
+
+  Only while the token still gives a value: a field whose token was already
+  empty is changed freely. Saving a whole new order is
+  `KilnCMS.Forms.FieldOrder`'s: it checks the final order once and sets
+  `form_field_reorder: true` in the context, so its in-between moves skip this.
+
   A disabled autoresponder does not hold the field: nothing renders it, and
   `FormAutoresponderTokens` checks the template again when it is switched back
   on. A rename is not refused; `RewriteAutoresponderTokens` carries the
@@ -22,24 +37,88 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias KilnCMS.CMS
+  alias KilnCMS.Forms.Autoresponder
 
   @impl true
   def validate(changeset, _opts, context) do
+    opts =
+      context
+      |> Ash.Context.to_opts()
+      |> Keyword.put(:tenant, changeset.to_tenant)
+
+    with :ok <- check_leaving(changeset, opts), do: check_lost(changeset, opts)
+  end
+
+  @doc "Why `field`'s token would be left empty as one no longer the form's first email field."
+  @spec not_first_message(map()) :: String.t()
+  def not_first_message(field) do
+    gettext(
+      "the autoresponder uses %{token}, and only the form's first email field is filled in there: remove it from the Confirmations template first",
+      token: token(field)
+    )
+  end
+
+  defp check_leaving(%{data: field} = changeset, opts) do
     if leaves_form?(changeset) do
-      opts =
-        context
-        |> Ash.Context.to_opts()
-        |> Keyword.put(:tenant, changeset.to_tenant)
-
-      field = changeset.data
-
-      case CMS.get_form(field.form_id, opts) do
-        {:ok, form} -> check(form, field, changeset.action_type)
-        {:error, error} -> {:error, error}
-      end
+      with {:ok, form} <- CMS.get_form(field.form_id, opts),
+           do: check(form, field, changeset.action_type)
     else
       :ok
     end
+  end
+
+  # What the write leaves on the form the field ends up on. The field itself
+  # counts as before only if it was on that form already.
+  defp check_lost(changeset, opts) do
+    case order_key(changeset) do
+      nil ->
+        :ok
+
+      key ->
+        written = written(changeset)
+        opts = Keyword.put(opts, :authorize_with, :error)
+
+        with {:ok, fields} <- CMS.form_fields_for(written.form_id, opts),
+             later = [written | Enum.reject(fields, &(&1.id == changeset.data.id))],
+             {:ok, form} <- CMS.get_form(written.form_id, opts) do
+          form |> Autoresponder.lost_fields(fields, later) |> refuse(written, key)
+        end
+    end
+  end
+
+  defp written(changeset) do
+    Enum.reduce([:form_id, :name, :field_type, :position], changeset.data, fn key, field ->
+      Map.put(field, key, Ash.Changeset.get_attribute(changeset, key))
+    end)
+  end
+
+  defp refuse([], _written, _key), do: :ok
+
+  defp refuse([%{id: id} = field | _rest], %{id: id, field_type: type}, _key) when type != :email,
+    do: {:error, retype_opts(field)}
+
+  defp refuse([field | _rest], _written, key),
+    do: {:error, field: key, message: not_first_message(field)}
+
+  # The attribute an error is reported on, for a write that can change which
+  # answers the email may repeat; nil for any other. Only an email field can
+  # take another field's place.
+  defp order_key(%{action_type: :destroy}), do: nil
+
+  defp order_key(%{action_type: :create} = changeset),
+    do: if(Ash.Changeset.get_attribute(changeset, :field_type) == :email, do: :field_type)
+
+  defp order_key(changeset) do
+    keys = [:field_type, :form_id | order_attributes(changeset)]
+    Enum.find(keys, &Ash.Changeset.changing_attribute?(changeset, &1))
+  end
+
+  defp order_attributes(%{context: %{form_field_reorder: true}}), do: []
+
+  defp order_attributes(changeset) do
+    if Ash.Changeset.get_attribute(changeset, :field_type) == :email,
+      do: [:position, :name],
+      else: []
   end
 
   defp leaves_form?(%{action_type: :destroy}), do: true
@@ -50,7 +129,7 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
   defp leaves_form?(_changeset), do: false
 
   defp check(%{autoresponder_enabled: true} = form, field, action_type) do
-    token = "[field:#{field.name}]"
+    token = token(field)
 
     if Enum.any?([form.autoresponder_subject, form.autoresponder_body], &uses?(&1, token)) do
       {:error, error_opts(action_type, token)}
@@ -84,4 +163,17 @@ defmodule KilnCMS.CMS.Validations.AutoresponderFieldInUse do
         )
     ]
   end
+
+  defp retype_opts(field) do
+    [
+      field: :field_type,
+      message:
+        gettext(
+          "the autoresponder uses %{token}, and never repeats this type of field: remove it from the Confirmations template first",
+          token: token(field)
+        )
+    ]
+  end
+
+  defp token(field), do: "[field:#{field.name}]"
 end

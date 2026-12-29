@@ -21,6 +21,13 @@ defmodule KilnCMSWeb.IpBlockLive do
   the "client address" is the proxy's, so the check is blind to a real lock-out
   and the page says so.
 
+  ## What the scanner guard skips
+
+  While smart 404 blocking is on and the settings can't tell a proxy's
+  forwarding header from one a client sent, `KilnCMS.Security.ScannerGuard`
+  counts no request that carries one. The page says so whether or not its own
+  request carried a header (`KilnCMSWeb.Plugs.ClientIp.unvouched_forwarding/0`).
+
   ## Removal is by id, under this site's tenant
 
   The row is fetched again with `get_ip_block_rule(id, tenant: org)` before it
@@ -30,6 +37,7 @@ defmodule KilnCMSWeb.IpBlockLive do
   use KilnCMSWeb, :live_view
 
   alias KilnCMS.CMS
+  alias KilnCMS.Security.ScannerGuard
   alias KilnCMSWeb.Plugs.ClientIp
 
   @impl true
@@ -44,6 +52,7 @@ defmodule KilnCMSWeb.IpBlockLive do
      |> assign(:page_title, gettext("Blocked addresses"))
      |> assign(:client_ip, client_ip)
      |> assign(:untrusted_forwarding?, untrusted?)
+     |> assign(:guard_skips, if(ScannerGuard.enabled?(), do: ClientIp.unvouched_forwarding()))
      |> assign(:pending, nil)
      |> assign(:form, blank_form())
      |> load_rules()}
@@ -266,6 +275,25 @@ defmodule KilnCMSWeb.IpBlockLive do
     end
   end
 
+  # One sentence per `ClientIp.unvouched_forwarding/0`: what the operator sets.
+  defp guard_skips_remedy(:proxies_unset),
+    do:
+      gettext(
+        "The operator can fix this. On Fly.io, Railway or DigitalOcean App Platform, set CLIENT_IP_HEADER. Behind your own proxies, set TRUSTED_PROXIES to their addresses. Set it to none only if visitors connect to Kiln directly, with no proxy, load balancer or CDN in front."
+      )
+
+  defp guard_skips_remedy(:proxies_unreadable),
+    do:
+      gettext(
+        "The operator can fix this: TRUSTED_PROXIES has an entry that Kiln can't read. It must hold only the addresses of your proxies, or only the word none if visitors connect to Kiln directly, with no proxy, load balancer or CDN in front."
+      )
+
+  defp guard_skips_remedy(:header_refused),
+    do:
+      gettext(
+        "The operator can fix this: CLIENT_IP_HEADER is set, but Kiln can't use it on this server, and its log says why. On Fly.io, Railway or DigitalOcean App Platform, correct that. Behind your own proxies, set TRUSTED_PROXIES to their addresses. If visitors connect to Kiln directly, with no proxy, load balancer or CDN in front, remove CLIENT_IP_HEADER and set TRUSTED_PROXIES to none."
+      )
+
   defp format_time(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
 
   defp expired?(%{expires_at: nil}), do: false
@@ -313,8 +341,22 @@ defmodule KilnCMSWeb.IpBlockLive do
         <p class="font-medium">{gettext("Visitor addresses may be your proxy's.")}</p>
         <p class="mt-1">
           {gettext(
-            "This request arrived with a forwarding header, but no trusted proxies are configured (TRUSTED_PROXIES), so Kiln sees your proxy's address, not the visitor's. Blocks would then match the proxy, and the check that stops you blocking yourself cannot be relied on. Set TRUSTED_PROXIES before adding blocks."
+            "This request arrived with a forwarding header from an address that TRUSTED_PROXIES does not list, so Kiln sees your proxy's address, not the visitor's. Blocks would then match the proxy, and the check that stops you blocking yourself cannot be relied on. List the proxy in TRUSTED_PROXIES before adding blocks."
           )}
+        </p>
+      </div>
+
+      <div
+        :if={@guard_skips}
+        id="ip-block-guard-skips"
+        class="mt-6 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm text-warning-ink"
+      >
+        <p class="font-medium">{gettext("Automatic blocking skips some requests.")}</p>
+        <p class="mt-1">
+          {gettext(
+            "Kiln can't tell whether a forwarding header, such as X-Forwarded-For, comes from a proxy or from the visitor, so requests that carry one are not counted. A scanner can send that header itself."
+          )}
+          {guard_skips_remedy(@guard_skips)}
         </p>
       </div>
 

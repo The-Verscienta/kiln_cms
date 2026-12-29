@@ -1,5 +1,6 @@
 defmodule KilnCMS.CMS.ListFieldsTest do
-  use ExUnit.Case, async: true
+  # The tier behind a private field reads the actor's memberships.
+  use KilnCMS.DataCase, async: true
 
   alias KilnCMS.CMS.ListFields
 

@@ -273,9 +273,19 @@ build if a resource is ever registered without that authorizer.
   replaced after its first document and a plug can override the HTTP ones.
   To-many relationships without a `limit` are priced at five rows each, so a
   relationship cycle (`relatedPosts`, `featuredImage { featuredPosts }`) cannot
-  nest for free. A custom-field value (`fields(names:)`) is priced at the most
+  nest for free. What a list or a mutation filters and sorts by is priced too:
+  custom field conditions, conditions on built-in columns, the relationships they
+  reach through, long `in` lists, long text and extra sort keys
+  ([Query cost](headless-graphql-api.md#query-cost)). A subscription's filter and
+  sort are held to fixed caps when the client subscribes
+  (`GraphqlLimits.SubscriptionFilter`). JSON:API prices the filters on built-in
+  fields the same way and refuses a request over 200 with `400`
+  `filter_too_complex` (`KilnCMSWeb.Plugs.JsonApiFilterLimit`). A custom-field value (`fields(names:)`) is priced at the most
   expensive type its selection covers, once per name, without looking the name
-  up, so a refusal says nothing about which fields exist. A batched `/gql` body may carry 10 operations at most, and each
+  up, so a refusal says nothing about which fields exist. One response key may
+  not ask for two different fields, or for one field with two sets of
+  arguments (`GraphqlLimits.OneFieldPerKey`): execution merges such fields, so
+  their separate prices would not be the price of what runs. A batched `/gql` body may carry 10 operations at most, and each
   is charged to `:gql` (`KilnCMSWeb.Plugs.GraphqlBatchLimit`). Introspection is
   refused in production by a pipeline phase that reads the parsed document, so
   a batched body and a socket document are checked like a single query. Each
@@ -817,7 +827,8 @@ An admin (#2242) can refuse an address or range per site from `/editor/ip-blocks
   and `/up` and `/ready` are exempt.
 - **The address is only as good as the proxy config.** The rule matches the
   address `KilnCMSWeb.Plugs.ClientIp` resolves. Behind a proxy with
-  `TRUSTED_PROXIES` unset that is the proxy, so a rule would block every visitor.
+  `TRUSTED_PROXIES` unset, or without that proxy on it, that is the proxy, so a
+  rule would block every visitor.
   The console page warns when it sees that state.
 - **It cannot lock the operator out silently or wholesale.** Ranges wider than
   `/8` (IPv4) or `/16` (IPv6) and anything overlapping loopback are refused on
@@ -926,7 +937,7 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   surface and reason, never the address.
 - **Residual risks.**
   1. **Stamp-vouched socket joins.** Where the socket cannot see the client
-     (a proxy that sets only `Forwarded:`, or a request on Fly.io or App
+     (`TRUSTED_PROXY_HEADER=forwarded`, or a request on Fly.io or App
      Platform that arrived without the platform's header; since #2494 the
      endpoint otherwise copies that header for sockets, ADR 0115), a join is
      admitted on the address the HTTP gate stamped into the page's signed
@@ -991,9 +1002,16 @@ opt-in: a key with no networks works from anywhere.
   authenticated: no actor is set, it is not noted as used, and it cannot
   rotate.
 - **Fails closed on an unknown address.** An address that can't be seen is
-  refused, such as on a bridge socket whose request carried no platform header
-  while `CLIENT_IP_HEADER` is honoured. A proxy's address is not unknown: with
-  neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect, a key whose
+  refused, over HTTP and on the bridge socket: a listed proxy named no client,
+  or no readable one (a client whose own address is inside a listed range
+  included); a request with a forwarding header came from an address
+  `TRUSTED_PROXIES` doesn't list, or arrived with no list in effect while
+  `CLIENT_IP_HEADER` is set but refused; or the platform header is missing while
+  `CLIENT_IP_HEADER` is honoured
+  ([ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md)).
+  With no proxy configured, a proxy's address is not unknown: with
+  neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect, or with
+  `TRUSTED_PROXIES=none` behind a proxy after all, a key whose
   networks include the proxy is accepted from anywhere. The form that creates
   the key warns about it (#3942).
 - **Says nothing.** The refusal is what an unknown key gets, the same status,
@@ -1150,9 +1168,24 @@ probes bait paths. Off unless `KILN_SCANNER_BLOCKING` is on; see
     (`KilnCMS.Release.ip_blocks/1`) can remove it.
 
   Addresses that are private, loopback, link-local, CGNAT or in
-  `TRUSTED_PROXIES` are never counted, and a forwarded request with no trusted
-  proxy is never counted, so a site's own proxy or a private office network is
-  not blocked as one scanner. The guard stays opt-in.
+  `TRUSTED_PROXIES` are never counted, and neither is a forwarded request with no
+  trusted proxy, unless `TRUSTED_PROXIES=none` says there is none. So a site's
+  own proxy or a private office network is not blocked as one scanner. The guard
+  stays opt-in.
+- **Requests with a forwarding header, where nobody said what is in front.** With
+  `TRUSTED_PROXIES` unset, a proxy nobody declared and a client that sends
+  `X-Forwarded-For` itself look the same, so the guard counts neither: blocking
+  the first would block the site. On a server that clients reach directly, a
+  scanner is therefore not counted while it sends such a header.
+  `TRUSTED_PROXIES=none` states that there is no proxy, and the request then
+  counts against the address that connected
+  ([ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md)).
+  Until `TRUSTED_PROXIES` is set, `/editor/ip-blocks` says that such requests are
+  skipped while the guard is on. What remains is the operator's statement being
+  wrong. Under `none`, a CDN or load balancer with a public address is one
+  client, and the guard can block it. Kiln warns when a forwarding header arrives
+  from a loopback or private address, which it never blocks, but nothing tells a
+  public proxy from a visitor.
 - **Search-engine exemption, checked by DNS.** A `User-Agent` naming a search
   engine (`KilnCMS.BotClass.search_engine/1`) skips the miss threshold only,
   never the bait threshold, and only until crawler verification (#2254, below)
@@ -1545,10 +1578,30 @@ see [bot-budgets.md](bot-budgets.md).
   The link grants nothing: the page needs a signed-in administrator of the
   site, and entries load only once its socket is connected, so the first HTML
   holds none. **Residual:** under the default profile a new form mails its
-  answers; an autoresponder's `[field:…]` tokens and the `form.submitted`
-  webhook carry answers under either profile; and a node on an earlier release
+  answers; an autoresponder's `[field:…]` tokens (choices, numbers, dates and
+  the submitter's address) and the `form.submitted` webhook carry answers
+  under either profile; and a node on an earlier release
   ignores the setting
   ([Rolling back past form mail without the answers](releasing.md#rolling-back-past-form-mail-without-the-answers)).
+- **What the automatic reply repeats** — a form's autoresponder mails an
+  address the visitor typed, which may be somebody else's. Text a visitor typed
+  is not repeated in it: `KilnCMS.Forms.Autoresponder.echoable?/2` allows only
+  field types whose value the server constrains (the form's own options,
+  numbers, booleans, dates and times) and the first email field while its value
+  is the recipient and its mailbox is plain (at most 64 letters, digits, dots,
+  underscores and hyphens), so a `+tag` or other symbol is never shown. It is
+  an allowlist, so an unlisted type has no token. The rule is applied when a
+  template is saved and again when the mail is rendered, where the stored value
+  is also cast against the field as it is now. The recipient is cast the same
+  way, and must be the address the sending limits were charged for
+  (`charged_for?/2`): a field retyped or reordered after the submission can't
+  turn another answer into a recipient. **Residual:** a visitor still decides
+  that an address gets one of the site's own confirmations, within the
+  [sending limits](forms.md#how-often-an-autoresponder-is-sent), and picks the
+  options, numbers (15 digits, enough for a phone number) and dates in it. A
+  domain that accepts mail for any mailbox lets them choose the mailbox's name
+  too, which the body can repeat as plain letters, digits, dots, underscores and
+  hyphens. The `To` header always holds the address as typed.
 - **Smuggling through a hidden field** (#2262) — a field's condition can hide
   it, and the browser's form script disables a hidden field's inputs, but a
   visitor can re-enable them and a script can post anything. So the server
@@ -1862,9 +1915,11 @@ password leaves the server.
   (no password is set), `AnonymizeUser` (account erasure), seeds,
   `Beta.Round` and `Staging.Scrub` (operator-run scripts).
 - **Fails open.** A timeout, a non-200, a transport or malformed answer, an
-  unreadable policy row, or an exception resolving the tier accepts the
+  unreadable policy row, or an exception while deciding accepts the
   password, logs one warning without detail, and emits the telemetry event
-  with `result: :error`. This is the right trade for an advisory control: the
+  with `result: :error`. A membership that cannot be read is not one of
+  these: the account's tier is then unknown, and its password is judged as an
+  administrator's. This is the right trade for an advisory control: the
   alternative is an attacker, or an outage at a third party, deciding whether
   anyone can change a password. An attacker who can block egress from the
   server (or poison its DNS, which `SafeUrl` pins against) can therefore turn
@@ -2113,12 +2168,11 @@ for providers.
   this deployment serves. An answer that carries a `score` (a v3 or
   Enterprise key) is refused as `:invalid`, never admitted on a guessed
   threshold. Google answers a wrong secret with `invalid-input-response`, the
-  bad-token code, so a misconfigured reCAPTCHA secret refuses everyone
-  rather than failing open, and does not log "could not use its secret
-  key".
+  bad-token code, so a misconfigured reCAPTCHA secret refuses everyone, as
+  a Turnstile one answered with a `400` does, but the log can't name the cause at once.
 - **Fail rules.** A provider refusal never admits. "Unavailable" (timeout past
   the 3-second deadline, transport error, `5xx`, `429`, malformed answer,
-  unreadable or rejected secret, crash, each except as the next item says)
+  unreadable secret, a secret named as wrong in a `200`, crash, each except as the next item says)
   admits a sign-in until the account's own budget refuses or the client address reaches `ip_closed_after` (20)
   failed sign-ins in the window, and then refuses (`503` on the API). A
   registration is admitted within the `:register` rate limit. A missing token
@@ -2246,12 +2300,15 @@ for providers.
      address and `ip_closed_after` per client address. Rotating addresses
      defeats the second bound; the first still holds. The
      `kiln_cms.challenge.decision.count` `fail_open` share shows it.
-  2. **A wrong secret fails open silently (Turnstile).** Only a missing
-     secret *source* is logged at boot. A secret Turnstile rejects makes every
+  2. **A secret that can't be read fails open.** Only a missing secret
+     *source* is logged at boot. One that can't be read later makes every
      verification "unavailable" (`result: :not_configured` in the verify
      metric), which also arms the outage memory, so missing tokens are
-     admitted within the bounds above. A wrong reCAPTCHA secret fails closed
-     instead (see reCAPTCHA v2 above).
+     admitted within the bounds above, and is logged. So does a *wrong* secret
+     that the provider names in a `200` answer. Neither provider answers that
+     way today, and then a wrong secret fails closed: Turnstile names it in a
+     `400`, which refuses every check and is logged (#4016); reCAPTCHA answers
+     with the bad-token code (see reCAPTCHA v2 above).
   3. **Shared addresses and networks.** Everyone behind one NAT shares the
      address axis (an IPv6 `/64` is one client): more than `ip_threshold`
      failures there challenge everyone for the window, and during an outage
@@ -2611,6 +2668,41 @@ Configured at `/editor/sessions`.
   signed out without writing the session or a cookie (#699); the session and
   remember-me cookies are dropped only on `:browser_auth`. On
   `:media_transform` the check only reads.
+- **A tier that cannot be read.** Where the timeout depends on the account's
+  tier, and in the second-factor gate, a membership the database did not
+  answer for leaves the gate undecided. The request is never let through as
+  signed in: a public delivery route serves that one request signed out, with
+  the session, its token and the cookies untouched and the response `private,
+  no-store` (`KilnCMSWeb.UnreadableMembership`); every other route answers
+  `503`. A LiveView that is already open keeps its state and asks again within
+  about a minute.
+- **A tier that cannot be read in the middle of a page's work.** A page or
+  component callback that ends in `Scoping.LookupError` puts the page on hold
+  (`KilnCMSWeb.AccessHold`); any other error ends it as before. While on hold it
+  takes nothing in, and grants read earlier are never used in place of the
+  failed read. It asks again every few seconds, and goes on only with a fresh
+  answer: if the membership is no longer the same, the page is judged as when a
+  temporary role ends. The idle, second-factor and role deadlines keep running. A
+  role that ends meanwhile takes the page away at once if the page needs it;
+  otherwise the page is judged when the wait is over, before it is drawn or takes
+  anything in. Typing and autosaves are asked for again. Clicks, publishing
+  included, never are.
+- **An open page whose session can't be judged** (its token row, or the tier the
+  timeout depends on, could not be read) notes no use until a check says the
+  session is active, so no click revives one that is past its timeout. An event
+  or a patch asks first, at most once in five seconds per page. Once the session
+  is past the site's shortest timeout, as far as the page knows, events and
+  patches are dropped, with a notice that nothing is being saved, and messages
+  and async results wait (`KilnCMSWeb.PageHold`), so nothing draws the page; the
+  text stays in the browser, and the content editor sends it again when the
+  session proves active. If it proves over, the page leaves. Only when it ended
+  by going idle does an autosave of text the page had taken in before run first.
+  The account and its membership are read again for it, so it is refused when
+  they can't be read or access has gone. After a sign-out from elsewhere, "sign
+  out everyone", a changed password, a missing token, an owed second factor or
+  an ended role, nothing is written. Where every tier would get the same verdict it is acted on at once.
+  Until the shortest timeout, events still act but are not noted. An upload in
+  progress is not held.
 - **Sign out everyone.** One transaction revokes every session, remember-me and
   two-factor hold row bound to the site, writes a watermark
   (`SiteSessionPolicy.sessions_revoked_at`) and records `all_sessions_revoked`.
@@ -2853,6 +2945,11 @@ decision: [ADR 0030](decisions/0030-the-second-factor-requirement-fails-open-and
      until it sets one up again.
   5. **Fails open.** An unreadable policy is read as off, logged and not
      cached (ADR 0030): while the read fails, nobody is held.
+     An unreadable *membership* does not: whether the requirement covers the
+     account is then unknown, and the sign-in or request fails, or a public
+     page is served signed out
+     ([Affiliation is fail-closed](granular-rbac.md)). An account already held
+     stays held when it cannot be read again.
   6. **The emailed code proves the mailbox, not the person.** An attacker who
      holds both the password and the mailbox enrolls their own factor; the
      owner's notice goes to the same mailbox.
@@ -5015,6 +5112,23 @@ because other files cite them by number.
    `X-Client-IP` or `X-Real-IP`) while no proxies are trusted. The
    trap itself remains — honoring the header without a trusted-proxy list would
    be worse, since it is spoofable — so this is detection, not a fix.
+   **`TRUSTED_PROXIES=none`** states that there is no proxy: headers are still
+   never believed, and the warning is not logged. Set behind a proxy by mistake,
+   it leaves the trap in place with only the warning about a private or loopback
+   peer to show for it.
+   **With `TRUSTED_PROXIES` set** the address comes from one header
+   (`TRUSTED_PROXY_HEADER`, `X-Forwarded-For` by default), sent by a listed
+   peer, read from the right past listed addresses only
+   ([ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md)).
+   What remains is the operator's part. A proxy that writes a different header
+   and passes the named one through lets a client choose its address, and so
+   does anything else on a listed address. A client inside a listed range is
+   taken for a proxy, so it is refused by address checks and shares the proxy's
+   bucket: list the proxies, not the network around them. Kiln warns once per
+   node when the header is missing while another one arrives, when it names
+   nobody, when two headers disagree and when an unlisted peer sends it (once
+   per kind of address). A listed proxy that sends no forwarding header at all
+   is silent, because a health check looks the same.
    **On Fly.io, Railway and DigitalOcean App Platform (#1548)**, whose proxies
    publish no address range, `CLIENT_IP_HEADER` reads the proxy's own
    client-address header instead. It is honored only while that platform's
@@ -5554,7 +5668,8 @@ because other files cite them by number.
     Evicting is not re-authorizing: the client reconnects and runs the full
     check again, which is the cheapest correct answer and costs nothing on the
     CRDT hot path. Every action that changes a role evicts after its commit, so
-    the reconnect is checked against the new role.
+    the reconnect is checked against the new role. So does changing or deleting a
+    custom role, for every member who holds it (`Accounts.Changes.EvictRoleMembers`).
 
     **A temporary role ends by the clock, so an open console page watches the
     clock itself** (`KilnCMSWeb.RoleExpiry`). Nothing is written when a grant
@@ -5784,7 +5899,13 @@ because other files cite them by number.
     for gated content. So a session someone creates *on a site host* is
     same-origin with that org's code injection. It reaches the shared routes
     only, never a console route, and it is a separate session from the
-    one on any console host.
+    one on any console host. `/account` is one of them, so on a site's host
+    it lists the member's registration on that site only; registrations on
+    every site are listed on a console host (`KilnCMSWeb.AccountLive`), on a
+    page that host served. With `KILN_CONSOLE_HOST` unset no page lists them
+    all, but the member's own data export
+    (`/editor/account/export.json`) is then served on every site's host and
+    includes every site's membership, so that script can still read it.
 
     **Backup downloads (part of #2225).** Since #2225 a platform admin can
     download a backup's files, a full dump of every organization, so on an
@@ -5948,7 +6069,12 @@ the platform proxy, not the visitor. Since #2494, `KilnCMSWeb.Endpoint.call/2`,
 ahead of socket dispatch, removes every `x-kiln-client-ip` a request arrives
 with, then, only while `CLIENT_IP_HEADER` is honoured, copies the platform
 header into it. The sockets' budgets, IP block list and admin allowlist read
-that copy; the HTTP plug never does. What remains is the existing
+that copy; the HTTP plug never does. In the same place Kiln strips and writes
+`x-kiln-forwarded` (`1` or `0`), on every deployment: whether the request
+carried any forwarding header, which a socket can't see for `Forwarded:`. It
+only ever withholds access
+([ADR 0123](decisions/0123-only-a-listed-address-is-a-proxy-one-header-names-the-client-and-an-unnamed-client-passes-no-address-check.md)).
+What remains is the existing
 `CLIENT_IP_HEADER` residual
 ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting)),
 now on sockets as well: an app on the platform's private network that bypasses

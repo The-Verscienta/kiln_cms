@@ -83,15 +83,18 @@ defmodule Kiln.Tokens do
   # action 500s". `KilnCMS.CMS.Slugs.type_token_definitions/1` already rescues
   # around *building* the list for the same reason; this is the other half, and
   # the one the callback's own documentation promises.
+  #
+  # Logged by its kind: a message can quote a request the resolver made.
   defp safe_resolve(resolve, token, context) do
     resolve.(token, context)
   rescue
     error ->
-      Logger.warning("token #{inspect(token)} resolver raised: #{Exception.message(error)}")
+      Logger.warning("token #{inspect(token)} resolver raised: #{inspect(error.__struct__)}")
       nil
   catch
     :exit, reason ->
-      Logger.warning("token #{inspect(token)} resolver exited: #{inspect(reason)}")
+      kind = if is_atom(reason), do: ": #{inspect(reason)}", else: ""
+      Logger.warning("token #{inspect(token)} resolver exited#{kind}")
       nil
   end
 

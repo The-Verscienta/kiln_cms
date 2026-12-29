@@ -37,9 +37,10 @@ defmodule KilnCMS.Forms.Duplicate do
   The copy is created with its autoresponder off, and switched on (when the
   original's is) only once its fields exist: the template's token check reads
   the copy's own fields. A switch that check refuses — the original's template
-  names a field it no longer has — is an outcome, not a failure: the copy
-  commits with its autoresponder off and the caller is told which tokens are
-  unknown. The refusal is a validation error, so Ash returns it before the
+  names a field it no longer has, or one whose value that email never repeats
+  (saved by a release that still allowed it) — is an outcome, not a failure:
+  the copy commits with its autoresponder off and the caller is told which
+  tokens were refused. The refusal is a validation error, so Ash returns it before the
   write reaches the database and the transaction carries on.
 
   The writes run through the `CMS` code interfaces as the acting user, so the
@@ -63,11 +64,14 @@ defmodule KilnCMS.Forms.Duplicate do
 
   @typedoc """
   What happened to the copy's autoresponder: `:copied` (on, like the
-  original's), `:off_by_default` (the original's is off too), or
-  `{:off, tokens}` (the original's is on, but its template names tokens the
-  copy doesn't have — empty when the template was refused for being blank).
+  original's), `:off_by_default` (the original's is off too),
+  `{:withheld, tokens}` (the original's is on, but its template names fields
+  whose values that email never repeats), or `{:off, tokens}` (the original's
+  is on, but its template names tokens the copy doesn't have — empty when the
+  template was refused for being blank).
   """
-  @type autoresponder :: :copied | :off_by_default | {:off, [String.t()]}
+  @type autoresponder ::
+          :copied | :off_by_default | {:withheld, [String.t()]} | {:off, [String.t()]}
 
   @typedoc """
   A successful duplicate. `dropped_defaults` lists, by the original's field
@@ -236,7 +240,7 @@ defmodule KilnCMS.Forms.Duplicate do
 
       {:error, error} ->
         if template_refusal?(error),
-          do: {:ok, copy, {:off, unknown_tokens(copy, opts)}},
+          do: {:ok, copy, refused_tokens(copy, opts)},
           else: {:error, error}
     end
   end
@@ -256,11 +260,19 @@ defmodule KilnCMS.Forms.Duplicate do
     end
   end
 
-  defp unknown_tokens(copy, opts) do
-    definitions =
-      copy.id
-      |> CMS.form_fields_for!(opts)
-      |> Autoresponder.definitions(copy.name || "", false)
+  # A template with both kinds reports the withheld ones; the tab's own save
+  # names the rest.
+  defp refused_tokens(copy, opts) do
+    fields = CMS.form_fields_for!(copy.id, opts)
+
+    case Autoresponder.withheld_tokens(copy, fields) do
+      [] -> {:off, unknown_tokens(copy, fields)}
+      withheld -> {:withheld, withheld}
+    end
+  end
+
+  defp unknown_tokens(copy, fields) do
+    definitions = Autoresponder.definitions(fields, copy.name || "", false)
 
     [copy.autoresponder_subject, copy.autoresponder_body]
     |> Enum.flat_map(fn

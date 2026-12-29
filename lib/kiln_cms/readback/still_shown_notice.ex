@@ -74,7 +74,8 @@ defmodule KilnCMS.Readback.StillShownNotice do
   Tell the site's admins about the check `check_id`, unless they were told or it
   is old news. For `KilnCMS.Readback.StillShownWorker`: raises when something
   could not be read, and returns `{:error, :not_all_told}` when an admin could
-  not be told, so the job runs again. One admin's failure stops no other's.
+  not be told, or an account could not be judged, so the job runs again. One
+  admin's failure stops no other's, and nobody is told twice.
   """
   @spec announce(Ash.UUID.t(), Ash.UUID.t()) :: :ok | {:error, :not_all_told}
   def announce(check_id, org_id) do
@@ -207,13 +208,14 @@ defmodule KilnCMS.Readback.StillShownNotice do
       looked_at: looked_at
     }
 
-    told = for admin <- HealthNotice.recipients(org.id), do: tell(admin, org, row, mail)
+    {admins, unreadable} = HealthNotice.judged_recipients(org.id)
+    told = for admin <- admins, do: tell(admin, org, row, mail)
 
     # A check that opened meanwhile found no rows to mark. Whichever of the two
     # comes last sees the other.
     if overtaken?(check), do: mark_read([check.id], check.document_id, org.id)
 
-    if Enum.all?(told), do: :ok, else: {:error, :not_all_told}
+    if unreadable == 0 and Enum.all?(told), do: :ok, else: {:error, :not_all_told}
   end
 
   # The mail is queued with the row, or neither is kept.

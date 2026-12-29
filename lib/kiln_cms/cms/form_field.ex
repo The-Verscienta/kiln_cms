@@ -185,8 +185,9 @@ defmodule KilnCMS.CMS.FormField do
 
     # Deleting a field (or moving it to another form) that an enabled
     # autoresponder still names would blank that token in every
-    # confirmation (#2343).
-    validate KilnCMS.CMS.Validations.AutoresponderFieldInUse, on: [:update, :destroy]
+    # confirmation (#2343). So would a write to any field that leaves one the
+    # email may no longer repeat: a retype, or another email field before it.
+    validate KilnCMS.CMS.Validations.AutoresponderFieldInUse, on: [:create, :update, :destroy]
 
     # A condition names only earlier fields of the same form, with an
     # operator that fits each one's type; and a field another field's

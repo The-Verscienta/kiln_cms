@@ -382,8 +382,15 @@ defmodule KilnCMS.Governance.Witness.HTTPTest do
   end
 
   describe "describe/0" do
-    test "names the endpoint" do
-      assert HTTP.describe() == "http (#{@url})"
+    test "names the endpoint, without what may be a credential in its URL" do
+      assert HTTP.describe() == "http (https://log.test)"
+
+      Application.put_env(:kiln_cms, HTTP,
+        url: "https://u:s3cret@log.test/kiln?key=s3cret-abcdef"
+      )
+
+      assert HTTP.describe() =~ "https://log.test"
+      refute HTTP.describe() =~ "s3cret"
     end
 
     test "says so when unconfigured" do

@@ -303,13 +303,24 @@ defmodule KilnCMS.Accounts.PasswordPolicy do
   The stricter of `user`'s own (possibly temporary) role and its tier on `org`.
   `nil` — an account that does not exist yet — is a `:viewer`, which is what
   self-registration creates.
+
+  `:admin`, the strictest, when the tier on `org` cannot be read. So on a site
+  whose policy is `:block`, an editor's or a viewer's breached password, which
+  is otherwise only warned about, is refused while the read fails. A password
+  that is in no breach is accepted either way.
   """
   @spec target_tier(map() | nil, Accounts.Organization.t() | Ash.UUID.t() | nil) :: tier()
   def target_tier(nil, _org), do: :viewer
 
   def target_tier(%{} = user, org) do
     own = normalize(RoleGrant.effective_role(user))
-    on_org = normalize(Scoping.effective_tier(user, Accounts.org_id(org)))
+
+    on_org =
+      case Scoping.fetch_tier(user, Accounts.org_id(org)) do
+        {:ok, tier} -> normalize(tier)
+        {:error, _unreadable} -> :admin
+      end
+
     Enum.max_by([own, on_org], &Enum.find_index(@tiers, fn tier -> tier == &1 end))
   end
 

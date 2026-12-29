@@ -701,6 +701,30 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       assert_judged_again(new)
     end
 
+    # The page asks what is left by its reader's membership.
+    test "a page that can't read what is left stays, and asks again", %{conn: conn} do
+      user = user!(:editor)
+      member!(user, :editor)
+      conn = log_in(conn, user)
+      expires_at = grant!(user, :admin)
+      lv = conn |> open!(~p"/editor/content/page/new") |> stop_timer!()
+      {_lv, ref} = watched = watch(lv)
+      wait_past(expires_at)
+
+      KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+        send(lv.pid, :kiln_role_expiry)
+
+        assert %{waiting: %{}, timer: timer} =
+                 :sys.get_state(lv.pid).socket.private.kiln_role_expiry
+
+        assert is_integer(Process.read_timer(timer))
+      end)
+
+      refute_received {:DOWN, ^ref, :process, _pid, _reason}
+      send(lv.pid, :kiln_role_expiry_again)
+      assert_judged_again(watched)
+    end
+
     test "the form builder keeps its drafts when only a platform role ends", %{conn: conn} do
       user = user!(:editor)
       member!(user, :admin)
@@ -1304,6 +1328,133 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     end
   end
 
+  # The card's own process is the page's, but it is refused ahead of the page: what the
+  # page then decides, and when, must not leave the text with the browser alone.
+  describe "what a record card was not given as the role ended" do
+    setup %{conn: conn} do
+      admin = user!(:admin)
+      reference_field!(admin, :post, "linked", "page", %{edit_inline: true})
+      linked = draft_page!(admin, "Linked")
+
+      post =
+        CMS.create_post!(
+          %{
+            title: "Host",
+            slug: unique_slug(),
+            custom_fields: %{"linked" => [%{"id" => linked.id}]}
+          },
+          actor: admin
+        )
+
+      user = user!(:editor)
+      expires_at = grant!(user, :admin)
+      lv = conn |> log_in(user) |> open!(~p"/editor/content/post/#{post.id}") |> stop_timer!()
+      card = "#cf-ref-linked-#{linked.id}-inline"
+      lv |> element("#{card}-toggle") |> render_click()
+      wait_past(expires_at)
+      %{lv: lv, card: card, linked: linked, post: post, admin: admin}
+    end
+
+    defp held?(lv), do: KilnCMSWeb.PageHold.held?(:sys.get_state(lv.pid).socket)
+
+    defp type_in_card(ctx),
+      do: change_card(ctx.lv, ctx.card, "linked", ctx.linked, %{"title" => "Typed"})
+
+    # What `FormUnsaved.sendAgain` sends: the form, with nothing unsaved of its own, and
+    # the card's input, which has a change event of its own.
+    defp answer(%{lv: lv} = ctx) do
+      [stamp] =
+        Regex.run(~r/name="_form_version" value="([^"]*)"/, render(lv), capture: :all_but_first)
+
+      render_hook(lv, "recover_form", %{
+        "_form_version" => stamp,
+        "_form_unsaved" => Jason.encode!(%{"names" => []}),
+        "form" => %{"title" => ctx.post.title, "slug" => ctx.post.slug}
+      })
+
+      assert_push_event(lv, "kiln:decided", %{}, 2_000)
+      type_in_card(ctx)
+    end
+
+    defp taken_and_saved(%{lv: lv, card: card} = ctx) do
+      refute held?(lv)
+      refute :sys.get_state(lv.pid).socket.assigns.conflict
+      assert has_element?(lv, "#{card}-card[data-inline-status=dirty]")
+      # The Save is the person's to click: nothing wrote for them.
+      assert CMS.get_page!(ctx.linked.id, actor: ctx.admin).title == "Linked"
+      lv |> element("#{card}-save") |> render_click()
+      assert CMS.get_page!(ctx.linked.id, actor: ctx.admin).title == "Typed"
+    end
+
+    test "is asked for when the page goes on", %{lv: lv} = ctx do
+      type_in_card(ctx)
+      assert_push_event(lv, "kiln:dropped", %{})
+      assert_push_event(lv, "kiln:undecided", %{send_again: true}, 2_000)
+      assert held?(lv)
+      assert %{granted_role: nil} = :sys.get_state(lv.pid).socket.assigns.actor
+      assert has_element?(lv, "#{ctx.card}-card[data-inline-status=clean]")
+
+      # A browser that didn't hear it is asked again.
+      send(lv.pid, :kiln_role_expiry_again)
+      assert_push_event(lv, "kiln:undecided", %{send_again: true}, 2_000)
+
+      answer(ctx)
+      taken_and_saved(ctx)
+    end
+
+    test "is asked for when the timer had the page judged first", %{lv: lv} = ctx do
+      :sys.replace_state(lv.pid, fn state ->
+        send(self(), :kiln_role_expiry)
+        false = KilnCMSWeb.RoleExpiry.component_event?()
+        state
+      end)
+
+      assert_push_event(lv, "kiln:undecided", %{send_again: true}, 2_000)
+      assert held?(lv)
+      answer(ctx)
+      taken_and_saved(ctx)
+    end
+
+    test "is asked for once a page nobody could judge can be", %{lv: lv} = ctx do
+      put_id = fn id ->
+        :sys.replace_state(lv.pid, fn state ->
+          update_in(state.socket.assigns.record, &%{&1 | id: id})
+        end)
+      end
+
+      put_id.("not an id")
+      type_in_card(ctx)
+      assert_push_event(lv, "kiln:undecided", %{send_again: false}, 2_000)
+      assert held?(lv)
+
+      put_id.(ctx.post.id)
+      send(lv.pid, :kiln_role_expiry_again)
+      assert_push_event(lv, "kiln:undecided", %{send_again: true}, 2_000)
+      assert held?(lv)
+      answer(ctx)
+      taken_and_saved(ctx)
+    end
+
+    test "a page that can't be asked is told to go on, and its forms send by themselves", ctx do
+      form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: ctx.admin)
+      user = user!(:editor)
+      member!(user, :admin)
+      expires_at = grant!(user, :admin)
+      conn = log_in(Phoenix.ConnTest.build_conn(), user)
+      lv = conn |> open!(~p"/editor/forms/#{form.id}") |> stop_timer!()
+      wait_past(expires_at)
+
+      :sys.replace_state(lv.pid, fn state ->
+        send(self(), :kiln_role_expiry)
+        false = KilnCMSWeb.RoleExpiry.component_event?()
+        state
+      end)
+
+      assert_push_event(lv, "kiln:decided", %{}, 2_000)
+      refute held?(lv)
+    end
+  end
+
   # A component's events reach no LiveView hook (`IdleSession.ComponentActivity`).
   test "an event a component handles is not run once the role has ended" do
     socket = %Phoenix.LiveView.Socket{}
@@ -1311,10 +1462,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     Process.put({KilnCMSWeb.RoleExpiry, :ends_at}, past)
 
     refute KilnCMSWeb.RoleExpiry.component_event?()
-    assert_receive :kiln_role_expiry, 2_000
+    assert_receive :kiln_role_expiry_component_dropped, 2_000
 
-    assert {:noreply, ^socket} =
+    # The browser hears in the answer itself that nothing was taken.
+    assert {:noreply, dropped} =
              KilnCMSWeb.NotificationBell.handle_event("not-an-event", %{}, socket)
+
+    assert dropped == KilnCMSWeb.PageHold.dropped(socket)
+    refute dropped == socket
 
     Process.put({KilnCMSWeb.RoleExpiry, :ends_at}, DateTime.add(past, 60, :second))
     assert KilnCMSWeb.RoleExpiry.component_event?()

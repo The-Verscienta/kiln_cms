@@ -201,6 +201,43 @@ GET /api/json/posts?filter[state]=draft
 GET /api/json/media-items?filter[content_type]=image/png
 ```
 
+### How much one request may filter by
+
+The filters on built-in fields in one request may cost at most 200. They are
+`filter`, `filter_included` and every `_native` inside `custom_filter`, and they
+are priced as GraphQL prices them
+([Query cost](headless-graphql-api.md#query-cost)):
+
+| What | Cost |
+|---|---|
+| Each condition, inside `or` / `and` / `not` or not | 1 |
+| Each relationship the conditions reach through, however many share it | 5 |
+| An `in` list of more than 50 values | 1 more for every 50, or part of 50, past the first 50 |
+| Text in the values and names | 1 for each full 1,000 bytes |
+
+A filter may reach through at most three relationships, one inside the other:
+`filter[category][posts][category][name]=x` answers, and one relationship more is
+refused whatever else the request holds. `filter[category][slug]=news` with
+`filter[title][contains]=kiln` costs 7: two conditions and one relationship. The
+page size isn't part of the price, and signing in doesn't raise the limit.
+
+Over it, nothing is read and the answer is a `400`:
+
+```json
+{"errors": [{"status": "400", "code": "filter_too_complex",
+  "detail": "The filter on built-in fields costs 222, and a request may spend at most 200: 1 per condition, 5 per relationship it filters through, and more for a long in list or a long value. A filter may not reach through more than 3 relationships.",
+  "source": {"parameter": "filter"}}]}
+```
+
+`source.parameter` names the parameter that costs the most: `filter`,
+`custom_filter` (for its `_native`) or `filter_included`. The price is that of all
+three together, so the others may need cutting too. Use one `in` list in place of
+many `or` conditions on one field, or split the request.
+
+Conditions on custom fields (`custom_where`, and `custom_filter` outside
+`_native`) aren't counted here. They have limits of their own, under "Custom
+fields" below.
+
 ## Sorting
 
 Use `sort=<field>` (ascending) or `sort=-<field>` (descending). Comma-separate
@@ -259,8 +296,8 @@ The whole map can't be a condition for these callers. `filter[custom_fields]=…
 and `sort=custom_fields` are a `400` `invalid_argument`, *cannot be filtered or
 sorted as a whole: use custom_filter and custom_sort*, for anyone below editor,
 and for an editor from whom any type on the site hides a field. The same goes
-for the map of a related record, as in
-`/api/json/categories?filter[posts][custom_fields]=…`. Filter by field name
+for one key of the map (`filter[custom_fields][at_path][]=notes`), and for the map of a related record, as
+in `/api/json/categories?filter[posts][custom_fields]=…`. Filter by field name
 instead, as below.
 
 On `/api/json/entries` without a type filter, a caller below editor gets
@@ -314,7 +351,7 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   and the range operators compare at microsecond precision.
 - `in` matches any of a list: `custom_filter[color][in][]=red&custom_filter[color][in][]=blue`.
   One `custom_filter` takes at most 1000 `in` values in all, across every
-  field and group; more is a `400` (`in takes at most 1000 values in all,
+  field and group, those under `_native` included; more is a `400` (`in takes at most 1000 values in all,
   across every condition and group (got 1200)`).
 - **Equality operands also match the value as a save stores it.** A save
   tidies some types: it trims a string or URL, stores a select option's
@@ -334,7 +371,10 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
   - Range operators (`gt`, `gte`, `lt`, `lte`) and `ilike`, `contains` and
     `starts_with` take the operand as sent: a time's tidy drops its seconds,
     which would move a range bound, and a pattern is not a value.
-  - A `text` field compares the operand as the text sent; numbers,
+  - A `text` field compares the operand as the text sent. A
+    [formatted one](extending-content.md#change-the-type-of-a-field) stores a `<`
+    that starts no tag as `&lt;`, so filter for `a &lt; b`, not `a < b`
+    (URL-encoded: `a%20%26lt%3B%20b`). Numbers,
     booleans, dates and date-times are cast as above. On a single field of
     a plugin's type whose `graphql_kind/1` is `int`, `float`, `boolean` or
     `date`, an operand that is a value of that kind compares as that value
@@ -1932,6 +1972,22 @@ Send an `Idempotency-Key` header and a retry of the same `POST` or `PATCH`
 replays the first attempt's response instead of creating a second document or
 running a second transition. See
 [api.md](api.md) → *Idempotent writes*.
+
+A `503` with the code `temporarily_unavailable` means your key's or account's
+standing on the site couldn't be read. A read can simply be sent again after a few
+seconds. **A write may have been stored:** usually the standing is read first and
+nothing is written, but it can also become unreadable after the write, while the
+response is prepared, and the two answers look the same. So look before you retry:
+
+- **A create:** search for the document first, by its `slug` for example. A second
+  `POST` without a `slug` makes a second document (`launch-2`); with the same
+  `slug` it is refused as taken.
+- **An edit or a workflow step:** read the record and compare.
+
+An `Idempotency-Key` doesn't settle it. A `503` isn't stored under the key, so a
+retry with the same key runs the request again. What GraphQL answers is in
+[Concurrency](headless-graphql-api.md#concurrency-expectedlockversion), and what
+`/mcp` answers in [Operational notes](mcp.md#operational-notes).
 
 ### Re-fire semantics
 

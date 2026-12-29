@@ -31,6 +31,22 @@ defmodule KilnCMS.CMS.Changes.FireArtifacts do
   (`KilnCMS.CMS.Computed.Context.pin_today/1`), when it pinned one, so the
   fire derives the same values the write just stored — even when the queue
   only reaches it after the site's midnight.
+
+  ## A write that narrows who may read the document
+
+  A live document whose `audience` this write changed to a gated one, or whose
+  passphrase it set or replaced, was readable by people who may not read it
+  now. Pages embedding it as a fragment carry its body in their own cached
+  HTML, so the job is marked `"withdrawal" => true` and its wave drops those
+  pages on every node (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the
+  page"). An unpublish, a trash or an expiry does not come through here;
+  `Changes.DeleteArtifacts` marks those.
+
+  Judged from the record the write started from against the one it returned,
+  so a passphrase set in a `before_action` hook and an audience arriving from
+  a working copy both count. A change between two gated audiences counts as
+  well: neither holds the other's readers. A write that only widens (back to
+  `:public`, passphrase removed) is an ordinary edit.
   """
   use Ash.Resource.Change
 
@@ -59,7 +75,12 @@ defmodule KilnCMS.CMS.Changes.FireArtifacts do
   # Only enqueue on a committed success; pass any error result straight through.
   defp enqueue_firing(changeset, {:ok, record} = result, only_when, skip_trashed?) do
     if fire?(only_when, record) and not (skip_trashed? and trashed?(changeset, record)),
-      do: enqueue(record, KilnCMS.CMS.Computed.Context.pinned(changeset))
+      do:
+        enqueue(
+          record,
+          KilnCMS.CMS.Computed.Context.pinned(changeset),
+          narrowed?(changeset.data, record)
+        )
 
     result
   end
@@ -75,12 +96,24 @@ defmodule KilnCMS.CMS.Changes.FireArtifacts do
   defp fire?(:published, %{state: :published}), do: true
   defp fire?(:published, _record), do: false
 
-  defp enqueue(record, today) do
+  # Whether the write left the document gated or locked where it was not, or
+  # not in the same way (see the moduledoc). `before` is the struct the caller
+  # read; on a create it is the resource's defaults.
+  defp narrowed?(before, record) do
+    audience = Map.get(record, :audience)
+    lock = Map.get(record, :access_password_hash)
+
+    (audience not in [nil, :public] and audience != Map.get(before, :audience)) or
+      (not is_nil(lock) and lock != Map.get(before, :access_password_hash))
+  end
+
+  defp enqueue(record, today, withdrawal?) do
     type = KilnCMS.Firing.Engine.document_type(record)
 
     # Carry the record's tenant (epic #336) so the worker fires into the right org.
     case %{"org_id" => record.org_id, "type" => to_string(type), "id" => record.id}
          |> put_today(today)
+         |> put_withdrawal(withdrawal?)
          |> KilnCMS.Firing.FireWorker.new()
          |> Oban.insert() do
       {:ok, _job} ->
@@ -90,6 +123,12 @@ defmodule KilnCMS.CMS.Changes.FireArtifacts do
         Logger.error("Enqueue firing failed for #{record.id}: #{inspect(reason)}")
     end
   end
+
+  # Only when true: `FireWorker`'s unique key holds it, and a job without the
+  # key is absorbed by any pending fire of the document, which is right for an
+  # ordinary edit and wrong for this one.
+  defp put_withdrawal(args, true), do: Map.put(args, "withdrawal", true)
+  defp put_withdrawal(args, false), do: args
 
   defp put_today(args, nil), do: args
   defp put_today(args, %Date{} = today), do: Map.put(args, "today", Date.to_iso8601(today))

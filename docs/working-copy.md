@@ -431,6 +431,17 @@ your text is kept, except for the few things listed there. If you turn out not
 to have access any more, the page takes you away and nothing typed during the
 wait is saved.
 
+The same notice appears for anyone if Kiln can't read what you may do while you
+are working, even without a temporary role. The page then waits for as long as
+it takes, without reconnecting. If you had pressed a button, such as **Save** or
+**Publish**, Kiln doesn't press it again for you:
+
+> We couldn't check your access for a moment, so your last action may not have
+> gone through. Check whether it did before you try again.
+
+Your text is saved by itself where autosave is on. Otherwise, press **Save**
+again. If the Save had been stored before the check failed, you see *Saved.*
+
 ## Data model
 
 Five columns on the published row itself — no shadow row, no `draft_of`:
@@ -734,17 +745,28 @@ nothing; only the confirm does.
 
 ### The Changes list
 
-Under the version history, the history panel lists the document's recent
-saves that changed its blocks, newest first: when, who, and what the save did
-("2 blocks edited · 1 block added"). Choose *View* on one to see the blocks as
-that save left them. It is read-only. To bring an earlier state back, restore
-a version from the list above it.
+The Changes list shows what each recent save did to a document's blocks.
+
+1. Open the document in the content editor and choose the **History** tab beside
+   **Preview** and **Settings**.
+2. Under the version history, find **Changes**. Each line is one save that
+   changed the blocks, newest first: what it did ("2 blocks edited · 1 block
+   added"), when (UTC) and who saved. *Content saved* is a save recorded as a
+   whole copy, with no counts. *System or API* is a save no user made, and
+   *Another person* is someone who no longer edits this type here.
+3. Choose **View**. *Blocks as of …* opens with the blocks as that save left
+   them. It is read-only. To bring an earlier state back, restore a version from
+   the list above it.
+
+What to know:
 
 - It shows blocks only. The title, SEO fields and custom fields are in the
   version comparison.
 - It lists up to 30 saves and reaches back as far as the block event log is
   kept (`KILN_DOCUMENT_EVENT_RETENTION_DAYS`, 90 days by default), and no
-  further back than the release that started recording it.
+  further back than the release that started recording it. The panel then says
+  *Only the most recent saves are listed.* or *Earlier changes are no longer
+  kept.* Before the first such save it says *No block changes recorded yet.*
 - Edits to a published document appear when they are published, as one save.
 - A fragment block is left out of a past state.
 - You see it if you can see the document's version history. An editor whose

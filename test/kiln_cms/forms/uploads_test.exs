@@ -558,7 +558,8 @@ defmodule KilnCMS.Forms.UploadsTest do
   end
 
   describe "what leaves with the entry" do
-    test "the webhook and the autoresponder see the file's name and nothing else", ctx do
+    test "the entry holds the file's name and nothing else, and the autoresponder not even that",
+         ctx do
       form = form_with([file_field(), %{name: "email", field_type: :email, required: true}])
 
       assert {:ok, entry} =
@@ -573,8 +574,9 @@ defmodule KilnCMS.Forms.UploadsTest do
           entry.data
         )
 
-      assert subject =~ "cv.docx"
-      assert body =~ "cv.docx"
+      assert entry.data["cv"] == "cv.docx"
+      assert subject == "Got "
+      assert body == ""
 
       for text <- [subject, body, inspect(entry.data)] do
         refute text =~ file.storage_key

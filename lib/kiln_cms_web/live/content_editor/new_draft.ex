@@ -17,6 +17,7 @@ defmodule KilnCMSWeb.ContentEditor.NewDraft do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.EditorialSettings
   alias KilnCMS.Slug
+  alias KilnCMSWeb.AccessHold
 
   @doc """
   Whether `actor` may create content of `content_type` (a `ContentTypes`
@@ -146,14 +147,17 @@ defmodule KilnCMSWeb.ContentEditor.NewDraft do
     }
 
     {:ok,
-     ContentTypes.create!(
-       kind,
-       Map.merge(scaffold, extra),
+     kind
+     |> ContentTypes.create_changeset(Map.merge(scaffold, extra),
        actor: actor,
        tenant: org,
        context: %{custom_fields_required: :defer}
-     )}
+     )
+     # So that a page that can't read the person's access next finds the row.
+     |> AccessHold.note_stored()
+     |> Ash.create!()}
   rescue
-    error in [Ash.Error.Forbidden, Ash.Error.Invalid] -> {:error, error}
+    error in [Ash.Error.Forbidden, Ash.Error.Invalid] ->
+      {:error, AccessHold.raise_unreadable(error)}
   end
 end

@@ -98,10 +98,15 @@ defmodule KilnCMSWeb.PluginFieldHookTest do
   end
 
   test "an input_hook/1 that raises drops the hook, not the field", %{conn: conn} do
-    {:ok, lv, _html} = open_editor(conn, [{"explode_hook", :lookup}])
+    {{:ok, lv, _html}, log} =
+      ExUnit.CaptureLog.with_log(fn -> open_editor(conn, [{"explode_hook", :lookup}]) end)
 
     assert has_element?(lv, "input#custom-field-explode_hook")
     refute has_element?(lv, "#cf-hook-explode_hook")
+
+    # What the plugin raised can quote a request: the log has its kind.
+    assert log =~ ~s(input_hook/1 for field "explode_hook" raised: RuntimeError)
+    refute log =~ "blew up"
   end
 
   test "a hook's event is answered with the callback's reply", %{conn: conn} do
@@ -128,13 +133,16 @@ defmodule KilnCMSWeb.PluginFieldHookTest do
        %{conn: conn} do
     {:ok, lv, _html} = open_editor(conn, [{"addr", :lookup}])
 
-    ExUnit.CaptureLog.capture_log(fn ->
-      field_event(lv, "addr", "boom", %{}, 1)
-      field_event(lv, "addr", "odd", %{}, 2)
-    end)
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        field_event(lv, "addr", "boom", %{}, 1)
+        assert_push_event(lv, "kiln:field_reply", %{field: "addr", ref: 1, error: "failed"})
+        field_event(lv, "addr", "odd", %{}, 2)
+        assert_push_event(lv, "kiln:field_reply", %{field: "addr", ref: 2, error: "failed"})
+      end)
 
-    assert_push_event(lv, "kiln:field_reply", %{field: "addr", ref: 1, error: "failed"})
-    assert_push_event(lv, "kiln:field_reply", %{field: "addr", ref: 2, error: "failed"})
+    assert log =~ "failed: RuntimeError\n"
+    refute log =~ "blew up"
     assert render(lv) =~ "Hooked page"
   end
 

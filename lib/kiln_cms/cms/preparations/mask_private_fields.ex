@@ -10,10 +10,11 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
   keys the type's definitions declare and do not mark private, so a key no
   definition declares is not there either.
 
-  Nor may they filter or sort on the whole map: the answer would depend on
-  the keys left out (`Preparations.RefuseCustomFieldsProbe` refuses the same
-  through a taxonomy term or a media item). The per-field `custom_filter` / `custom_sort` resolve
-  against the same definitions, so an undeclared key is unknown there.
+  Nor may they filter or sort on the map, whole or by a path into it
+  (`filter[custom_fields][at_path]`): the answer would depend on the keys left
+  out (`Preparations.RefuseCustomFieldsProbe` refuses the same through a
+  taxonomy term or a media item). The per-field `custom_filter` / `custom_sort`
+  resolve against the same definitions, so an undeclared key is unknown there.
 
   Declared beside `MaskUnreadableReferences` on the resource's top-level
   `preparations`, so it runs on every read action and on a load of a record
@@ -97,34 +98,47 @@ defmodule KilnCMS.CMS.Preparations.MaskPrivateFields do
 
   defp keep_loaded(query, :private), do: ReturnedRecords.keep_loaded(query)
 
-  # A filter or sort on the whole `custom_fields` map would answer questions
-  # about the keys an editor's read restriction hides. Checked once the query
-  # is final (the API layers add `filter`/`sort` in their own order).
-  defp refuse_probe(query, {:editor, actor}) do
-    Ash.Query.before_action(query, fn query ->
-      if HiddenFields.probes_hidden?(actor, query, query.tenant) do
-        Ash.Query.add_error(query,
-          field: :custom_fields,
-          message:
-            "cannot be filtered or sorted as a whole: some of its fields are hidden from you"
-        )
-      else
-        query
-      end
-    end)
+  @hidden_refusal "cannot be filtered or sorted as a whole: some of its fields are hidden from you"
+
+  # Checked as the query is now and once it is final
+  # (`RefuseCustomFieldsProbe.checked/3`).
+  defp refuse_probe(query, mode) do
+    {probe?, refuse} = probe(mode)
+    RefuseCustomFieldsProbe.checked(query, probe?, refuse)
   end
 
-  # Below editor the same two are oracles for a key the response leaves out:
-  # whether the row matched a guessed map, or where it sorted, still depends on
-  # its value. Always refused, whatever the site declares: a stored key no
-  # definition declares is known only from the rows, and an answer that varied
-  # with the site's fields would itself say something about them.
-  defp refuse_probe(query, :private) do
-    Ash.Query.before_action(query, fn query ->
-      if HiddenFields.touches_custom_fields?(query),
-        do: RefuseCustomFieldsProbe.refuse(query),
-        else: query
-    end)
+  # A filter or sort the caller chose on `custom_fields`, the whole map or a
+  # path into it (`HiddenFields.touches_custom_fields?/1`), would answer
+  # questions about the keys an editor's read restriction hides.
+  defp probe({:editor, actor}) do
+    {&HiddenFields.probes_hidden?(actor, &1, &1.tenant),
+     &RefuseCustomFieldsProbe.refuse(&1, @hidden_refusal)}
+  end
+
+  # Below editor the same are oracles for a key the response leaves out:
+  # whether the row matched a guess, or where it sorted, still depends on its
+  # value. Always refused, whatever the site declares and whichever key is
+  # named: a stored key no definition declares is known only from the rows, and
+  # an answer that varied with the site's fields would itself say something
+  # about them.
+  defp probe(:private),
+    do: {&HiddenFields.touches_custom_fields?/1, &RefuseCustomFieldsProbe.refuse/1}
+
+  @doc """
+  `query` refused if what it holds by now probes `custom_fields` for its reader
+  (see `prepare/3`). For `Preparations.CustomFieldQuery`, which runs after this
+  preparation and adds the caller's `_native` conditions: on a read that is
+  never run (a GraphQL subscription's) nothing else would look at them.
+  """
+  @spec refuse_built(Ash.Query.t(), map()) :: Ash.Query.t()
+  def refuse_built(query, context) do
+    with mode when mode != :skip <- mode(query, context),
+         {probe?, refuse} = probe(mode),
+         true <- probe?.(query) do
+      refuse.(query)
+    else
+      _no_probe -> query
+    end
   end
 
   defp mask(records, :private, tenant), do: keep_public(records, tenant)

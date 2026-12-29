@@ -22,7 +22,8 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorker do
   canceled with nothing renamed, the log line names the job, the site and the
   reason only, and `{:slug_regen_canceled, reason}` is broadcast so the page
   stops showing the run. A job with no `actor_id` is canceled too: the page
-  always records one.
+  always records one. An account or a tier that cannot be read is neither: the
+  job fails with nothing renamed, and the page says so.
   """
   use Oban.Worker, queue: :default, max_attempts: 1
 
@@ -105,10 +106,14 @@ defmodule KilnCMS.CMS.Workers.SlugRegenerationWorker do
   end
 
   defp still_admin(user, org_id) do
-    cond do
-      RestoreHold.held?(user) -> {:cancel, :held}
-      Scoping.effective_tier(user, org_id) != :admin -> {:cancel, :not_an_admin}
-      true -> {:ok, user}
+    if RestoreHold.held?(user) do
+      {:cancel, :held}
+    else
+      case Scoping.fetch_tier(user, org_id) do
+        {:ok, :admin} -> {:ok, user}
+        {:ok, _not_admin} -> {:cancel, :not_an_admin}
+        {:error, error} -> {:error, error}
+      end
     end
   end
 

@@ -88,18 +88,7 @@ defmodule KilnCMSWeb.LiveUserAuth do
   # still the authorization boundary — this makes the assign mean what its
   # callers already assumed, it does not replace authorizing against it.
   def on_mount(:assign_current_org, _params, session, socket) do
-    # `request_org!` first: it is what judges the client's claim, and it reads
-    # `socket.host_uri` to do so. Vouching before it would erase the very claim
-    # `refuse_foreign_claim!/3` exists to catch.
-    org = request_org!(socket)
-
-    socket = socket |> assign(:current_org, org) |> vouch_host_uri()
-
-    # The client and org a security-relevant write (a role, an API key, a site
-    # setting) is logged with (#2241). `connect_info` is readable only while
-    # mounting, so it is captured here once and passed to the actions as their
-    # Ash `context:`.
-    socket = assign(socket, :security_context, KilnCMS.Security.AuthEvents.context(socket))
+    socket = assign_org(socket)
 
     # Now the site is known: a session idle there, older than its last "sign
     # out everyone", or bound to another site is not signed in here (#2246) —
@@ -107,12 +96,28 @@ defmodule KilnCMSWeb.LiveUserAuth do
     {:cont, KilnCMSWeb.IdleSession.screen(socket, session)}
   end
 
+  # `:assign_current_org` for the public site's own live sessions
+  # (`/membership`, plugin public pages): when the idle timeout depends on the
+  # account's tier and that cannot be read, the page mounts signed out instead
+  # of failing, as the request that rendered it did.
+  def on_mount(:assign_public_org, _params, session, socket) do
+    socket = assign_org(socket)
+
+    KilnCMSWeb.UnreadableMembership.mount(socket, fn ->
+      {:cont, KilnCMSWeb.IdleSession.screen(socket, session)}
+    end)
+  end
+
   # For an anonymous-tolerant live session (`/membership`, plugin public
-  # pages), after `:assign_current_org`: a signed-in account its site holds for
+  # pages), after `:assign_public_org`: a signed-in account its site holds for
   # a second factor it has not set up goes to set one up (#2247), as on every
-  # signed-in page. Anonymous visitors are left alone.
-  def on_mount(:second_factor, _params, session, socket),
-    do: KilnCMSWeb.SecondFactorGate.screen(socket, session)
+  # signed-in page. Anonymous visitors are left alone, and an account whose
+  # tier cannot be read is one for this mount.
+  def on_mount(:second_factor, _params, session, socket) do
+    KilnCMSWeb.UnreadableMembership.mount(socket, fn ->
+      KilnCMSWeb.SecondFactorGate.screen(socket, session)
+    end)
+  end
 
   # After `:assign_current_org`, whose vouched host it reads: the two-step
   # setup page on a tenant site host goes to the main host's (#2247).
@@ -176,27 +181,48 @@ defmodule KilnCMSWeb.LiveUserAuth do
     end
   end
 
+  # The org a mount acts on, with the host it is vouched for on.
+  defp assign_org(socket) do
+    # `request_org!` first: it is what judges the client's claim, and it reads
+    # `socket.host_uri` to do so. Vouching before it would erase the very claim
+    # `refuse_foreign_claim!/3` exists to catch.
+    org = request_org!(socket)
+
+    socket = socket |> assign(:current_org, org) |> vouch_host_uri()
+
+    # The client and org a security-relevant write (a role, an API key, a site
+    # setting) is logged with (#2241). `connect_info` is readable only while
+    # mounting, so it is captured here once and passed to the actions as their
+    # Ash `context:`.
+    assign(socket, :security_context, KilnCMS.Security.AuthEvents.context(socket))
+  end
+
   # The session is judged first (idle, signed out elsewhere), then whether the
   # site holds the account for a second factor it has not set up (#2247) —
   # a session that is no longer good goes to sign-in, not to setup. Then its
-  # sign-out from elsewhere, ahead of when the role this page needs ends: a page
-  # that waits to be judged keeps every message, and this one must not wait.
+  # sign-out from elsewhere. A page that waits to be judged keeps every message
+  # (`KilnCMSWeb.PageHold`), so what must not wait is attached ahead of that.
   defp attach_signed_in(hook, socket, session) do
     with {:cont, socket} <- KilnCMSWeb.IdleSession.attach(socket, session),
          {:cont, socket} <- KilnCMSWeb.SecondFactorGate.attach(socket, session),
          socket = KilnCMSWeb.SessionTracking.attach(socket, session),
+         socket = KilnCMSWeb.AccessHold.attach(socket, needs(hook)),
+         socket = KilnCMSWeb.PageHold.attach(socket),
          {:cont, socket} <- attach_role_expiry(hook, socket) do
       {:cont, KilnCMSWeb.NavPreset.attach(socket)}
     end
   end
 
-  defp attach_role_expiry(:live_editor_required, socket),
-    do: KilnCMSWeb.RoleExpiry.attach(socket, :editor)
+  defp attach_role_expiry(hook, socket) do
+    case needs(hook) do
+      nil -> {:cont, socket}
+      tier -> KilnCMSWeb.RoleExpiry.attach(socket, tier)
+    end
+  end
 
-  defp attach_role_expiry(:live_admin_required, socket),
-    do: KilnCMSWeb.RoleExpiry.attach(socket, :admin)
-
-  defp attach_role_expiry(:live_user_required, socket), do: {:cont, socket}
+  defp needs(:live_editor_required), do: :editor
+  defp needs(:live_admin_required), do: :admin
+  defp needs(:live_user_required), do: nil
 
   defp require_signed_in(:live_user_required, socket) do
     if socket.assigns[:current_user] do

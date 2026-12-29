@@ -150,7 +150,23 @@ defmodule KilnCMSWeb.ImageBackendLiveTest do
       {:ok, lv, _html} = live(admin_conn(conn), @path)
       settled(lv)
 
-      assert has_element?(lv, "#check-error", "boom")
+      assert has_element?(lv, "#check-error", "RuntimeError")
+    end
+
+    test "a refused request is shown without the header it quotes", %{conn: conn} do
+      refused = %Req.HTTPError{
+        protocol: :http1,
+        reason: {:invalid_header_value, "authorization", "S3NTINEL\n"}
+      }
+
+      for check <- [fn -> raise refused end, {:error, refused}] do
+        select_backend(Fixture, check: check)
+        {:ok, lv, _html} = live(admin_conn(conn), @path)
+        html = settled(lv)
+
+        assert has_element?(lv, "#check-error", "invalid_header_value")
+        refute html =~ "S3NTINEL"
+      end
     end
 
     test "a backend that can't check says so", %{conn: conn} do

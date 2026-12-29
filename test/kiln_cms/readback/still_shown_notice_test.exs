@@ -198,6 +198,32 @@ defmodule KilnCMS.Readback.StillShownNoticeTest do
                checks |> Enum.map(& &1.id) |> Enum.sort()
     end
 
+    test "runs again for an admin who couldn't be judged, and tells the others once", ctx do
+      {_page, check} = still_shown!(ctx)
+      member = user(:viewer)
+
+      Ash.Seed.seed!(OrgMembership, %{
+        organization_id: default_org(),
+        user_id: member.id,
+        role: :admin
+      })
+
+      assert {:error, :not_all_told} =
+               KilnCMS.Test.FailingReads.error_reads(:org_membership, fn -> tell(check) end)
+
+      assert [_] = notices(ctx.admin)
+      assert notices(member) == []
+
+      assert :ok = tell(check)
+      assert [_] = notices(ctx.admin)
+      assert [_] = notices(member)
+
+      KilnCMS.DataCase.drain_oban()
+      sent = for %{to: [{_name, to}], subject: "A withdrawn" <> _} <- collect([]), do: to
+      assert Enum.count(sent, &(&1 == to_string(ctx.admin.email))) == 1
+      assert Enum.count(sent, &(&1 == to_string(member.email))) == 1
+    end
+
     test "keeps the row and the mail together: a job that fails half way runs again", ctx do
       {_page, check} = still_shown!(ctx)
 

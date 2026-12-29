@@ -1256,9 +1256,11 @@ defmodule KilnCMSWeb.BillingWebhookControllerTest do
       row = row_for(event["id"])
 
       KilnCMS.StubBillingProvider.put(:subscription, {:raise, "provider exploded"})
-      assert {:error, {:exception, "provider exploded"}} = perform(row)
+      # What was raised, never its message: that can quote the request.
+      assert {:error, {:exception, "RuntimeError"}} = perform(row)
       assert [%{status: :failed, error: error}] = event_rows()
-      assert error =~ "provider exploded"
+      assert error =~ "RuntimeError"
+      refute error =~ "provider exploded"
       assert audiences_of(u.id) == []
 
       stub_subscription()

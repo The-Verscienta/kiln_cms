@@ -78,12 +78,20 @@ defmodule KilnCMSWeb do
       # needs its own clause for a refused clipboard write (#2348).
       on_mount KilnCMSWeb.ClipboardFeedback
 
+      # The same for text typed during a hold that found no place after it.
+      on_mount KilnCMSWeb.TypingFeedback
+
       # Appends a catch-all `handle_event/3` after the module body, so a pushed
       # event whose payload arrived in a shape no clause matches is ignored
       # rather than crashing the view (#764). Must be `@before_compile`, not a
       # clause injected here — a catch-all written at the top of a module
       # shadows every real handler below it.
       use KilnCMSWeb.MalformedEvent
+
+      # Wraps the page's callbacks, so one that can't read what the person may do
+      # puts the page on hold instead of ending it. After the clause above, which
+      # is then part of what it wraps.
+      @before_compile KilnCMSWeb.AccessHold
 
       unquote(html_helpers())
     end
@@ -94,7 +102,8 @@ defmodule KilnCMSWeb do
       use Phoenix.LiveComponent
 
       # Wraps the component's `handle_event/3`, so an event it handles counts
-      # as activity for the idle timeout the way a LiveView's own do (#2491).
+      # as activity for the idle timeout the way a LiveView's own do (#2491), and
+      # its `update/2`, for one that can't read what the person may do.
       @before_compile KilnCMSWeb.IdleSession.ComponentActivity
 
       unquote(html_helpers())

@@ -1715,7 +1715,7 @@ From 1.0 every schema change follows this policy (#1716):
    (`20261215011047_backfill_form_submission_limit_email`, #3843). So may a
    rewrite that removes a credential from stored text, which should not wait
    for someone to run it (`20261227093012_mask_retraction_lost_excerpts`,
-   #2795).
+   #2795; `20261227160000_drop_quoted_requests_from_stored_errors`).
 3. **Contract.** Drop, rename or tighten only in a **later** release, once no
    release that could still be running reads the old shape. That is at least
    the release after the one that stopped reading it.
@@ -2595,6 +2595,12 @@ involved; the job args are the contract.
   and on the Entries tab. To avoid it, let the `mail` queue drain before you
   roll back (no `NotificationWorker` or `AutoresponderWorker` job in
   `available`, `scheduled` or `retryable`).
+- **A confirmation is not sent for a submission that a node before v1.16.0
+  takes** while newer nodes already run a release after v1.18.1. Such a node
+  doesn't store which address the sending limits were counted for, and the
+  newer release mails no other. The submission is on the Entries tab, and the
+  log says so at info level. To avoid it, step through any release from v1.16.0
+  to v1.18.1.
 - The boot-time run of `KilnCMS.Jobs.PrivateArgsScrub` can land on an old
   node during the deploy, which has no such worker, so the attempt fails and
   the job can end up discarded. That is harmless: the daily run, and the

@@ -66,7 +66,7 @@ you*).
 | `KilnCMS.SchemaExport`, `KilnCMS.Branding` | The exported schema shape, and the theme list a preset is selected from |
 | `KilnCMSWeb.PluginRouter` | The three route macros |
 | `KilnCMSWeb.AshJsonApiRouter` | That a domain registered in `:content_domains` is exposed on the JSON:API surface with no core edit |
-| Config keys | `:ash_domains`, `:content_domains`, `:plugins`, `:audiences`, `:mcp_tools`, `config/project.exs` as the import point, and `config/project_deps.exs` as the dependency hook (a list of Mix dependency tuples, locked in `config/project.lock`; no `override:`) (#1967) |
+| Config keys | `:ash_domains`, `:content_domains`, `:plugins`, `:audiences`, `:mcp_tools`, `config/project.exs` as the import point, and `config/project_deps.exs` as the dependency hook (a list of Mix dependency tuples, locked in `config/project.lock`; no `override:`) (#1967). Since 1.19 the image build fails when that lock is out of date, instead of choosing versions: run `mix deps.get` in the core checkout and commit the lock |
 | Build conventions | The `PROJECT` Docker build arg, and that an overlay's `priv/repo/migrations` and `priv/resource_snapshots` merge into the core's `priv/` |
 | `public-*` CSS hook classes | Named in [public theming](public-theming.md); site stylesheets and presets both hang off them |
 | Environment variables | The name and meaning of every variable in [Environment variables](environment-variables.md). The promise is that a minor leaves your tree *booting*, and a deployment boots from these |
@@ -155,8 +155,40 @@ that counting as a major.
     editor (`Forbidden`). Write content through `:update`.
   - Since 1.18, a read by an actor below editor returns `custom_fields` with
     only the fields the type defines as public, and refuses a filter or sort on
-    the whole map. Code that needs the stored map reads as an editor, or with
-    `authorize?: false` where no person's rights apply.
+    the whole map, and since 1.19 on one key inside it. Code that needs the
+    stored map reads as an editor, or with `authorize?: false` where no person's
+    rights apply.
+  - Since 1.19, `KilnCMS.Accounts.Scoping` raises instead of guessing.
+    `effective_tier/2`, `field_grant/3`, `permitted?/4` and the rest raise an
+    `ArgumentError` for something that names no site, such as a user or a
+    content record: pass its `org_id`. They raise `Scoping.LookupError` when the
+    membership can't be read (`audiences/2` answers `[]`). A job that must not
+    act on a failed read calls `Scoping.fetch_tier/2`, which answers
+    `{:ok, tier}` or `{:error, error}` ([Granular RBAC](granular-rbac.md)).
+  - Since 1.19, these updates fail with a `StaleRecord` when the struct you pass
+    is out of date in a setting the call changes: `CMS.update_type_definition`
+    (the slug, alias and SEO patterns and the title template),
+    `CMS.update_field_definition` (`name`, `compute`, `default_field`,
+    `selection`), and `Accounts.update_role` and
+    `Accounts.update_org_membership` (field grants). In a script that makes
+    several, pass on the struct each call returns
+    ([Patterns follow a rename](extending-content.md#patterns-follow-a-rename)).
+  - Since 1.19, `CMS.update_field_definition` refuses a switch from plain to
+    formatted text that would change stored values, unless `rewrite_at_most`
+    allows the number, as for a change of type.
+  - Since 1.19, an entry's parent must be of its own type, and
+    `type_definition_id` can't change while the entry has a parent or documents
+    beneath it. Move it to the top level first
+    ([Change the type of an entry](extending-content.md#change-the-type-of-an-entry)).
+  - Since 1.19, every write that changes a document's live `blocks` also writes the
+    block event log, `document_events`, in the same transaction. A type of yours is
+    logged under its own `:type` if its domain is in `:content_domains`, and not at
+    all otherwise. If the log can't be written, the save fails. Only the site's
+    admins can read it. A backfill that writes the column in SQL goes around the
+    log; the next save records the blocks whole.
+  - Since 1.19, `KilnCMS.Search.semantic_neighbours/3` is `semantic_neighbors/3`.
+    The old name works and warns when you compile, which fails a build with
+    `--warnings-as-errors`.
 - **Which image the built-in logo and the home page screenshots are served
   as.** Core renders the stock logo through `KilnCMSWeb.Layouts.brand_mark/1`
   as a right-sized WebP/PNG pair, and the home page screenshots as WebP
@@ -257,6 +289,11 @@ broke reads, corrupted content or let a change skip review. The release lists
 it under Breaking with the request before and after; renames and reshaped
 responses still need a major. See
 [ADR 0084](decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md).
+
+**One security exception changes an answer.** The provenance endpoints no longer
+sign a manifest on request: content with no stored manifest answers `404`, and
+`…/verify` judges the stored one. It covers those two answers only. See
+[ADR 0124](decisions/0124-the-manifest-endpoint-answers-not-found-for-content-with-no-stored-manifest-and-that-ships-without-a-major-release.md).
 
 ## When a covered surface must change
 

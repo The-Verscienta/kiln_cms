@@ -17,6 +17,8 @@ defmodule Kiln.ImageBackend.Registry do
 
   require Logger
 
+  alias KilnCMS.FetchError
+
   @doc """
   Every installed backend: the plugin-contributed ones, plus the configured
   one if no plugin declares it (a deployment wiring a backend straight into
@@ -122,9 +124,9 @@ defmodule Kiln.ImageBackend.Registry do
       :unsupported
     end
   rescue
-    error -> check_failed(backend, Exception.message(error))
+    error -> check_failed(backend, FetchError.message(error))
   catch
-    kind, reason -> check_failed(backend, Exception.format_banner(kind, reason))
+    kind, reason -> check_failed(backend, FetchError.crash(kind, reason))
   end
 
   defp normalize_check({:ok, facts}, _backend) when is_list(facts),
@@ -133,11 +135,14 @@ defmodule Kiln.ImageBackend.Registry do
        for({label, value} when is_binary(label) and is_binary(value) <- facts, do: {label, value})}
 
   defp normalize_check({:error, reason}, _backend) when is_binary(reason), do: {:error, reason}
-  defp normalize_check({:error, reason}, _backend), do: {:error, inspect(reason)}
+
+  # Anything but a sentence of its own is kept as `FetchError` has it: it can
+  # hold the request, whose headers carry the backend's key.
+  defp normalize_check({:error, reason}, _backend), do: {:error, FetchError.message(reason)}
   defp normalize_check(:unsupported, _backend), do: :unsupported
 
   defp normalize_check(other, backend),
-    do: check_failed(backend, "unexpected answer: #{inspect(other, limit: 5)}")
+    do: check_failed(backend, "unexpected answer: #{FetchError.describe(other)}")
 
   defp check_failed(backend, message) do
     Logger.error("Image backend #{inspect(backend)}.check/0 failed: #{message}")
@@ -168,7 +173,7 @@ defmodule Kiln.ImageBackend.Registry do
     error ->
       Logger.error(
         "Image backend #{inspect(module)}.#{fun}/#{length(args)} raised: " <>
-          Exception.message(error)
+          FetchError.message(error)
       )
 
       fallback

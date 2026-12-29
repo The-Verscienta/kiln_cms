@@ -117,17 +117,23 @@ defmodule KilnCMS.Security.AuthEvents do
       tenant = context[Recorder.tenant_key()]
 
       if is_binary(tenant) do
-        tier = KilnCMS.Accounts.Scoping.effective_tier(user, tenant)
-
         Recorder.record_after_commit(
           :second_factor_required,
           [
             user: user,
-            metadata: %{"tier" => to_string(tier), "surface" => surface, "reason" => reason}
+            metadata: Map.merge(tier(user, tenant), %{"surface" => surface, "reason" => reason})
           ] ++ opts(context)
         )
       end
     end)
+  end
+
+  # A tier that cannot be read is left out, so the event is still recorded.
+  defp tier(user, tenant) do
+    case KilnCMS.Accounts.Scoping.fetch_tier(user, tenant) do
+      {:ok, tier} -> %{"tier" => to_string(tier)}
+      {:error, _unreadable} -> %{}
+    end
   end
 
   @doc """
@@ -381,6 +387,9 @@ defmodule KilnCMS.Security.AuthEvents do
   admin with neither is not labelled either; the log is the site's own.
 
   Also the rule for who may be mailed a sign-in unlock link on a site (#2250).
+
+  A membership that cannot be read is nil, never the legacy account: that one
+  is only for a read that found no row.
   """
   @spec member_of(Accounts.User.t() | nil, term()) :: Accounts.User.t() | nil
   def member_of(%Accounts.User{id: user_id} = user, org) when is_binary(org) do
@@ -388,7 +397,8 @@ defmodule KilnCMS.Security.AuthEvents do
     # tier; the answer only decides whether the audit event is labelled.
     case Accounts.get_org_membership(user_id, org, authorize?: false, not_found_error?: false) do
       {:ok, %{}} -> user
-      _none -> if legacy_member?(user_id, org), do: user
+      {:ok, nil} -> if legacy_member?(user_id, org), do: user
+      {:error, _unreadable} -> nil
     end
   end
 

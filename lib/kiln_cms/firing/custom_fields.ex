@@ -58,6 +58,7 @@ defmodule KilnCMS.Firing.CustomFields do
   """
   alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.Computed
+  alias KilnCMS.CMS.FormattedValues
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.Media.Snapshot
@@ -96,6 +97,7 @@ defmodule KilnCMS.Firing.CustomFields do
         stored
         |> Map.take(Enum.map(definitions, & &1.name))
         |> PrivateFields.drop(definitions)
+        |> FormattedValues.sanitize(definitions)
 
       today = Keyword.get_lazy(opts, :today, &Computed.Context.today/0)
 
@@ -116,6 +118,8 @@ defmodule KilnCMS.Firing.CustomFields do
       # those of a type this release does not know (#2605) included. The value
       # of a field deleted since is left out, as nothing says any more whether
       # it was private.
+      # So is what is read as HTML: text saved while the field was plain is
+      # sanitized when the field is formatted now.
       # Without `stored_at:` the map is the one in hand, stored as of now.
       stored_at = Keyword.get_lazy(opts, :stored_at, &DateTime.utc_now/0)
 
@@ -123,6 +127,7 @@ defmodule KilnCMS.Firing.CustomFields do
         stored
         |> PrivateFields.drop(definitions)
         |> PrivateFields.drop_from_snapshot(document, stored_at)
+        |> FormattedValues.sanitize(definitions, stored_at)
         |> mask_unreadable(Map.get(document, :org_id))
 
       %{values: values, definitions: definitions}
