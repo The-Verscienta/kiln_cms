@@ -494,6 +494,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Old "Retraction not delivered" notices no longer hold the full webhook URL.**
   Upgrading masks the URL in notices stored before v1.10.0. Read the upgrade note first.
   ([#2795](https://github.com/The-Verscienta/kiln_cms/issues/2795) · [long form](docs/changelog/unreleased.md#old-retraction-notices-masked))
+- **Building the release image and `mix setup` can download the Tailwind binary again.**
+  GitHub's new certificate chain is one certificate longer than `tailwind` 0.5.2 accepted, so the download failed with `max_path_length_reached`. `tailwind` moves to 0.5.3.
+  ([#4106](https://github.com/The-Verscienta/kiln_cms/pull/4106))
 
 ### Security
 
@@ -503,6 +506,9 @@ Every summary line below that was shortened links to its own entry there.
 - **`ash` 3.42.1 → 3.43.0 and `ash_json_api` 1.8.0 → 1.9.0 fix seven upstream advisories (one high).**
   Array parameters are now written `tag_ids[]` in the OpenAPI document, as requests already spell them. No migration and no new setting.
   ([long form](docs/changelog/unreleased.md#ash-3-43-advisories))
+- **`mint` 1.12.0 → 1.12.2 fixes an upstream advisory (medium): a server Kiln connects to could use up its CPU with an oversized `content-length`.**
+  `mint` is the HTTP client under Req and Finch. No migration and no new setting.
+  ([advisory](https://github.com/elixir-mint/mint/security/advisories/GHSA-342q-p7p7-qqcm))
 
 ## [1.18.1] - 2026-12-23
 
