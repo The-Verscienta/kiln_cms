@@ -167,6 +167,12 @@ defmodule KilnCMS.Forms.LimitEmailTest do
 
   # A prepared statement planned without its values, as Postgres plans a
   # cached one once a generic plan looks no worse.
+  #
+  # Planned on an empty temporary copy of the table that has only the index
+  # under test. On the real one the planner also has the other indexes on
+  # `form_id`, and once an autovacuum has counted a nearly empty table they
+  # cost the same, so which one it picked changed from run to run. The copy
+  # takes the table's name, because a temporary table is found first.
   defp generic_plan(query, tenant) do
     {:ok, query} = query |> Ash.Query.set_tenant(tenant) |> Ash.Query.data_layer_query()
     {sql, params} = KilnCMS.Repo.to_sql(:all, query)
@@ -181,13 +187,33 @@ defmodule KilnCMS.Forms.LimitEmailTest do
       KilnCMS.Repo.transaction(fn ->
         KilnCMS.Repo.query!("SET LOCAL plan_cache_mode = force_generic_plan")
         KilnCMS.Repo.query!("SET LOCAL enable_seqscan = off")
+
+        KilnCMS.Repo.query!(
+          "CREATE TEMPORARY TABLE form_submissions (LIKE public.form_submissions) ON COMMIT DROP"
+        )
+
+        KilnCMS.Repo.query!(
+          String.replace(index_definition(), " ON public.", " ON pg_temp.", global: false)
+        )
+
         KilnCMS.Repo.query!("PREPARE kiln_limit_email AS " <> sql)
         %{rows: rows} = KilnCMS.Repo.query!("EXPLAIN EXECUTE kiln_limit_email(#{values})")
         KilnCMS.Repo.query!("DEALLOCATE kiln_limit_email")
+        KilnCMS.Repo.query!("DROP TABLE pg_temp.form_submissions")
         Enum.map_join(rows, "\n", &hd/1)
       end)
 
     plan
+  end
+
+  defp index_definition do
+    %{rows: [[definition]]} =
+      KilnCMS.Repo.query!(
+        "SELECT indexdef FROM pg_indexes " <>
+          "WHERE schemaname = 'public' AND indexname = 'form_submissions_limit_email_index'"
+      )
+
+    definition
   end
 
   describe "the column" do
@@ -197,18 +223,12 @@ defmodule KilnCMS.Forms.LimitEmailTest do
     end
 
     test "is counted through a partial index that leaves spam out" do
-      %{rows: [[definition]]} =
-        KilnCMS.Repo.query!(
-          "SELECT indexdef FROM pg_indexes WHERE indexname = 'form_submissions_limit_email_index'"
-        )
+      definition = index_definition()
 
       assert definition =~ "(form_id, limit_email)"
       assert definition =~ "WHERE (status <> 'spam'::text)"
     end
 
-    # The count's query reads the index even planned generically, as a
-    # cached statement is after a few runs: the index's `status <> 'spam'`
-    # must be visible in the query, not hidden behind a parameter.
     # The count's queries read the index even planned generically, as a
     # cached statement is after a few runs: the index's `status <> 'spam'`
     # must be visible in the query, not hidden behind a parameter, and
