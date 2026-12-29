@@ -99,7 +99,7 @@ defmodule KilnCMS.Search do
   nearest-neighbor scan on a cold index, a pool queue during a deploy. Those
   used to hold a request for as long as they took (27.6 s was measured in
   production around a deploy, #2166). The query embedding gets half of the
-  budget, and at most `batch_size/0` budgeted embeddings (and
+  budget, and at most `embed_slots/0` budgeted embeddings (and
   `rerank_slots/0` reranks) are in a serving at once: a call the budget gave
   up on still runs there, so past that a search skips the leg instead of
   queueing behind abandoned work. A leg still running at the deadline is dropped, and the legs that
@@ -132,6 +132,26 @@ defmodule KilnCMS.Search do
   """
   @spec cut_grace() :: non_neg_integer()
   def cut_grace, do: cfg(:cut_grace, 100)
+
+  @doc """
+  How many budgeted query embeddings may be in the embedding serving at once,
+  node-wide. Default: `batch_size/0`, and never less than 4.
+
+  A search that finds this many still in the serving skips its semantic, block
+  and tag legs at once, reported in `global_report/2`, instead of queueing
+  behind work a budget may already have given up on. Unbudgeted calls
+  (`budget: :infinity`, `hybrid/3`) do not count against it.
+
+  Not the same thing as `batch_size/0`, which is the serving's compiled shape.
+  An install that embeds one query at a time wants a batch of 1, and still has
+  overlapping searches: a client that sends a query beside its synonyms sends
+  several at once. When the batch was also the limit, all but the first of them
+  lost their vector legs. Past one batch the embeddings run one after another,
+  so keep `embed_slots / batch_size × one inference` well inside half of
+  `query_budget/0`, which is all the time an embedding gets.
+  """
+  @spec embed_slots() :: pos_integer()
+  def embed_slots, do: cfg(:embed_slots, max(batch_size(), 4))
 
   @doc """
   How many budgeted rerank calls may be in the reranker at once, node-wide.
@@ -3231,14 +3251,14 @@ defmodule KilnCMS.Search do
 
   #
   # A cut embedding still runs in the serving, so the embeddings searches have
-  # in flight are capped at one batch (`batch_size/0`) — past that, a search
+  # in flight are capped (`embed_slots/0`) — past that, a search
   # skips its semantic legs at once rather than queueing behind the ones the
   # budget already gave up on (`KilnCMS.Search.Budget.within_slots/4`).
   defp budgeted_query_vector(query, deadline) do
     embed = fn -> global_query_vector(query) end
 
     with true <- semantic?(),
-         {:ok, vector} <- Budget.within_slots(:embed, batch_size(), deadline, embed) do
+         {:ok, vector} <- Budget.within_slots(:embed, embed_slots(), deadline, embed) do
       {vector, :ok}
     else
       false -> {:unavailable, :ok}

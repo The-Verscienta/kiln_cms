@@ -9,6 +9,7 @@ defmodule KilnCMS.Search.QueryBudgetTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.Search
+  alias KilnCMS.Search.Budget
   alias KilnCMS.Test.SearchHold
 
   defmodule SlowEmbedder do
@@ -236,6 +237,59 @@ defmodule KilnCMS.Search.QueryBudgetTest do
     for section <- Search.content_sections() do
       assert report.sections[section] == []
       refute :rerank in report.partial[section]
+    end
+  end
+
+  describe "query embeddings in flight (embed_slots/0)" do
+    # Other searches' embeddings, still in the serving until the test ends.
+    defp hold_embed_slots(count), do: Enum.each(1..count, fn _ -> hold_embed_slot() end)
+
+    defp hold_embed_slot do
+      test_pid = self()
+
+      embed = fn ->
+        send(test_pid, {:embedding, self()})
+        receive do: (:finish -> :ok)
+      end
+
+      {:ok, holder} =
+        Task.start(fn -> Budget.within_slots(:embed, 100, Budget.deadline(30_000), embed) end)
+
+      assert_receive {:embedding, worker}, 1_000
+
+      on_exit(fn ->
+        ref = Process.monitor(holder)
+        send(worker, :finish)
+        assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 1_000
+      end)
+    end
+
+    test "a serving compiled for one query still takes overlapping searches", %{admin: admin} do
+      put_search_env(batch_size: 1)
+      hold_embed_slots(3)
+
+      report = Search.global_report("alpha", actor: admin, sections: [:pages])
+
+      assert report.partial == %{}
+      assert :semantic in Keyword.keys(report.timings)
+    end
+
+    test "a search that finds every slot taken skips only its vector legs", %{admin: admin} do
+      put_search_env(batch_size: 1, embed_slots: 2)
+      hold_embed_slots(2)
+
+      report = Search.global_report("alpha", actor: admin, sections: [:pages])
+
+      assert report.partial == %{pages: [:semantic, :block, :tag]}
+      assert [_hit] = report.sections.pages
+    end
+
+    test "defaults to the batch, and to at least 4" do
+      put_search_env(batch_size: 1)
+      assert Search.embed_slots() == 4
+
+      put_search_env(batch_size: 16)
+      assert Search.embed_slots() == 16
     end
   end
 

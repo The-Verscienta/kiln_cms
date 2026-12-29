@@ -967,8 +967,8 @@ same load, against 0.09 s idle.
 A first "after" run, before budgeted calls were capped by serving slots,
 read 1.5 s inside Kiln but up to 10.8 s at the client. A rerank the budget
 abandons still runs in the serving, and the backlog took the CPU. That is
-why budgeted embeddings are capped at one batch and reranks at
-`rerank_slots`.
+why budgeted embeddings are capped (at one batch in this run, at
+`embed_slots` since) and reranks at `rerank_slots`.
 
 What this does not show: a swap between two containers behind a proxy, which
 is the demonstration [above](#what-is-missing) still asks for. It shows the
