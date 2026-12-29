@@ -66,6 +66,7 @@ defmodule KilnCMS.Newsletter.TierSync do
 
   alias KilnCMS.Billing
   alias KilnCMS.Newsletter
+  alias KilnCMS.Types.UnknownAtom
 
   # See "How this sync is authorized" above.
   defp system_actor, do: Newsletter.system()
@@ -98,8 +99,32 @@ defmodule KilnCMS.Newsletter.TierSync do
 
   Called when a tier is created or reactivated, so the segment always exists
   before a membership on it activates — no admin step to forget.
+
+  A tier whose audience is no longer configured gets no new segment, since the
+  audience would be refused; one it already has keeps following its name and
+  description.
   """
   @spec ensure_segment(struct()) :: :ok
+  def ensure_segment(%{audience: %UnknownAtom{}} = tier) do
+    with {:ok, segments} <- managed_segments(tier.org_id) do
+      for segment <- segments, segment.tier_id == tier.id do
+        Newsletter.sync_managed_segment(
+          segment,
+          %{name: tier.name, description: tier.description},
+          # `:sync_managed` admits this actor alone, as `:for_tier` does.
+          actor: system_actor(),
+          tenant: tier.org_id
+        )
+      end
+    end
+
+    :ok
+  rescue
+    error ->
+      Logger.warning("could not update tier segment for #{tier.id}: #{inspect(error)}")
+      :ok
+  end
+
   def ensure_segment(tier) do
     Newsletter.create_tier_segment(
       tier.id,

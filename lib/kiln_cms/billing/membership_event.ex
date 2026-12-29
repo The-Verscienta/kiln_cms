@@ -172,8 +172,19 @@ defmodule KilnCMS.Billing.MembershipEvent do
 
     # The actual entitlement delta — the fact a compliance reviewer wants, and the
     # one neither paper trail nor a content event log can express.
-    attribute :audiences_added, {:array, :atom}, allow_nil?: false, default: [], public?: true
-    attribute :audiences_removed, {:array, :atom}, allow_nil?: false, default: [], public?: true
+    #
+    # `KnownAtom` without a `one_of`: the trail outlives the configured list, so
+    # a name removed since must still load, and a transition must never fail on
+    # what it records.
+    attribute :audiences_added, {:array, KilnCMS.Types.KnownAtom},
+      allow_nil?: false,
+      default: [],
+      public?: true
+
+    attribute :audiences_removed, {:array, KilnCMS.Types.KnownAtom},
+      allow_nil?: false,
+      default: [],
+      public?: true
 
     # Provenance: which provider event caused this. Non-nil for webhook-driven
     # transitions, nil for admin comps.

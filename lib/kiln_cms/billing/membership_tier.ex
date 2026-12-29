@@ -35,9 +35,12 @@ defmodule KilnCMS.Billing.MembershipTier do
   `KilnCMS.CMS.Audiences` reads `config :kiln_cms, :audiences` via
   `Application.compile_env/3`, so introducing a *new* paid audience needs a
   config change, a recompile, and `mix ash.codegen` + `mix ash.migrate` to move
-  the CHECK constraint below. Removing an audience while tiers reference it makes
-  those rows unreadable (the atom cast fails), so the console guards reads with
-  `KilnCMS.CMS.Audiences.valid?/1` and warns rather than crashing.
+  the CHECK constraint below.
+
+  A tier whose audience was since removed from the list still loads, with a
+  `KilnCMS.Types.UnknownAtom` for its audience. It grants nothing
+  (`KilnCMS.Billing.Entitlements`) and isn't sold: `:active` leaves it out, and
+  checkout refuses it. `/editor/billing` lists it with a warning.
   """
   use Ash.Resource,
     domain: KilnCMS.Billing,
@@ -54,9 +57,9 @@ defmodule KilnCMS.Billing.MembershipTier do
     table "billing_membership_tiers"
     repo KilnCMS.Repo
 
-    # Same reasoning as `KilnCMS.Mail.Settings`: Ash casts this column to an atom
-    # on read, so an out-of-band bad write would crash every read — and here that
-    # means the public join page and the paywall, i.e. the revenue path.
+    # A tier with an audience nobody configured would take money and grant
+    # nothing. The attribute's `one_of` refuses it as input; this refuses an
+    # out-of-band write.
     check_constraints do
       check_constraint :audience, "billing_membership_tiers_audience_must_be_gated",
         check: "audience IN (#{@gated_sql})"
@@ -97,9 +100,10 @@ defmodule KilnCMS.Billing.MembershipTier do
       ]
     end
 
-    # The tiers the join page offers.
+    # The tiers the join page offers. Not one whose audience is no longer
+    # configured: it grants nothing, so it must not be sold.
     read :active do
-      filter expr(active == true)
+      filter expr(active == true and audience in ^Audiences.gated())
       prepare build(sort: [position: :asc, name: :asc])
     end
 
@@ -188,7 +192,10 @@ defmodule KilnCMS.Billing.MembershipTier do
 
     # The entitlement this tier grants. The first live call site of
     # `Audiences.gated/0` — `:public` is not a purchasable entitlement.
-    attribute :audience, :atom do
+    #
+    # A `KnownAtom`: every entitlement recompute reads every tier, so one row
+    # that failed to load would stop paid access changing for everybody.
+    attribute :audience, KilnCMS.Types.KnownAtom do
       allow_nil? false
       constraints one_of: Audiences.gated()
       public? true

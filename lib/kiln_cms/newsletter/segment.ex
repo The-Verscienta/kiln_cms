@@ -166,7 +166,11 @@ defmodule KilnCMS.Newsletter.Segment do
     # from the tier and IS load-bearing: the send guard in `KilnCMS.Newsletter`
     # matches it against the document's audience to decide whether gated content
     # may be sent (#337 Phase 2).
-    attribute :audience, :atom do
+    #
+    # A `KnownAtom`: an audience since taken out of `config :kiln_cms,
+    # :audiences` loads as an `UnknownAtom`, which the guard matches with no
+    # document, not even one holding the same text.
+    attribute :audience, KilnCMS.Types.KnownAtom do
       constraints one_of: KilnCMS.CMS.Audiences.all()
       public? true
     end

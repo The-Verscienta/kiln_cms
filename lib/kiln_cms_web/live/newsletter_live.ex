@@ -398,13 +398,14 @@ defmodule KilnCMSWeb.NewsletterLive do
   end
 
   # `:public` plus every audience a tier-backed segment on this site is entitled
-  # to.
+  # to. Configured ones only: a segment may still hold one since removed, which
+  # receives nothing gated and is refused as a filter value.
   defp sendable_audiences(socket) do
     tier_audiences =
       socket.assigns.segments
       |> Enum.filter(&(&1.managed_by == :tier))
       |> Enum.map(& &1.audience)
-      |> Enum.reject(&is_nil/1)
+      |> Enum.filter(&KilnCMS.CMS.Audiences.valid?/1)
 
     Enum.uniq([:public | tier_audiences])
   end

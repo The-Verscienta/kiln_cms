@@ -30,6 +30,7 @@ defmodule KilnCMSWeb.BillingController do
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Membership
+  alias KilnCMS.CMS.Audiences
 
   # Start a subscription checkout for the signed-in member.
   def checkout(conn, %{"tier" => slug}) do
@@ -98,16 +99,20 @@ defmodule KilnCMSWeb.BillingController do
     end
   end
 
+  # Only what the join page offers (`MembershipTier`'s `:active`): a retired tier
+  # isn't sold, nor one whose audience is no longer configured, which would take
+  # the money and grant nothing.
   defp fetch_tier(conn, slug) do
-    case Billing.get_tier_by_slug(slug,
-           actor: conn.assigns[:current_user],
-           tenant: org_id(conn),
-           not_found_error?: false
-         ) do
-      {:ok, %{active: true} = tier} ->
-        {:ok, tier}
-
-      _other ->
+    with {:ok, %{active: true} = tier} <-
+           Billing.get_tier_by_slug(slug,
+             actor: conn.assigns[:current_user],
+             tenant: org_id(conn),
+             not_found_error?: false
+           ),
+         true <- Audiences.valid?(tier.audience) do
+      {:ok, tier}
+    else
+      _not_sold ->
         {:halted,
          conn
          |> put_flash(:error, gettext("That plan isn't available."))

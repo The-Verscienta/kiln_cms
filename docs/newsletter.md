@@ -46,6 +46,7 @@ The exception is deliberately narrow:
 | A **tier-backed** segment whose tier grants that exact audience | **sent** |
 | A tier-backed segment for a *different* audience | refused |
 | A **hand-built** segment — even one labelled with that audience | refused |
+| A segment whose audience is [no longer configured](memberships.md#remove-an-audience) | refused |
 | No segment (every confirmed subscriber) | refused |
 
 A hand-built segment's `audience` attribute is a **label and not an access
