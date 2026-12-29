@@ -403,6 +403,15 @@ content section fuses up to nine legs. Since #1712 it is built to share the pool
   a slow nearest-neighbour scan, a pool queue during a deploy. Every response carries a
   `Server-Timing` header with the time per leg, so the slow part shows in the browser's
   network panel or a `curl -D -`.
+- **A limit on query embeddings in flight.** `embed_slots` (`config :kiln_cms,
+  KilnCMS.Search`, default `batch_size` and at least **4**) is how many budgeted query
+  embeddings may be in the serving at once on a node. A search past it skips its
+  `semantic`, `block` and `tag` legs and answers `partial`, instead of queueing behind
+  embeddings a budget has given up on. It is separate from `batch_size`, the serving's
+  compiled shape: with `batch_size: 1`, the right shape for one query at a time,
+  overlapping searches still each need an embedding, and run them one after another.
+  An `incomplete` that lists exactly those three legs with `embed;dur=0` in
+  `Server-Timing` means the slots were full, not that the search was slow.
 - **A grace before the budget kills a section** (#2614). With `section_concurrency`
   above 1 (the default is 2) each content section runs in its own task, and a section
   checks the deadline only between its legs. A task still running at the deadline used
