@@ -136,7 +136,10 @@ defmodule KilnCMS.Security.InstanceEvent do
     # retired one that no secret opens (#3829). The target is the new key's
     # row, or the deleted one (`KilnCMS.Provenance.SigningKey`).
     :provenance_key_rotated,
-    :provenance_key_forgotten
+    :provenance_key_forgotten,
+    # The operator on the server had the stored RSA provenance key accepted, by
+    # its id. No actor. The target is its row (`KilnCMS.Provenance.Settings`).
+    :provenance_key_trusted
   ]
 
   @metadata_keys %{
@@ -209,7 +212,8 @@ defmodule KilnCMS.Security.InstanceEvent do
     updater_credential_network_refused: ~w(name),
     # Key ids, which are public.
     provenance_key_rotated: ~w(old_key_id new_key_id via),
-    provenance_key_forgotten: ~w(key_id via)
+    provenance_key_forgotten: ~w(key_id via),
+    provenance_key_trusted: ~w(key_id via)
   }
 
   # Alerts: `backup_destination_host_key_mismatch` and

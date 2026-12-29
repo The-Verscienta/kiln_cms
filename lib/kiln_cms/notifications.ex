@@ -36,6 +36,10 @@ defmodule KilnCMS.Notifications do
       the page still showing the document (#3980); the site's admins hear,
       through `KilnCMS.Readback.StillShownNotice`, which also mails them. One
       per check, so it does not collapse.
+    * `:restricted_file_still_public` — a media item was restricted to an
+      audience and the public files it used before could not be deleted; the
+      site's admins hear, in the bell only, through
+      `KilnCMS.Media.PublicCopyRemoval`.
 
   Each recipient is honoured against their per-user notification preferences
   (`User.notify_on_*`, issue #46) before a job is enqueued: a user who has
@@ -1179,7 +1183,10 @@ defmodule KilnCMS.Notifications do
     :webhook_failing,
     :webhook_disabled,
     :backup_failed,
-    :backup_partly_offsite
+    :backup_partly_offsite,
+    # About one media item's state: a second failed round while the first
+    # notice is unread says nothing new.
+    :restricted_file_still_public
   ]
 
   defp collapses?(%{event: event} = attrs),

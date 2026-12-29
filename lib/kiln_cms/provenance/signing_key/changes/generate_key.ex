@@ -25,7 +25,7 @@ defmodule KilnCMS.Provenance.SigningKey.Changes.GenerateKey do
         Ash.Changeset.force_change_attributes(changeset, %{
           alg: Signing.alg(key),
           key_id: KeyRegistry.key_id(Signing.spki_b64(public)),
-          private_key_encrypted: key |> Signing.private_to_pem() |> Vault.encrypt(),
+          private_key_encrypted: key |> Signing.private_to_pem() |> Vault.seal(),
           public_key_pem: Signing.public_to_pem(public),
           sealed_public_key: StoredKeys.seal(public)
         })

@@ -192,6 +192,73 @@ defmodule KilnCMS.Firing.Sweep do
     end
   end
 
+  @doc """
+  Enqueue a **notifying** re-fire ("Telling delivery consumers" above) of the
+  published documents among `ids`, records of `resource` on one site, and of
+  their published translations, which can inherit a field's value from them. The
+  site is purged once the fires queued by then are done, so a caller that goes on
+  for long can cause several purges. Returns how many were queued.
+
+  Made to be called in the transaction that changes the documents. A notifying
+  fire already waiting for one of them serves for this change too, and is held
+  back until the commit, so that it reads the changed document. Any other fire
+  waiting may start before, and does not count. A document whose fire has already
+  started, or that is changed again later, is announced again.
+  """
+  @spec notify_documents(Ash.UUID.t(), module(), [Ash.UUID.t()]) :: non_neg_integer()
+  def notify_documents(org_id, resource, ids) do
+    {type, ^resource} = Enum.find(resources(), fn {_type, module} -> module == resource end)
+
+    changed = published(resource, org_id, [:slug], &Ash.Query.filter(&1, id in ^ids))
+    slugs = changed |> Enum.map(& &1.slug) |> Enum.uniq()
+    owner = &Map.get(&1, :type_definition_id)
+    owners = MapSet.new(changed, owner)
+
+    count =
+      resource
+      |> published(org_id, [], &Ash.Query.filter(&1, slug in ^slugs))
+      |> Enum.filter(&(owner.(&1) in owners))
+      |> Enum.map(& &1.id)
+      |> then(&(&1 -- held_back(org_id, &1)))
+      |> Enum.map(&{org_id, to_string(type), &1})
+      |> enqueue(job_args(true), false)
+
+    if changed != [], do: KilnCMS.Firing.SweepPurgeWorker.schedule(org_id)
+    count
+  end
+
+  # The documents with a notifying fire waiting, each such job locked: Oban takes
+  # jobs with SKIP LOCKED, so none of them starts before this transaction ends.
+  defp held_back(org_id, ids) do
+    worker = inspect(FireWorker)
+    args = Map.put(job_args(true), "org_id", org_id)
+
+    KilnCMS.Repo.all(
+      from(j in Oban.Job,
+        where:
+          j.worker == ^worker and j.state in ["scheduled", "available"] and
+            fragment("? @> ?", j.args, ^args) and j.args["id"] in ^ids,
+        select: j.args["id"],
+        lock: "FOR UPDATE SKIP LOCKED"
+      )
+    )
+  end
+
+  defp published(resource, org_id, fields, filter) do
+    owner =
+      if Ash.Resource.Info.attribute(resource, :type_definition_id),
+        do: [:type_definition_id],
+        else: []
+
+    # authorize?: false — as in `sweep_org/5` above: one tenant, published rows,
+    # and nothing of them but what names them.
+    resource
+    |> Ash.Query.filter(state == :published)
+    |> filter.()
+    |> Ash.Query.select([:id, :org_id] ++ owner ++ fields)
+    |> Ash.read!(authorize?: false, tenant: org_id)
+  end
+
   defp sweep_dynamic_type(org_id, type_definition_id, {only, dedupe?}) do
     # authorize?: false — as in `sweep_org/5` above: a system content grant
     # would cover every draft on every site, while this is one tenant,

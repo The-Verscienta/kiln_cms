@@ -296,7 +296,8 @@ defmodule Kiln.BackupDestination do
   @typedoc """
   Why a call failed. A string is shown to the admin, after Kiln has removed
   the destination's secrets from it, so make it a sentence they can act on.
-  Any other term is shown `inspect`ed.
+  Of any other term, and of an exception, only the kind is shown: an atom, a
+  tuple's tag, an exception's module, or an HTTP client's own message.
   """
   @type reason :: String.t() | term()
 

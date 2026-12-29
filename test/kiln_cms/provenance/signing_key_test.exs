@@ -44,7 +44,7 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
       assert row.alg == "ml-dsa-65"
       assert row.status == :active
 
-      {:ok, pem} = Vault.decrypt(row.private_key_encrypted)
+      {:ok, pem} = Vault.unseal(row.private_key_encrypted)
       {:ok, key} = Signing.private_from_pem(pem)
       {:ok, signature} = Signing.sign(key, "payload")
 
@@ -100,7 +100,7 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
     defp forge(:unprefixed_seal) do
       public = public_only()
       unprefixed = "ml-dsa-65" <> <<0>> <> Base.decode64!(Signing.spki_b64(public))
-      store!(public, %{sealed_public_key: Vault.encrypt(unprefixed)})
+      store!(public, %{sealed_public_key: Vault.seal(unprefixed)})
     end
 
     defp forge(:swapped_pem) do
@@ -324,7 +324,7 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
 
   test "a SECRET_KEY_BASE rotation moves both sealed columns" do
     public = public_only()
-    row = store!(public, %{private_key_encrypted: Vault.encrypt("the private half")})
+    row = store!(public, %{private_key_encrypted: Vault.seal("the private half")})
     erased = store!(public_only(), %{status: :retired})
 
     old = SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret(), previous: [])
@@ -346,6 +346,6 @@ defmodule KilnCMS.Provenance.SigningKeyTest do
     assert Enum.sort(ids(KeyRegistry.additional())) == Enum.sort([row.key_id, erased.key_id])
 
     [stored] = Repo.all(from k in SigningKey, where: k.id == ^row.id)
-    assert {:ok, "the private half"} = Vault.decrypt(stored.private_key_encrypted)
+    assert {:ok, "the private half"} = Vault.unseal(stored.private_key_encrypted)
   end
 end

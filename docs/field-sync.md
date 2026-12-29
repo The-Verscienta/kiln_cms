@@ -129,7 +129,8 @@ must fail on a refused import.
 - **Dropping stored values is blocked.** A field is *blocked* when records hold
   a value under its name and the import would delete it or turn a list
   (`multiple`) into a single value. If Kiln can't tell whether records hold one,
-  it counts as if they do. A change of type is blocked only if it would lose
+  it counts as if they do. A change of type, or of plain text to formatted
+  text, is blocked only if it would lose
   something ([below](#a-file-that-changes-the-type-of-a-field)). Nothing is written until you
   pass `--allow-data-loss`, which then behaves exactly as the same edit in the
   console (a delete purges the key from every record). A value held only in a
@@ -178,6 +179,10 @@ The console holds you to the numbers in the preview you saw: if they changed, it
 shows the new ones and applies nothing. The command line does not remember an
 earlier dry run. `--apply --allow-data-loss` counts again and accepts what it
 finds, so run the dry run right before it and read the numbers.
+
+A file that turns a plain text field into formatted text (`"format": "rich"`, or
+no `"format"` key) is treated the same way. The clean-up can change stored text,
+and the message then starts `making it formatted text would`.
 
 Before you import such a file:
 
@@ -246,8 +251,9 @@ screen itself.
    `~` update, `-` delete and `?` kept lines (also spelled out as words, not
    only signs), the counts, any write the real run would refuse, and the
    changes that are **refused because records hold values** (a delete, a list
-   made single, or a type change that can't keep every value, with how many
-   values would be removed or changed for good). Nothing is written. A file that
+   made single, or a type change or a switch from plain to formatted text that
+   can't keep every value as it is, with how many values would be removed or
+   changed for good). Nothing is written. A file that
    changes a field's type can take minutes to check. Leaving the page stops the
    preview.
 3. **Confirmations.** Two separate checkboxes, both off for every new file:

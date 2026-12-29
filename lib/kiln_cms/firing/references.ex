@@ -290,6 +290,12 @@ defmodule KilnCMS.Firing.References do
   `through:` marks the jobs as passing through a node whose re-fire changed
   nothing, carrying that node's gated audiences (`KilnCMS.Firing.RefireWorker`
   explains why). Leave it out for a document that did change.
+
+  `withdrawal: true` marks the wave as started by a write that took a document
+  away from readers: an unpublish, a trash, an expiry, or a narrower audience.
+  Its jobs drop each re-fired page's delivery cache on every node instead of
+  on their own (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the page").
+  A re-fire passes on what its own job carried.
   """
   @spec invalidate(Ash.UUID.t(), atom(), term(), [String.t()], keyword()) :: :ok
   def invalidate(org_id, to_type, to_id, visited, opts \\ []) do
@@ -302,6 +308,11 @@ defmodule KilnCMS.Firing.References do
         nil -> nil
         audiences -> Enum.map(audiences, &to_string/1)
       end
+
+    # Always present as well, `false` for an ordinary wave: a job without the
+    # key is one queued by the release before it existed, and the worker runs
+    # that as a withdrawal.
+    withdrawal = Keyword.get(opts, :withdrawal, false) == true
 
     # Tenant-scoped `edges_to` (epic #336): a wave only ever sees same-org
     # referrers, so a re-fire can never cross a tenant boundary. `org_id` is
@@ -322,7 +333,8 @@ defmodule KilnCMS.Firing.References do
         "type" => to_string(ft),
         "id" => fid,
         "visited" => visited,
-        "through" => through
+        "through" => through,
+        "withdrawal" => withdrawal
       }
       |> RefireWorker.new()
       |> Oban.insert()

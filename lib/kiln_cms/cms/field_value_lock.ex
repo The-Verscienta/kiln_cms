@@ -154,7 +154,8 @@ defmodule KilnCMS.CMS.FieldValueLock do
   SELECT set_config(
            'statement_timeout', coalesce($2::text, current_setting('statement_timeout')), true),
          (SELECT coalesce(jsonb_object_agg(id, jsonb_build_array(
-                   name, field_type, multiple, link_of_id, group_of_id, flex_of_id)), '{}'::jsonb)
+                   name, field_type, format, multiple, link_of_id, group_of_id, flex_of_id)),
+                 '{}'::jsonb)
             FROM field_definitions
            WHERE id = ANY($1::uuid[]))
   """
@@ -465,6 +466,8 @@ defmodule KilnCMS.CMS.FieldValueLock do
       # The column's text on both sides: a type is an atom here, or a
       # `KilnCMS.Types.UnknownAtom`.
       to_string(definition.field_type),
+      # A value stored as plain text is not one a formatted field may hold.
+      to_string(definition.format),
       definition.multiple,
       definition.link_of_id,
       definition.group_of_id,

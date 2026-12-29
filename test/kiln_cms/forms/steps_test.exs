@@ -225,7 +225,7 @@ defmodule KilnCMS.Forms.StepsTest do
       names =
         form.fields |> Forms.Autoresponder.definitions("Contact", false) |> Kiln.Tokens.names()
 
-      assert "field:note" in names
+      assert "field:email" in names
       refute "field:step_1" in names
     end
 

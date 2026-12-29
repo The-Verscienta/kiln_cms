@@ -102,6 +102,9 @@ defmodule KilnCMS.CMS.FieldSync do
     * it can't be told (the records can't be reached, or a plugin type's cast
       fails): an error of the plan, which no flag overrides.
 
+  A plain text field made formatted (`"format": "rich"`, or the key left out)
+  converts its values the same way.
+
   An import with such a change may hold its transaction as long as the change
   itself may (`Changes.SyncFieldValues.retype_timeout/0`).
 
@@ -128,6 +131,7 @@ defmodule KilnCMS.CMS.FieldSync do
   alias KilnCMS.CMS.FlexiblePath
   alias KilnCMS.CMS.SectionLayouts
   alias KilnCMS.CMS.TypeDefinition
+  alias KilnCMS.CMS.Validations.DefaultSource
   alias KilnCMS.Repo
 
   @format "kiln-field-definitions"
@@ -1088,27 +1092,31 @@ defmodule KilnCMS.CMS.FieldSync do
     }
   end
 
-  # Does this op drop values a record holds? A change of type is counted by the
-  # conversion it would run, and carries the numbers as its limits.
-  defp guard(%{kind: :field, op: :update, changes: %{"field_type" => _change}} = op, scope) do
+  # Does this op drop values a record holds? A change of type, or of plain text
+  # to formatted, is counted by the conversion it would run, and carries the
+  # numbers as its limits.
+  defp guard(%{kind: :field, op: :update, changes: changes} = op, scope)
+       when is_map_key(changes, "field_type") or is_map_key(changes, "format") do
     from = op.existing
     to = updated(op, scope)
+    formats? = SyncFieldValues.formats?(from, to)
+
+    change = if formats?, do: "making it formatted text", else: "changing its type"
 
     # A type the field can't have is refused by the update itself.
-    if to.field_type == from.field_type do
+    if to.field_type == from.field_type and not formats? do
       Map.put(op, :blocked, data_loss(op))
     else
       case SyncFieldValues.loss(from, to) do
         {:ok, lost} ->
           limits = %{"remove_at_most" => lost.removed, "rewrite_at_most" => lost.rewritten}
           loss = Map.take(lost, [:removed, :rewritten, :documents, :trashed])
-          Map.merge(op, %{blocked: retype_loss(lost), limits: limits, loss: loss})
+          Map.merge(op, %{blocked: retype_loss(lost, change), limits: limits, loss: loss})
 
         {:error, reason} ->
           Map.merge(op, %{
             blocked: nil,
-            uncounted:
-              "what changing its type does to the stored values can't be told: " <> reason
+            uncounted: "what #{change} does to the stored values can't be told: " <> reason
           })
       end
     end
@@ -1123,9 +1131,9 @@ defmodule KilnCMS.CMS.FieldSync do
     |> ClearWidget.definition()
   end
 
-  defp retype_loss(%{removed: 0, rewritten: 0}), do: nil
+  defp retype_loss(%{removed: 0, rewritten: 0}, _change), do: nil
 
-  defp retype_loss(lost) do
+  defp retype_loss(lost, change) do
     losses =
       [
         lost.removed > 0 && "remove #{lost.removed} stored value(s) the new type can't hold",
@@ -1134,7 +1142,7 @@ defmodule KilnCMS.CMS.FieldSync do
       |> Enum.filter(& &1)
       |> Enum.join(" and ")
 
-    "changing its type would #{losses}, on #{lost.documents} record(s) " <>
+    "#{change} would #{losses}, on #{lost.documents} record(s) " <>
       "(#{lost.trashed} in the trash)"
   end
 
@@ -1322,13 +1330,20 @@ defmodule KilnCMS.CMS.FieldSync do
   defp rewrites_values?(%{op: :delete}), do: true
 
   defp rewrites_values?(%{changes: changes}),
-    do: Enum.any?(["name", "field_type", "multiple"], &Map.has_key?(changes, &1))
+    do: Enum.any?(["name", "field_type", "format", "multiple"], &Map.has_key?(changes, &1))
 
   defp run_ops(ops, scope) do
     # `section_layouts: :deferred`: a field write leaves the layouts alone
     # (`Changes.KeepSectionLayouts`); they are reconciled once, after every
     # write, so a swap of two sections does not prune one mid-import.
-    context = Map.put(AfterCommit.context(), :section_layouts, :deferred)
+    # `private_copies: :deferred`: likewise, whether a public field copies a
+    # private one is asked of what the import leaves, not of each write.
+    context =
+      Map.merge(AfterCommit.context(), %{
+        section_layouts: :deferred,
+        private_copies: :deferred
+      })
+
     opts = [actor: scope[:actor], tenant: scope[:tenant], context: context]
     # Everything stored already, so a new field can find its stored owner.
     ids =
@@ -1344,9 +1359,26 @@ defmodule KilnCMS.CMS.FieldSync do
          {:ok, ids} <- run_phase(ops, :fields, ids, opts),
          {:ok, ids} <- run_phase(ops, :sections, ids, opts),
          {:ok, ids} <- run_phase(ops, :rules, ids, opts),
-         {:ok, ids} <- run_phase(ops, :deletes, ids, opts) do
+         {:ok, ids} <- run_phase(ops, :deletes, ids, opts),
+         :ok <- check_private_copies(ops, ids) do
       reconcile_section_layouts(ops, ids, opts)
     end
+  end
+
+  # What `Validations.DefaultSource` left to the end: a field this import made
+  # private, or gave a private field's name, that a public field copies. In the
+  # middle of the import it may be copied by a field that turns private, takes
+  # another default or is deleted further on.
+  defp check_private_copies(ops, ids) do
+    errors =
+      for %{kind: :field, op: op, existing: existing, path: path} <- ops,
+          op in [:create, :update],
+          %{private: true} = field <- [ids[path]],
+          is_nil(existing) or not existing.private or existing.name != field.name,
+          [_ | _] = copies <- [DefaultSource.public_copies(field, field.name, field.org_id)],
+          do: %{path: path, messages: [DefaultSource.copied_message(copies)]}
+
+    if errors == [], do: :ok, else: {:error, errors}
   end
 
   # The per-write prune deferred above, once every write has run, dry runs

@@ -21,8 +21,10 @@ defmodule KilnCMS.CMS.Changes.BustContentCache do
   audience change on a live page reached only the node that took the write,
   and every other node went on serving the old anonymous HTML until the
   hour's TTL, including a page just made member-only. A re-fire wave busts
-  locally on purpose (`KilnCMS.Cache.bust/3` says why); this write is one
-  record, so it costs one message per slug plus one for the listings.
+  locally on purpose (`KilnCMS.Cache.bust/3` says why), unless a withdrawal
+  started it (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the page");
+  this write is one record, so it costs one message per slug plus one for the
+  listings.
 
   ## After the commit
 

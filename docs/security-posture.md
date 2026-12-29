@@ -18,7 +18,8 @@ its last answer for a site for 30 seconds, in memory, without any line's
   These cover which of the site's administrators and editors have two-step
   sign-in, whether the site requires it and who is still in their grace
   period, the idle sign-out, the admin allowlist, the breached-password
-  policy, and whether the site's security alerts reach anyone.
+  policy, whether the site's own human-verification keys can be used, and
+  whether the site's security alerts reach anyone.
 - **Platform administrators** see **This site** for the site they are on,
   and also **This installation**: lines about the whole deployment. These
   cover HTTPS, post-quantum key exchange, exposed endpoints, API keys, human
@@ -297,6 +298,7 @@ Each check has an id, used in logs, telemetry and by plugins. A check with no
 | Idle sign-out (`core.idle_timeout`) | This site | The site's session policy | | Neither timeout is set | Unknown: the policy can't be read | **Sign-in & access → Sessions** (`/editor/sessions`) |
 | Admin allowlist (`core.admin_allowlist`) | This site | The site's allowlist, and `KILN_ADMIN_ALLOWLIST_DISABLED` | A list is saved, but the switch turns it off | | N/A: no list. Unknown: the list can't be read | **Sign-in & access → Admin allowlist** (`/editor/admin-allowlist`) |
 | Breached passwords (`core.breached_passwords`) | This site | The policy for administrators: the site's choice, else `BREACHED_PASSWORD_POLICY`, and `BREACHED_PASSWORD_CHECK` | Off, or `BREACHED_PASSWORD_CHECK=false` | Warn | Unknown: the site's policy can't be read | **Sign-in & access → Password policy** (`/editor/password-policy`) |
+| Human verification on this site's forms (`core.site_human_verification`) | This site | The site's own human-verification provider and saved secret key, and whether the provider refused that key on a submission since the settings were last saved. The provider is not asked | | The provider is no longer available, the saved secret key can't be read, or the provider refused it | Unknown: the settings or the security log can't be read. N/A: the site has no keys of its own, or the check is off for its forms | **Human verification** (`/editor/human-verification`) |
 | Security alerts reach someone (`core.security_alerts_reach_someone`) | This site | The site's security alert settings, its admins (or the platform administrators when it has none) and whether each muted the alert email, its active webhook endpoints subscribed to `security.*` events, and the deployment's alerts switch | | Alerts are off for the deployment; every kind is off; no admin and no webhook would get one; no admin gets them and some kind on has no webhook; or **Registration waiting** is on with no webhook for it and no one to get the registration notice | Unknown: the settings or the webhook endpoints can't be read | **Security alerts** (`/editor/security-alerts`), **Team** (`/editor/team`) or **Your settings** (`/editor/settings`), by case |
 | Two-step sign-in for platform administrators (`core.operator_second_factor`) | This installation | Every platform administrator and whether each has an authenticator app | A platform administrator has none | | N/A: no platform administrators | **Your settings** (`/editor/settings`), by each person |
 | HTTPS and secure cookies (`core.transport`) | This installation | What the running release was built with: `force_ssl`, HSTS, the public URL's scheme, the session cookie's `Secure` flag | Any of the four is off | | N/A: not a production build | Environment |
@@ -422,6 +424,40 @@ read. When it is true, the line's summary adds "Administrators are also
 checked at sign-in." The line reads this
 site's own policy only; an administrator who also runs another site may be held
 to a stricter one ([Someone who administers several sites](account-administration.md#someone-who-administers-several-sites)).
+
+### Site human verification
+
+Whether the human-verification provider and keys the site saved for its own
+forms ([guide](human-verification.md#a-sites-own-keys)) can be used (#4097).
+While they can't, every entry to a form that asks for a check is held in Spam,
+and one with a file is refused. The
+[`form_check_unusable` alert](security-alerts.md#what-raises-an-alert) needs a
+submission; this line doesn't. That matters most when the site's only form with
+a check requires a file: with its provider gone the form is closed, so there may
+never be a submission.
+
+| Line | When | What to do |
+| --- | --- | --- |
+| **OK**: "The provider this site chose is available, and its saved secret key can be read." | Neither problem below that this server can see for itself, and no refusal recorded. | Nothing. It doesn't prove the provider takes the keys: click **Test the saved keys** on **Human verification** for that. |
+| **Review**: "The provider this site chose is no longer available, ..." | A plugin's provider that the operator no longer names, or removed. | Choose another provider and enter its keys, or click **Remove**. |
+| **Review**: "This site's saved secret key can't be read, ..." | The key doesn't decrypt, usually because `SECRET_KEY_BASE` changed. | Enter the secret key again, or have the operator [recover it](secrets-rotation.md). |
+| **Review**: "The provider refused this site's saved secret key when a form was sent, ..." | The security log has a `form_check_unusable` event with the reason `secret_refused` since the settings were last saved. | Enter the right secret key and save. The line stays until the settings are saved with a change. |
+| **Unknown** | The settings or the security log can't be read. | Run the checks again; the server log has the reason. |
+| **Not applicable**: "This site's forms don't use human-verification keys of its own." | The site saved no keys, or turned the check off for its forms, or the operator did (`CHALLENGE_FORMS=false` or `KILN_CHALLENGE_DISABLED`). | Nothing. The operator's own keys are the [Human verification](#human-verification) line, under **This installation**. |
+
+The check never asks the provider, so opening the page sends it nothing. A
+refused key therefore shows only once a submission has run into it, and not at
+all when the event recorded since the last save gives another reason. Google
+answers a wrong reCAPTCHA secret key like a bad token, so that one is never seen
+here.
+
+The line shows whether or not a form on the site asks for a check: the first
+one that does would have its entries held. It is never **Fix now**, because
+such forms hold and refuse rather than let anything through.
+
+Its facts, for monitoring: `own_settings` (whether forms are checked with the
+site's own keys) and, when they are, `provider` and, on **Review**, `reason`
+(`provider_gone`, `secret_unreadable` or `secret_refused`). Never a key.
 
 ### Security alerts
 
@@ -611,8 +647,9 @@ Some gaps remain under this profile:
   `BACKUP_RCLONE_REMOTE` run the `rclone` program, which the profile
   doesn't restrict and the check doesn't test.
 - **Form answers can still leave Kiln.** A form set to **The submitted
-  answers** mails them. A visitor's confirmation email carries each answer its
-  subject or text names with a `[field:…]` token, and the `form.submitted`
+  answers** mails them. A visitor's confirmation email carries each choice,
+  number or date its subject or text names with a `[field:…]` token (never
+  text the visitor typed), and the `form.submitted`
   webhook carries all of them. Kiln can't choose how a mail relay or a
   webhook's receiver passes them on
   ([Where answers are still sent](forms.md#where-answers-are-still-sent)).
@@ -1070,7 +1107,9 @@ read a site's own settings, so:
 
 - A site whose own verification settings are broken, or whose admin turned
   verification off for the site, is not seen here. Its forms take no files,
-  and the builder says so on each form.
+  and the builder says so on each form. Broken settings have a line of their
+  own under **This site**:
+  [Human verification on this site's forms](#site-human-verification).
 - With no provider in the operator's settings, the second line is shown even
   when a site has [keys of its own](human-verification.md#a-sites-own-keys).
   That site's forms do take files when they ask for a check; open one in the

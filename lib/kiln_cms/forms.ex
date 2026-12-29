@@ -685,6 +685,9 @@ defmodule KilnCMS.Forms do
       context:
         form
         |> KilnCMS.CMS.Changes.EnforceFormEntryLimits.limits_context()
+        # The fields this submission was read with, loaded on the form or not:
+        # the entry keeps the address the autoresponder is charged for.
+        |> Map.put(:kiln_form_fields, form_fields)
         |> Map.put(:form_files, Keyword.get(opts, :files, []))
     )
     |> case do
@@ -1014,6 +1017,22 @@ defmodule KilnCMS.Forms do
     do: to_string(value)
 
   def display_value(value), do: inspect(value)
+
+  @doc """
+  A stored `value` as `field` would accept it now: `{:ok, value}`, or `:error`
+  when it is blank or `field`'s type, options or range no longer allow it (the
+  field was retyped or its options changed since the submission). A date or
+  time field's own limits are not asked again: some depend on the day.
+  """
+  @spec recast(KilnCMS.CMS.FormField.t(), term()) :: {:ok, term()} | :error
+  def recast(field, value) do
+    with false <- blank?(field, value),
+         {:ok, cast} <- cast(field, value) do
+      {:ok, cast}
+    else
+      _refused -> :error
+    end
+  end
 
   # A checkboxes value is the one list a field accepts: `name[]=a&name[]=b`, a
   # JSON array, or a lone string (one box). Every element must be a string

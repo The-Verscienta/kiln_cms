@@ -9,15 +9,18 @@ defmodule KilnCMS.CMS.Changes.RefuseAdminLockout do
     * `client_ip` — the address the HTTP request that opened the page resolved
       to (`KilnCMSWeb.Plugs.ClientIp`), which is what the HTTP gate checks;
     * `socket_ip` — the address the page's socket resolved to, when the socket
-      can see the client at all (`ClientIp.socket_client/2`), which the
-      socket gate also checks. `nil` when it cannot;
+      can see the client at all (`ClientIp.socket_access/2`), which the
+      socket gate also checks. `nil` or `:unseen` when it cannot; `:refused`
+      when the handshake shows the client can't be told, which that gate
+      refuses under any list;
     * `untrusted_forwarding?` — the request carried a forwarding header that
       nothing is configured to trust, so `client_ip` is a proxy's.
 
   A non-empty list is refused when it does not admit `client_ip`, or does not
   admit `socket_ip` when there is one (a dual-stack client can arrive over
   IPv4 on one and IPv6 on the other), when `client_ip` is unknown (IEx, a seed,
-  a disconnected mount), or when forwarding is untrusted. An empty list is
+  a disconnected mount), when `socket_ip` is `:refused`, or when forwarding is
+  untrusted. An empty list is
   always accepted: turning the list off cannot lock anyone out.
 
   A `before_action`, so the policy has spoken first: someone who may not save
@@ -31,7 +34,13 @@ defmodule KilnCMS.CMS.Changes.RefuseAdminLockout do
 
   @doc "The messages this change refuses with, for a caller telling them apart."
   def messages do
-    [untrusted_message(), unknown_message(), excluded_message(), excluded_both_message()]
+    [
+      untrusted_message(),
+      unnamed_message(),
+      unknown_message(),
+      excluded_message(),
+      excluded_both_message()
+    ]
   end
 
   @impl true
@@ -66,6 +75,9 @@ defmodule KilnCMS.CMS.Changes.RefuseAdminLockout do
       Map.get(context, :untrusted_forwarding?) == true ->
         [message: untrusted_message()]
 
+      socket_ip == :refused ->
+        [message: unnamed_message()]
+
       is_nil(client_ip) ->
         [message: unknown_message()]
 
@@ -99,6 +111,11 @@ defmodule KilnCMS.CMS.Changes.RefuseAdminLockout do
         "is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or " <>
         "CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that " <>
         "before turning on the admin allowlist."
+
+  defp unnamed_message,
+    do:
+      "The proxy in front of Kiln didn't say where your live connection comes from, so any " <>
+        "list would lock you out of the console. Check TRUSTED_PROXIES and TRUSTED_PROXY_HEADER."
 
   defp unknown_message,
     do: "Your address could not be determined, so this list can't be checked against it."

@@ -17,6 +17,21 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
       and the importer's listing predates that deletion: rewriting would
       record deleted files as present.
 
+  ## An empty checksum sidecar (#4099)
+
+  The action also takes two other moves of an `origin: :imported` row, and
+  only these, judged on the row as locked like the first:
+
+    * `succeeded` to `failed` with the error
+      `KilnCMS.Backups.Run.empty_sidecar_error/0`: a sidecar of the backup is
+      0 bytes, so `scripts/restore.sh` refuses it;
+    * `failed` with exactly that error to `succeeded` with none: the sidecar
+      was repaired.
+
+  Neither may write `components`, `finished_at` or `artifacts`, so nothing the
+  row records of its files, a `pruned` mark included, can be lost, and a mark
+  doesn't refuse them.
+
   Anything else is refused with `Ash.Error.Changes.StaleRecord` and nothing
   is written. On success the log gains one line saying why. `Normalize` runs
   in the change body, before this hook, so the log is capped here with
@@ -24,9 +39,14 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
   """
   use Ash.Resource.Change
 
-  alias KilnCMS.Backups.{Importer, Log}
+  alias KilnCMS.Backups.{Importer, Log, Run}
 
   @message "Re-evaluated: the stamp's .partial files are gone and its set is complete"
+  @finished_empty "Re-evaluated: the stamp's .partial files are gone, but a checksum sidecar is " <>
+                    "empty, so restore.sh refuses this backup"
+  @emptied "Judged again: a checksum sidecar of this backup is empty, so restore.sh refuses it"
+
+  @file_fields [:components, :finished_at, :artifacts]
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -34,16 +54,58 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
   end
 
   defp reevaluate(%{data: run} = changeset) do
-    if interrupted?(run) and not pruned?(run.artifacts) do
-      entry = %{at: DateTime.utc_now(), level: :info, step: "import", message: @message}
-      Ash.Changeset.force_change_attribute(changeset, :log, Log.cap((run.log || []) ++ [entry]))
-    else
-      Ash.Changeset.add_error(
-        changeset,
-        Ash.Error.Changes.StaleRecord.exception(resource: changeset.resource)
-      )
+    case verdict(run, changeset) do
+      {level, message} ->
+        entry = %{at: DateTime.utc_now(), level: level, step: "import", message: message}
+        Ash.Changeset.force_change_attribute(changeset, :log, Log.cap((run.log || []) ++ [entry]))
+
+      :stale ->
+        Ash.Changeset.add_error(
+          changeset,
+          Ash.Error.Changes.StaleRecord.exception(resource: changeset.resource)
+        )
     end
   end
+
+  # The log line of an allowed rewrite of the row as locked, or `:stale`.
+  defp verdict(run, changeset) do
+    if interrupted?(run) do
+      cond do
+        pruned?(run.artifacts) -> :stale
+        to_empty?(changeset) -> {:error, @finished_empty}
+        true -> {:info, @message}
+      end
+    else
+      sidecar_verdict(run, changeset)
+    end
+  end
+
+  defp to_empty?(changeset),
+    do: Ash.Changeset.get_attribute(changeset, :error) == Run.empty_sidecar_error()
+
+  defp sidecar_verdict(%{origin: :imported} = run, changeset) do
+    empty = Run.empty_sidecar_error()
+
+    to =
+      {Ash.Changeset.get_attribute(changeset, :status),
+       Ash.Changeset.get_attribute(changeset, :error)}
+
+    cond do
+      Enum.any?(@file_fields, &Ash.Changeset.changing_attribute?(changeset, &1)) ->
+        :stale
+
+      run.status == :succeeded and to == {:failed, empty} ->
+        {:error, @emptied}
+
+      {run.status, run.error} == {:failed, empty} and to == {:succeeded, nil} ->
+        {:info, Run.repaired_sidecar_message()}
+
+      true ->
+        :stale
+    end
+  end
+
+  defp sidecar_verdict(_run, _changeset), do: :stale
 
   defp interrupted?(run),
     do:

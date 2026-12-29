@@ -57,7 +57,10 @@ defmodule KilnCMSWeb.ApiKeyRotationController do
         # route verifies the key itself rather than through `ApiKeyAuth`.
         # From elsewhere it is refused as an invalid key, before it is noted
         # as used and before it could retire its legitimate holder's key.
-        case KilnCMS.Security.ApiKeyNetwork.check(actor, conn.remote_ip) do
+        case KilnCMS.Security.ApiKeyNetwork.check(
+               actor,
+               KilnCMSWeb.Plugs.ClientIp.access_ip(conn)
+             ) do
           :ok ->
             # The presenting key was used (#2523), even if it is retired below.
             KilnCMS.Accounts.ApiKeyUse.note(actor)

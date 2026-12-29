@@ -233,7 +233,8 @@ defmodule KilnCMS.Media.IngestTest do
                  fetch_timeout: 5_000
                )
 
-      assert message =~ "boom"
+      # What it raised, not its message, which could quote the URL.
+      assert message == "RuntimeError"
       assert media_count() == before
     end
 

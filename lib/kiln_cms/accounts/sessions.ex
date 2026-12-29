@@ -182,17 +182,20 @@ defmodule KilnCMS.Accounts.Sessions do
         @bookkeeping
       )
     end)
+
+    :ok
   end
 
   @doc """
   Note that a session — and the remember-me row named with it — was used just
   now on the site `org_id`. Writes at most once per `:interval_seconds`
   (default `Token.last_used_interval_minutes/0`); the rest match no row, and a
-  row stamped for another site is never touched (#2246). Best-effort.
+  row stamped for another site is never touched (#2246). Best-effort: a write
+  that failed is logged and answers `:error`.
 
   Options: `:org_id` (required) and `:interval_seconds`.
   """
-  @spec record_use(String.t() | [String.t()], map(), keyword()) :: :ok
+  @spec record_use(String.t() | [String.t()], map(), keyword()) :: :ok | :error
   def record_use(jtis, labels, opts) do
     jtis = List.wrap(jtis)
     org_id = Keyword.fetch!(opts, :org_id)
@@ -406,11 +409,11 @@ defmodule KilnCMS.Accounts.Sessions do
 
       %Ash.BulkResult{errors: errors} ->
         Logger.warning("Could not record session use: #{inspect(errors)}")
-        :ok
+        :error
     end
   rescue
     error ->
       Logger.warning("Could not record session use: #{Exception.message(error)}")
-      :ok
+      :error
   end
 end

@@ -64,6 +64,8 @@ defmodule KilnCMS.Billing.WebhookWorker do
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
   alias KilnCMS.Billing.WebhookEvent
+  alias KilnCMS.ErrorSummary
+  alias KilnCMS.FetchError
 
   # Generous for one event (a provider call or two at 15 s each, plus a
   # transaction) yet far below `WebhookEvent.reclaim_after_ms/0` (10 min).
@@ -183,6 +185,8 @@ defmodule KilnCMS.Billing.WebhookWorker do
         :ok
 
       {:error, reason} ->
+        reason = Billing.failure(reason)
+
         # Transient. Record the reason for the console, then let Oban retry.
         settle(
           event,
@@ -201,20 +205,21 @@ defmodule KilnCMS.Billing.WebhookWorker do
   # A crash inside the transition must not leave the row `:processing`: caught
   # here it settles as `:failed` and Oban retries (the retry's claim accepts
   # `:failed`). Rescue is justified: this is the boundary around third-party
-  # provider code and a multi-row transaction.
+  # provider code and a multi-row transaction. Named by its kind, not its
+  # message, which can quote the request or a row.
   defp apply_event(event) do
     Subscriptions.apply(event.payload)
   rescue
     exception ->
       Logger.error(
         "billing webhook #{event.provider_event_id} raised: " <>
-          Exception.format(:error, exception, __STACKTRACE__)
+          ErrorSummary.describe(exception) <> "\n" <> ErrorSummary.stacktrace(__STACKTRACE__)
       )
 
-      {:error, {:exception, Exception.message(exception)}}
+      {:error, {:exception, ErrorSummary.describe(exception)}}
   catch
     kind, reason when kind in [:exit, :throw] ->
-      {:error, {kind, inspect(reason)}}
+      {:error, {kind, FetchError.describe(reason)}}
   end
 
   # The settle stamps run as the billing system actor, which `WebhookEvent`

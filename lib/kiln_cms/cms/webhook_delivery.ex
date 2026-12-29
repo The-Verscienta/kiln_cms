@@ -346,7 +346,10 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     attribute :last_status, :integer, public?: true
 
     # The last failure, human-readable ("endpoint returned HTTP 500",
-    # "delivery failed: timeout", "blocked webhook URL: …").
+    # "delivery failed: timeout", "blocked webhook URL: …"). Never the URL or a
+    # header: `KilnCMS.FetchError` drops what the client's error quotes. A row
+    # written by an earlier release after the migration that cleaned the old
+    # ones ran may still hold one.
     attribute :last_error, :string, public?: true
 
     # When the delivery finally succeeded: the 2xx time at this row's endpoint.

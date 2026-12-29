@@ -21,16 +21,25 @@ defmodule KilnCMS.Keys.Vault do
   the AshAuthentication JWTs each derive one key from one secret and remain
   hard cutovers — see `docs/secrets-rotation.md`.
 
+  ## Seals
+
+  `seal/1` uses a key of its own, derived with another salt. A seal opens only with
+  `unseal/1`, and what `encrypt/1` made doesn't open as one. It is for the
+  content-signing keys. Give it nothing that came from outside Kiln, or from the
+  database unchecked, and don't send, show or log what `unseal/1` returns.
+
   ## Which columns hold vault ciphertext
 
-  Every attribute of type `KilnCMS.Keys.Vault.Ciphertext` (ciphertext in memory)
-  or `KilnCMS.Keys.Vault.EncryptedBinary` (plaintext in memory), discovered by
+  Every attribute of type `KilnCMS.Keys.Vault.Ciphertext` (ciphertext in memory),
+  `KilnCMS.Keys.Vault.EncryptedBinary` (plaintext in memory) or
+  `KilnCMS.Keys.Vault.Seal`, discovered by
   `encrypted_attributes/0` rather than listed, so the re-encryption walk cannot
   miss a column somebody adds later.
   """
 
   @aad "KilnCMS.Keys.Vault"
   @salt "kiln keys aes-256-gcm"
+  @seal_salt "kiln seals aes-256-gcm"
 
   @doc "Encrypt under the current `secret_key_base`."
   @spec encrypt(binary()) :: binary()
@@ -42,13 +51,25 @@ defmodule KilnCMS.Keys.Vault do
   """
   @spec encrypt(binary(), String.t()) :: binary()
   def encrypt(plaintext, secret_key_base)
-      when is_binary(plaintext) and is_binary(secret_key_base) do
+      when is_binary(plaintext) and is_binary(secret_key_base),
+      do: encrypt_with(plaintext, key(secret_key_base, @salt))
+
+  @doc "Seal under the current `secret_key_base`. See \"Seals\"."
+  @spec seal(binary()) :: binary()
+  def seal(plaintext) when is_binary(plaintext), do: seal(plaintext, secret_key_base())
+
+  @doc "Seal under an explicit `secret_key_base`, for the re-encryption walk."
+  @spec seal(binary(), String.t()) :: binary()
+  def seal(plaintext, secret_key_base) when is_binary(plaintext) and is_binary(secret_key_base),
+    do: encrypt_with(plaintext, key(secret_key_base, @seal_salt))
+
+  defp encrypt_with(plaintext, key) do
     iv = :crypto.strong_rand_bytes(12)
 
     {ciphertext, tag} =
       :crypto.crypto_one_time_aead(
         :aes_256_gcm,
-        key(secret_key_base),
+        key,
         iv,
         plaintext,
         @aad,
@@ -63,9 +84,15 @@ defmodule KilnCMS.Keys.Vault do
   (`previous_secret_key_bases/0`) — the read half of a rotation window.
   """
   @spec decrypt(binary()) :: {:ok, binary()} | {:error, :decrypt_failed}
-  def decrypt(ciphertext) do
+  def decrypt(ciphertext), do: first_to_open(&decrypt(ciphertext, &1))
+
+  @doc "Open a `seal/1`, with the current `secret_key_base` or a previous one."
+  @spec unseal(binary()) :: {:ok, binary()} | {:error, :decrypt_failed}
+  def unseal(sealed), do: first_to_open(&unseal(sealed, &1))
+
+  defp first_to_open(open) do
     Enum.reduce_while(secret_key_bases(), {:error, :decrypt_failed}, fn secret, acc ->
-      case decrypt(ciphertext, secret) do
+      case open.(secret) do
         {:ok, plaintext} -> {:halt, {:ok, plaintext}}
         {:error, :decrypt_failed} -> {:cont, acc}
       end
@@ -74,14 +101,18 @@ defmodule KilnCMS.Keys.Vault do
 
   @doc "Decrypt with exactly one explicit `secret_key_base`, no fallback."
   @spec decrypt(binary(), String.t()) :: {:ok, binary()} | {:error, :decrypt_failed}
-  def decrypt(
-        <<iv::binary-size(12), tag::binary-size(16), ciphertext::binary>>,
-        secret_key_base
-      )
-      when is_binary(secret_key_base) do
+  def decrypt(ciphertext, secret_key_base) when is_binary(secret_key_base),
+    do: decrypt_with(ciphertext, key(secret_key_base, @salt))
+
+  @doc "Open a seal with exactly one explicit `secret_key_base`, no fallback."
+  @spec unseal(binary(), String.t()) :: {:ok, binary()} | {:error, :decrypt_failed}
+  def unseal(sealed, secret_key_base) when is_binary(secret_key_base),
+    do: decrypt_with(sealed, key(secret_key_base, @seal_salt))
+
+  defp decrypt_with(<<iv::binary-size(12), tag::binary-size(16), ciphertext::binary>>, key) do
     case :crypto.crypto_one_time_aead(
            :aes_256_gcm,
-           key(secret_key_base),
+           key,
            iv,
            ciphertext,
            @aad,
@@ -93,7 +124,7 @@ defmodule KilnCMS.Keys.Vault do
     end
   end
 
-  def decrypt(_malformed, _secret_key_base), do: {:error, :decrypt_failed}
+  defp decrypt_with(_malformed, _key), do: {:error, :decrypt_failed}
 
   @doc "The `secret_key_base` every write uses — the endpoint's."
   @spec secret_key_base() :: String.t()
@@ -123,7 +154,8 @@ defmodule KilnCMS.Keys.Vault do
 
   @doc """
   Every `{resource, attribute}` stored as vault ciphertext — each attribute of
-  type `KilnCMS.Keys.Vault.Ciphertext` or `KilnCMS.Keys.Vault.EncryptedBinary`,
+  type `KilnCMS.Keys.Vault.Ciphertext`, `KilnCMS.Keys.Vault.EncryptedBinary` or
+  `KilnCMS.Keys.Vault.Seal`,
   across every domain in `:ash_domains`.
   """
   @spec encrypted_attributes() :: [{module(), atom()}]
@@ -134,7 +166,7 @@ defmodule KilnCMS.Keys.Vault do
     |> Enum.uniq()
     |> Enum.flat_map(fn resource ->
       for %{type: type, name: name} <- Ash.Resource.Info.attributes(resource),
-          type in [KilnCMS.Keys.Vault.Ciphertext, KilnCMS.Keys.Vault.EncryptedBinary],
+          type in [__MODULE__.Ciphertext, __MODULE__.EncryptedBinary, __MODULE__.Seal],
           do: {resource, name}
     end)
     |> Enum.sort()
@@ -142,8 +174,8 @@ defmodule KilnCMS.Keys.Vault do
 
   defp secret_key_bases, do: [secret_key_base() | previous_secret_key_bases()]
 
-  defp key(secret_key_base) do
-    Plug.Crypto.KeyGenerator.generate(secret_key_base, @salt,
+  defp key(secret_key_base, salt) do
+    Plug.Crypto.KeyGenerator.generate(secret_key_base, salt,
       length: 32,
       cache: Plug.Crypto.Keys
     )

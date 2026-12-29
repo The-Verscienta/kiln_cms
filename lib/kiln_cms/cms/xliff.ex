@@ -62,6 +62,7 @@ defmodule KilnCMS.CMS.Xliff do
   edit.
   """
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Translations
   alias KilnCMS.CMS.Xliff.Document
@@ -408,7 +409,9 @@ defmodule KilnCMS.CMS.Xliff do
       {:ok, Translations.create_translation!(report.kind, source, report.locale, opts), true}
     end
   rescue
-    error -> {:error, {:create_translation_failed, Exception.message(error)}}
+    error ->
+      Scoping.raise_unreadable(error)
+      {:error, {:create_translation_failed, Exception.message(error)}}
   end
 
   defp fetch_source(report, source_locale, opts) do
@@ -431,7 +434,9 @@ defmodule KilnCMS.CMS.Xliff do
       [] -> {:error, :not_found}
     end
   rescue
-    error -> {:error, {:lookup_failed, Exception.message(error)}}
+    error ->
+      Scoping.raise_unreadable(error)
+      {:error, {:lookup_failed, Exception.message(error)}}
   end
 
   defp write(kind, record, file, opts) do

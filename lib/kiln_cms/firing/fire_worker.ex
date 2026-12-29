@@ -12,6 +12,11 @@ defmodule KilnCMS.Firing.FireWorker do
   Mirrors the firing the change used to do synchronously: fire, invalidate
   referrers (which fans out `RefireWorker`), and enqueue per-block embedding +
   Meilisearch indexing.
+
+  A job carrying `"withdrawal" => true` was queued by a write that left a live
+  document gated or locked (`KilnCMS.CMS.Changes.FireArtifacts`). It fires the
+  same way, and marks its wave so every referrer's cached page is dropped on
+  every node (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the page").
   """
 
   # The states in which a job for a document means "a fire is coming". Named
@@ -33,6 +38,11 @@ defmodule KilnCMS.Firing.FireWorker do
   # while its fire runs queues nothing more.
   @read_miss_states [:executing | @pending_states]
 
+  # What two fires must not run beside each other for: the document they
+  # write. Narrower than the unique key, which keeps a withdrawal's fire apart
+  # from an ordinary one; both write the same artifacts, so they take turns.
+  @turn_keys [:org_id, :type, :id]
+
   use Oban.Worker,
     queue: :firing,
     max_attempts: 3,
@@ -46,7 +56,13 @@ defmodule KilnCMS.Firing.FireWorker do
       period: :infinity,
       # `:org_id` in the dedup key so the same `{type, id}` in two orgs isn't
       # collapsed into one job (epic #336).
-      keys: [:org_id, :type, :id],
+      #
+      # `"withdrawal"` is in it (set only by a write that narrowed who may
+      # read the document, `Changes.FireArtifacts`), so a pending fire of an
+      # ordinary edit never absorbs that write's, whose wave must bust every
+      # node. Oban compares only the keys the new job has: a fire without it
+      # is still absorbed by any pending fire, a withdrawal's included.
+      keys: [:org_id, :type, :id, :withdrawal],
       # `:cancelled` was in this list so a burst of reads against an orphan row
       # collapsed into one job rather than one per read (#664). It is out again
       # (#1025), because a cancelled job is a decision NOT to fire, and deduping
@@ -146,13 +162,13 @@ defmodule KilnCMS.Firing.FireWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{} = job) do
-    with :ok <- OneAtATime.wait_turn(__MODULE__, job), do: run(job)
+    with :ok <- OneAtATime.wait_turn(__MODULE__, job, keys: @turn_keys), do: run(job)
   end
 
   defp run(%Oban.Job{args: %{"org_id" => org_id, "type" => type_str, "id" => id} = args}) do
     case References.type_atom(type_str) do
       nil -> {:cancel, "no content type answers to #{inspect(type_str)}"}
-      type -> fire(org_id, type, id, fire_opts(args), announcement(args))
+      type -> fire(org_id, type, id, fire_opts(args), announcement(args), withdrawal?(args))
     end
   end
 
@@ -164,15 +180,27 @@ defmodule KilnCMS.Firing.FireWorker do
     run(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
+  # Whether the write that queued this fire narrowed who may read the
+  # document (`Changes.FireArtifacts`). Its wave then drops each referrer's
+  # cached page on every node (`KilnCMS.Firing.RefireWorker`, "Which nodes
+  # drop the page"). Absent means no: read misses, sweeps, backfills and
+  # requested re-fires queue this worker without the key and withdraw
+  # nothing, so a job from before the key existed is run as they are.
+  defp withdrawal?(args), do: Map.get(args, "withdrawal") == true
+
   # One clause per outcome of the load, because they are four different
   # situations and used to be one (#664).
-  defp fire(org_id, type, id, opts, announcement) do
+  defp fire(org_id, type, id, opts, announcement, withdrawal?) do
     case References.load_published(org_id, type, id) do
       {:ok, document} ->
         # `fire/2` reads the tenant off `document.org_id`; the wave + indexing carry
         # `org_id` explicitly so their reads/jobs stay scoped to this org.
         Engine.fire(document, opts)
-        References.invalidate(org_id, type, id, [References.key(type, id)])
+
+        References.invalidate(org_id, type, id, [References.key(type, id)],
+          withdrawal: withdrawal?
+        )
+
         enqueue_indexing(org_id, type, id, document)
         if announcement, do: announce_refire(org_id, document, announcement)
         :ok

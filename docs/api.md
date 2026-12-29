@@ -97,7 +97,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Menus** | `GET /api/menus`, `GET /api/menus/:key` | Resolved navigation trees with live URLs. | [navigation-menus.md](navigation-menus.md) |
 | **Related content** | `GET /api/content/:type/:slug/related` | Published documents semantically closest to this one (empty when semantic search is off). | [rag.md](rag.md) |
 | **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated plain-text answer with `[n]` citations when a generator is configured. | [rag.md](rag.md) |
-| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered`, `unsigned` or `unverifiable`, what came of each signature, and the signed manifests behind the answer, each with an RSA and, where there is a key for it, an ML-DSA-65 signature. `public-key` lists the keys and, in `required_signatures`, what the instance asks of a manifest. A manifest signed on request differs each time, so don't hash or compare manifests. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
+| **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered`, `unsigned` or `unverifiable`, what came of each signature, and the signed manifests behind the answer, each with an RSA and, where there is a key for it, an ML-DSA-65 signature. `public-key` lists the keys and, in `required_signatures`, what the instance asks of a manifest. Content with no stored manifest is `unsigned`, and its manifest URL is a 404: nothing is signed on request. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
 | **Locales** | `GET /api/locales` | Configured content locales, the default, and each locale's fallback chain. | [§ Locale discovery](#locale-discovery), [§ Locale fallback](#locale-fallback) |
 | **Site defaults** | `GET /api/site` | The site's name, X (Twitter) handle and default share image, for the link-preview tags a front end renders when a document has none of its own. No credential needed; shared-cacheable. | [§ Site defaults](#site-defaults) |
 | **Schema** | `GET /api/schema` | JSON Schema for the fired `json` payloads — generate types, validate responses. | [§ Schema discovery](#schema-discovery-typed-clients) |
@@ -810,7 +810,8 @@ curl -s 'http://localhost:4000/api/json/posts' \
   `TRUSTED_PROXIES` or `CLIENT_IP_HEADER` first
   ([deploy-platforms.md](deploy-platforms.md#client-addresses-and-rate-limiting));
   the create form warns when the admin's connection carries a forwarding header
-  and neither is set and honoured. An IPv4 client that arrives as an IPv4-mapped IPv6 address
+  that neither accounts for. A request whose proxy doesn't say who the caller
+  is gets the same `401`, whatever the key's networks. An IPv4 client that arrives as an IPv4-mapped IPv6 address
   (`::ffff:198.51.100.20`) is matched as IPv4. The networks limit where a key
   works, not where its misuse counts: a **rotated-away** key sent to
   `POST /api/keys/rotate` from outside them, more than 120 seconds after the
@@ -2898,7 +2899,7 @@ curl -s https://cms.example.com/api/security/posture \
   "org_id": "5b1f0c9e-…",
   "scopes": ["site"],
   "status": "warn",
-  "counts": {"fail": 0, "warn": 1, "error": 0, "unknown": 0, "pass": 3, "n_a": 2},
+  "counts": {"fail": 0, "warn": 1, "error": 0, "unknown": 0, "pass": 3, "n_a": 3},
   "checks": [
     {"id": "core.admin_allowlist", "scope": "site", "source": "core", "plugin": null,
      "status": "n_a", "title": "Admin allowlist",
@@ -2941,7 +2942,13 @@ curl -s https://cms.example.com/api/security/posture \
      "docs_url": "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/security-posture.md#security-alerts",
      "facts": {"bell_recipients": 2, "deployment_enabled": true, "email_recipients": 2,
                "enabled_kinds": 5, "fallback": false, "member_admins": 2, "notify_admins": true,
-               "subscribed_endpoints": 0, "uncovered_kinds": 5}, "error": null}
+               "subscribed_endpoints": 0, "uncovered_kinds": 5}, "error": null},
+    {"id": "core.site_human_verification", "scope": "site", "source": "core", "plugin": null,
+     "status": "n_a", "title": "Human verification on this site's forms",
+     "summary": "This site's forms don't use human-verification keys of its own.",
+     "fix_path": "/editor/human-verification",
+     "docs_url": "https://github.com/The-Verscienta/kiln_cms/blob/main/docs/security-posture.md#site-human-verification",
+     "facts": {"own_settings": false}, "error": null}
   ]
 }
 ```
@@ -3738,8 +3745,10 @@ invites the public to try its API, as kilncms.dev does, should also check
 four things:
 
 - **The limits are per client IP, so the app has to see the visitor's IP.**
-  Behind a CDN or reverse proxy, set `TRUSTED_PROXIES` to every hop's address
-  range, or `CLIENT_IP_HEADER` on a platform that supports it (see
+  Behind a CDN or reverse proxy, list every hop's address in `TRUSTED_PROXIES`,
+  private ones included, and name the header your proxy writes in
+  `TRUSTED_PROXY_HEADER` if it isn't `X-Forwarded-For`. On a platform that
+  supports it, set `CLIENT_IP_HEADER` instead (see
   [Client addresses and rate limiting](deploy-platforms.md#client-addresses-and-rate-limiting)). Without either,
   every visitor arrives from the proxy's address, and they all share one
   120-a-minute `api` bucket.
@@ -3801,8 +3810,11 @@ workflow routes included, and on `POST /gql`.
   (validation errors, 404, 412). A 401 or 403 is not stored, so fixing a
   credential and retrying with the same key works; neither are 409, 429, any
   5xx, or a response body over 1 MB. For those, retrying with the same key runs
-  the request again. GraphQL reports an error of a mutation with a 200, so it is
-  stored: to retry after a `conflict` or `precondition_failed`, use a new key.
+  the request again. A `503` `temporarily_unavailable` from `/api/json` can follow
+  a write that was stored, so
+  [look before you retry](json-api.md#retrying-a-write-safely). GraphQL reports an
+  error of a mutation with a 200, so it is stored: to retry after a `conflict`,
+  `precondition_failed` or `temporarily_unavailable`, use a new key.
 - A request that crashes before it answers leaves its key in progress; after
   60 seconds a retry takes it over and runs.
 
@@ -3825,7 +3837,9 @@ widget details on a sign-in's `challenge_required`
 
 The JSON:API content writes answer a lost race the same way, with a `409`
 `conflict`, and a failed `If-Match` with a `412` `precondition_failed`
-([Concurrency](json-api.md#concurrency-etag-and-if-match)).
+([Concurrency](json-api.md#concurrency-etag-and-if-match)). A read whose filter on
+built-in fields is too large gets a `400` `filter_too_complex`
+([How much one request may filter by](json-api.md#how-much-one-request-may-filter-by)).
 
 You get this shape from the headless sign-in, fired-artifact (`not_found` /
 `artifact_compiling`), related-content, provenance, form-schema and
@@ -3929,6 +3943,15 @@ without a prefix, when accepting it broke reads, corrupted content or let a
 change skip review; it is listed under Breaking with the request before and
 after ([ADR 0084](decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md)).
 
+There is one security exception, made without a prefix: the provenance
+endpoints no longer sign a manifest on request. Content with no stored manifest
+answers `404` with the code `unsigned`, and `/api/provenance/:type/:slug/verify`
+judges the stored one ([ADR 0124](decisions/0124-the-manifest-endpoint-answers-not-found-for-content-with-no-stored-manifest-and-that-ships-without-a-major-release.md)).
+
 To insulate yourself: consume the published OpenAPI spec (`/api/json/open_api`),
 request only the fields you use (GraphQL selection / JSON:API sparse fieldsets),
-and treat unknown fields as additive.
+and treat unknown fields as additive. Let unknown values through too: after an
+operator rolls back from a newer release, `state`, `audience`, `expiry_action` and
+a release's `state` can answer a stored text that is outside the list in the
+OpenAPI document. A record in a `state` the running release doesn't know is never
+public, so only clients that sign in as staff meet that one.

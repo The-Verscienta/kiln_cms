@@ -75,8 +75,26 @@ defmodule KilnCMS.Test.ProvenanceKeys do
 
   @doc "Store `key` as Kiln would, private half included."
   def store_pair!(%Signing.PrivateKey{} = key, overrides \\ %{}) do
-    encrypted = key |> Signing.private_to_pem() |> Vault.encrypt()
+    encrypted = key |> Signing.private_to_pem() |> Vault.seal()
     store!(key.public, Map.merge(%{private_key_encrypted: encrypted}, overrides))
+  end
+
+  @doc """
+  Store the generated RSA key as releases up to 1.18.1 did: encrypted under the
+  vault's shared key, with nothing sealed.
+  """
+  def unseal_rsa_key! do
+    %{sealed_private_key: sealed} =
+      KilnCMS.Firing.get_provenance_settings!(authorize?: false)
+
+    {:ok, pem} = Vault.unseal(sealed)
+
+    {1, _} =
+      KilnCMS.Repo.update_all("provenance_settings",
+        set: [sealed_private_key: nil, private_key_encrypted: Vault.encrypt(pem)]
+      )
+
+    Provenance.forget_stored_key()
   end
 
   @doc "Mount a file holding `pem` as the ML-DSA-65 key. Returns its path."

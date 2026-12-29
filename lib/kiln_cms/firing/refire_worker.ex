@@ -39,8 +39,8 @@ defmodule KilnCMS.Firing.RefireWorker do
   job waits for the running one (`KilnCMS.Jobs.OneAtATime`) by document,
   `[:org_id, :type, :id]`, so a pass-through job and one that must fire take
   turns as well. While it waits it sits in `:scheduled`, which still absorbs
-  every further enqueue: one refire runs and at most one waits per document
-  and `"through"`.
+  every further enqueue: one refire runs and at most one waits per document,
+  `"through"` and `"withdrawal"`.
 
   That does not loosen the bound above. The extra job exists only because a
   target fired while this document ran, so it adds at most one fire per
@@ -66,6 +66,59 @@ defmodule KilnCMS.Firing.RefireWorker do
   this, unpublishing a fragment leaves its body on every page carrying it for
   the cache TTL, which is precisely the fail-closed leak fragments must not
   have. Same reasoning `Changes.BustMediaCache` already applies to media.
+
+  ## Which nodes drop the page
+
+  `KilnCMS.Cache` is per node. The write that withdraws a fragment busts the
+  fragment's own key on every node (`Changes.BustContentCache`), but the body
+  is cached under each *referrer's* key, and only this job names those. So
+  which nodes this job reaches depends on what started the wave, carried in
+  the job as `"withdrawal"`:
+
+    * **A withdrawal** (`true`): an unpublish, a trash, a scheduled expiry
+      (`Changes.DeleteArtifacts`), or a change of audience or passphrase that
+      leaves the document gated or locked (`Changes.FireArtifacts`). Readers
+      who could see the body may no longer, so the bust goes to every node
+      (`KilnCMS.Cache.bust_everywhere/3`). On this node alone, every other
+      node would serve the page with the withdrawn body until the TTL.
+    * **Anything else** (`false`): an edit, a publish, a sweep, a media
+      change. The bust stays on this node (`KilnCMS.Cache.bust/3` says why:
+      a wave can be thousands of documents, and one message each would queue
+      ahead of the security busts in `KilnCMS.Cache.ClusterBust`). The other
+      nodes serve the older page until the TTL, which was never withdrawn.
+
+  The reason travels with the wave: a re-fire passes its own `"withdrawal"`
+  on to the jobs it enqueues, changed or passing through, and Oban keeps a
+  job's args across retries and snoozes.
+
+  A withdrawal's job that is passing through and has nothing to fire (see
+  "Passing through an unchanged document") still busts the document on every
+  node and passes the wave on. The document may be unchanged only because
+  another fire of it got in first, from an ordinary wave, a sweep or an edit;
+  that fire busted on its own node and passed an ordinary wave on, so this
+  job is the one that reaches the other nodes, here and further up. An
+  ordinary job in the same place ends without doing anything, as before.
+
+  It is in the unique key, and `References.invalidate/5` always writes it, so
+  a pending job of an ordinary wave never absorbs a withdrawal's for the same
+  document: both run, in turn. That is at most one more re-fire per document
+  and wave, and the second comes out unchanged.
+
+  ### While two releases run
+
+  A job with no `"withdrawal"` at all was queued by a release from before the
+  key existed. Whether a withdrawal started its wave cannot be known, so its
+  own bust goes to every node, and it passes the wave on as an ordinary one:
+  a sweep in flight at the deploy would otherwise send a message per document
+  out to the hop cap, and the release that queued it busted on one node at
+  every hop anyway.
+
+  Everything above holds once every node runs this release, not during the
+  deploy. Until then a node on the older release enqueues re-fires without
+  the key, which a pending ordinary job for the same document absorbs; and an
+  older node that picks up a withdrawal's job ignores the key, busts on its
+  own node and passes the wave on without it. A document withdrawn during
+  that window can stay on some nodes until the TTL, as it did before.
   """
   use Oban.Worker,
     queue: :firing,
@@ -77,8 +130,10 @@ defmodule KilnCMS.Firing.RefireWorker do
       # org's refire of the same `{type, id}` (epic #336). The per-path
       # `visited` list is left out, so a fan-in doesn't enqueue the same node
       # once per route. `"through"` is in, so a pass-through job — which may
-      # skip the fire — never absorbs a job that must fire.
-      keys: [:org_id, :type, :id, :through],
+      # skip the fire — never absorbs a job that must fire. `"withdrawal"` is
+      # in for the same reason: a job that busts this node only never absorbs
+      # one that must bust every node.
+      keys: [:org_id, :type, :id, :through, :withdrawal],
       # No `:executing`: a running refire read its targets before the change
       # that queued this one (#3675). `OneAtATime` makes the new job wait.
       states: [:scheduled, :available, :retryable, :suspended]
@@ -122,7 +177,7 @@ defmodule KilnCMS.Firing.RefireWorker do
 
       true ->
         with :ok <- OneAtATime.wait_turn(__MODULE__, job, keys: @turn_keys),
-             do: refire(org_id, type, id, visited ++ [node_key], args["through"])
+             do: refire(org_id, type, id, visited ++ [node_key], wave(args))
     end
   end
 
@@ -134,12 +189,34 @@ defmodule KilnCMS.Firing.RefireWorker do
     perform(%{job | args: Map.put(args, "org_id", KilnCMS.Accounts.default_org_id())})
   end
 
-  defp refire(org_id, type, id, visited, through) do
+  # What a job carries on behalf of its wave: the audiences of an unchanged
+  # document it is passing through (`nil` when it must fire), whether a
+  # withdrawal started it, and so whether its bust goes to every node. A job
+  # without the key predates it: its own bust goes everywhere, and it passes
+  # the wave on as an ordinary one (see the moduledoc).
+  defp wave(args) do
+    withdrawal = Map.get(args, "withdrawal")
+
+    %{
+      through: args["through"],
+      withdrawal?: withdrawal == true,
+      everywhere?: withdrawal != false
+    }
+  end
+
+  defp refire(org_id, type, id, visited, wave) do
     case References.load_published(org_id, type, id) do
       {:ok, document} ->
-        if sees_more_than?(document, through),
-          do: fire(org_id, type, id, document, visited),
-          else: :ok
+        cond do
+          sees_more_than?(document, wave.through) ->
+            fire(org_id, type, id, document, visited, wave)
+
+          wave.withdrawal? ->
+            pass_withdrawal_through(org_id, type, id, document, visited, wave)
+
+          true ->
+            :ok
+        end
 
       # Settled-gone, or a type no compiled resource answers to. A wave reaches
       # documents that merely *reference* the one that changed, so hitting an
@@ -168,19 +245,35 @@ defmodule KilnCMS.Firing.RefireWorker do
     |> Enum.any?(&(to_string(&1) not in through))
   end
 
-  defp fire(org_id, type, id, document, visited) do
+  defp fire(org_id, type, id, document, visited, wave) do
     before = stored_bodies(org_id, type, id)
     {:ok, artifacts} = Engine.fire(document)
-    bust_delivery_cache(org_id, document)
+    bust_delivery_cache(org_id, document, wave.everywhere?)
 
     if changed?(before, artifacts) do
       enqueue_indexing(org_id, type, id, document)
-      References.invalidate(org_id, type, id, visited)
+      References.invalidate(org_id, type, id, visited, withdrawal: wave.withdrawal?)
     else
       # Same artifacts, so the same expansion: nothing to re-index, and only a
       # referrer that sees more of the subtree than this document can change.
-      References.invalidate(org_id, type, id, visited, through: Engine.host_audiences(document))
+      References.invalidate(org_id, type, id, visited,
+        through: Engine.host_audiences(document),
+        withdrawal: wave.withdrawal?
+      )
     end
+  end
+
+  # A withdrawal's job that has nothing to fire here. "Nothing changed below"
+  # can mean that another fire got in first: a job of an ordinary wave, a
+  # sweep or an edit re-fired the document in between, busted on its own node
+  # and passed an ordinary wave on. This job is then the only one that will
+  # tell the other nodes, for this document and for the ones above it. So it
+  # still busts everywhere and passes the wave on, with the `"through"` it
+  # came with, and fires nothing: the page is rendered from the live rows, and
+  # the artifacts are whatever the other fire left.
+  defp pass_withdrawal_through(org_id, type, id, document, visited, wave) do
+    bust_delivery_cache(org_id, document, true)
+    References.invalidate(org_id, type, id, visited, through: wave.through, withdrawal: true)
   end
 
   # `%{surface => {format_version, body}}` as stored, or `nil` when the read
@@ -213,7 +306,15 @@ defmodule KilnCMS.Firing.RefireWorker do
   # The public type name is what the delivery cache keys on (`ContentController`
   # passes `to_string(ct.type)`), which for a dynamic entry is its definition's
   # name rather than `"entry"`.
-  defp bust_delivery_cache(org_id, document) do
+  #
+  # Every node for a withdrawal's wave, this node for any other (see the
+  # moduledoc). Unconditional either way: an unchanged artifact does not show
+  # that the cached payload, rendered for a wider audience, is unchanged too.
+  defp bust_delivery_cache(org_id, document, true = _everywhere?) do
+    Cache.bust_everywhere(org_id, Engine.public_type(document), document.slug)
+  end
+
+  defp bust_delivery_cache(org_id, document, false = _everywhere?) do
     Cache.bust(org_id, Engine.public_type(document), document.slug)
   end
 

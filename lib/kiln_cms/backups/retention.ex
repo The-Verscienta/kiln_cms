@@ -51,6 +51,18 @@ defmodule KilnCMS.Backups.Retention do
     4. **Newest complete.** The newest unit of its kind that is complete on
        disk, whatever its Run says (`complete?/1`). `backup.sh prune` keeps the
        same one, so the two prunes together can never empty a component.
+
+       A unit beside an empty checksum sidecar is not complete
+       (`scripts/restore.sh` refuses it, #4099), so it never takes the slot
+       of rule 3 or 4, nor a place in rule 5, from an older good one. Nor
+       does any unit of a run that is, or was before a repair, `failed` over
+       such a sidecar: the importer checks a new sidecar's form, but hashing the
+       data is not its job, and a wrong checksum is refused by `restore.sh` as
+       well. The next good backup takes the slot instead. All of these,
+       part sets included, are kept beside the good ones instead
+       (`:empty_sidecar`, or the keep count) for as long as they would have
+       held that slot with the sidecar intact: the data is there, and the
+       sidecar can be repaired.
     5. **Keep count.** A schedule with a `keep_count` of N holds, per kind it
        backs up, its own newest N, and the newest N of its own and the
        cron-made ones together ("keep more"), however old
@@ -121,7 +133,11 @@ defmodule KilnCMS.Backups.Retention do
   and every unit kept by rules 6 to 8 on a `keep_days` other than
   `BACKUP_KEEP_DAYS`, whatever rules 1 to 4 say of it today (a recovery
   point included), every unit of a foreign set (rule 1, #2225), and every
-  unit of a stamp a pre-operation hold keeps (rule 1, #2228). `backup.sh prune` keeps a unit with a `.hold` in its own
+  unit of a stamp a pre-operation hold keeps (rule 1, #2228). Also, while an
+  empty checksum sidecar costs a unit a newest slot (#4099), the units
+  `backup.sh prune`, which doesn't look at that sidecar, would not keep by
+  itself: the newest complete one, and the one that lost the
+  newest-verified slot. `backup.sh prune` keeps a unit with a `.hold` in its own
   directory, as it does one with a `.good`; it has no schedules to work them
   out from. The holds are synced wherever the `.good` markers are, in the
   same order: every hold the plan names is written first, and only then is a
@@ -752,8 +768,9 @@ defmodule KilnCMS.Backups.Retention do
              {:ok, runs} <- read_runs(stamps(inventory)) do
           {_units, newest} = newest_slots(inventory, runs, now)
           last_good = last_good(newest)
-          _ = sync(dir, last_good, opts)
-          _ = sync_holds_with_policy(dir, inventory, runs, now, opts)
+          policy = policy(opts)
+          _ = sync(dir, last_good, spare_refused(opts, policy, newest))
+          _ = sync_holds_with_policy(dir, inventory, runs, now, policy, opts)
           {:ok, last_good}
         end
       rescue
@@ -782,8 +799,8 @@ defmodule KilnCMS.Backups.Retention do
   # already. A policy that can't be resolved leaves every hold where it is
   # (a hold too many keeps a backup a while longer; one too few lets cron
   # delete what a schedule keeps).
-  defp sync_holds_with_policy(dir, inventory, runs, now, opts) do
-    case policy(opts) do
+  defp sync_holds_with_policy(dir, inventory, runs, now, policy, opts) do
+    case policy do
       {:ok, policy} ->
         sync_holds(dir, plan(inventory, runs, policy, now).holds, inventory, runs, opts)
 
@@ -793,6 +810,14 @@ defmodule KilnCMS.Backups.Retention do
         {:error, reason}
     end
   end
+
+  # With no policy no hold is written, so a unit refused over its sidecar
+  # (#4099) keeps the `.good` it had: nothing else would keep it from
+  # `backup.sh prune` until a sync that can write its hold.
+  defp spare_refused(opts, {:ok, _policy}, _newest), do: opts
+
+  defp spare_refused(opts, {:error, _reason}, newest),
+    do: Keyword.put(opts, :spare, Map.new(newest, fn {kind, slots} -> {kind, slots.refused} end))
 
   defp maybe_import(dir, true), do: import_first(dir)
   defp maybe_import(_dir, false), do: {:ok, :skipped}
@@ -814,7 +839,8 @@ defmodule KilnCMS.Backups.Retention do
 
       case ensure_marker(dir, sub, name, create) do
         :ok ->
-          remove_other_markers(dir, sub, name)
+          spared = opts |> Keyword.get(:spare, %{}) |> Map.get(kind, [])
+          remove_other_markers(dir, sub, [name | Enum.map(spared, &Artifact.good_name/1)])
           {kind, :ok}
 
         {:error, reason} ->
@@ -1017,7 +1043,7 @@ defmodule KilnCMS.Backups.Retention do
   defp remove_other_markers(dir, sub, keep) do
     case File.ls(Path.join(dir, sub)) do
       {:ok, names} ->
-        for name <- names, name != keep, match?({:ok, _}, Artifact.parse_good_name(name)) do
+        for name <- names, name not in keep, match?({:ok, _}, Artifact.parse_good_name(name)) do
           remove_marker(Path.join([dir, sub, name]), "#{sub}/#{name}", :last_good)
         end
 
@@ -1281,6 +1307,8 @@ defmodule KilnCMS.Backups.Retention do
              select: [
                :stamp,
                :status,
+               :error,
+               :log,
                :origin,
                :trigger,
                :artifacts,
@@ -1325,7 +1353,7 @@ defmodule KilnCMS.Backups.Retention do
       delete: entries(delete),
       keep: entries(keep),
       last_good: last_good(newest),
-      holds: holds(units, runs, policy, counted, now)
+      holds: holds(units, runs, policy, counted, newest, now)
     }
   end
 
@@ -1350,7 +1378,9 @@ defmodule KilnCMS.Backups.Retention do
 
   defp regular(unit), do: Enum.filter(unit.files, &(&1.type == :regular))
 
-  # `%{kind => %{verified: stamp | nil, complete: stamp | nil}}`, for every
+  # `%{kind => %{verified: stamp | nil, complete: stamp | nil, refused:
+  # [stamp]}}` (`refused`: the units that would hold either slot but for an
+  # empty sidecar, `tiers/0`, so one never makes retention delete more), for every
   # kind among `units`, chosen among `candidates` only: a unit in flight (the
   # worker's own run, a cron run still writing) must not take the slot from the
   # last finished backup, and neither may a stamp that is no real instant or
@@ -1363,12 +1393,21 @@ defmodule KilnCMS.Backups.Retention do
     |> Enum.map(& &1.kind)
     |> Enum.uniq()
     |> Map.new(fn kind ->
-      complete = by_kind |> Map.get(kind, []) |> Enum.filter(&complete?/1)
+      of_kind = Map.get(by_kind, kind, [])
+
+      [{verified, complete} | others] =
+        for tier <- tiers() do
+          whole = Enum.filter(of_kind, &tier.(&1, runs[&1.stamp]))
+          {whole |> Enum.filter(&good?(&1, runs[&1.stamp])) |> max_stamp(), max_stamp(whole)}
+        end
+
+      refused = others |> Enum.flat_map(&Tuple.to_list/1) |> Enum.reject(&is_nil/1)
 
       {kind,
        %{
-         verified: complete |> Enum.filter(&good?(&1, runs[&1.stamp])) |> max_stamp(),
-         complete: max_stamp(complete)
+         verified: verified,
+         complete: complete,
+         refused: refused |> Enum.uniq() |> Kernel.--([verified, complete])
        }}
     end)
   end
@@ -1402,6 +1441,10 @@ defmodule KilnCMS.Backups.Retention do
     * `:media` - the single archive and no parts; or parts `01..N` with no gap,
       no single archive beside them, and the media sidecar.
 
+  A dump or a single archive needs no sidecar, but an empty one beside it
+  makes the unit incomplete (#4099): `scripts/restore.sh` refuses it, where it
+  only warns about a missing one.
+
   Either may be encrypted (`.age`, #3824). Each variant is judged on its own:
   a unit is complete when its plaintext data files are a whole backup by the
   rules above, or its `.age` ones are (with the shared sidecar). So an
@@ -1410,25 +1453,69 @@ defmodule KilnCMS.Backups.Retention do
   set split across both never counts twice: `01.tar.gz` and `02.tar.gz.age`
   are two one-part variants, judged as such.
 
-  `scripts/backup.sh` (`unit_complete`) applies the same definition.
+  `scripts/backup.sh` (`unit_complete`) applies the same definition, except
+  that it doesn't look for an empty sidecar beside a dump or a single archive;
+  the `.hold` markers make up for that (see "The hold markers").
   """
   @spec complete?(unit()) :: boolean()
-  def complete?(%{kind: kind, files: files}) when kind in [:db, :media] do
-    {data, others} = Enum.split_with(files, &(&1.role == :data))
+  def complete?(unit), do: whole?(unit, solid_sidecar?(unit)) and not empty_sidecar?(unit)
 
-    data
+  defp empty_sidecar?(unit),
+    do: Enum.any?(unit.files, &(&1.role == :sidecar and &1.type == :regular and &1.size == 0))
+
+  # Who may hold a newest slot or a keep count's place, strictest first
+  # (#4099). Only the first gives the last good backup; each looser one is
+  # chosen from by itself, so what it adds takes no place from a stricter one,
+  # and is kept beside it:
+  #
+  #   1. complete, and not of a run failed over an empty sidecar, now or
+  #      before a repair (whose checksums nobody compared with the data);
+  #   2. an empty sidecar beside a dump or a single archive aside, which is
+  #      what `backup.sh prune` calls complete;
+  #   3. a part set beside an empty one too, or, of such a failed run, beside
+  #      none.
+  defp tiers do
+    [
+      fn unit, run -> complete?(unit) and not refused?(run) and not repaired?(run) end,
+      fn unit, _run -> whole?(unit, solid_sidecar?(unit)) end,
+      fn unit, run -> whole?(unit, refused?(run) or regular_sidecar?(unit)) end
+    ]
+  end
+
+  # The importer found a sidecar of this run empty and has not judged it
+  # repaired since. The row doesn't say which kind's.
+  defp refused?(%{status: :failed, origin: :imported} = run),
+    do: Map.get(run, :error) == Run.empty_sidecar_error()
+
+  defp refused?(_run), do: false
+
+  defp repaired?(%{status: :succeeded, origin: :imported} = run),
+    do: Enum.any?(Map.get(run, :log) || [], &(&1.message == Run.repaired_sidecar_message()))
+
+  defp repaired?(_run), do: false
+
+  # `complete?/1`, but for an empty sidecar beside a dump or a single archive.
+  # `sidecar?` says whether a part set has the sidecar it needs.
+  defp whole?(%{kind: kind, files: files}, sidecar?) when kind in [:db, :media] do
+    files
+    |> Enum.filter(&(&1.role == :data))
     |> Enum.group_by(&encrypted_file?/1)
-    |> Enum.any?(fn {_encrypted?, variant} -> complete_variant?(kind, variant, others) end)
+    |> Enum.any?(fn {_encrypted?, variant} -> complete_variant?(kind, variant, sidecar?) end)
   end
 
-  defp complete_variant?(:db, data, _others), do: Enum.any?(data, &solid?/1)
+  defp solid_sidecar?(unit), do: Enum.any?(unit.files, &(&1.role == :sidecar and solid?(&1)))
 
-  defp complete_variant?(:media, data, others) do
+  defp regular_sidecar?(unit),
+    do: Enum.any?(unit.files, &(&1.role == :sidecar and &1.type == :regular))
+
+  defp complete_variant?(:db, data, _sidecar?), do: Enum.any?(data, &solid?/1)
+
+  defp complete_variant?(:media, data, sidecar?) do
     {parts, single} = Enum.split_with(data, &is_integer(&1.part))
-    complete_media?(parts, single, others)
+    complete_media?(parts, single, sidecar?)
   end
 
-  defp complete_media?(parts, single, files) do
+  defp complete_media?(parts, single, sidecar?) do
     case {parts, single} do
       {[], [archive]} ->
         solid?(archive)
@@ -1437,7 +1524,7 @@ defmodule KilnCMS.Backups.Retention do
         numbers = parts |> Enum.map(& &1.part) |> Enum.sort()
 
         numbers == Enum.to_list(1..length(numbers)) and Enum.all?(parts, &solid?/1) and
-          Enum.any?(files, &(&1.role == :sidecar and solid?(&1)))
+          sidecar?
 
       _ ->
         false
@@ -1452,6 +1539,8 @@ defmodule KilnCMS.Backups.Retention do
   # A succeeded run whose artifact of this kind is verified (the app's own) or
   # merely present (imported: its `verified` is copied from a covering
   # manifest, if any, so it is not consulted). The unit must be complete.
+  # An imported run that failed over an empty sidecar alone (#4099) counts here
+  # as it did before, but only the looser `tiers/0` let its units in.
   defp good?(_unit, nil), do: false
 
   defp good?(%{kind: kind}, %{status: :succeeded, origin: origin, artifacts: artifacts})
@@ -1460,6 +1549,11 @@ defmodule KilnCMS.Backups.Retention do
       artifact.kind == kind and (origin == :imported or artifact.verified == true)
     end)
   end
+
+  defp good?(%{kind: kind}, %{status: :failed, origin: :imported, artifacts: artifacts} = run),
+    do:
+      refused?(run) and
+        Enum.any?(artifacts, &(&1.kind == kind))
 
   defp good?(_unit, _run), do: false
 
@@ -1480,20 +1574,25 @@ defmodule KilnCMS.Backups.Retention do
       in_flight?(unit, run, inventory, now) ->
         {:keep, entry(unit, :in_flight)}
 
-      stamp == newest.verified ->
-        {:keep, entry(unit, :newest_verified)}
-
-      stamp == newest.complete ->
-        {:keep, entry(unit, :newest_complete)}
+      reason = newest_reason(stamp, newest) ->
+        {:keep, entry(unit, reason)}
 
       Map.has_key?(counted, {stamp, kind}) ->
         {:keep, entry(unit, {:keep_count, Map.fetch!(counted, {stamp, kind})})}
+
+      stamp in newest.refused ->
+        {:keep, entry(unit, :empty_sidecar)}
 
       true ->
         {rule, days, _held?} = age_rule(unit, run, policy)
         age(unit, days, now, rule)
     end
   end
+
+  # Rules 3 and 4.
+  defp newest_reason(stamp, %{verified: stamp}), do: :newest_verified
+  defp newest_reason(stamp, %{complete: stamp}), do: :newest_complete
+  defp newest_reason(_stamp, _newest), do: nil
 
   ## Schedules (#2219)
 
@@ -1581,7 +1680,8 @@ defmodule KilnCMS.Backups.Retention do
   # newest N of its own and the cron-made ones together ("keep more"). Only
   # good units count (complete, from a succeeded run, verified or imported),
   # not in flight, of a plausible stamp, and not a recovery point or held
-  # before an operation.
+  # before an operation. Counted once per `tiers/0`: a unit an empty sidecar
+  # refuses (#4099) takes no good unit's place, and keeps the place it had.
   defp keep_count_holds(units, runs, inventory, policy, now) do
     eligible =
       units
@@ -1591,18 +1691,28 @@ defmodule KilnCMS.Backups.Retention do
         not MapSet.member?(inventory.markers, unit.stamp) and
           not Map.has_key?(policy.held, unit.stamp) and
           plausible_stamp?(unit.stamp, now) and not in_flight?(unit, run, inventory, now) and
-          complete?(unit) and good?(unit, run)
+          good?(unit, run)
       end)
       |> Enum.map(&{&1, category(runs[&1.stamp], &1.kind, policy)})
 
     for %{keep_count: n, id: id} = rule <- policy.schedules,
         is_integer(n),
         kind <- rule.kinds,
-        unit <- counted(eligible, id, kind, n),
+        unit <- counted_by_tier(eligible, runs, id, kind, n),
         reduce: %{} do
       acc -> Map.update(acc, {unit.stamp, kind}, [id], &Enum.uniq([id | &1]))
     end
     |> Map.new(fn {key, ids} -> {key, Enum.sort(ids)} end)
+  end
+
+  defp counted_by_tier(eligible, runs, id, kind, n) do
+    tiers()
+    |> Enum.flat_map(fn tier ->
+      eligible
+      |> Enum.filter(fn {unit, _category} -> tier.(unit, runs[unit.stamp]) end)
+      |> counted(id, kind, n)
+    end)
+    |> Enum.uniq()
   end
 
   defp counted(eligible, id, kind, n) do
@@ -1623,17 +1733,24 @@ defmodule KilnCMS.Backups.Retention do
   # operation (#2228).
   # A unit with no data file left (only its sidecar) holds nothing worth a
   # `.hold`: its hold goes, and the sync reports it if the app didn't prune it.
-  defp holds(units, runs, policy, counted, now) do
+  defp holds(units, runs, policy, counted, newest, now) do
     held =
       for unit <- units,
           has_data?(unit),
-          held?(unit, runs[unit.stamp], policy, counted, now),
+          held?(unit, runs[unit.stamp], policy, counted, now) or
+            slot_cron_misses?(unit, newest[unit.kind]),
           do: unit
 
     Map.new([:db, :media], fn kind ->
       {kind, for(%{kind: ^kind, stamp: stamp} <- held, do: stamp) |> Enum.uniq() |> Enum.sort()}
     end)
   end
+
+  # `backup.sh prune` keeps the newest unit it calls complete, an empty or a
+  # malformed sidecar or not, and the `.good` one. Where such a sidecar moved
+  # a slot (#4099), what else rules 3 and 4 keep needs a `.hold`.
+  defp slot_cron_misses?(%{stamp: stamp}, slots),
+    do: slots.refused != [] and stamp in [slots.complete | slots.refused]
 
   # A foreign unit (#2225, #3838) is always held: `backup.sh prune` can't see its
   # Run, and the `.hold` is what keeps cron from ageing it out, after a

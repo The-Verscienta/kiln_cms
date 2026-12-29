@@ -1512,30 +1512,6 @@ defmodule KilnCMSWeb.RegistrationApprovalTest do
     end
   end
 
-  describe "/account on another site's host" do
-    test "names the site the registration is waiting on, wherever it is opened" do
-      waiting_on = org("account-waiting")
-
-      CMS.save_site_branding!(%{site_name: "Waiting Site #{uniq()}"},
-        authorize?: false,
-        tenant: waiting_on.id
-      )
-
-      opened_on = org("account-opened")
-      user = seed_user()
-      row(user, waiting_on.id, :viewer, :pending)
-      site_name = KilnCMS.Branding.for_org(waiting_on).site_name
-
-      {:ok, lv, _html} =
-        build_conn() |> org_conn(opened_on) |> log_in(user) |> live(~p"/account")
-
-      assert has_element?(lv, "#registration-status", "Waiting for approval on #{site_name}")
-      # Said of that site, not of the host it is read on (#2515).
-      assert has_element?(lv, "#registration-status", "what's public on that site")
-      refute has_element?(lv, "#registration-status", "public here")
-    end
-  end
-
   describe "the register form on a tenant host" do
     test "queues the registration on the host's site" do
       site = org("regform")

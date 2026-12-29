@@ -14,6 +14,10 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
       setting is read failing **closed** — unreadable refuses, as a
       registration would.
 
+  The account's registration and its tier fail closed too: one that cannot be
+  read refuses as an unreadable setting does (worth retrying), and is never
+  taken for "no registration here", which an open site lets pay.
+
   "Let in" covers the membership-less account that predates approval: on the
   default site it is a viewer already (the legacy branch of `Scoping`), so
   switching approval on there does not stop an existing reader paying. A
@@ -38,7 +42,11 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
     case Ash.Changeset.get_attribute(changeset, :user_id) do
       user_id when is_binary(user_id) ->
         org_id = Accounts.org_id(changeset.tenant)
-        decide(registration_status(user_id, org_id), user_id, org_id)
+
+        case registration_status(user_id, org_id) do
+          {:ok, status} -> decide(status, user_id, org_id)
+          {:error, _unreadable} -> refuse(:settings_unavailable)
+        end
 
       _none ->
         :ok
@@ -55,10 +63,10 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
     # either: only an account that already holds a tier there may pay.
     case RegistrationPolicy.settings(org_id) do
       {:ok, %{registration_closed: true}} ->
-        if let_in?(user_id, org_id), do: :ok, else: refuse(:closed)
+        unless_let_in(user_id, org_id, :closed)
 
       {:ok, %{approval_required: true}} ->
-        if let_in?(user_id, org_id), do: :ok, else: refuse(:not_approved)
+        unless_let_in(user_id, org_id, :not_approved)
 
       {:ok, _open} ->
         :ok
@@ -68,11 +76,14 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
     end
   end
 
-  defp let_in?(user_id, org_id) do
+  # `:ok` for an account that holds a tier here, else refused for `reason`.
+  defp unless_let_in(user_id, org_id, reason) do
     # authorize?: false — the account as stored, only to ask its tier here
-    case Accounts.get_user(user_id, authorize?: false, not_found_error?: false) do
-      {:ok, %{} = user} -> Scoping.effective_tier(user, org_id) != :none
-      _none -> false
+    with {:ok, user} <- Accounts.get_user(user_id, authorize?: false, not_found_error?: false),
+         {:ok, tier} <- Scoping.fetch_tier(user, org_id) do
+      if tier == :none, do: refuse(reason), else: :ok
+    else
+      {:error, _unreadable} -> refuse(:settings_unavailable)
     end
   end
 
@@ -82,8 +93,9 @@ defmodule KilnCMS.Billing.Validations.RegistrationApproved do
   defp registration_status(user_id, org_id) do
     # authorize?: false — the account's own row as stored; this only ever refuses
     case Accounts.get_org_membership(user_id, org_id, authorize?: false, not_found_error?: false) do
-      {:ok, %{status: status}} -> status
-      _none -> nil
+      {:ok, %{status: status}} -> {:ok, status}
+      {:ok, nil} -> {:ok, nil}
+      {:error, error} -> {:error, error}
     end
   end
 end

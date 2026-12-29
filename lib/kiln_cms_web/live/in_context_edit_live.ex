@@ -31,6 +31,8 @@ defmodule KilnCMSWeb.InContextEditLive do
   """
   use KilnCMSWeb, :live_view
 
+  @behaviour KilnCMSWeb.AccessHold
+  @behaviour KilnCMSWeb.PageHold
   @behaviour KilnCMSWeb.RoleExpiry
 
   alias KilnCMS.CMS.ContentTypes
@@ -42,6 +44,7 @@ defmodule KilnCMSWeb.InContextEditLive do
   # Shared inline-editing engine (block working set + Ash write path), also used
   # by the Presentation console (#355).
   alias KilnCMSWeb.InlineEditing
+  alias KilnCMSWeb.InlineResend
   alias KilnCMSWeb.VariantLookup
 
   # Idle delay before a draft edit autosaves. Runtime-configurable so callers can
@@ -127,6 +130,61 @@ defmodule KilnCMSWeb.InContextEditLive do
       true -> {:leave, {:type, to_string(socket.assigns.kind)}}
     end
   end
+
+  # The text and the order on screen, which the regions' browser keeps
+  # (`assets/js/inline_regions.js`). It brings them to a new process too.
+  @impl KilnCMSWeb.RoleExpiry
+  def resend_event(_socket), do: "resend_blocks"
+
+  # What the next autosave would write.
+  @impl KilnCMSWeb.PageHold
+  def save_taken_in(socket) do
+    socket
+    |> assign(:actor, socket.assigns.current_user)
+    |> cancel_autosave_timer()
+    |> perform_autosave()
+  end
+
+  # After a time in which the person's access couldn't be read
+  # (`KilnCMSWeb.AccessHold`). A write stored then becomes the lock's basis. The
+  # regions keep what they show, which may be newer. Over anybody else's save since,
+  # the page is in conflict.
+  @impl KilnCMSWeb.AccessHold
+  def access_restored(%{assigns: %{conflict: true}} = socket, _missed), do: socket
+
+  def access_restored(%{assigns: %{save_state: :saving}} = socket, %{stored: []}),
+    do: mark_dirty(socket)
+
+  def access_restored(socket, %{stored: []}), do: socket
+
+  def access_restored(socket, %{stored: [write], clicked: clicked}) do
+    case fetch(socket, write.id) do
+      {:ok, %{lock_version: version} = record} when version == write.to ->
+        socket
+        |> cancel_autosave_timer()
+        |> assign(:record, record)
+        |> adopt_stored(write, clicked)
+
+      {:error, error} ->
+        raise Ash.Error.to_error_class(error)
+
+      _saved_since_or_gone ->
+        flag_conflict(socket)
+    end
+  end
+
+  defp adopt_stored(socket, write, clicked) do
+    {inputs, _held} = split_held(socket)
+
+    cond do
+      inputs != write.changes.blocks -> mark_dirty(socket)
+      clicked == "save" -> socket |> assign(:save_state, :saved) |> tell_saved()
+      true -> assign(socket, :save_state, :saved)
+    end
+  end
+
+  defp tell_saved(socket),
+    do: socket |> clear_flash(:error) |> put_flash(:info, gettext("Saved."))
 
   defp reread(socket),
     do: KilnCMSWeb.RoleExpiry.reread(fn -> fetch(socket, socket.assigns.record.id) end)
@@ -235,14 +293,21 @@ defmodule KilnCMSWeb.InContextEditLive do
   # a client-authored body straight into the block without normalisation.
   def handle_event("update_block", %{"id" => id, "value" => value}, socket)
       when is_binary(id) and (is_binary(value) or is_map(value)) do
-    case block_target(socket, id) do
-      {index, field} ->
-        inputs = InlineEditing.put_block_field(socket.assigns.block_inputs, index, field, value)
-        {:noreply, socket |> assign(:block_inputs, inputs) |> mark_dirty()}
-
-      :error ->
-        {:noreply, socket}
+    case put_text(socket, id, value) do
+      {:ok, socket} -> {:reply, %{taken: true}, socket}
+      # A block that is no longer on the page.
+      :error -> {:reply, %{taken: true}, socket}
     end
+  end
+
+  # The text the browser sends again (`KilnCMSWeb.InlineResend`), and the order on
+  # screen.
+  def handle_event("resend_blocks", params, socket) do
+    {socket, taken} =
+      socket |> take_order(params["order"]) |> InlineResend.take(params, &put_text/3)
+
+    {:reply, %{taken: taken},
+     if(params["rejoined"] == true, do: show_taken(socket), else: socket)}
   end
 
   # Drag-and-drop reorder (the `Sortable` hook pushes the new order of block ids).
@@ -580,6 +645,44 @@ defmodule KilnCMSWeb.InContextEditLive do
     end
   end
 
+  defp put_text(socket, id, value) do
+    case block_target(socket, id) do
+      {index, field} ->
+        inputs = InlineEditing.put_block_field(socket.assigns.block_inputs, index, field, value)
+        {:ok, socket |> assign(:block_inputs, inputs) |> mark_dirty()}
+
+      :error ->
+        :error
+    end
+  end
+
+  # ── text sent again ─────────────────────────────────────────────────────────
+
+  defp take_order(socket, order) when is_list(order) do
+    with false <- order == Enum.map(socket.assigns.blocks, &to_string(&1.id)),
+         {:ok, socket} <- reordered(socket, order) do
+      mark_dirty(socket)
+    else
+      _as_it_was -> socket
+    end
+  end
+
+  defp take_order(socket, _order), do: socket
+
+  # The regions draw from `@blocks`, which otherwise follow the saved record.
+  defp show_taken(socket) do
+    blocks =
+      Enum.zip_with(socket.assigns.blocks, socket.assigns.block_inputs, fn
+        %{field: nil} = block, _input ->
+          block
+
+        %{field: field} = block, input ->
+          %{block | value: InlineEditing.input_value(input, field)}
+      end)
+
+    assign(socket, :blocks, blocks)
+  end
+
   # The id order that swaps block `id` with its neighbour in `dir` (`"up"`/down),
   # plus the target position, or nil if there's no neighbour that way.
   defp neighbor_swap(ids, id, dir) do
@@ -833,6 +936,9 @@ defmodule KilnCMSWeb.InContextEditLive do
     ~H"""
     <div
       id="in-context-edit-bar"
+      phx-hook="InlineUnsaved"
+      data-state={@save_state}
+      data-version={@record.lock_version}
       class="sticky top-0 z-40 -mx-4 mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-base-content/10 bg-base-100/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
     >
       <div class="flex items-center gap-2 text-sm">

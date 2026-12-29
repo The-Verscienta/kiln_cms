@@ -265,9 +265,9 @@ defmodule KilnCMSWeb.BillingController do
         {:ok, session}
 
       {:error, reason} ->
-        # Logged, never rendered: a provider error string can carry account
-        # details, and the member can do nothing with it.
-        Logger.error("billing: provider call failed: #{inspect(reason)}")
+        # Logged, never rendered: the member can do nothing with it. By its
+        # kind or status only: the provider's answer can carry account details.
+        Logger.error("billing: provider call failed: #{inspect(Billing.failure(reason))}")
         {:halted, fail(conn)}
     end
   end

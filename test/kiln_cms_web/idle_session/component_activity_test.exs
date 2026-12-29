@@ -16,11 +16,11 @@ defmodule KilnCMSWeb.IdleSession.ComponentActivityTest do
 
   @tracked {IdleSession, :tracked}
 
-  describe "component_event/1" do
+  describe "component_event/2" do
     test "tells a tracked LiveView about the person's event" do
       Process.put(@tracked, true)
 
-      assert IdleSession.component_event("mark-all-read") == :ok
+      assert IdleSession.component_event("mark-all-read")
       assert_received {:kiln_idle_component_activity}
     end
 
@@ -28,6 +28,13 @@ defmodule KilnCMSWeb.IdleSession.ComponentActivityTest do
       Process.put(@tracked, true)
 
       IdleSession.component_event("push_state")
+      refute_received {:kiln_idle_component_activity}
+    end
+
+    test "says nothing for one the page sends again after a hold" do
+      Process.put(@tracked, true)
+
+      assert IdleSession.component_event("ref_new_change", %{"_resent" => "true"})
       refute_received {:kiln_idle_component_activity}
     end
 

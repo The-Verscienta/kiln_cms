@@ -96,12 +96,14 @@ export const FieldConditions = {
     if (form) {
       form.addEventListener("input", this.onInput)
       form.addEventListener("change", this.onInput)
+      form.addEventListener("kiln:put-back", this.onInput)
     }
   },
   unbind() {
     if (this.form) {
       this.form.removeEventListener("input", this.onInput)
       this.form.removeEventListener("change", this.onInput)
+      this.form.removeEventListener("kiln:put-back", this.onInput)
     }
     this.form = null
   },

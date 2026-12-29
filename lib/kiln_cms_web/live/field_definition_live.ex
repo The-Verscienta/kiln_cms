@@ -90,6 +90,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Changes.ClearMultiple
   alias KilnCMS.CMS.Changes.ClearWidget
+  alias KilnCMS.CMS.Changes.SyncFieldValues
   alias KilnCMS.CMS.Computed
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.DynamicDefaults
@@ -823,6 +824,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         base: base,
         submitted: submitted,
         json_text?: json_text?(form),
+        formats?: formats?(form),
         lost: nil,
         changed?: false,
         running?: false
@@ -881,9 +883,13 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # A save that would convert stored values. An invalid one writes nothing, so
   # it is submitted at once to show its errors.
   defp retypes?(%{source: %AshPhoenix.Form{type: :update, valid?: true, source: changeset}}),
-    do: Ash.Changeset.changing_attribute?(changeset, :field_type)
+    do: SyncFieldValues.converts?(changeset)
 
   defp retypes?(_form), do: false
+
+  # Plain text made formatted, which keeps the type.
+  defp formats?(%{source: %{source: changeset}}),
+    do: not Ash.Changeset.changing_attribute?(changeset, :field_type)
 
   # Text that holds a JSON list or object converts to one that holds several
   # values only through `mix kiln.fields.convert`.
@@ -4884,41 +4890,58 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
   # `KilnCMS.CMS.PrivateFields`). Offered for the types that can be private;
   # a `:user` field always is, so it says so instead of asking.
   defp private_field(assigns) do
-    assigns = assign(assigns, :type, to_string(assigns.form[:field_type].value))
+    type = to_string(assigns.form[:field_type].value)
+
+    # A field another one copies may not turn private
+    # (`Validations.DefaultSource`): say so where it was asked for, for a
+    # person field too, which has no checkbox.
+    assigns =
+      assigns
+      |> assign(:type, type)
+      |> assign(:errors, Enum.map(assigns.form[:private].errors, &translate_error/1))
 
     ~H"""
-    <p :if={@type == "user"} id={@id} class="flex items-start gap-2 self-end text-sm">
-      <.icon name="hero-lock-closed" class="mt-0.5 size-4 text-base-content/60" />
-      <span>
-        {gettext("Private")}
-        <span class="block text-xs text-base-content/60">
-          {gettext("A person field is always private: only editors and admins see it.")}
+    <div :if={@type == "user" or @type in private_types()} class="self-end">
+      <p :if={@type == "user"} id={@id} class="flex items-start gap-2 text-sm">
+        <.icon name="hero-lock-closed" class="mt-0.5 size-4 text-base-content/60" />
+        <span>
+          {gettext("Private")}
+          <span class="block text-xs text-base-content/60">
+            {gettext("A person field is always private: only editors and admins see it.")}
+          </span>
         </span>
-      </span>
-    </p>
-    <label
-      :if={@type != "user" and @type in private_types()}
-      for={@id}
-      class="flex items-start gap-2 self-end text-sm"
-    >
-      <input type="hidden" name={@form[:private].name} value="false" />
-      <input
-        type="checkbox"
-        id={@id}
-        name={@form[:private].name}
-        value="true"
-        checked={@form[:private].value in [true, "true"]}
-        class="mt-0.5 size-4 rounded border border-base-content/30 accent-primary"
-      />
-      <span>
-        {gettext("Private")}
-        <span class="block text-xs text-base-content/60">
-          {gettext(
-            "Only editors and admins see the value. It is left out of the site, every API, feeds and search."
-          )}
+      </p>
+      <label
+        :if={@type != "user"}
+        for={@id}
+        class="flex items-start gap-2 text-sm"
+      >
+        <input type="hidden" name={@form[:private].name} value="false" />
+        <input
+          type="checkbox"
+          id={@id}
+          name={@form[:private].name}
+          value="true"
+          checked={@form[:private].value in [true, "true"]}
+          aria-invalid={@errors != [] && "true"}
+          aria-describedby={@errors != [] && "#{@id}-error"}
+          class="mt-0.5 size-4 rounded border border-base-content/30 accent-primary"
+        />
+        <span>
+          {gettext("Private")}
+          <span class="block text-xs text-base-content/60">
+            {gettext(
+              "Only editors and admins see the value. It is left out of the site, every API, feeds and search."
+            )}
+          </span>
         </span>
-      </span>
-    </label>
+      </label>
+      <div :if={@errors != []} id={"#{@id}-error"}>
+        <p :for={error <- @errors} class="mt-1 flex items-center gap-1.5 text-sm text-error">
+          <.icon name="hero-exclamation-circle" class="size-4" />{error}
+        </p>
+      </div>
+    </div>
     """
   end
 
@@ -6495,7 +6518,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       <.icon name="hero-arrow-path" class="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
       <div class="space-y-1">
         <p class="font-medium">
-          {gettext("Changing the type of %{label}…", label: @retype.label)}
+          <%= if @retype.formats? do %>
+            {gettext("Making %{label} formatted text…", label: @retype.label)}
+          <% else %>
+            {gettext("Changing the type of %{label}…", label: @retype.label)}
+          <% end %>
         </p>
         <p class="text-base-content/70">
           {gettext(
@@ -6526,7 +6553,11 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     >
       <p id={"#{@root}-title"} class="flex items-start gap-1.5 font-medium">
         <.icon name="hero-exclamation-triangle" class="mt-0.5 size-4 shrink-0 text-error" />
-        {gettext("Change the type of %{label}?", label: @retype.label)}
+        <%= if @retype.formats? do %>
+          {gettext("Make %{label} formatted text?", label: @retype.label)}
+        <% else %>
+          {gettext("Change the type of %{label}?", label: @retype.label)}
+        <% end %>
       </p>
       <p :if={@retype.changed?} id={"#{@root}-changed"} role="alert" class="text-warning-ink">
         {gettext(
@@ -6599,7 +6630,9 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           phx-click="retype_confirm"
           class="btn btn-sm btn-danger"
         >
-          {gettext("Change the type")}
+          {if @retype.formats?,
+            do: gettext("Make it formatted"),
+            else: gettext("Change the type")}
         </button>
         <button
           type="button"
@@ -6684,6 +6717,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       <.options_field form={@form} id={"#{@id}-options"} />
       <.default_field form={@form} />
       <.validation_field form={@form} id={"#{@id}-validation"} nested? />
+      <.text_format_field form={@form} id={"#{@id}-format"} />
       <%!-- A row's own editor input (#2673), and a connection's (#3944): the
             cards are those the row can draw (`FieldWidgets.allowed/1`). --%>
       <.widget_field form={@form} id={"#{@id}-widget"} />
@@ -6845,6 +6879,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           <form
             id={"#{@id}-#{row.index}-form"}
             phx-change="section_layout"
+            data-writes-at-once
             phx-auto-recover="ignore"
             class="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_14rem_14rem]"
           >

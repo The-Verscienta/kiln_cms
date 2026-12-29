@@ -206,6 +206,8 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
       |> apply_filter(filter, defs, ctx)
       |> apply_where(where, defs, ctx)
       |> apply_sort(sort, defs, ctx)
+      # A `_native` condition or sort token can name `custom_fields` itself.
+      |> KilnCMS.CMS.Preparations.MaskPrivateFields.refuse_built(context)
     end
   end
 
@@ -583,7 +585,7 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
             filter_in_values(value)
 
           "_native" ->
-            0
+            native_in_values(value)
 
           _field ->
             operand_in_values(value)
@@ -592,6 +594,48 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
   end
 
   defp filter_in_values(_other), do: 0
+
+  # A built-in filter is counted as it is spelt, before `Ash.Filter` parses
+  # it: every `in` list at any depth, under `and` / `or` / `not` and across a
+  # relationship. A column that is itself named `in` cannot hide a list, since
+  # only a list (or an indexed map, as a query string decodes one) counts.
+  defp native_in_values(map) when is_map(map) and not is_struct(map) do
+    Enum.reduce(map, 0, fn {key, value}, acc ->
+      acc + native_in_values(value) + native_in_operand(to_string(key), value)
+    end)
+  end
+
+  defp native_in_values(list) when is_list(list),
+    do: list |> Enum.map(&native_in_values/1) |> Enum.sum()
+
+  defp native_in_values(_other), do: 0
+
+  defp native_in_operand("in", list) when is_list(list), do: length(list)
+
+  defp native_in_operand("in", map) when is_map(map) and not is_struct(map) do
+    if indexed_map?(map), do: map_size(map), else: 0
+  end
+
+  defp native_in_operand(_key, _value), do: 0
+
+  defp indexed_map?(map), do: map_size(map) > 0 and Enum.all?(Map.keys(map), &position?/1)
+
+  @doc """
+  Whether a map's `key` is a position in a list, as a query string spells one:
+  a whole number, signed or not. Only its digits are looked at. A key is a
+  client's and can be megabytes long, and making an integer of one takes worse
+  than linear time.
+  """
+  @spec position?(term()) :: boolean()
+  def position?(key) do
+    case to_string(key) do
+      <<sign, digits::binary>> when sign in [?+, ?-] -> digits?(digits)
+      digits -> digits?(digits)
+    end
+  end
+
+  defp digits?(<<digit, rest::binary>>) when digit in ?0..?9, do: rest == "" or digits?(rest)
+  defp digits?(_other), do: false
 
   # The `in` operand among one field's operators (or one `customWhere` kind's).
   defp operand_in_values(condition) when is_map(condition) and not is_struct(condition) do
@@ -1120,6 +1164,29 @@ defmodule KilnCMS.CMS.Preparations.CustomFieldQuery do
     # a configured, pattern-checked name (or none), so it is built directly.
     {:ok, fragment} = Ash.Query.Function.Fragment.new(args)
     fragment
+  end
+
+  # --- the `in` value cap, for callers that count beside it ----------------------
+
+  @doc """
+  The most `in` values one `custom_filter` or one `custom_where` holds in all.
+  """
+  @spec max_in_values() :: pos_integer()
+  def max_in_values, do: @max_in_values
+
+  @doc """
+  The `in` values a read's cast arguments hold on custom fields: those of
+  `custom_filter` and of `custom_where` together, groups included, counted as
+  the cap above counts each. The `in` values of a `_native` map are among
+  `custom_filter`'s.
+
+  `KilnCMSWeb.GraphqlLimits.SubscriptionFilter` asks for `custom_where`'s alone
+  and counts `custom_filter`'s itself, `_native` included.
+  """
+  @spec in_value_count(map()) :: non_neg_integer()
+  def in_value_count(arguments) when is_map(arguments) do
+    filter_in_values(Map.get(arguments, :custom_filter)) +
+      where_in_values(Map.get(arguments, :custom_where))
   end
 
   # --- containment (index-matchable equality) ---------------------------------

@@ -1330,6 +1330,358 @@ defmodule KilnCMS.Backups.ImporterTest do
     end
   end
 
+  describe "an empty checksum sidecar (#4099)" do
+    @side "20260801-031700"
+    @empty_sidecar "empty checksum sidecar"
+
+    # Each kind of backup `restore.sh` refuses beside a 0-byte sidecar, and
+    # the sidecar that repairs it.
+    defp data!(dir, :db), do: put(dir, :db, @side)
+    defp data!(dir, :single), do: put(dir, :media, @side)
+    defp data!(dir, :parts), do: for(n <- 1..2, do: put_part(dir, @side, n))
+
+    defp kind(:db), do: :db
+    defp kind(_media), do: :media
+
+    defp good_sidecar!(dir, shape, age \\ 60) do
+      names =
+        case shape do
+          :db -> ["kiln-db-#{@side}.dump"]
+          :single -> ["kiln-media-#{@side}.tar.gz"]
+          :parts -> for n <- 1..2, do: Artifact.part_name(@side, n)
+        end
+
+      put_sidecar(dir, kind(shape), @side, Enum.map_join(names, &"#{@hex_a}  #{&1}\n"), age)
+    end
+
+    # Imported while its sidecar was good, as an older release would have
+    # imported it beside the empty one.
+    defp imported_good!(dir, shape) do
+      data!(dir, shape)
+      good_sidecar!(dir, shape)
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{status: :succeeded} = run = run!(@side)
+      run
+    end
+
+    for shape <- [:db, :single, :parts] do
+      @shape shape
+
+      test "#{shape}: imported as failed, and as good again once repaired", %{dir: dir} do
+        data!(dir, @shape)
+        put_sidecar(dir, kind(@shape), @side, "")
+
+        assert {:ok, %{imported: 1}} = Importer.run()
+        assert %{status: :failed, error: @empty_sidecar} = before = run!(@side)
+
+        # Nothing to do while it stays empty.
+        assert {:ok, %{imported: 0, reevaluated: 0}} = Importer.run()
+        assert run!(@side) == before
+
+        good_sidecar!(dir, @shape)
+        assert {:ok, %{reevaluated: 1, failed: 0}} = Importer.run()
+        assert %{status: :succeeded, error: nil} = run = run!(@side)
+        assert run.artifacts == before.artifacts
+        assert run.finished_at == before.finished_at
+        assert List.last(run.log).message =~ "was repaired"
+
+        assert {:ok, %{reevaluated: 0}} = Importer.run()
+        assert run!(@side).updated_at == run.updated_at
+      end
+
+      test "#{shape}: a row already recorded as good is judged again, once", %{dir: dir} do
+        before = imported_good!(dir, @shape)
+        put_sidecar(dir, kind(@shape), @side, "")
+
+        assert {:ok, %{reevaluated: 1, imported: 0, failed: 0}} = Importer.run()
+
+        assert %{status: :failed, error: @empty_sidecar, origin: :imported} = run = run!(@side)
+        assert run.id == before.id
+        assert run.artifacts == before.artifacts
+        assert run.finished_at == before.finished_at
+        assert length(run.log) == length(before.log) + 1
+        assert %{level: :error, message: "Judged again: " <> _} = List.last(run.log)
+
+        assert {:ok, %{reevaluated: 0}} = Importer.run()
+        assert run!(@side).updated_at == run.updated_at
+      end
+    end
+
+    test "a manifest that says ok doesn't excuse it, then or later", %{dir: dir} do
+      put(dir, :db, @side)
+      sidecar = put_sidecar(dir, :db, @side, "")
+      manifest!(dir, covering(@side, offsite: "r2:kiln"))
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{status: :failed, error: @empty_sidecar} = run!(@side)
+
+      # What the manifest recorded survives a repair after it is gone.
+      File.rm!(Manifest.path(dir))
+      File.rm!(sidecar)
+      good_sidecar!(dir, :db)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :succeeded, artifacts: [db]} = run!(@side)
+      assert db.verified
+      assert db.destinations["rclone:r2:kiln"]["status"] == "ok"
+
+      manifest!(dir, covering(@side, []))
+      put_sidecar(dir, :db, @side, "")
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :failed, error: @empty_sidecar} = run!(@side)
+    end
+
+    test "it no longer counts in the backup status", %{dir: dir} do
+      # Good for the status means verified, which only a manifest tells.
+      manifest!(dir, covering(@side, []))
+      imported_good!(dir, :db)
+      assert %{last_good: %{at: _}} = Backups.status().components.db
+
+      put_sidecar(dir, :db, @side, "")
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+
+      # Not through the manifest either, which still says ok.
+      assert %Manifest{ok: true} = Manifest.read(dir)
+      assert %{last_good: nil, failed?: true, stale?: true} = Backups.status().components.db
+
+      # Nor after a repair that `restore.sh` refuses as well.
+      put_sidecar(dir, :db, @side, "#{@hex_a}  /srv/backups/db/kiln-db-#{@side}.dump\n")
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert %{last_good: nil, failed?: true, stale?: true} = Backups.status().components.db
+
+      good_sidecar!(dir, :db)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{last_good: %{at: _}, failed?: false} = Backups.status().components.db
+    end
+
+    test "a row the application owns is left alone, whatever its status", %{dir: dir} do
+      data!(dir, :db)
+      put_sidecar(dir, :db, @side, "")
+      app = Backups.start_run!(%{stamp: @side, trigger: "manual"}, actor: Backups.system())
+      app = Backups.finish_run!(app, %{components: [:db]}, actor: Backups.system())
+
+      assert {:ok, %{reevaluated: 0, imported: 0}} = Importer.run()
+      assert %{status: :succeeded, origin: :app} = run!(@side)
+      assert run!(@side).updated_at == app.updated_at
+
+      # The action refuses it too, not only the importer's read.
+      assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{}]}} =
+               Backups.reevaluate_interrupted_run(
+                 app,
+                 %{status: :failed, error: @empty_sidecar},
+                 actor: Backups.system()
+               )
+
+      # Nor a failed one of the application's with that very error.
+      failed =
+        Backups.start_run!(%{stamp: "20260802-031700", trigger: "manual"},
+          actor: Backups.system()
+        )
+
+      failed = Backups.fail_run!(failed, %{error: @empty_sidecar}, actor: Backups.system())
+      put(dir, :db, "20260802-031700")
+
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!("20260802-031700").updated_at == failed.updated_at
+    end
+
+    test "the action lets only these moves through, and only status and error", %{dir: dir} do
+      good = imported_good!(dir, :db)
+
+      for attrs <- [
+            %{status: :failed, error: "another reason"},
+            %{status: :failed, error: @empty_sidecar, artifacts: []},
+            %{status: :failed, error: @empty_sidecar, components: [:media]},
+            %{status: :failed, error: @empty_sidecar, finished_at: DateTime.utc_now()}
+          ] do
+        assert {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{}]}} =
+                 Backups.reevaluate_interrupted_run(good, attrs, actor: Backups.system())
+      end
+
+      assert run!(@side) == good
+    end
+
+    test "a row marked pruned keeps its marks", %{dir: dir} do
+      run = imported_good!(dir, :db)
+      at = "2026-08-02T03:00:00Z"
+
+      Backups.mark_run_pruned!(run, %{names: ["kiln-db-#{@side}.dump"], key: "local", at: at},
+        actor: Backups.system()
+      )
+
+      put_sidecar(dir, :db, @side, "")
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :failed, artifacts: [db]} = run!(@side)
+      assert db.destinations["local"] == %{"status" => "pruned", "at" => at}
+    end
+
+    test "a missing sidecar changes nothing: good for a dump or a single archive", %{dir: dir} do
+      for shape <- [:db, :single], do: data!(dir, shape)
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{status: :succeeded} = before = run!(@side)
+
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!(@side) == before
+    end
+
+    test "deleting the empty sidecar repairs a dump, never a part set", %{dir: dir} do
+      data!(dir, :parts)
+      sidecar = put_sidecar(dir, :media, @side, "")
+      assert {:ok, %{imported: 1}} = Importer.run()
+      before = run!(@side)
+
+      # Still that error, so writing the sidecar anew later repairs it.
+      File.rm!(sidecar)
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!(@side) == before
+
+      good_sidecar!(dir, :parts)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+
+      other = "20260802-031700"
+      put(dir, :db, other)
+      sidecar = put_sidecar(dir, :db, other, "")
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{status: :failed} = run!(other)
+
+      File.rm!(sidecar)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :succeeded} = run!(other)
+    end
+
+    test "a sidecar restore.sh would still refuse, or a fresh one, is no repair", %{dir: dir} do
+      data!(dir, :parts)
+      put_sidecar(dir, :media, @side, "")
+      assert {:ok, %{imported: 1}} = Importer.run()
+      before = run!(@side)
+
+      for contents <- ["\n", "garbage\n", "#{@hex_a}  #{Artifact.part_name(@side, 1)}\n"] do
+        put_sidecar(dir, :media, @side, contents)
+        assert {:ok, %{reevaluated: 0}} = Importer.run()
+        assert run!(@side) == before
+      end
+
+      good_sidecar!(dir, :parts, 5)
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      good_sidecar!(dir, :parts, 11)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+    end
+
+    test "not repaired while a file of a component is gone, or a .partial is there",
+         %{dir: dir} do
+      dump = data!(dir, :db)
+      data!(dir, :single)
+      put_sidecar(dir, :media, @side, "")
+      assert {:ok, %{imported: 1}} = Importer.run()
+      before = run!(@side)
+      assert before.components == [:db, :media]
+      good_sidecar!(dir, :single)
+
+      File.rename!(dump, dump <> ".partial")
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      File.rename!(dump <> ".partial", dump <> ".away")
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!(@side) == before
+
+      File.rename!(dump <> ".away", dump)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+    end
+
+    test "a sidecar emptied minutes ago may still be being written", %{dir: dir} do
+      before = imported_good!(dir, :db)
+      put_sidecar(dir, :db, @side, "", 5)
+
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!(@side) == before
+    end
+
+    test "an empty sidecar of a kind the stamp has no file of doesn't count", %{dir: dir} do
+      data!(dir, :db)
+      put_sidecar(dir, :media, @side, "")
+
+      assert {:ok, %{imported: 1}} = Importer.run()
+      assert %{status: :succeeded, components: [:db]} = before = run!(@side)
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+      assert run!(@side) == before
+    end
+
+    test "an Interrupted row that finished beside one fails over it, then is repaired",
+         %{dir: dir} do
+      {_before, partial} = interrupted_db!(dir)
+      File.rm!(partial)
+      put_sidecar(dir, :db, @late, "")
+      manifest!(dir, covering(@late, []))
+
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :failed, error: @empty_sidecar} = run = run!(@late)
+      assert List.last(run.log).message =~ "but a checksum sidecar is empty"
+      assert {:ok, %{reevaluated: 0}} = Importer.run()
+
+      db_sidecar!(dir, @late)
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+      assert %{status: :succeeded} = run!(@late)
+    end
+
+    # The script's own check, cut out of it, against what the importer takes.
+    test "takes for a repair exactly what restore.sh calls well formed", %{dir: dir} do
+      data!(dir, :db)
+      put_sidecar(dir, :db, @side, "")
+      assert {:ok, %{imported: 1}} = Importer.run()
+
+      name = "kiln-db-#{@side}.dump"
+      upper = String.duplicate("A", 64)
+
+      verdicts =
+        for contents <- [
+              "#{@hex_a}  #{name}\n",
+              "#{@hex_a}  #{name}",
+              "#{@hex_a} *#{name}\n",
+              "#{upper}  #{name}\n",
+              "\n",
+              "#{@hex_a}  #{name}\n\n",
+              "\n#{@hex_a}  #{name}\n",
+              "#{@hex_a} #{name}\n",
+              "#{@hex_a}  db/#{name}\n",
+              "#{@hex_a}\t#{name}\n",
+              "#{String.slice(@hex_a, 1..-1//1)}  #{name}\n"
+            ] do
+          path = put_sidecar(dir, :db, @side, contents)
+
+          script = """
+          eval "$(sed -n '/^sidecar_well_formed() {/,/^}/p' scripts/restore.sh)"
+          sidecar_well_formed "$1"
+          """
+
+          {_out, status} =
+            System.cmd("bash", ["-c", script, "bash", path], stderr_to_stdout: true)
+
+          assert {:ok, %{reevaluated: taken}} = Importer.run()
+          assert taken == if(status == 0, do: 1, else: 0), inspect(contents)
+
+          # Back to the refused row for the next one.
+          put_sidecar(dir, :db, @side, "")
+          assert {:ok, _} = Importer.run()
+          assert %{status: :failed} = run!(@side)
+          status
+        end
+
+      assert Enum.take(verdicts, 4) == [0, 0, 0, 0]
+      assert Enum.all?(Enum.drop(verdicts, 4), &(&1 == 1))
+    end
+
+    test "a write that fails is backed off like an import", %{dir: dir} do
+      before = imported_good!(dir, :db)
+      put_sidecar(dir, :db, @side, "")
+      refuse = fn _run, _attrs -> {:error, :boom} end
+
+      assert {:ok, %{reevaluated: 0, failed: 1}} = Importer.run(dir, reevaluate: refuse)
+      assert {:ok, %{failed: 0, deferred: 1}} = Importer.run(dir, reevaluate: refuse)
+      assert run!(@side) == before
+
+      Importer.reset_failures()
+      assert {:ok, %{reevaluated: 1}} = Importer.run()
+    end
+  end
+
   describe "failure" do
     test "an unreadable directory is an error, not a raise", %{dir: dir} do
       File.chmod!(Path.join(dir, "db"), 0o000)

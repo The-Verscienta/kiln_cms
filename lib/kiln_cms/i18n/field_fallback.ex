@@ -102,13 +102,22 @@ defmodule KilnCMS.I18n.FieldFallback do
   """
   @spec inherited_values(struct(), keyword()) :: map()
   def inherited_values(record, opts \\ []) do
-    {filled, inherited} = fill(record, opts)
+    definitions =
+      Keyword.get_lazy(opts, :definitions, fn ->
+        FieldLocalization.definitions(record, Keyword.get(opts, :actor, system_actor()))
+      end)
+
+    {filled, inherited} = fill(record, Keyword.put(opts, :definitions, definitions))
 
     inherited
     |> Map.delete("blocks")
     |> Map.new(fn
       {"custom_fields", fields} ->
-        values = Map.get(filled, :custom_fields) || %{}
+        # Served as the record's own values are (`CleanFormattedText`).
+        values =
+          (Map.get(filled, :custom_fields) || %{})
+          |> Map.take(Map.keys(fields))
+          |> KilnCMS.CMS.FormattedValues.sanitize(definitions)
 
         {"custom_fields",
          Map.new(fields, fn {name, locale} ->

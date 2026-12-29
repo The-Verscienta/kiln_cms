@@ -11,7 +11,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockOps do
   """
 
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, put_flash: 3]
+  import KilnCMSWeb.AccessHold, only: [attach_hook: 4]
+  import Phoenix.LiveView, only: [put_flash: 3]
 
   import KilnCMSWeb.ContentEditor.BlockParams
 

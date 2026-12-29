@@ -57,7 +57,13 @@ defmodule KilnCMSWeb.ConsoleNav do
     # demoted (or promoted) by an org membership sees the nav for that tier.
     # The tier only picks which links render; every action behind them
     # re-authorizes against the real org, so a wrong answer here is cosmetic.
-    role = Scoping.effective_tier(user, org || KilnCMS.Accounts.default_org_id())
+    # One that can't be read gives the links that ask for no tier: this runs while a
+    # page is drawn, where nothing could hold the page (`KilnCMSWeb.AccessHold`).
+    role =
+      case Scoping.fetch_tier(user, org || KilnCMS.Accounts.default_org_id()) do
+        {:ok, tier} -> tier
+        {:error, _unreadable} -> :none
+      end
 
     # The instance-wide consoles gate their pages on the GLOBAL role
     # (#419/#1160), not on the per-org tier above. A per-org admin passes

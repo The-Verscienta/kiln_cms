@@ -559,6 +559,11 @@ msgstr ""
 msgid "every value needs a key"
 msgstr ""
 
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "has a character in its path or query that must be percent-encoded"
+msgstr ""
+
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
 msgid "has a repeated key (%{key})"

@@ -36,6 +36,19 @@ defmodule Kiln.ImageBackend do
   whichever backend is configured today. A site that brought its own bucket
   (#1559) keeps its images there: the backend is an operator choice.
 
+  ## Errors
+
+  Answer `{:error, reason}` with an atom (`:quota_exceeded`) or a tagged tuple
+  (`{:http_status, 429}`). Kiln logs a reason and keeps it in a job's error, so
+  it drops what could quote a request: any text, a response's body, and what a
+  client's error holds beyond its kind. Of a tuple it keeps the tag, a status
+  or an atom beside it. A reason that is only a string is logged as
+  `:unnamed_error`. `check/0` is the exception: its reason is a sentence for
+  the operator, and is shown as it is, so put no credential in it.
+
+  Prefer answering an error to raising one: of an exception, Kiln keeps an HTTP
+  client's own message, or the kind.
+
   ## Sizes and formats
 
   `render_url/2` is the point of a backend. When it answers `{:ok, url}`:

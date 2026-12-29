@@ -558,6 +558,11 @@ msgstr "la fin doit être une date et une heure comme 2026-03-15T19:00"
 msgid "every value needs a key"
 msgstr "chaque valeur doit avoir une clé"
 
+#: lib/kiln_cms/webhooks/safe_url.ex
+#, elixir-autogen, elixir-format
+msgid "has a character in its path or query that must be percent-encoded"
+msgstr "contient dans son chemin ou sa requête un caractère qui doit être encodé en pourcentage"
+
 #: lib/kiln_cms/cms/field_types/key_value.ex
 #, elixir-autogen, elixir-format
 msgid "has a repeated key (%{key})"

@@ -16,9 +16,13 @@ defmodule KilnCMSWeb.AdminAllowlistConfirmation do
   a missing token included, is `:error`, and the confirm is refused.
 
   `:unseen` is a socket that cannot see its client (`KilnCMSWeb.Plugs.ClientIp`,
-  `socket_client/2`), where the console's gate relies on the HTTP address
-  alone. It is signed like an address, so it cannot be claimed by leaving
-  something out. A page that is not connected yet has seen nothing and must not
+  `socket_access/2`), where the console's gate relies on the HTTP address
+  alone. `:refused` is one whose handshake shows the client can't be told, which
+  that gate refuses under any list, and so the confirm does too. Both are signed
+  like an address, so neither can be claimed by leaving something out. A
+  release that signs no `:refused` says `:unseen` for it (its tokens stay
+  readable here for the 10 minutes they last), and one that does not know the
+  word fails the confirm. A page that is not connected yet has seen nothing and must not
   mint one.
   """
 
@@ -26,16 +30,15 @@ defmodule KilnCMSWeb.AdminAllowlistConfirmation do
 
   @salt "admin allowlist confirmation"
 
-  @type seen :: :inet.ip_address() | :unseen
+  @type seen :: :inet.ip_address() | :unseen | :refused
 
   @doc "The token for `user_id` confirming the list saved at `pending_at` on `org_id`."
-  @spec sign(Ash.UUID.t(), Ash.UUID.t(), DateTime.t(), :inet.ip_address() | nil, keyword()) ::
-          String.t()
-  def sign(user_id, org_id, %DateTime{} = pending_at, socket_ip, opts \\ []) do
+  @spec sign(Ash.UUID.t(), Ash.UUID.t(), DateTime.t(), seen(), keyword()) :: String.t()
+  def sign(user_id, org_id, %DateTime{} = pending_at, seen, opts \\ []) do
     Phoenix.Token.sign(
       KilnCMSWeb.Endpoint,
       @salt,
-      {binding(user_id, org_id, pending_at), socket_ip || :unseen},
+      {binding(user_id, org_id, pending_at), seen},
       opts
     )
   end

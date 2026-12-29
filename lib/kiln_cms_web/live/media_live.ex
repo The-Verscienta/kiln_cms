@@ -17,7 +17,7 @@ defmodule KilnCMSWeb.MediaLive do
 
   alias KilnCMS.CMS
   alias KilnCMS.Media
-  alias KilnCMS.Media.{Derivatives, Ingest, VariantFiles}
+  alias KilnCMS.Media.{Derivatives, Ingest, PublicCopyRemoval, VariantFiles}
   alias KilnCMS.MediaKind
   alias KilnCMS.Storage
   alias KilnCMS.Unsplash
@@ -390,6 +390,25 @@ defmodule KilnCMSWeb.MediaLive do
     end
   end
 
+  # Another round of deleting the public files an item used before it was
+  # restricted (`PublicCopyRemoval`). The job reads and writes as the media
+  # pipeline, so whether this person may ask is decided here, on each click,
+  # on the row as it is now (`retriable_item/2`).
+  def handle_event("retry_public_copy_removal", params, socket) do
+    with {:ok, item} <- retriable_item(socket, params),
+         :ok <- PublicCopyRemoval.retry(item) do
+      {:noreply,
+       put_flash(
+         socket,
+         :info,
+         gettext("Trying again to delete the earlier public copy. Reopen the item in a minute.")
+       )}
+    else
+      _refused_or_failed ->
+        {:noreply, put_flash(socket, :error, gettext("Couldn't try again."))}
+    end
+  end
+
   def handle_event("show_trash", _params, socket) do
     actor = socket.assigns.actor
 
@@ -614,7 +633,7 @@ defmodule KilnCMSWeb.MediaLive do
   # says which files made it. Report every file as failed and let the library
   # refresh show what did land.
   def handle_async(:ingest_uploads, {:exit, reason}, socket) do
-    Logger.error("media upload batch crashed: #{inspect(reason)}")
+    Logger.error("media upload batch crashed: #{KilnCMS.FetchError.describe(reason)}")
     refs = socket.assigns.processing_refs
 
     results =
@@ -759,7 +778,10 @@ defmodule KilnCMSWeb.MediaLive do
         {ref, name, result}
 
       {:exit, reason}, {ref, name, _path} ->
-        Logger.error("media upload ingest of #{inspect(name)} crashed: #{inspect(reason)}")
+        Logger.error(
+          "media upload ingest of #{inspect(name)} crashed: #{KilnCMS.FetchError.describe(reason)}"
+        )
+
         {ref, name, {:error, :create_failed}}
     end)
   end
@@ -811,7 +833,7 @@ defmodule KilnCMSWeb.MediaLive do
       {:error, reason} ->
         Logger.error(
           "Purged media #{item.id} left its private blob #{key} behind in " <>
-            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
+            "#{Storage.describe(item, :private)}: #{inspect(Storage.strip_error(reason))}"
         )
     end
   end
@@ -866,6 +888,37 @@ defmodule KilnCMSWeb.MediaLive do
           if stale?(error), do: stale_media_message(socket, item, failed), else: failed
 
         put_flash(socket, :error, message)
+    end
+  end
+
+  # The item "Try again" is asked for, read again as this person.
+  #
+  # From the trash (the click names the item): the trash's own read, which is
+  # the admin's alone, so reading the row is the permission.
+  #
+  # From the drawer: the library's read, and then the write that restricts an
+  # item, which is what left the files behind.
+  defp retriable_item(socket, %{"id" => id}) when is_binary(id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    with id when not is_nil(id) <- parse_uuid(id),
+         {:ok, [item]} <-
+           CMS.list_trashed_media_items(actor: actor, tenant: org, query: [filter: [id: id]]) do
+      {:ok, item}
+    else
+      _none -> :error
+    end
+  end
+
+  defp retriable_item(socket, _params) do
+    %{actor: actor, current_org: org, selected: selected} = socket.assigns
+
+    with %{id: id} <- selected,
+         {:ok, item} <- CMS.get_media_item(id, actor: actor, tenant: org),
+         true <- CMS.can_update_media_item?(actor, item, tenant: org) do
+      {:ok, item}
+    else
+      _none -> :error
     end
   end
 
@@ -969,6 +1022,22 @@ defmodule KilnCMSWeb.MediaLive do
   end
 
   defp image?(item), do: MediaKind.of(item.content_type) == :image
+
+  # Public files the item used before it was restricted that are not deleted
+  # yet (`MediaItem.leftover_public_keys`).
+  defp still_public?(%{leftover_public_keys: [_ | _]}), do: true
+  defp still_public?(_item), do: false
+
+  # Where each of them can still be fetched. A store that can't be resolved
+  # can't say its address, so the file is named by its key.
+  defp earlier_public_addresses(%{leftover_public_keys: [_ | _] = keys} = item) do
+    case Storage.locate(item) do
+      {:ok, site} -> Enum.map(keys, &Storage.url(&1, site))
+      {:error, _reason} -> keys
+    end
+  end
+
+  defp earlier_public_addresses(_item), do: []
 
   # #822 narrowed the alt field to images, but a non-image row can already
   # carry an `alt` — it was unconditional before, `Ingest` takes it as an
@@ -1130,6 +1199,7 @@ defmodule KilnCMSWeb.MediaLive do
     # Best-effort: a filter dropdown must not stop the library from rendering
     # — but a silent [] would also hide a real regression forever, so say so.
     error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
       Logger.warning("media library uploader options unavailable: #{Exception.message(error)}")
       []
   end
@@ -1147,11 +1217,13 @@ defmodule KilnCMSWeb.MediaLive do
   # delete affects. Best-effort: the count is context, and an unreadable
   # reference graph must not stop the library from rendering — but the failure
   # is logged, because an empty map renders exactly like "nothing is used" and
-  # a silent one would hide that the check never ran.
+  # a silent one would hide that the check never ran. Not when the person's access
+  # can't be read: the page waits then, rather than offer a delete without this.
   defp usage_counts(items, org_id, actor) do
     KilnCMS.Firing.References.usage_counts(tenant_id(org_id), Enum.map(items, & &1.id), actor)
   rescue
     error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
       Logger.warning("media usage counts unavailable: #{inspect(error)}")
       %{}
   end
@@ -1344,8 +1416,14 @@ defmodule KilnCMSWeb.MediaLive do
   # (`assign_selected(socket, nil)`), where a flag set for the item being
   # closed used to survive and then be spent re-reading whichever item the
   # editor opened next.
-  defp put_selected(socket, item),
-    do: socket |> assign(:selected, item) |> assign(:selected_stale?, false)
+  defp put_selected(socket, item) do
+    socket
+    |> assign(:selected, item)
+    |> assign(:selected_stale?, false)
+    # Resolved here, once per item, not by the template on every render: it
+    # can be a read of the site's storage profile.
+    |> assign(:earlier_public_addresses, earlier_public_addresses(item))
+  end
 
   # A write that didn't load tags (focal point, transform) hands back a struct
   # whose `tags` is `%Ash.NotLoaded{}` — carry the drawer's already-loaded list
@@ -1386,7 +1464,25 @@ defmodule KilnCMSWeb.MediaLive do
         socket
         |> put_selected(nil)
         |> assign(:usages, empty_usages())
-        |> put_flash(:error, gettext("That item no longer exists."))
+        |> missing_selection(id)
+    end
+  end
+
+  # A link to an item that is in the trash (a notice about its earlier public
+  # copy, say) opens the trash, where the item is, for someone who may see it:
+  # the trash's read is the admin's alone.
+  defp missing_selection(socket, id) do
+    %{actor: actor, current_org: org} = socket.assigns
+
+    with id when not is_nil(id) <- parse_uuid(id),
+         {:ok, [_trashed]} <-
+           CMS.list_trashed_media_items(actor: actor, tenant: org, query: [filter: [id: id]]) do
+      socket
+      |> assign(:view, :trash)
+      |> assign(:trashed, list_trashed(actor, org))
+      |> put_flash(:info, gettext("That item is in the trash."))
+    else
+      _none -> put_flash(socket, :error, gettext("That item no longer exists."))
     end
   end
 
@@ -1402,6 +1498,7 @@ defmodule KilnCMSWeb.MediaLive do
     KilnCMS.Firing.References.usages(tenant_id(org_id), item.id, actor)
   rescue
     error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
       Logger.warning("media usage list unavailable for #{item.id}: #{inspect(error)}")
       empty_usages()
   end
@@ -2155,6 +2252,17 @@ defmodule KilnCMSWeb.MediaLive do
                   >
                     {gettext("Gated")}
                   </span>
+                  <span
+                    :if={still_public?(item)}
+                    class="rounded bg-error/15 px-1 py-px text-[9px] font-semibold uppercase text-error-ink"
+                    title={
+                      gettext(
+                        "The public copy it had before it was restricted could not be deleted and can still be fetched"
+                      )
+                    }
+                  >
+                    {gettext("Still public")}
+                  </span>
                   <%!-- `decorative` clears the warning (#403): an editor who has
                         correctly marked a divider must not watch the badge stay
                         lit, or they learn to ignore it on the images that
@@ -2208,6 +2316,7 @@ defmodule KilnCMSWeb.MediaLive do
         usages={@usages}
         tag_options={@tag_options}
         uploader={uploader_name(@uploader_options, @selected.uploaded_by_id)}
+        earlier_public_addresses={@earlier_public_addresses}
       />
     </Layouts.console>
     """
@@ -2366,6 +2475,29 @@ defmodule KilnCMSWeb.MediaLive do
               >{Calendar.strftime(item.updated_at, "%Y-%m-%d %H:%M")} UTC</time>
             </p>
           </div>
+          <%!-- The trash has no drawer, so an item whose earlier public copy
+               is left says so, and offers the retry, on its row. --%>
+          <span
+            :if={still_public?(item)}
+            class="rounded bg-error/15 px-1 py-px text-[9px] font-semibold uppercase text-error-ink"
+            title={
+              gettext(
+                "The public copy it had before it was restricted could not be deleted and can still be fetched"
+              )
+            }
+          >
+            {gettext("Still public")}
+          </span>
+          <button
+            :if={still_public?(item)}
+            type="button"
+            phx-click="retry_public_copy_removal"
+            phx-value-id={item.id}
+            phx-disable-with={gettext("Trying…")}
+            class="btn btn-sm btn-default"
+          >
+            {gettext("Try again")}
+          </button>
           <button
             type="button"
             phx-click="restore"
@@ -2395,6 +2527,7 @@ defmodule KilnCMSWeb.MediaLive do
   attr :usages, :map, required: true
   attr :tag_options, :list, required: true
   attr :uploader, :string, default: nil
+  attr :earlier_public_addresses, :list, default: []
 
   # Detail drawer for a single media item: preview, metadata, copyable URL,
   # an alt-text / caption editor (accessibility + SEO), and tags (#1316).
@@ -2429,6 +2562,42 @@ defmodule KilnCMSWeb.MediaLive do
               style={"left: #{(@item.focal_x || 0.5) * 100}%; top: #{(@item.focal_y || 0.5) * 100}%"}
             />
           </div>
+        </div>
+        <%!-- An item whose public files from before it was restricted Kiln
+             could not delete (`KilnCMS.Media.PublicCopyRemoval`): the
+             restriction is not in effect for anyone who has the old address,
+             so it is the first thing the drawer says. Worded for an item that
+             was made public again since, too. --%>
+        <div
+          :if={still_public?(@item)}
+          id="media-still-public"
+          class="mt-4 rounded-lg border border-error/40 bg-error/10 p-4 text-sm"
+          role="alert"
+        >
+          <p class="font-medium text-error-ink">
+            {gettext("An earlier public copy of this file is still reachable")}
+          </p>
+          <p class="mt-1">
+            {gettext(
+              "Kiln could not delete the public copy this file had before it was restricted to an audience. Anyone who has its old address can still fetch it there:"
+            )}
+          </p>
+          <ul class="mt-2 space-y-1 font-mono text-xs">
+            <li :for={address <- @earlier_public_addresses} class="break-all">{address}</li>
+          </ul>
+          <p class="mt-2 text-base-content/70">
+            {gettext(
+              "Kiln tries again for a few hours and then stops. If this stays, check that the media storage is reachable and try again, or delete these files from the storage by hand."
+            )}
+          </p>
+          <button
+            type="button"
+            phx-click="retry_public_copy_removal"
+            phx-disable-with={gettext("Trying…")}
+            class="btn btn-sm btn-default mt-3"
+          >
+            {gettext("Try again")}
+          </button>
         </div>
         <%!-- A quarantined A/V upload (#1122): its metadata strip is still
              pending, its bytes are in private storage and the stream route
@@ -2660,6 +2829,7 @@ defmodule KilnCMSWeb.MediaLive do
             :if={addable_tags(@tag_options, @item) != []}
             id="media-detail-tag-form"
             phx-change="item_tag"
+            data-writes-at-once
             phx-auto-recover="ignore"
             class="mt-2"
           >

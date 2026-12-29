@@ -776,6 +776,8 @@ defmodule Kiln.Updates do
     |> Keyword.merge(target)
     |> Keyword.merge(req_options())
     |> Req.request()
+    # Logged and cached; the feed's URL is the operator's own.
+    |> KilnCMS.FetchError.strip_result()
     |> follow_same_origin(Keyword.fetch!(target, :url), accept, redirects_left)
   end
 

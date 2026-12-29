@@ -372,6 +372,14 @@ Formatting is protected but not free: a returned file can move an inline code
 around a sentence, and a code it drops takes its mark with it. Marks the file
 invents are filtered out rather than stored dangling.
 
+**If an import stops halfway**, for example with "We couldn't check your access for
+a moment", import the same file again. A file with several documents is applied one
+document at a time, so the first ones may already be stored and no report says
+which. The second import finds the drafts the first one created, writes nothing
+where the text already matches, and reports every document. If somebody edited one
+of those translations in between, it gets the text of the file again, as with any
+import; its version history keeps the edit.
+
 Applying a file moves the target's `updated_at`, so the document stops
 reporting as *Outdated*. Staleness is document-level here by design — Kiln
 does not track it per unit, and an import cannot invent that.

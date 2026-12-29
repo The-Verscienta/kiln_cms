@@ -406,7 +406,9 @@ defmodule KilnCMS.CMS.FormSubmission do
     # trimmed and lowercased. nil when it filled none. Set on create by
     # `Changes.EnforceFormEntryLimits`, and stored so the count reads an
     # index instead of every entry's `data`; an entry keeps the address it
-    # was counted under when the form's fields change later. Internal: not
+    # was counted under when the form's fields change later. The autoresponder
+    # is mailed to this address only (`Autoresponder.charged_for?/2`).
+    # Internal: not
     # in the API, the CSV export, or anything else that lists attributes.
     attribute :limit_email, :string do
       writable? false

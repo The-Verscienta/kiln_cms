@@ -20,6 +20,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   on_mount KilnCMSWeb.ContentEditor.MarkdownImport
   on_mount KilnCMSWeb.ContentEditor.MarkdownMode
 
+  @behaviour KilnCMSWeb.AccessHold
+  @behaviour KilnCMSWeb.PageHold
   @behaviour KilnCMSWeb.RoleExpiry
 
   require Ash.Query
@@ -68,6 +70,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.Search.Related
   alias KilnCMS.Slug
   alias KilnCMS.Unsplash
+  alias KilnCMSWeb.AccessHold
   alias KilnCMSWeb.ContentEditor.CardNotice
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FieldEvents
@@ -296,6 +299,59 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def resend_event(%{assigns: %{record: nil}}), do: nil
   def resend_event(_socket), do: "recover_form"
 
+  # What the next autosave would write.
+  @impl KilnCMSWeb.PageHold
+  def save_taken_in(%{assigns: %{record: nil}} = socket), do: socket
+
+  def save_taken_in(socket) do
+    socket
+    |> assign(:actor, socket.assigns.current_user)
+    |> cancel_autosave_timer()
+    |> perform_autosave()
+  end
+
+  # After a time in which the person's access couldn't be read
+  # (`KilnCMSWeb.AccessHold`). A write of this page that was stored then becomes the
+  # lock's basis, with what is newer on top. Anything else that moved the record, an
+  # own click among them, counts as anyone's.
+  @impl AccessHold
+  def access_restored(%{assigns: %{record: nil}} = socket, %{stored: []}), do: socket
+
+  def access_restored(%{assigns: %{record: nil}} = socket, %{stored: [%{id: id} | _]}) do
+    %{kind: kind, current_user: actor, current_org: org} = socket.assigns
+    open_created(socket, fetch!(kind, id, actor, org))
+  end
+
+  def access_restored(%{assigns: %{gone: true}} = socket, _missed), do: socket
+
+  def access_restored(socket, missed) do
+    case fetch_latest(socket) do
+      :gone -> flag_gone(socket)
+      {:ok, record} -> take_in_missed(socket, record, missed)
+    end
+  end
+
+  # The title is all an unsaved new document has, and it is typed again into the row
+  # made for it (`materialize_draft/1`). The last step of a Save cascade can publish.
+  @impl AccessHold
+  def instead_of({:event, event, params}, %{assigns: %{record: nil}})
+      when event in ["validate", "save"] do
+    case params do
+      %{"form" => %{"title" => title}} when is_binary(title) -> {:new_draft_title, title}
+      _no_title -> nil
+    end
+  end
+
+  def instead_of({:event, _event, _params}, _socket), do: nil
+
+  def instead_of(
+        {KilnCMSWeb.ContentEditor.ReferenceInline, {:cascade, ref, _key, _outcome, _title}},
+        %{assigns: %{cascade: %{ref: ref, step: step}}}
+      ),
+      do: {:cascade_timeout, ref, step}
+
+  def instead_of(message, _socket), do: message
+
   defp reread(kind, id, actor, org),
     do: RoleExpiry.reread(fn -> fetch(kind, id, actor, org) end)
 
@@ -412,12 +468,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     case NewDraft.create(kind, actor, org, extra) do
       {:ok, created} ->
-        record = fetch!(kind, created.id, actor, org)
-
-        {:ok,
-         socket
-         |> mount_record(kind, record, %{})
-         |> push_patch(to: ~p"/editor/content/#{kind}/#{record.id}", replace: true)}
+        {:ok, open_created(socket, fetch!(kind, created.id, actor, org))}
 
       # The grant or role can change between mount and the first commit. When
       # that is why the create was refused, say so the way mount would have;
@@ -444,6 +495,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
         {:noreply, put_flash(socket, :error, gettext("Couldn't create the draft. Try again."))}
     end
+  end
+
+  defp open_created(%{assigns: %{kind: kind}} = socket, record) do
+    socket
+    |> mount_record(kind, record, %{})
+    |> push_patch(to: ~p"/editor/content/#{kind}/#{record.id}", replace: true)
   end
 
   # The change event a title keystroke sends, replayed into the full editor's
@@ -1159,6 +1216,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   def handle_info({:cascade_timeout, _ref, _step}, socket), do: {:noreply, socket}
 
+  # Typed as the new document was being made (`instead_of/2`).
+  def handle_info({:new_draft_title, title}, socket),
+    do: handle_event("validate", title_change(title), socket)
+
   # A reference field's picker (R9) asks for a pick, a removal or a reorder;
   # the value lives in the form, so the edit is made here, through the same
   # params-then-validate path as every other list edit.
@@ -1237,7 +1298,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   def handle_async(:seo_links, {:exit, reason}, socket) do
-    Logger.warning("Internal-link suggestion task exited: #{inspect(reason)}")
+    Logger.warning("Internal-link suggestion task exited: #{KilnCMS.FetchError.describe(reason)}")
 
     # An empty list rather than nil: nil means "not loaded yet" and would make
     # the panel try again on every open.
@@ -1284,7 +1345,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     do: {:noreply, assign(socket, :intel_loading?, false)}
 
   def handle_async(:content_intel, {:exit, reason}, socket) do
-    Logger.warning("Content intelligence task exited: #{inspect(reason)}")
+    Logger.warning("Content intelligence task exited: #{KilnCMS.FetchError.describe(reason)}")
 
     # `[]`, not nil, so the button stops offering a first run it already made.
     # But `[]` alone renders the panel's ordinary empty state — "Nothing similar
@@ -1309,7 +1370,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   end
 
   def handle_async(:seo_draft, {:exit, reason}, socket) do
-    Logger.warning("SEO drafting task exited: #{inspect(reason)}")
+    Logger.warning("SEO drafting task exited: #{KilnCMS.FetchError.describe(reason)}")
 
     {:noreply,
      socket
@@ -1344,7 +1405,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_async(:assist, {:exit, {:shutdown, :cancel}}, socket), do: {:noreply, socket}
 
   def handle_async(:assist, {:exit, reason}, socket) do
-    Logger.warning("Block assist task exited: #{inspect(reason)}")
+    Logger.warning("Block assist task exited: #{KilnCMS.FetchError.describe(reason)}")
 
     {:noreply,
      socket
@@ -2202,7 +2263,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       forms: [auto?: true],
       # A draft's Save asks for a change note when the site lists the type
       # (`Changes.RecordChangeNote` judges, at submit only).
-      context: %{require_change_note: true}
+      context: %{require_change_note: true},
+      prepare_source: &AccessHold.note_stored/1
     )
     |> to_form()
   end
@@ -2486,6 +2548,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   rescue
     error ->
+      AccessHold.raise_unreadable(error)
+
       # `:error` level with the stacktrace, not `:warning`: Sentry's logger
       # handler is registered at the default `:error` threshold, so a warning
       # here would make every compare failure — a forbidden read, a broken
@@ -2528,14 +2592,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp side({:current, _}), do: %{label: gettext("Current draft"), version_id: nil}
   defp side({:version, version}), do: %{label: version_label(version), version_id: version.id}
 
-  defp do_workflow(kind, verb, record, actor, extra \\ []),
-    do:
-      ContentTypes.transition(
-        kind,
-        verb,
-        record,
-        Keyword.merge([actor: actor, tenant: record.org_id], extra)
-      )
+  defp do_workflow(kind, verb, record, actor, extra \\ []) do
+    opts = Keyword.merge([actor: actor, tenant: record.org_id], extra)
+
+    with {:error, error} <- ContentTypes.transition(kind, verb, record, opts),
+         do: {:error, AccessHold.raise_unreadable(error)}
+  end
 
   # Which half of a live document a form change touched (docs/working-copy.md):
   # the title or the body autosave into the working copy; every other field is
@@ -2559,6 +2621,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         {:noreply, saved(socket, record)}
 
       {:error, form} ->
+        raise_unreadable(form)
+
         cond do
           stale_conflict?(form) ->
             {:noreply, flag_conflict(socket)}
@@ -2604,6 +2668,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  # A refusal because the person's access can't be read is none.
+  defp raise_unreadable(form),
+    do: form |> changeset_errors() |> Enum.each(&AccessHold.raise_unreadable/1)
+
   defp resource(socket), do: socket.assigns.record.__struct__
 
   defp save_held(_socket, record, held) when map_size(held) == 0, do: {:ok, record}
@@ -2612,7 +2680,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     form =
       AshPhoenix.Form.for_update(record, :save_working_copy,
         actor: socket.assigns.actor,
-        tenant: record.org_id
+        tenant: record.org_id,
+        prepare_source: &AccessHold.note_stored/1
       )
 
     EditorTelemetry.span(:save, %{kind: socket.assigns.kind}, fn ->
@@ -2625,7 +2694,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       form =
         AshPhoenix.Form.for_update(record, :update,
           actor: socket.assigns.actor,
-          tenant: record.org_id
+          tenant: record.org_id,
+          prepare_source: &AccessHold.note_stored/1
         )
 
       EditorTelemetry.span(:save, %{kind: socket.assigns.kind}, fn ->
@@ -2668,6 +2738,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # full params reproduces every settings error the throwaway just hit — those
   # fields are the same either way.
   defp settings_refused(socket, form, params) do
+    raise_unreadable(form)
+
     if stale_conflict?(form) do
       flag_conflict(socket)
     else
@@ -4616,7 +4688,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
          gettext("Your role cannot copy this content's blocks, so it cannot be translated.")
        )}
 
-    _error ->
+    error ->
+      AccessHold.raise_unreadable(error)
       {:noreply, put_flash(socket, :error, gettext("Couldn't create that translation."))}
   end
 
@@ -4667,7 +4740,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
            )
            |> push_navigate(to: ~p"/editor/content/#{kind}/#{copy.id}")}
 
-        {:error, _reason} ->
+        {:error, reason} ->
+          AccessHold.raise_unreadable(reason)
           {:noreply, put_flash(socket, :error, gettext("Couldn't duplicate that content."))}
       end
     else
@@ -5232,6 +5306,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   rescue
     error ->
+      AccessHold.raise_unreadable(error)
+
       # A forbidden history read raises rather than previewing a partial one
       # (see `RestoreVersion`, "As the caller"); same logging as `build_compare/2`.
       Logger.error("restore preview failed: #{Exception.format(:error, error, __STACKTRACE__)}")
@@ -5309,7 +5385,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp handle_body_image_progress(:body_images, entry, socket) do
     if RoleExpiry.ended?(),
       do: hold_upload(:body_images, entry, socket),
-      else: take_body_image(entry, socket)
+      else:
+        AccessHold.upload(socket, {:upload_done, :body_images, entry.ref}, fn ->
+          take_body_image(entry, socket)
+        end)
   end
 
   # No hook of `RoleExpiry` sees an upload's progress, but it sees a message:
@@ -5326,12 +5405,11 @@ defmodule KilnCMSWeb.ContentEditorLive do
       after_id = socket.assigns.body_upload_anchors[name]
 
       result =
-        consume_uploaded_entry(socket, entry, fn %{path: path} ->
-          {:ok,
-           Ingest.store_file(path, name,
-             actor: socket.assigns.actor,
-             tenant: socket.assigns.current_org
-           )}
+        AccessHold.consume_upload(socket, entry, fn path ->
+          Ingest.store_file(path, name,
+            actor: socket.assigns.actor,
+            tenant: socket.assigns.current_org
+          )
         end)
 
       case result do
@@ -5379,7 +5457,10 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp handle_picker_image_progress(:picker_images, entry, socket) do
     if RoleExpiry.ended?(),
       do: hold_upload(:picker_images, entry, socket),
-      else: take_picker_image(entry, socket)
+      else:
+        AccessHold.upload(socket, {:upload_done, :picker_images, entry.ref}, fn ->
+          take_picker_image(entry, socket)
+        end)
   end
 
   defp take_picker_image(entry, socket) do
@@ -5387,9 +5468,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     if socket.assigns.may_write? do
       result =
-        consume_uploaded_entry(socket, entry, fn %{path: path} ->
-          {:ok, ingest_picker_image(path, name, socket)}
-        end)
+        AccessHold.consume_upload(socket, entry, &ingest_picker_image(&1, name, socket))
 
       case result do
         {:ok, item} ->
@@ -6802,6 +6881,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
         |> put_flash(:info, gettext("Published your changes."))
 
       {:error, form} ->
+        raise_unreadable(form)
+
         cond do
           stale_conflict?(form) ->
             flag_conflict(socket)
@@ -7706,7 +7787,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         actor: socket.assigns.actor,
         tenant: record.org_id,
         forms: [auto?: true],
-        prepare_source: &undoctor_working_blocks(&1, record)
+        prepare_source: &(&1 |> undoctor_working_blocks(record) |> AccessHold.note_stored())
       )
 
     copy = %{
@@ -7776,7 +7857,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
       AshPhoenix.Form.for_update(socket.assigns.record, :autosave,
         actor: socket.assigns.actor,
         tenant: socket.assigns.record.org_id,
-        forms: [auto?: true]
+        forms: [auto?: true],
+        prepare_source: &AccessHold.note_stored/1
       )
 
     # Form.params/1 only round-trips fields the rendered form knows (_touched),
@@ -7832,6 +7914,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # validation (`:error`) so the indicator says so (#136); the next edit
   # reschedules a retry.
   defp handle_autosave_error(socket, form) do
+    raise_unreadable(form)
+
     if stale_conflict?(form),
       do: flag_conflict(socket),
       else: assign(socket, :save_state, :error)
@@ -7976,11 +8060,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
       do: adopt_earlier_save(socket, reloaded),
       else: adopt_saved(socket, reloaded)
   rescue
+    # Access that can't be read ends the callback: the save is taken in once it
+    # can (`KilnCMSWeb.AccessHold`).
+    #
     # The record went away, or this session may no longer read it. Keeping the
     # last known state is the same thing every other read failure here does, and
     # far better than crashing an editor over someone else's save. Logged, so a
     # failing rebuild is not silent.
     error ->
+      AccessHold.raise_unreadable(error)
+
       Logger.warning(
         "Editor could not take in a peer's save of #{socket.assigns.kind} " <>
           "#{socket.assigns.record.id}: #{Exception.message(error)}"
@@ -8053,6 +8142,68 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
     Map.merge(saved, edited)
   end
+
+  # `access_restored/2`, with the record as it is now.
+  defp take_in_missed(%{assigns: %{conflict: true}} = socket, _record, _missed), do: socket
+
+  defp take_in_missed(%{assigns: %{record: held}} = socket, record, %{stored: stored} = missed) do
+    # From the version held here, through this page's own writes alone.
+    own_version =
+      Enum.reduce(stored, held.lock_version, fn write, version ->
+        if write.from == version, do: write.to, else: version
+      end)
+
+    cond do
+      stored != [] and own_version == record.lock_version ->
+        adopt_stored(socket, record, missed)
+
+      same_state?(held, record) ->
+        resume_autosave(socket)
+
+      true ->
+        socket |> adopt_saved(record) |> resume_autosave()
+    end
+  end
+
+  defp same_state?(held, record) do
+    keys = [:lock_version, :state, :updated_at]
+    Map.take(held, keys) == Map.take(record, keys)
+  end
+
+  defp adopt_stored(%{assigns: %{cascade: cascade}} = socket, record, %{clicked: clicked}) do
+    adopted = socket |> cancel_autosave_timer() |> adopt_earlier_save(record)
+    saving? = clicked == "save" or match?(%{then: {:save, _params}}, cascade)
+
+    case not adopted.assigns.conflict && unsaved_scopes(adopted) do
+      # What is held can't be put on top of it.
+      false ->
+        adopted
+
+      scopes ->
+        adopted = assign(adopted, settings_dirty?: false, cascade: nil)
+
+        scopes
+        |> Enum.reduce(mark_saved(adopted), &mark_dirty(&2, &1))
+        |> broadcast_saved()
+        |> tell_stored(saving? and scopes == [], cascade)
+    end
+  end
+
+  defp unsaved_scopes(%{assigns: %{form: form}} = socket) do
+    if form.source.valid?,
+      do: socket |> unsaved_fields() |> Enum.map(&dirty_scope(["form", &1])) |> Enum.uniq(),
+      else: [:text]
+  end
+
+  defp tell_stored(socket, true, _cascade) do
+    socket
+    |> clear_change_note()
+    |> clear_flash(:error)
+    |> put_flash(:info, saved_message(socket.assigns.record, socket.assigns[:cascade_saved] || 0))
+  end
+
+  defp tell_stored(socket, false, nil), do: socket
+  defp tell_stored(socket, false, _cascade), do: AccessHold.tell_clicked(socket)
 
   # Whether someone else saved between this session's own write and the re-read
   # after it (#3877). Taken in as this session's own, that save would come

@@ -108,6 +108,7 @@ defmodule KilnCMS.Ask do
   alias KilnCMS.Accounts.AccountThrottle
   alias KilnCMS.Ask.Answer
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.FetchError
   alias KilnCMS.I18n
   alias KilnCMS.LLM
   alias KilnCMS.LLM.Budget
@@ -610,12 +611,13 @@ defmodule KilnCMS.Ask do
   rescue
     error ->
       # A generator failure must degrade to retrieval-only, never 500 the ask.
-      Logger.error("Ask generator #{inspect(module)} failed: #{Exception.message(error)}")
-      {:error, error}
+      # What it raised, not its message: that can quote the request.
+      Logger.error("Ask generator #{inspect(module)} failed: #{FetchError.describe(error)}")
+      {:error, FetchError.strip(error)}
   catch
     :exit, reason ->
-      Logger.error("Ask generator #{inspect(module)} exited: #{inspect(reason)}")
-      {:error, reason}
+      Logger.error("Ask generator #{inspect(module)} exited: #{FetchError.describe(reason)}")
+      {:error, FetchError.strip(reason)}
   end
 
   defp generator_opts(%Route{source: :site} = route, opts), do: Keyword.put(opts, :llm, route)

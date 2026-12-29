@@ -183,6 +183,9 @@ defmodule KilnCMSWeb.Router do
   # already go through `KilnCMSWeb.Params` (#751).
   pipeline :ash_json_api do
     plug KilnCMSWeb.Plugs.AshJsonApiParams
+    # `filter[...]` and `custom_filter[_native]` are priced as GraphQL prices
+    # them, and refused over the same cap.
+    plug KilnCMSWeb.Plugs.JsonApiFilterLimit
     # Headless draft mode (#1887): a preview token becomes a read grant for the
     # one record it names. After the auth plugs, so it adds to the actor.
     plug KilnCMSWeb.Plugs.PreviewGrant
@@ -252,6 +255,10 @@ defmodule KilnCMSWeb.Router do
     # the public site at once take a key with the live-writes capability
     # (`KilnCMS.Accounts.Checks.McpKeyWithoutLiveWrites`).
     plug KilnCMSWeb.Plugs.McpSurface
+
+    # Which tools the key's owner may use can't be told while their membership
+    # of the site can't be read.
+    plug KilnCMSWeb.Plugs.McpMembershipCheck
   end
 
   # Swagger UI explorer — serves the published OpenAPI spec interactively in all
@@ -968,6 +975,9 @@ defmodule KilnCMSWeb.Router do
     # Phase 2). Gated at the router rather than per-LiveView, like the editor and
     # admin sessions above.
     ash_authentication_live_session :authenticated_routes,
+      # Which kind of host served the page, signed: `/account` lists every
+      # site's registrations only on a page a console host served.
+      session: {KilnCMSWeb.Plugs.ConsoleHost, :live_session, []},
       on_mount: [
         {KilnCMSWeb.LiveUserAuth, :current_user},
         {KilnCMSWeb.LiveUserAuth, :assign_current_org},
@@ -1765,7 +1775,7 @@ defmodule KilnCMSWeb.Router do
     ash_authentication_live_session :member_public_routes,
       on_mount: [
         {KilnCMSWeb.LiveUserAuth, :current_user},
-        {KilnCMSWeb.LiveUserAuth, :assign_current_org},
+        {KilnCMSWeb.LiveUserAuth, :assign_public_org},
         # A signed-in account held for a second factor goes to set one up
         # (#2247); anonymous visitors are untouched.
         {KilnCMSWeb.LiveUserAuth, :second_factor},
@@ -1785,7 +1795,7 @@ defmodule KilnCMSWeb.Router do
     ash_authentication_live_session :plugin_public_routes,
       on_mount: [
         {KilnCMSWeb.LiveUserAuth, :current_user},
-        {KilnCMSWeb.LiveUserAuth, :assign_current_org},
+        {KilnCMSWeb.LiveUserAuth, :assign_public_org},
         # A signed-in account held for a second factor goes to set one up
         # (#2247); anonymous visitors are untouched.
         {KilnCMSWeb.LiveUserAuth, :second_factor},

@@ -241,12 +241,24 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
       assert row(site).cidrs == []
     end
 
+    test "a socket whose client can't be told is refused, whatever the request's address", %{
+      conn: conn,
+      site: site
+    } do
+      held = hold!(site, ["203.0.113.0/24"])
+      conn = confirm(conn, site, @me, member(site, :admin), held.pending_at, live: :refused)
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "Fix the proxy setup"
+      assert row(site).cidrs == []
+      assert row(site).pending_at
+    end
+
     test "a socket that cannot see its client says so, and the request decides", %{
       conn: conn,
       site: site
     } do
       held = hold!(site, ["203.0.113.0/24"])
-      conn = confirm(conn, site, @me, member(site, :admin), held.pending_at, live: nil)
+      conn = confirm(conn, site, @me, member(site, :admin), held.pending_at, live: :unseen)
 
       assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "confirmed"
       assert row(site).cidrs == ["203.0.113.0/24"]

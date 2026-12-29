@@ -14,6 +14,7 @@ defmodule KilnCMSWeb.InlineEditing do
   """
 
   alias KilnCMS.CMS.TypedBlocks
+  alias KilnCMSWeb.AccessHold
 
   # The block types with a single inline-editable field, mapped to `{field,
   # mode}` (mode drives the client editor: plain text vs rich text).
@@ -154,10 +155,17 @@ defmodule KilnCMSWeb.InlineEditing do
     # writable? false, so the tenant is the only way to keep the write in the
     # right site. Covers both the in-context editor and the Presentation console.
     |> Ash.Changeset.for_update(action, changes, actor: actor, tenant: record.org_id)
+    # So that a page that can't read the person's access next knows of the write.
+    |> AccessHold.note_stored(changes)
     |> Ash.update()
     |> case do
-      {:ok, updated} -> {:ok, updated}
-      {:error, error} -> if stale_conflict?(error), do: :conflict, else: {:error, error}
+      {:ok, updated} ->
+        {:ok, updated}
+
+      {:error, error} ->
+        if stale_conflict?(error),
+          do: :conflict,
+          else: {:error, AccessHold.raise_unreadable(error)}
     end
   end
 

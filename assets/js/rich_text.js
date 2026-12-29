@@ -24,6 +24,7 @@ import {Table, TableRow, TableHeader, TableCell} from "@tiptap/extension-table"
 import {markdownPaste} from "./markdown_paste"
 import {ListDetect} from "./list_detect"
 import {EmptyHeadings} from "./empty_headings"
+import {pushRegion, regionTyped, trackRegion} from "./inline_regions"
 import {afterRejoin, isPersister, pushEventName, rejoinEvents, updateKind} from "./rich_text_push"
 
 // StarterKit v3 bundles Link, Underline, ListKeymap and TrailingNode. Link is
@@ -936,8 +937,7 @@ export function mountInline(hook) {
     onUpdate: ({editor}) => {
       hook.slash.update()
       syncInlineToolbar(hook)
-      clearTimeout(hook._debounce)
-      hook._debounce = setTimeout(() => pushInline(hook), 600)
+      regionTyped(hook)
     },
     onSelectionUpdate: () => {
       hook.slash.update()
@@ -954,8 +954,7 @@ export function mountInline(hook) {
       // editor) doesn't hide the toolbar before the command runs.
       clearTimeout(hook._blurTimer)
       hook._blurTimer = setTimeout(() => hideInlineToolbar(hook), 200)
-      clearTimeout(hook._debounce)
-      pushInline(hook)
+      pushRegion(hook)
     },
   })
 
@@ -963,15 +962,11 @@ export function mountInline(hook) {
   hook.slash = new SlashMenu(editor)
   hook.linkPrompt = new LinkPrompt(editor)
   buildInlineToolbar(hook)
-}
-
-function pushInline(hook) {
   // Rich text pushes the TipTap document (converted to Portable Text by the
   // block cast); plain-text regions keep pushing their HTML/text value.
-  const value = hook.el.dataset.kilnBlockMode === "html"
-    ? hook.editor.getJSON()
-    : hook.editor.getHTML()
-  hook.pushEvent("update_block", {id: hook.el.dataset.kilnBlockId, value})
+  hook.read = () =>
+    hook.el.dataset.kilnBlockMode === "html" ? editor.getJSON() : editor.getHTML()
+  trackRegion(hook)
 }
 
 // A toolbar floating above the focused region, rendered into document.body (so

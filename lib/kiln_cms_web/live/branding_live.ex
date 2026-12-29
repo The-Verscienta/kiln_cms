@@ -239,6 +239,15 @@ defmodule KilnCMSWeb.BrandingLive do
     {:noreply, cancel_upload(socket, String.to_existing_atom(upload), ref)}
   end
 
+  # An upload that finished while the person's access couldn't be read.
+  @impl true
+  def handle_info({:upload_done, name, ref}, socket) do
+    case Enum.find(socket.assigns.uploads[name].entries, &(&1.ref == ref)) do
+      nil -> {:noreply, socket}
+      entry -> handle_upload_progress(name, entry, socket)
+    end
+  end
+
   # `auto_upload: true` fires this on every progress tick; the work happens
   # once the bytes are all here. The file goes through the media library's own
   # pipeline under this admin and site, so it lands in the library as a normal
@@ -246,15 +255,20 @@ defmodule KilnCMSWeb.BrandingLive do
   defp handle_upload_progress(_name, %{done?: false}, socket), do: {:noreply, socket}
 
   defp handle_upload_progress(name, entry, socket) do
+    KilnCMSWeb.AccessHold.upload(socket, {:upload_done, name, entry.ref}, fn ->
+      take_upload(name, entry, socket)
+    end)
+  end
+
+  defp take_upload(name, entry, socket) do
     {field, _upload, _accept, _types} = List.keyfind(@image_fields, name, 1)
 
     result =
-      consume_uploaded_entry(socket, entry, fn %{path: path} ->
-        {:ok,
-         Ingest.store_file(path, entry.client_name,
-           actor: socket.assigns.current_user,
-           tenant: socket.assigns.current_org
-         )}
+      KilnCMSWeb.AccessHold.consume_upload(socket, entry, fn path ->
+        Ingest.store_file(path, entry.client_name,
+          actor: socket.assigns.current_user,
+          tenant: socket.assigns.current_org
+        )
       end)
 
     case result do

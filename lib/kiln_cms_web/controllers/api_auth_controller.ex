@@ -467,6 +467,10 @@ defmodule KilnCMSWeb.ApiAuthController do
   end
 
   defp issue_token(conn, user, second_factor, breach) do
+    # Read first: it raises when the memberships can't be read, and then no
+    # sign-in is answered, or recorded.
+    role = Scoping.effective_tier(user, conn.assigns.current_org.id)
+
     # Both steps (password, or password then code) end here: the sign-in is
     # complete (#2241).
     AuthEvents.signed_in(conn, user, "password")
@@ -488,7 +492,7 @@ defmodule KilnCMSWeb.ApiAuthController do
         user: %{
           id: user.id,
           email: to_string(user.email),
-          role: Scoping.effective_tier(user, conn.assigns.current_org.id)
+          role: role
         }
       }
       |> with_second_factor(second_factor)

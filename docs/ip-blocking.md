@@ -18,6 +18,12 @@ a block list exists or which rule matched.
 | The LiveView socket (`/live`, websocket and long-poll): a blocked address is not let into any page that connects | Loopback (`127.0.0.0/8`, `::1`): never blocked |
 | `/ws/gql`, `/ws/collab` and `/ws/bridge`: the handshake is refused | `/up` and `/ready`: a block must not take a site's health probes down |
 
+With `TRUSTED_PROXY_HEADER=forwarded`, a block covers page and API requests but not
+the sockets in the last two rows. A socket isn't given the `Forwarded` header, so Kiln
+sees your proxy's address there, not the visitor's. Refuse the address at the proxy as
+well, or have the proxy send `X-Forwarded-For`
+([environment-variables.md](environment-variables.md)).
+
 Static assets and uploads are served before the request is matched to a site, so
 they cannot be blocked per site. If you need those refused too, add the rule at
 your CDN, reverse proxy or firewall.
@@ -89,10 +95,39 @@ Think twice: the next request from you gets the empty `403`.
 When a site runs behind a reverse proxy, the address Kiln sees is the proxy's
 unless the proxy is declared. Set `TRUSTED_PROXIES` (or, on Fly.io, Railway and
 DigitalOcean, `CLIENT_IP_HEADER`); see [Environment variables](environment-variables.md).
+List every hop, private addresses included, but only the proxies' own
+addresses, and name the header your proxy
+writes in `TRUSTED_PROXY_HEADER` if it isn't `X-Forwarded-For`
+([Behind your own proxy](deploy-platforms.md#behind-your-own-proxy)).
 Without it, a rule matches the proxy's address: blocking "the abuser" blocks every
-visitor. When Kiln detects forwarded requests with neither set, the page shows
+visitor. When a forwarded request arrives with neither set, or from an address
+`TRUSTED_PROXIES` doesn't list, the page shows
 **Visitor addresses may be your proxy's.** and the self-block check cannot be
 trusted. Fix that before adding rules.
+
+### With no proxy in front
+
+If visitors connect to Kiln directly, say so:
+
+```sh
+TRUSTED_PROXIES=none
+```
+
+Kiln then takes the address that connected as the visitor's, whatever headers
+the request carries. Without it, Kiln can't tell a visitor who sends
+`X-Forwarded-For` from a proxy nobody declared, so
+[smart 404 blocking](#block-scanners-automatically) skips such requests. While
+that blocking is on and `TRUSTED_PROXIES` is unset, the page says so under
+**Automatic blocking skips some requests.** It shows the same notice when the
+list can't be read, or when `CLIENT_IP_HEADER` is set but refused and no list is
+in effect.
+
+**A CDN or load balancer is a proxy, even when it has a public address.** Don't
+use `none` behind one: every visitor arrives from its address, so their 404s add
+up, and Kiln can block that address and with it the site. List its addresses
+instead. Kiln never blocks a private or loopback address automatically, and logs
+one warning when a request with a forwarding header arrives from one under
+`none`, but it can't recognize a proxy with a public address.
 
 ## Block scanners automatically
 
@@ -109,9 +144,14 @@ operator task. The admin console has no switch for it.
 1. Set `KILN_SCANNER_BLOCKING=1` in the environment of every node and restart
    (the variables are read at boot; see
    [Environment variables](environment-variables.md#smart-404-blocking-2253)).
-   If the site is behind a reverse proxy, set `TRUSTED_PROXIES` first (see
-   "Behind a proxy" above): without it Kiln sees the proxy's address and never
-   counts the request, so nothing is blocked, which is safe but pointless.
+   Set `TRUSTED_PROXIES` first, whichever applies:
+   - **Behind a reverse proxy**, to its addresses (see
+     [Behind a proxy](#behind-a-proxy)). Without it Kiln sees the proxy's address
+     and never counts the request, so nothing is blocked, which is safe but
+     pointless.
+   - **With no proxy, load balancer or CDN in front**, to `none` (see
+     [With no proxy in front](#with-no-proxy-in-front)). Without it a scanner is
+     not counted when it sends a forwarding header.
 2. Optionally tune the limits. The defaults are 60 misses per 10 minutes
    (`KILN_SCANNER_BLOCKING_THRESHOLD`, `KILN_SCANNER_BLOCKING_WINDOW_MINUTES`),
    5 hits on bait paths in the same window (`KILN_SCANNER_BLOCKING_BAIT_THRESHOLD`)
@@ -183,8 +223,11 @@ Never counted, so a person or a service is not blocked by mistake:
   and neither is a path a redirect handles.
 - Loopback, private (RFC 1918), unique-local, link-local and CGNAT
   (`100.64.0.0/10`) addresses, and any range in `TRUSTED_PROXIES`.
-- A request with a forwarding header (`X-Forwarded-For` and similar) when no
-  proxy is trusted: the address is then the proxy's.
+- A request with a forwarding header (`X-Forwarded-For` and similar) that no
+  proxy in `TRUSTED_PROXIES` vouches for, or whose proxy didn't say who the
+  visitor is: the address is then the proxy's. With `TRUSTED_PROXIES=none` there
+  is no proxy, so the request counts against the address that connected (unless
+  `CLIENT_IP_HEADER` is set but refused, which contradicts it).
 - An address already on the block list.
 - For the **miss threshold only**, a client whose `User-Agent` names a search
   engine (Googlebot, Google-InspectionTool, Storebot-Google, Bingbot,
@@ -432,6 +475,8 @@ expire (see
 | You see | Meaning |
 |---|---|
 | Nothing is ever blocked | The variable is not set, or is set to a value Kiln did not recognize (a warning on stderr names it). Or the site is behind a proxy with no `TRUSTED_PROXIES`, or your test client is on a private network. |
+| **Automatic blocking skips some requests.** on `/editor/ip-blocks` | Kiln can't tell whether forwarding headers come from a proxy, so it doesn't count requests that carry one. Do what the notice says and restart: on Fly.io, Railway or DigitalOcean App Platform set `CLIENT_IP_HEADER`, behind your own proxies list them in `TRUSTED_PROXIES`, and only with nothing in front set that to `none` ([With no proxy in front](#with-no-proxy-in-front)). |
+| Every visitor gets an empty `403` after you set `TRUSTED_PROXIES=none` | There is a proxy, load balancer or CDN in front after all, and its address was blocked. List its addresses in `TRUSTED_PROXIES`, restart, and [lift the block](#recovering-from-a-lock-out). |
 | A visitor reports an empty `403` | Their address tripped the limit (a crawler gone wrong, a link checker, a browser extension, a shared address, or a page elsewhere that makes browsers request missing paths; see [How a visitor can end up blocked](#how-a-visitor-can-end-up-blocked)). Find the rule on `/editor/ip-blocks` by its note and **Remove** it, or wait for the expiry. Consider raising `KILN_SCANNER_BLOCKING_THRESHOLD`. |
 | A search engine's address is blocked (most often Baiduspider or YandexBot) | Its claim was proven false, or its reverse zone gave no answer while this node's resolver answered others (#2588), or answered too slowly to leave time for the forward query (#2840), so its misses counted. Check the address against [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. |
 | A YandexBot, Baiduspider or SeznamBot address is blocked during that engine's DNS outage | Its PTR name is not one of the engine's documented crawl hosts, and the name's forward query got no answer, so its misses counted (#3451). The same happens when it is this node's own forward (A and AAAA) lookups that fail while its reverse ones are answered (#2840); check them as in [Check that a node can verify crawlers](bot-budgets.md#check-that-a-node-can-verify-crawlers). Over IPv6 the first such lookup also marks the `/64`, so unproven claims from its other addresses count too. Once the engine's zone answers again, check the address as in [Verified search engines](bot-budgets.md#verified-search-engines); if it is the engine's, **Remove** the rule or wait for the expiry. Kiln retries a lookup that got no answer after 5 minutes; the one that verifies the address exempts it and clears the mark, unless an address in the `/64` was proven false. If the engine has renamed its crawl hosts, report it: the list is in Kiln's code, not a setting. |

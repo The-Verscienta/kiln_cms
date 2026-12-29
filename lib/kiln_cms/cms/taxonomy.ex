@@ -210,8 +210,11 @@ defmodule KilnCMS.CMS.Taxonomy do
         # so a headless frontend can build the same navigation, tag clouds and
         # filtered listings the console does.
         queries do
+          # Priced by what it filters by as well as by its rows
+          # (`KilnCMSWeb.GraphqlLimits.query_complexity/3`).
           list unquote(plural_atom), :read do
             paginate_with nil
+            complexity {KilnCMSWeb.GraphqlLimits, :query_complexity}
           end
 
           get unquote(by_slug_query), :by_slug do

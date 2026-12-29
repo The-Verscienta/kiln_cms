@@ -236,6 +236,19 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       assert stored(site) == nil
     end
 
+    test "a live connection whose client can't be told refuses any list but an empty one", %{
+      site: site,
+      admin: admin
+    } do
+      refused = %{client_ip: @me, socket_ip: :refused}
+      assert {:error, error} = save(["203.0.113.0/24"], admin, site, refused)
+      assert messages(error) =~ "TRUSTED_PROXY_HEADER"
+      assert stored(site) == nil
+
+      assert {:ok, _} = save(["203.0.113.0/24"], admin, site, %{refused | socket_ip: :unseen})
+      assert {:ok, %{cidrs: []}} = save([], admin, site, refused)
+    end
+
     test "both addresses must be admitted: a dual-stack mismatch is refused, naming both", %{
       site: site,
       admin: admin
@@ -787,6 +800,10 @@ defmodule KilnCMS.Security.SiteAdminAllowlistTest do
       assert {:error, error} =
                confirm(site, admin, %{client_ip: @me, untrusted_forwarding?: true})
 
+      assert [msg] = confirm_errors(error)
+      assert msg =~ "proxy"
+
+      assert {:error, error} = confirm(site, admin, %{client_ip: @me, socket_ip: :refused})
       assert [msg] = confirm_errors(error)
       assert msg =~ "proxy"
       assert stored(site) == []

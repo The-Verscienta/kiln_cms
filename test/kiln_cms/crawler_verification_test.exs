@@ -890,6 +890,20 @@ defmodule KilnCMS.CrawlerVerificationTest do
       assert Stub.calls(:ptr, ip) == 0
     end
 
+    test "TRUSTED_PROXIES=none lists no address, so the claim is looked up", %{opts: opts} do
+      ip = v4()
+      previous = Application.get_env(:kiln_cms, :trusted_proxies)
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:kiln_cms, :trusted_proxies, previous),
+          else: Application.delete_env(:kiln_cms, :trusted_proxies)
+      end)
+
+      refute CrawlerVerification.check(:google, ip, opts) == {:unverified, :not_public}
+    end
+
     test "for DuckDuckBot with no fresh list, since it publishes no reverse-DNS domain",
          %{opts: opts} do
       ip = v4()

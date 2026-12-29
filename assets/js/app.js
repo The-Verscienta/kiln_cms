@@ -56,7 +56,10 @@ import {BodyImageUploader} from "./body_image_uploader"
 import {keepUnsavedLine} from "./kept_line"
 import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
+import {watchHeldTyping} from "./held_typing"
+import {watchUntaken} from "./untaken"
 import {safeStorage} from "./safe_storage"
+import {InlineUnsaved, forgetRegion, inlineUnsaved, pushRegion, regionTyped, trackRegion} from "./inline_regions"
 import {BackupDownload} from "./backup_download"
 import {Clipboard} from "./clipboard_copy"
 
@@ -508,31 +511,45 @@ const Hooks = {
   // The element is `phx-update="ignore"`, so the browser owns it while editing.
   InlineText: {
     mounted() {
-      this.onInput = () => {
-        clearTimeout(this._t)
-        this._t = setTimeout(() => this.push(), 600)
-      }
-      this.onBlur = () => {
-        clearTimeout(this._t)
-        this.push()
-      }
+      trackRegion(this)
+      this.onInput = () => regionTyped(this)
+      this.onBlur = () => pushRegion(this)
       this.el.addEventListener("input", this.onInput)
       this.el.addEventListener("blur", this.onBlur)
     },
     destroyed() {
-      clearTimeout(this._t)
+      forgetRegion(this)
       this.el.removeEventListener("input", this.onInput)
       this.el.removeEventListener("blur", this.onBlur)
     },
-    push() {
-      this.pushEvent("update_block", {
-        id: this.el.dataset.kilnBlockId,
-        // innerText collapses the contenteditable's markup to the plain string
-        // these blocks store.
-        value: this.el.innerText.trim(),
-      })
+    // innerText collapses the contenteditable's markup to the plain string
+    // these blocks store.
+    read() {
+      return this.el.innerText.trim()
     },
   },
+  // A plain input of the Presentation pane that is a field of the document, not
+  // of a block: kept and sent again as a region is.
+  InlineField: {
+    mounted() {
+      trackRegion(this)
+      this.flush = () => this._debounce && pushRegion(this)
+      this.el.addEventListener("input", () => regionTyped(this))
+      this.el.addEventListener("blur", this.flush)
+      // Ahead of LiveView, which listens on the window.
+      this.el.form.addEventListener("submit", this.flush)
+    },
+    destroyed() {
+      forgetRegion(this)
+    },
+    read() {
+      return this.el.value
+    },
+    push(value) {
+      return ["update_scalar", {field: this.el.dataset.kilnBlockId, value}]
+    },
+  },
+  InlineUnsaved,
   // In-context editing (#354): a rich-text region on the rendered page. Loads the
   // shared TipTap implementation on demand (kept out of the public bundle) and
   // mounts it into this region with a floating formatting toolbar; edits push the
@@ -545,7 +562,8 @@ const Hooks = {
     },
     destroyed() {
       this._destroyed = true
-      clearTimeout(this._debounce)
+      // While its editor can still be read.
+      forgetRegion(this)
       clearTimeout(this._blurTimer)
       this.slash && this.slash.destroy()
       this.linkPrompt && this.linkPrompt.destroy()
@@ -604,7 +622,13 @@ const Hooks = {
         items
           .map(item => item.trim())
           .filter(Boolean)
-          .forEach(item => this.pushEvent("list_item_add", {field, item}))
+          .forEach(item =>
+            this.pushEvent("list_item_add", {field, item}, reply => {
+              // Dropped by a page on hold: back in the box, to be added again.
+              if (reply?.taken === false)
+                this.el.value = [this.el.value, item].filter(Boolean).join(lines ? " " : ", ")
+            }),
+          )
       }
       const add = () => {
         push(this.el.value)
@@ -1189,6 +1213,8 @@ syncNavGroups()
 // needs one there; reading it must not throw and stop the rest of this file.
 const csrfToken = document.querySelector("meta[name='csrf-token']")?.getAttribute("content")
 watchDrags(document)
+// First, so that whatever else hears of a hold finds the text on screen.
+const untaken = watchUntaken()
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   localStorage: localStore,
@@ -1196,7 +1222,10 @@ const liveSocket = new LiveSocket("/live", Socket, {
   params: view => ({_csrf_token: csrfToken, ...editorPage(view)}),
   hooks: {...colocatedHooks, ...Hooks},
   dom: {
-    onPatchStart: notePatchStart,
+    onPatchStart() {
+      notePatchStart()
+      untaken.patchStart()
+    },
     onPatchEnd: notePatchEnd,
     // <details> open/closed is client-side state the server template doesn't
     // track, so a patch (e.g. the editor's per-keystroke validate) would reset
@@ -1359,17 +1388,22 @@ initRevealInvalidField(liveSocket)
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()
-// Unsaved text in the content editor outlives the server closing the line.
-keepUnsavedLine(liveSocket, () => {
+// Before a held page is given back, what was typed meanwhile.
+const heldTyping = watchHeldTyping(liveSocket)
+// In the content editor, a page edited in place, or any other form.
+const pageHasUnsaved = () => {
   const form = document.querySelector("form[phx-hook=UnsavedGuard]")
-  return !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
-})
+  const dirty = !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
+  return dirty || inlineUnsaved() || heldTyping.typedInto()
+}
+// Unsaved text outlives the server closing the line, and a page it can't open.
+keepUnsavedLine(liveSocket, pageHasUnsaved)
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.
 watchLiveness(liveSocket)
 // "We can't find the internet" / "Something went wrong!" only once the trouble
 // has lasted, with a "Try again" button (#1821) — see connection_notice.js.
-watchConnectionNotices(liveSocket)
+watchConnectionNotices(liveSocket, pageHasUnsaved)
 
 // Installable editor PWA (#65). Gated on the manifest link, which the root
 // layout emits only for authorised editors/admins — so a public reader browsing

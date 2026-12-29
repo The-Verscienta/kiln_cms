@@ -27,6 +27,7 @@ defmodule KilnCMS.LLM.Client do
   """
 
   alias KilnCMS.CMS.Validations.AiBaseUrl
+  alias KilnCMS.FetchError
   alias KilnCMS.LLM.Route
   alias KilnCMS.SafeFetch
 
@@ -55,7 +56,7 @@ defmodule KilnCMS.LLM.Client do
          text when is_binary(text) <- ReqLLM.Response.text(response) do
       {:ok, text, usage(response)}
     else
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, failure(reason)}
       _other -> {:error, :unparsable}
     end
   end
@@ -75,7 +76,7 @@ defmodule KilnCMS.LLM.Client do
          object when is_map(object) <- ReqLLM.Response.object(response) do
       {:ok, object, usage(response)}
     else
-      {:error, reason} -> {:error, reason}
+      {:error, reason} -> {:error, failure(reason)}
       other -> {:error, {:unusable_object, other}}
     end
   end
@@ -95,6 +96,22 @@ defmodule KilnCMS.LLM.Client do
     |> Keyword.put(:base_url, route.base_url)
     |> Keyword.merge(test_http_options())
   end
+
+  # `req_llm`'s error carries the request's body, both sides' headers and the
+  # HTTP client's error, whose message it copies into `:reason`, and that can
+  # quote the header holding the API key. Callers log the error and show its
+  # message, so it keeps the provider's wording and status and nothing it sent.
+  defp failure(%ReqLLM.Error.API.Request{cause: cause} = error) do
+    stripped = %{error | request_body: nil, response_body: nil, headers: nil, cause: nil}
+
+    # A refused answer has a status; without one the request itself failed,
+    # and the reason is the client's message.
+    if is_nil(error.status) and not is_nil(cause),
+      do: %{stripped | reason: FetchError.message(cause)},
+      else: stripped
+  end
+
+  defp failure(error), do: FetchError.strip_client(error)
 
   defp usage(response) do
     case ReqLLM.Response.usage(response) do

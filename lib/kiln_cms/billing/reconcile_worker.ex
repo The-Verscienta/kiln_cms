@@ -117,6 +117,7 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   alias KilnCMS.Billing
   alias KilnCMS.Billing.Subscriptions
   alias KilnCMS.Billing.UnreadableKeys
+  alias KilnCMS.FetchError
 
   @grace_hours 24
   @recheck_after_minutes 60
@@ -394,10 +395,11 @@ defmodule KilnCMS.Billing.ReconcileWorker do
     end
   rescue
     # One row must not stop the others, nor stay unmarked and come first again.
-    error -> failed(membership, inspect(error), :row)
+    # Named by kind: a raise in the provider's code can quote the request.
+    error -> failed(membership, error |> Billing.failure() |> inspect(), :row)
   catch
     kind, reason when kind in [:exit, :throw] ->
-      failed(membership, inspect({kind, reason}), :row)
+      failed(membership, inspect({kind, FetchError.strip(reason)}), :row)
   end
 
   defp answer(count, outcome, message, scope \\ :row),
@@ -458,7 +460,13 @@ defmodule KilnCMS.Billing.ReconcileWorker do
   # A failed write is an Ash error, not the provider's; `describe_error/1`
   # would call it unreachable. A provider failure keeps its operator-facing
   # wording, which never echoes a response body.
-  defp describe(%{__exception__: true} = error, :row), do: Exception.message(error)
+  defp describe(%{__exception__: true} = error, :row) do
+    case Billing.failure(error) do
+      %{__exception__: true} = kept -> Exception.message(kept)
+      stripped -> inspect(stripped)
+    end
+  end
+
   defp describe(reason, _scope), do: Billing.describe_error(reason)
 
   # An org can fail more than once: every one of its rows may refuse its mark.

@@ -233,11 +233,24 @@ sidecar. Each of those must be a regular, non-empty file: a symlink, a
 directory or an empty file does not count. A `.partial` younger than an hour
 makes the unit in flight; an older one is ignored.
 
+**An empty checksum sidecar.** A dump or single archive needs no `.sha256`
+beside it, but an empty (0-byte) one makes `restore.sh` refuse the backup. The
+app therefore doesn't count such a unit as verified, complete or toward a
+schedule's keep count, so an older good backup is kept instead. That lasts
+until a newer good backup exists, also once History shows the repaired one as
+**Succeeded** again, because the import doesn't compare the new checksums with
+the data. It covers the database and media of that run alike. The refused one, a set of parts included,
+is kept too, for as long as it would have been with its sidecar intact, because
+its data can still be saved ([repair it](#a-backup-with-an-empty-checksum-sidecar)). `backup.sh prune`
+doesn't look at that sidecar, so the app gives both a
+[hold marker](#the-hold-markers).
+
 **What this means for the disk.** When backups stop (cron not running, every
 run failing), the last good backup of each component stays past
 `BACKUP_KEEP_DAYS` instead of being pruned away. Budget for up to two units per
 component older than the window (the newest verified and the newest complete
-can be different stamps), plus every recovery point and every backup held
+can be different stamps), up to four more while an empty checksum sidecar costs
+a newer backup its place, plus every recovery point and every backup held
 before an editor operation, plus for cron any unit a
 stale [last-good marker](#the-last-good-marker) still names, plus what the
 schedules keep beyond `BACKUP_KEEP_DAYS` (their keep counts and longer keep
@@ -3961,7 +3974,7 @@ tick now and returns `:ok`; what it did is in the log and the telemetry below.
 
 **Rolling deploys and rolling back.** The `add_backup_schedules` migration
 only creates the `backup_schedules` table, so an older release runs against
-it unchanged. During a rolling deploy a node from before this release that
+it unchanged. During a rolling deploy a node from before v1.10.0 that
 picks up a scheduler job discards it as an unknown worker; the window stays
 due, and the next tick on a newer node fires it. After rolling back, the
 older release has no scheduler, so **no schedule fires**: make sure host cron
@@ -7001,10 +7014,11 @@ imports as what is left of it:
 | Media parts with no sidecar | **Failed**, "incomplete media set: parts but no sidecar" |
 | A single media archive with no sidecar (the archive was finished; its sidecar wasn't) | **Succeeded** |
 | A finished dump and no media file | **Succeeded**, database only |
+| Any of these beside an empty (0-byte) checksum sidecar of that kind | **Failed**, "empty checksum sidecar" ([repair it](#a-backup-with-an-empty-checksum-sidecar)) |
 | Only `.partial` files | No row: prune removed everything the run wrote |
 
 **Run the same `backup.sh` on every host as the app.** The heartbeat loop is
-new in this release. An older copy of the script doesn't keep its files fresh,
+new in v1.10.0. An older copy of the script doesn't keep its files fresh,
 so a live run with a phase in which nothing is written for 3 hours (planning a
 very large media tree on NFS, or `pg_dump` waiting for a lock) can be recorded
 as Interrupted. Clocks that disagree badly can do the same. If that run then
@@ -7042,6 +7056,10 @@ The importer rewrites the row only when all of these hold for its stamp:
   says it succeeded, or each kind's set is complete with its checksum sidecar
   beside it: one dump, one media archive, or media parts 1 to N with no gap.
 
+If a checksum sidecar of those kinds is empty, the row changes to **Failed**,
+"empty checksum sidecar", instead, whatever `manifest.json` says
+([repair it](#a-backup-with-an-empty-checksum-sidecar)).
+
 So a cron `backup.sh all` killed during the media archive, whose media
 `.partial` files `backup.sh prune` removed later, stays Interrupted: its row
 names media, and there is no finished media file. It is never turned into
@@ -7057,6 +7075,53 @@ or off.
 The importer's summary counts each rewrite under `reevaluated`. A rewrite
 whose write fails is counted under `failed` and waits out the same backoff as
 a failed import ([When an import keeps failing](#when-an-import-keeps-failing)).
+
+### A backup with an empty checksum sidecar
+
+`restore.sh` refuses a backup beside an empty (0-byte) `.sha256`, so History
+shows a cron-made one as **Failed**, "empty checksum sidecar", and it doesn't
+count in the backup status. That holds for a dump, a single media archive and a
+set of parts, and also when `manifest.json` says the run succeeded. A backup
+imported as **Succeeded** is judged again: if its sidecar is empty and hasn't
+changed for 10 minutes, the next import changes the row to **Failed** and its
+log says why. Admins get the usual failure report when the backup ended less
+than 48 hours ago. The backups the app made itself, and those a rescan found on
+a destination, are never changed this way.
+
+To repair one:
+
+1. Check that the data is whole. For a dump, `pg_restore --list <dump>` must
+   succeed; for a media archive, `gzip -t <file>` on it, or on every part. An
+   encrypted (`.age`) file must decrypt first. A new sidecar only records the
+   files as they are now, so it can't show that they were damaged earlier.
+   If `manifest.json`, or an off-site copy of the sidecar, still has the
+   backup's checksums, compare with those instead.
+2. Write the sidecar anew, in the directory that holds the files:
+
+   ```bash
+   cd "$BACKUP_DIR/db"
+   sha256sum kiln-db-<stamp>.dump > kiln-db-<stamp>.sha256
+   ```
+
+   For media, in `$BACKUP_DIR/media`, list every part:
+   `sha256sum kiln-media-<stamp>.part*.tar.gz > kiln-media-<stamp>.sha256`. On
+   macOS use `shasum -a 256`.
+3. Wait until the sidecar is 10 minutes old, then open the Backups page or run
+   `bin/backup rescan`. The row reads **Succeeded** again.
+
+That checks the sidecar's form and file names, not its checksums: nothing reads
+the data again. Retention therefore keeps the older good backup, and this one,
+until a newer good backup exists. To be sure of a repaired backup, run
+`sha256sum -c kiln-db-<stamp>.sha256` beside it, or a restore drill.
+
+The row stays **Failed** while a `.partial` of the backup is there, a file of
+one of its components is gone, or the sidecar is malformed or doesn't list
+exactly the files present. Only its status, error and log change.
+
+A **missing** sidecar is not an error for a dump or a single archive:
+`restore.sh` warns and goes on. So deleting the empty one works for those too,
+but leaves nothing to check the file against. A set of parts always needs its
+sidecar.
 
 ### Backup history (#2217)
 
@@ -7332,7 +7397,8 @@ backoff before the next try
 because their stamp finished after all
 ([If the run finished after all](#if-the-run-finished-after-all)); a
 rewrite whose write failed is in `failed`, and one waiting out its backoff
-in `deferred`.
+in `deferred`. It also counts rows whose checksum sidecar was found empty, or
+repaired ([A backup with an empty checksum sidecar](#a-backup-with-an-empty-checksum-sidecar)).
 
 It scans `$BACKUP_DIR/db` and `$BACKUP_DIR/media` for `kiln-db-<stamp>` and
 `kiln-media-<stamp>` files and creates one row per stamp. The parts of one
@@ -8301,7 +8367,7 @@ retention deletes only the files that match what the backup's run sent:
 an `.age` file beside a plaintext backup Kiln sent there (your own
 encrypted copy, say) is left alone.
 
-> **Upgrading.** Before this release, a `.age` file in the backup
+> **Upgrading.** Before v1.16.0, a `.age` file in the backup
 > directory was a stray to Kiln and to the cron prune. If you keep your own
 > `age`-encrypted copies there under these names, the prune now treats each
 > one as part of its stamp's backup, and deletes it with that backup when
@@ -8707,7 +8773,7 @@ last."
 ### Reports and alerts (#2229)
 
 When a backup ends, Kiln tells the platform admins: an email, and for a
-backup that went wrong, a notice in the bell. Until this release a failed
+backup that went wrong, a notice in the bell. Before v1.14.0 a failed
 backup was silent unless someone opened the Backups page. This covers in-app
 backups and cron's: a cron backup is reported once History imports it
 (see "Cron's backups appear in History" above). The
@@ -10144,10 +10210,10 @@ an operation run without a hold when its backups failed three times
 
 #### Roll back past backup holds
 
-This release starts holds. Before you roll back, let any Empty trash or form
+Holds arrived in v1.16.0. Before you roll back to an earlier release, let any Empty trash or form
 delete that is waiting finish (the `backup_operations` queue is empty), and
 see [Rolling back past backup holds](releasing.md#rolling-back-past-backup-holds).
-A release before this one has no `backup_operations` queue: a job left in it
+Such a release has no `backup_operations` queue: a job left in it
 never runs there, and does nothing when it runs again after more than 10
 minutes. Its form stays closed until an admin opens it again.
 
@@ -10511,6 +10577,9 @@ either: review any credentials they store
 The keys that sign published content come back as they were too. If you rotated the
 ML-DSA-65 one since the backup, the old key is active again and the new one is gone:
 follow [After you restore an older database](provenance.md#after-you-restore-an-older-database).
+If Kiln generated your RSA key and the backup is from 1.18.1 or earlier, or from before
+you accepted that key, Kiln refuses the key until you accept it again
+(step 8 [below](#approve-the-held-accounts-before-reopening)).
 
 Every connection the script makes uses `--no-password`: a password that the
 URL, `PGPASSWORD` or `~/.pgpass` doesn't supply is an error before anything
@@ -10644,7 +10713,7 @@ anything: the same cleanup, hold and check as `db`, with the same
   `restore.sh`. Give the copy an endpoint no Kiln server uses, run
   `end-access`, then switch;
 - a `restore.sh db` that exited 3 or 5, or was killed;
-- rows of the three tables copied into a live database by hand.
+- rows of the five access tables ([which](#what-a-database-restore-ends-and-what-it-does-not)) copied into a live database by hand.
 
 ```bash
 RESTORE_DATABASE_URL=postgres://…/kiln_prod \
@@ -10716,6 +10785,13 @@ still closed:
    credential before it can be used again.
 7. **Plugins and overlays:** their own users, tokens, keys and jobs. The
    hold covers Kiln's own sign-in only.
+8. **The key that signs published content,** if Kiln generated your RSA
+   key. When the backup is from 1.18.1 or earlier, or from before you
+   accepted the key, Kiln refuses it: new content is `unsigned`, and what
+   the key signed doesn't verify. Compare the key's id with a copy you kept
+   outside the database, then accept it
+   ([the steps](provenance.md#if-kiln-refuses-the-stored-rsa-key)). If you
+   mount your RSA key, that one signs as before.
 
 Then start every node on the release you mean to serve, check that a new
 session, API key and invitation work, take a new backup, and reopen.

@@ -147,6 +147,82 @@ defmodule KilnCMSWeb.GraphqlSubscriptionMaskingTest do
     assert whole =~ @canary
   end
 
+  for role <- [:editor, :admin],
+      {what, selection} <- [
+        {"the whole map", "customFields"},
+        {"a typed reader", ~s|customString(name: "body")|}
+      ] do
+    test "#{role} gets formatted text as a save would store it, through #{what}", ctx do
+      CMS.create_field_definition!(
+        %{content_type: :post, label: "B", name: "body", field_type: :text, format: :rich},
+        actor: ctx.admin,
+        tenant: @org
+      )
+
+      post = create!(ctx, %{custom_fields: %{"body" => "x"}})
+      raw = "<p>Hi<img src=x onerror=alert(1)></p>"
+
+      # As an earlier release left it.
+      KilnCMS.Repo.query!("UPDATE posts SET custom_fields = $1 WHERE id = $2", [
+        %{"body" => raw},
+        Ecto.UUID.dump!(post.id)
+      ])
+
+      post = CMS.get_post!(post.id, actor: ctx.admin, tenant: @org)
+      assert post.custom_fields["body"] == raw
+      subscribe!(user(unquote(role)), unquote(selection))
+      CMS.update_post!(post, %{title: "Changed"}, actor: ctx.admin, tenant: @org)
+
+      shown = inspect(pushed("updated", "Changed"))
+      assert shown =~ "<p>Hi</p>"
+      refute shown =~ "onerror"
+      refute all_pushed() =~ "onerror"
+    end
+  end
+
+  test "an entry's formatted text, by the type it belongs to", ctx do
+    opts = [actor: ctx.admin, tenant: @org]
+    type = CMS.create_type_definition!(%{name: "sub#{uniq()}", label: "Sub"}, opts)
+
+    CMS.create_field_definition!(
+      %{type_definition_id: type.id, label: "B", name: "body", field_type: :text},
+      opts
+    )
+
+    entry =
+      CMS.create_entry!(
+        %{
+          title: "Made",
+          slug: "sub-#{uniq()}",
+          type_definition_id: type.id,
+          custom_fields: %{"body" => "x"}
+        },
+        opts
+      )
+
+    KilnCMS.Repo.query!("UPDATE entries SET custom_fields = $1 WHERE id = $2", [
+      %{"body" => "<p>Hi<img src=x onerror=alert(1)></p>"},
+      Ecto.UUID.dump!(entry.id)
+    ])
+
+    {:ok, socket} = connect(GraphqlSocket, params(ctx.admin))
+    {:ok, socket} = join_absinthe(socket)
+    ref = push_doc(socket, "subscription { entryChanged { updated { title customFields } } }")
+    assert_reply(ref, :ok, %{subscriptionId: _id}, 1_000)
+
+    CMS.update_entry!(CMS.get_entry!(entry.id, opts), %{title: "Changed"}, opts)
+
+    assert_push(
+      "subscription:data",
+      %{result: %{data: %{"entryChanged" => %{"updated" => %{"title" => "Changed"} = shown}}}},
+      2_000
+    )
+
+    assert shown["customFields"] =~ "Hi"
+    refute shown["customFields"] =~ "onerror"
+    refute all_pushed() =~ "onerror"
+  end
+
   test "a push leaves out a reference to a document the subscriber cannot read", ctx do
     CMS.create_field_definition!(
       %{

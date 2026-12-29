@@ -287,6 +287,142 @@ defmodule KilnCMS.CMS.HealthSweepTest do
       assert task.assignee_id == author.id
     end
 
+    # Neither dropped nor handed to someone else: the job fails and Oban
+    # runs it again.
+    test "an author whose tier cannot be read keeps the task for the next attempt" do
+      admin = user(:admin)
+      author = user(:viewer)
+      fallback = user(:admin)
+
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        user_id: author.id,
+        organization_id: org_id(),
+        role: :editor
+      })
+
+      stale = overdue_page(admin)
+
+      stale
+      |> Ash.Changeset.for_update(:reassign_author, %{author_id: author.id})
+      |> Ash.update!(authorize?: false)
+
+      rule = task_rule!(admin, %{"assignee_id" => fallback.id})
+
+      job = fn ->
+        KilnCMS.Automation.RuleWorker.perform(%Oban.Job{
+          args: %{
+            "rule_id" => rule.id,
+            "org_id" => org_id(),
+            "event" => "page.health_overdue",
+            "sealed" =>
+              KilnCMS.Jobs.PrivateArgs.seal(%{
+                "id" => stale.id,
+                "title" => "Guide",
+                "author_id" => author.id
+              })
+          },
+          attempt: 1,
+          max_attempts: 5
+        })
+      end
+
+      capture_log(fn ->
+        assert {:error, %KilnCMS.Accounts.Scoping.LookupError{}} =
+                 KilnCMS.Test.FailingReads.error_reads(:org_membership, job)
+
+        assert [] = lifecycle_tasks(stale.id, admin)
+
+        # The account itself, not only its membership.
+        assert {:error, _unreadable} = KilnCMS.Test.FailingReads.error_reads(:user, job)
+
+        assert [] = lifecycle_tasks(stale.id, admin)
+      end)
+
+      assert :ok = job.()
+      assert [task] = lifecycle_tasks(stale.id, admin)
+      assert task.assignee_id == author.id
+    end
+
+    # Whatever read fails, the first look for an open task included: the job
+    # fails with nothing created, or has done its work. Never one of the two
+    # sayings with the other's result, and never a second task.
+    test "a read that fails anywhere leaves one task after the retry, not none or two" do
+      admin = user(:admin)
+      author = user(:admin)
+      rule = task_rule!(admin, %{"assignee_id" => author.id})
+
+      job = fn page ->
+        KilnCMS.Automation.RuleWorker.perform(%Oban.Job{
+          args: %{
+            "rule_id" => rule.id,
+            "org_id" => org_id(),
+            "event" => "page.health_overdue",
+            "sealed" =>
+              KilnCMS.Jobs.PrivateArgs.seal(%{
+                "id" => page.id,
+                "title" => "Guide",
+                "author_id" => author.id
+              })
+          },
+          attempt: 1,
+          max_attempts: 5
+        })
+      end
+
+      for resource <- [:user, :task] do
+        counted = overdue_page(admin)
+        reads = KilnCMS.Test.FailingReads.count_reads(resource, fn -> job.(counted) end)
+
+        failed =
+          for n <- 1..reads do
+            page = overdue_page(admin)
+
+            result =
+              KilnCMS.Test.FailingReads.error_reads(resource, fn -> job.(page) end, only: n)
+
+            case lifecycle_tasks(page.id, admin) do
+              [] ->
+                assert {:error, _reason} = result, "#{resource} read #{n} was #{inspect(result)}"
+
+              [_task] ->
+                assert result == :ok
+            end
+
+            assert :ok = job.(page)
+            assert [_one] = lifecycle_tasks(page.id, admin)
+            match?({:error, _}, result)
+          end
+
+        # At least the read each of the job's own guards makes.
+        assert Enum.count(failed, & &1) >= if(resource == :user, do: 2, else: 1)
+      end
+    end
+
+    test "an assignee who can't be read is an error, not a refusal" do
+      admin = user(:admin)
+      page = overdue_page(admin)
+      attrs = %{content_type: "page", content_id: page.id, assignee_id: user(:editor).id}
+
+      for n <- 1..2 do
+        assert {:error, error} =
+                 KilnCMS.Test.FailingReads.error_reads(
+                   :user,
+                   fn -> CMS.assign_task(attrs, actor: admin) end,
+                   only: n
+                 )
+
+        assert %Ash.Error.Unknown{} = error
+        refute Exception.message(error) =~ "must be an editor"
+        refute Exception.message(error) =~ "can't open tasks"
+      end
+
+      # No such account is still a refusal.
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               CMS.assign_task(%{attrs | assignee_id: Ash.UUID.generate()}, actor: admin)
+
+      assert Exception.message(error) =~ "must be an editor or admin"
+    end
+
     test "falls back to the rule's assignee when the author cannot hold a task" do
       admin = user(:admin)
       viewer = user(:viewer)

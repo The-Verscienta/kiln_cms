@@ -48,6 +48,7 @@ defmodule KilnCMSWeb.Graphql.CustomFields do
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.FieldKind
+  alias KilnCMS.CMS.Preparations.CleanFormattedText
   alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMSWeb.Graphql.References
   alias KilnCMSWeb.GraphqlLimits
@@ -340,7 +341,10 @@ defmodule KilnCMSWeb.Graphql.CustomFields do
     {ready, missing} =
       Enum.split_with(parents, fn parent -> Enum.all?(keys, &loaded?(parent, &1)) end)
 
-    records = ready ++ reread(resource, missing, keys, actor, tenant)
+    # The read below carries no mark of the request, so an editor's comes back as
+    # stored (`CleanFormattedText`).
+    records =
+      CleanFormattedText.clean(ready ++ reread(resource, missing, keys, actor, tenant), tenant)
 
     definitions =
       records

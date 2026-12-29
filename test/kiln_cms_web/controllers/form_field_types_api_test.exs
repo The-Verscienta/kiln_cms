@@ -347,4 +347,61 @@ defmodule KilnCMSWeb.FormFieldTypesApiTest do
       assert stored(form) == []
     end
   end
+
+  describe "a number in the automatic reply" do
+    defp reply_form! do
+      actor = admin()
+
+      form =
+        CMS.create_form!(%{name: "Reply", slug: "fta-#{System.unique_integer([:positive])}"},
+          actor: actor
+        )
+
+      for {name, type} <- [email: :email, amount: :number] do
+        CMS.create_form_field!(
+          %{form_id: form.id, name: to_string(name), label: "L", field_type: type},
+          actor: actor
+        )
+      end
+
+      CMS.update_form!(
+        form,
+        %{
+          autoresponder_enabled: true,
+          autoresponder_subject: "Thanks",
+          autoresponder_body: "[field:amount]"
+        },
+        actor: actor
+      )
+    end
+
+    defp reply_to(form) do
+      [entry] = stored(form)
+      args = %{"form_id" => form.id, "org_id" => form.org_id, "submission_id" => entry.id}
+      :ok = Oban.Testing.perform_job(KilnCMS.Forms.AutoresponderWorker, args, repo: KilnCMS.Repo)
+      assert_received {:email, email}
+      {entry.data["amount"], email.html_body}
+    end
+
+    test "is left out when it is written out too long, sent as JSON or as a form", %{conn: conn} do
+      form = reply_form!()
+      json_post(conn, form, %{email: "ada@example.com", amount: 1.0e-300})
+      assert {1.0e-300, ""} = reply_to(form)
+
+      form = reply_form!()
+      tiny = "0." <> String.duplicate("0", 60) <> "1"
+
+      conn
+      |> unique_ip()
+      |> post("/forms/#{form.slug}", %{"email" => "bob@example.com", "amount" => tiny})
+
+      assert {1.0e-61, ""} = reply_to(form)
+    end
+
+    test "is repeated when it is short", %{conn: conn} do
+      form = reply_form!()
+      json_post(conn, form, %{email: "ada@example.com", amount: 2.5})
+      assert {2.5, "2.5"} = reply_to(form)
+    end
+  end
 end

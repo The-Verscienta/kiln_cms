@@ -493,7 +493,10 @@ defmodule KilnCMS.Cache do
   (#3632), and one broadcast per document would queue ahead of the
   code-injection and other security busts in the single
   `KilnCMS.Cache.ClusterBust` process. A content write busts with
-  `bust_everywhere/3` instead.
+  `bust_everywhere/3` instead, and so does the one wave that must not wait for
+  the TTL: a wave started by withdrawing a document, whose body the pages
+  embedding it hold under their own keys (`KilnCMS.Firing.RefireWorker`,
+  "Which nodes drop the page").
   """
   @spec bust(Ash.UUID.t(), String.t(), String.t()) :: :ok
   def bust(org_id, type, slug) when is_binary(type) and is_binary(slug) do
@@ -511,6 +514,11 @@ defmodule KilnCMS.Cache do
   a trash, or an audience change on a live page must stop the anonymous HTML
   on every node, not only on the one that took the write. Same best-effort
   guarantee as every `ClusterBust` message; the TTL is the backstop.
+
+  Also for the re-fire of each page embedding a withdrawn document
+  (`KilnCMS.Firing.RefireWorker`, "Which nodes drop the page"): that page's
+  payload carries the withdrawn body, and the withdrawing write's own bust
+  names only the withdrawn document's keys.
   """
   @spec bust_everywhere(Ash.UUID.t(), String.t(), String.t()) :: :ok
   def bust_everywhere(org_id, type, slug) when is_binary(type) and is_binary(slug) do
@@ -550,7 +558,7 @@ defmodule KilnCMS.Cache do
 
   @doc "Cache key for a site's name fields (`KilnCMS.CMS.NameFields`) — busted with the type registry."
   @spec name_fields_key(Ash.UUID.t()) :: String.t()
-  def name_fields_key(org_id), do: "content_types:name_fields:#{org_id}"
+  def name_fields_key(org_id), do: "content_types:name_fields:v2:#{org_id}"
 
   @doc "Cache key for a site's search synonym rules (`KilnCMS.Search.Synonyms`)."
   @spec search_synonyms_key(Ash.UUID.t()) :: String.t()

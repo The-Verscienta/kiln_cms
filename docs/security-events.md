@@ -184,7 +184,7 @@ byte-order mark so non-ASCII characters survive.
 
 `metadata` (#2843) is the event's detail as a JSON object, with keys in
 alphabetical order, or `{}` when it has none, for example
-`{"change":"weakened","required_for":"none","via":"console"}`. It holds the
+`{"change":"weakened","required_for":"off","via":"console"}`. It holds the
 same keys the page lists, filtered the same way (only the keys the type may
 carry in this release, values at most 200 characters), but every one of
 them, the ones the page writes as a sentence included, and values as stored
@@ -295,9 +295,7 @@ a destination's retention delete another backup directory's backups
 (`backup_destination_adoptions_changed`), trusting
 an SFTP backup server's host key (`backup_destination_host_key_trusted`;
 #2222), an SFTP backup server presenting a key other than the trusted one
-(`backup_destination_host_key_mismatch`; #2222, an instance event with no
-person behind it, and the one that raises a security alert; a
-`second_factor_reset` done on the server is the other with no actor, #3844), a platform
+(`backup_destination_host_key_mismatch`; #2222, with no person behind it; it raises a security alert), a platform
 admin downloading one of a backup's files (`backup_downloaded`; part of
 #2225), a rescan for backups that aren't in history (`backup_rescanned`;
 #3838, with no actor when it was run on the server), a platform admin releasing a backup held before an editor operation
@@ -307,7 +305,7 @@ every site (`all_sessions_revoked_everywhere`; #2491), and a platform admin
 approving an account held after a database restore
 (`restore_hold_approved`), a platform admin resetting a person's two-step
 sign-in (`second_factor_reset`; #2536, which is also written to the site's
-log), failed password sign-ins across many accounts of the installation
+log; done on the server it has no actor, #3844), failed password sign-ins across many accounts of the installation
 (`sign_in_velocity_exceeded`, with no person behind it), a platform admin
 downloading this log as CSV (`security_log_exported`; #4042), the three
 events of the [updater's credential](#one-button-upgrades)
@@ -315,7 +313,8 @@ events of the [updater's credential](#one-button-upgrades)
 `updater_credential_network_refused`), a [provenance signing
 key](#provenance-signing-keys) rotated or a retired one deleted
 (`provenance_key_rotated`, `provenance_key_forgotten`; #3829, with no person
-when it was done from a shell on the server), and the six
+when it was done from a shell on the server) or the stored RSA one accepted
+(`provenance_key_trusted`, from a shell only), and the six
 events of a [one-button upgrade](#one-button-upgrades): a platform admin
 asking for one or withdrawing the request (`upgrade_requested`,
 `upgrade_request_cancelled`), and, with no person behind them, the updater
@@ -376,7 +375,9 @@ role granted, raised or removed (`role_granted`, `role_revoked` and
 `elevation_granted` with `level` `platform`, in the log of the site the
 platform admin was viewing), and `api_key_reuse_detected` and
 `api_key_rate_limited` for a key whose owner has no single site (the default
-site's). See "Which site's log" below.
+site's). When that owner's memberships can't be read, the event is in no site's
+log: the server log has an error naming the key by its id, and a reuse is
+mailed to the platform admins directly. See "Which site's log" below.
 
 Two instance events raise a [security alert](security-alerts.md):
 `backup_destination_host_key_mismatch`, as the platform alert
@@ -393,7 +394,7 @@ Every type below goes to a site's log except `backup_canceled`, the three
 `backup_downloaded`, `backup_rescanned`, `backup_hold_released`,
 `platform_alerts_changed`,
 `all_sessions_revoked_everywhere`, `restore_hold_approved`,
-`sign_in_velocity_exceeded`, the three `updater_credential_*` types, the two
+`sign_in_velocity_exceeded`, the three `updater_credential_*` types, the three
 `provenance_key_*` types and the six `upgrade_*` types, which go to the
 [instance log](#the-instance-log). `second_factor_reset` goes to both: the
 log of the site whose console it was done on, and the instance log.
@@ -490,6 +491,7 @@ a type may carry only the keys below; anything else is dropped.
 | `updater_credential_network_refused` | Updater credential refused outside its networks | A live updater credential bound to its own networks was presented from an address outside them, or with no address Kiln could see. The request got the `401` an unknown token gets. In the instance log. No person (whoever presented it is not known to be the updater); the target is the credential, the IP the request's. At most one per credential per alert window on each server. Raises no alert | `name` |
 | `provenance_key_rotated` | Provenance signing key rotated | The ML-DSA-65 key Kiln generated for signing published content was [replaced with a new one](provenance.md#rotate-the-generated-ml-dsa-65-key) (#3829), from the **Content signing** page or from a shell on the server. In the [instance log](#the-instance-log). The person is the platform admin, or none from a shell. The target is the new key's row (target type `provenance_signing_key`). Raises no security alert | `old_key_id`, `new_key_id` (key ids, which are public), `via` (`release` from a shell on the server; absent otherwise) |
 | `provenance_key_forgotten` | Retired provenance signing key deleted | A retired ML-DSA-65 key that no configured `SECRET_KEY_BASE` opens was [deleted](provenance.md#forget-a-retired-key) (#3829), in the same two ways. In the instance log. The person is the platform admin, or none from a shell. The target is the deleted key's row (target type `provenance_signing_key`). Raises no security alert | `key_id`, `via` (as above) |
+| `provenance_key_trusted` | Stored provenance signing key accepted | An operator had Kiln accept the [stored RSA signing key it was refusing](provenance.md#if-kiln-refuses-the-stored-rsa-key), from a shell on the server. In the instance log. No person. The target is the key's row (target type `provenance_settings`). Raises no security alert | `key_id`, `via` (always `release`) |
 | `upgrade_report_received` | Upgrade report received | The updater reported what it did or refused ([one-button upgrades](#one-button-upgrades)). In the instance log. No person. The target is the report (target type `upgrade_report`). A report is stored and recorded whether or not the request it names is still open. Raises no security alert | `outcome` (`upgraded`, `refused`, `failed`, `rolled_back`, or `unknown` for one this release has no name for), `reason`, `from_version`, `to_version`, `trigger` (`button`, `automatic`, or `unknown` for one this release has no name for), `request_id`, `credential_id`, `closed_request` (whether it closed the request it names) |
 | `form_entries_exported` | Form entries exported | An admin downloaded a form's entries with **Export CSV** on its **Entries** tab (#3816), written once when the download ends, finished or not. The person is the admin; the target is the form (target type `form`). Never an entry's data. Raises no security alert | `form_id`, `form_slug`, `rows` (entries sent), `outcome` (`complete`, or `disconnected` when the browser went away), `state` (the status it was filtered by: `new`, `reviewed` or `spam`; absent for all) |
 | `form_file_downloaded` | Form entry file downloaded | An admin downloaded a file attached to a form entry (part of #2263), one event per download. The person is the admin; the target is the file's row (target type `form_file`). Never the file's name, which can be a person's, and never the entry's data. Raises no security alert | `form_id`, `entry_id`, `file_id` |
@@ -935,7 +937,7 @@ confirmed account removes nothing and records none of these.
 ### One-button upgrades
 
 A platform admin can ask for the installation to be upgraded, and a program
-outside the app, the updater, does the work and reports back ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). The request, the report
+outside the app, the updater, does the work and reports back ([ADR 0121](decisions/0121-a-running-kiln-only-asks-for-an-upgrade-and-an-updater-outside-it-verifies-the-signed-release-and-swaps-the-image.md)). The request, the report,
 the updater's actor, its credential and the three
 [endpoints it calls](api.md#updater-endpoints) exist; the button, the page
 that creates a credential and the updater itself do not yet, so nothing
@@ -982,18 +984,18 @@ an unknown API key.
 
 ### Provenance signing keys
 
-`provenance_key_rotated` and `provenance_key_forgotten` are in the
+`provenance_key_rotated`, `provenance_key_forgotten` and `provenance_key_trusted` are in the
 [instance log](#the-instance-log), because the keys sign for every site
 ([provenance.md](provenance.md#key-rotation)).
 
 - Each is written in the same transaction as the change. If the event can't be
-  written, the key is not rotated or deleted.
+  written, the key is not rotated, deleted or accepted.
 - From a shell on the server there is no person to name, so the event has none
   and shows `Via: the server`. Find out who was on the server another way.
 - A key id is the fingerprint of a public key and no secret. On a row that was
   changed outside Kiln it can be any text: the event then holds that text, cut to
   200 characters, or leaves it out when it is blank.
-- A refused rotation or deletion records nothing. Nor does the first key Kiln
+- A refused rotation, deletion or acceptance records nothing. Nor does the first key Kiln
   makes, or a key id added to `KILN_PROVENANCE_REVOKED_KEY_IDS`: that is a change
   of the deployment's environment.
 
@@ -1204,6 +1206,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `updater_credential_network_refused` | `lib/kiln_cms/security/updater_auth.ex`, called from `KilnCMSWeb.Plugs.UpdaterAuth` on the three `/api/updater` routes | after commit, off the request path; recorded at most once per credential per alert window on each server (`KilnCMSWeb.RateLimit`, per node); `scope: :instance`; `user: nil` |
 | `provenance_key_rotated` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:rotate` (`lib/kiln_cms/provenance/signing_key.ex`), called through `KilnCMS.Provenance.MlDsaKey.rotate/2` by `KilnCMSWeb.ContentSigningLive` with the page's request context and by `KilnCMS.Release.rotate_provenance_signing_key/1` as `SystemActor.new(:release_provenance_keys)` | in txn, with the new key and the old one's retirement: if the event cannot be written the old key stays active; `scope: :instance`; `via: release` and no person from a shell |
 | `provenance_key_forgotten` | `KilnCMS.Security.Changes.Record` on `Provenance.SigningKey` `:forget`, called through `KilnCMS.Provenance.MlDsaKey.forget/2` by the same page and by `KilnCMS.Release.forget_provenance_signing_key/1` | in txn, with the delete, judged on the locked row; `scope: :instance`; `via: release` and no person from a shell |
+| `provenance_key_trusted` | `KilnCMS.Security.Changes.Record` on `Provenance.Settings` `:trust` (`lib/kiln_cms/provenance/settings.ex`), called by `KilnCMS.Release.trust_provenance_rsa_key/1` as `SystemActor.new(:release_provenance_keys)` | in txn, with the seal, judged on the locked row: if the event cannot be written the key stays refused; `scope: :instance`; always `via: release` and no person |
 | `upgrade_requested` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:request` (`lib/kiln_cms/security/upgrade_request.ex`) | in txn, with the request: if the event cannot be written no request is stored; `scope: :instance` |
 | `upgrade_request_cancelled` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:cancel` | in txn, with the cancel; `scope: :instance` |
 | `upgrade_request_claimed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:claim`, run with the updater's credential as the actor | in txn, with the claim; `scope: :instance`. Not written for a claim answered with the row as it stood (the same claim id again) |
@@ -1211,7 +1214,7 @@ All sites write through `KilnCMS.Security.Recorder` (`record/2` in txn,
 | `upgrade_request_closed` | `KilnCMS.Security.Changes.Record` on `Security.UpgradeRequest` `:close`, run only by `Security.UpgradeReport` `:report` (`lib/kiln_cms/security/upgrade_report/changes/receive.ex`) as `Security.upgrades_system/0` | in txn, with the report: the request's close, this event, the report and `upgrade_report_received` commit together or not at all; `scope: :instance` |
 | `upgrade_report_received` | `lib/kiln_cms/security/upgrade_report/changes/receive.ex`, on `Security.UpgradeReport` `:report`, through `Recorder.record/2` | in txn, with the report: if the event cannot be written the report is not stored; `scope: :instance` |
 | `form_entries_deleted` | `CMS.FormSubmission` `:prune_expired` (`lib/kiln_cms/cms/form_submission/prune_expired.ex`), run daily for every form by `KilnCMS.Forms.RetentionWorker` as the `:form_retention` system actor, and `:erase_by_email` (`lib/kiln_cms/cms/form_submission/erase_by_email.ex`), called by `KilnCMSWeb.FormSettingsLive` | erasure: in txn with the delete (a delete that cannot be logged rolls back). Retention: one event per form per run, written after its batches of 1,000 (each its own transaction, #3813) with their sum, and also when a batch fails part-way, with what went before it; only when it deleted something. Never the address or entry data |
-| `form_entry_held_wrong_host` | `lib/kiln_cms/forms/wrong_host_hold.ex` (`KilnCMS.Forms.WrongHostHold.record/1`), called by `KilnCMS.Forms.submit/3` after it stores an entry whose `challenge` is `wrong_host` | after the entry is stored, best effort: a failure is logged and never reaches the visitor. A read for the form's existing event first; only when there is none, a transaction takes a per-form advisory lock, reads again and records, so concurrent first holds on any nodes record one. Never the submitter's address |
+| `form_entry_held_wrong_host` | `lib/kiln_cms/forms/wrong_host_hold.ex` (`KilnCMS.Forms.WrongHostHold.record/1`), called by `KilnCMS.Forms.submit/3` after it stores an entry whose `challenge` is `wrong_host` | after the entry is stored, best effort: a failure is logged and never reaches the visitor. A read for the form's existing event first; only when there is none, a transaction takes a per-form advisory lock, reads again and records with `alert_required: true`, so concurrent first holds on any nodes record one, and if the alert cannot be claimed the event is not written either and the form's next such hold tries again (#4097). Never the submitter's address |
 | `form_check_unusable` | `lib/kiln_cms/challenge/unusable_settings.ex` (`KilnCMS.Challenge.UnusableSettings.record/3`), called by `KilnCMS.Challenge.Gate.form/3` when a check finds the site's settings unusable, and by `Gate.files_refused/1` when `KilnCMS.Forms.submit/3` refuses a form's files | before the entry is stored, best effort: a failure is logged and never reaches the visitor. The settings row is read again first, and nothing is recorded when it was saved after the check began, is no longer in force, or decrypts or has its provider again. Then a read for the site's event since the last save; only when there is none, a transaction tries a per-site advisory lock (a submission that doesn't get it records nothing), reads both again and records with `alert_required: true`: if the alert cannot be claimed the event is not written either, and the next submission tries again |
 
 `org_setting_changed` covers every resource built with `use

@@ -161,13 +161,66 @@ defmodule KilnCMS.Media.ImageBackendTest do
     @tag :capture_log
     test "a check that raises, exits or answers nonsense is a failure, never a crash" do
       select_backend(check: fn -> raise "boom" end)
-      assert Registry.check(Fixture) == {:error, "boom"}
+      assert Registry.check(Fixture) == {:error, "RuntimeError"}
 
       select_backend(check: fn -> exit(:down) end)
-      assert {:error, "** (exit) :down"} = Registry.check(Fixture)
+      assert {:error, "exit: :down"} = Registry.check(Fixture)
 
       select_backend(check: :yes)
       assert {:error, "unexpected answer: :yes"} = Registry.check(Fixture)
+    end
+
+    # The request carries the backend's key, in a header the client quotes when
+    # it refuses it.
+    test "a client's error, or any other term, is shown and logged without what it quotes" do
+      refused = %Req.HTTPError{
+        protocol: :http1,
+        reason: {:invalid_header_value, "authorization", "S3NTINEL\n"}
+      }
+
+      for {check, text} <- [
+            {fn -> raise refused end, "invalid_header_value"},
+            {{:error, refused}, "invalid_header_value"},
+            {{:error, {:request, refused}}, "invalid_header_value"},
+            {fn -> raise ArgumentError, "bad key S3NTINEL" end, "ArgumentError"},
+            {fn -> exit({refused, [{__MODULE__, :check, ["S3NTINEL"], []}]}) end, "exit: "},
+            {fn -> throw({:no, "S3NTINEL"}) end, "throw: :no"},
+            {{:error, %{key: "S3NTINEL"}}, ":unnamed_error"},
+            {{:unauthorized, "S3NTINEL"}, "unexpected answer: :unauthorized"}
+          ] do
+        select_backend(check: check)
+
+        {answer, log} = ExUnit.CaptureLog.with_log(fn -> Registry.check(Fixture) end)
+
+        assert {:error, message} = answer
+        assert message =~ text
+        refute message <> log =~ "S3NTINEL"
+      end
+    end
+
+    test "an accepts?/1 that raises declines, and is logged by its kind" do
+      defmodule Refusing do
+        use Kiln.ImageBackend
+        def name, do: "refusing"
+        def configured?, do: true
+        def accepts?(_candidate), do: raise(ArgumentError, "S3NTINEL")
+        def store(key, _path), do: {:ok, key}
+        def fetch(_key), do: {:error, :not_found}
+        def delete(_key), do: :ok
+        def url(key), do: key
+      end
+
+      select_backend()
+      Application.put_env(:kiln_cms, :image_backend, Refusing)
+
+      {answer, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Registry.accepting(%{content_type: "image/png", byte_size: 1})
+        end)
+
+      assert answer == nil
+      assert log =~ "accepts?/1 raised: ArgumentError"
+      refute log =~ "S3NTINEL"
     end
 
     test "a backend that can't check says so" do

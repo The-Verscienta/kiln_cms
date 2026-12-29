@@ -31,6 +31,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.Forms
+  alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.AutoresponderWorker
   alias KilnCMS.Forms.NotificationWorker
   alias KilnCMS.Mail
@@ -92,7 +93,8 @@ defmodule KilnCMS.Forms.MailWorkersTest do
     submission =
       CMS.create_form_submission!(%{form_id: form.id, data: data},
         actor: Forms.system(),
-        tenant: form.org_id
+        tenant: form.org_id,
+        context: %{kiln_form_fields: Autoresponder.fields_for_form(form.id, form.org_id)}
       )
 
     assert submission.status == :new
@@ -302,7 +304,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
             autoresponder_body: "<p>We got it, [field:name] — from [form-name].</p>"
           },
           [
-            %{name: "name", label: "Name", field_type: :string},
+            %{name: "name", label: "Name", field_type: :select, options: ["Ada"]},
             %{name: "email", label: "Email", field_type: :email}
           ]
         )
@@ -332,7 +334,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
             autoresponder_body: "<p>Hi [field:name].</p>"
           },
           [
-            %{name: "name", label: "Name", field_type: :string},
+            %{name: "name", label: "Name", field_type: :select, options: ["Ada"]},
             %{name: "email", label: "Email", field_type: :email}
           ]
         )
@@ -355,6 +357,10 @@ defmodule KilnCMS.Forms.MailWorkersTest do
     end
 
     test "the mail carries the escaped body and a header-safe subject" do
+      # An option is the admin's own text, and may still hold markup or a line
+      # break.
+      option = "Ada\r\nBcc: other@example.com <script>alert(1)</script>"
+
       form =
         autoresponder_form!(
           %{
@@ -363,7 +369,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
             autoresponder_body: "<p>Hi [field:name].</p>"
           },
           [
-            %{name: "name", label: "Name", field_type: :string},
+            %{name: "name", label: "Name", field_type: :select, options: [option]},
             %{name: "email", label: "Email", field_type: :email}
           ]
         )
@@ -371,10 +377,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       assert :ok =
                perform_job(
                  AutoresponderWorker,
-                 args!(form, %{
-                   "name" => "Ada\r\nBcc: victim@example.com <script>alert(1)</script>",
-                   "email" => "ada@example.com"
-                 })
+                 args!(form, %{"name" => option, "email" => "ada@example.com"})
                )
 
       assert_email_sent(fn email ->
@@ -387,6 +390,38 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       end)
     end
 
+    test "text a visitor typed is not in the mail, whatever the saved template names" do
+      form =
+        autoresponder_form!(
+          %{
+            autoresponder_enabled: true,
+            autoresponder_subject: "Thanks",
+            autoresponder_body: "We got it."
+          },
+          [
+            %{name: "message", label: "Message", field_type: :text},
+            %{name: "email", label: "Email", field_type: :email}
+          ]
+        )
+
+      # A template from a release that still accepted the token.
+      Ash.Seed.update!(form, %{
+        autoresponder_subject: "Thanks[field:message]",
+        autoresponder_body: "<p>You wrote: [field:message]</p>"
+      })
+
+      assert :ok =
+               perform_job(
+                 AutoresponderWorker,
+                 args!(form, %{"message" => "typed-words", "email" => "ada@example.com"})
+               )
+
+      assert_email_sent(fn email ->
+        assert email.subject == "Thanks"
+        assert email.html_body == "<p>You wrote: </p>"
+      end)
+    end
+
     test "a pre-#336 job carrying no org_id is still delivered, tokens and all" do
       form =
         autoresponder_form!(
@@ -396,7 +431,7 @@ defmodule KilnCMS.Forms.MailWorkersTest do
             autoresponder_body: "<p>Hi [field:name].</p>"
           },
           [
-            %{name: "name", label: "Name", field_type: :string},
+            %{name: "name", label: "Name", field_type: :select, options: ["Ada"]},
             %{name: "email", label: "Email", field_type: :email}
           ]
         )
@@ -448,6 +483,81 @@ defmodule KilnCMS.Forms.MailWorkersTest do
       assert :ok = perform_job(AutoresponderWorker, args)
 
       assert_no_email_sent()
+    end
+
+    # A form with a text field above its email field, a submission that filled
+    # both, and the text field made an email field before the job runs.
+    defp retyped_before_run!(text) do
+      form =
+        autoresponder_form!(
+          %{
+            autoresponder_enabled: true,
+            autoresponder_subject: "Thanks!",
+            autoresponder_body: "<p>Hi.</p>"
+          },
+          [
+            %{name: "note", label: "Note", field_type: :string},
+            %{name: "email", label: "Email", field_type: :email}
+          ]
+        )
+
+      args = args!(form, %{"note" => text, "email" => "ada@example.com"})
+      admin = admin()
+      note = form.id |> CMS.form_fields_for!(actor: admin) |> hd()
+      CMS.update_form_field!(note, %{field_type: :email}, actor: admin)
+      args
+    end
+
+    test "a text answer is no recipient once its field is an email field" do
+      for text <- ["words <other@example.com>", "other@example.com", "just words"] do
+        args = retyped_before_run!(text)
+        assert :ok = perform_job(AutoresponderWorker, args)
+        assert_no_email_sent()
+      end
+    end
+
+    test "an entry that was charged for no address is sent nothing" do
+      form = simple_autoresponder_form!()
+
+      submission =
+        CMS.create_form_submission!(
+          %{form_id: form.id, data: %{"email" => "ada@example.com"}},
+          actor: Forms.system(),
+          tenant: form.org_id
+        )
+
+      args = %{
+        "form_id" => form.id,
+        "org_id" => form.org_id,
+        "submission_id" => submission.id
+      }
+
+      Logger.put_module_level(AutoresponderWorker, :info)
+      on_exit(fn -> Logger.delete_module_level(AutoresponderWorker) end)
+      log = capture_log(fn -> assert :ok = perform_job(AutoresponderWorker, args) end)
+      assert log =~ "doesn't say which address was charged"
+      refute log =~ "ada@example.com"
+      assert_no_email_sent()
+    end
+
+    test "an address with a tag gets the mail, with its token empty" do
+      form =
+        autoresponder_form!(
+          %{
+            autoresponder_enabled: true,
+            autoresponder_subject: "Thanks",
+            autoresponder_body: "<p>To [field:email].</p>"
+          },
+          [%{name: "email", label: "Email", field_type: :email}]
+        )
+
+      args = args!(form, %{"email" => "Ada+some.words/here@example.com"})
+      assert :ok = perform_job(AutoresponderWorker, args)
+
+      assert_email_sent(fn email ->
+        assert email.to == [{"", "Ada+some.words/here@example.com"}]
+        assert email.html_body == "<p>To .</p>"
+      end)
     end
 
     test "a form deleted between enqueue and run is :ok, not a failing job" do

@@ -176,6 +176,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   require Logger
 
   alias Ash.Error.Changes.InvalidAttribute
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.Changes.LeaveOldTypeFields
   alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.Conditions
@@ -2872,7 +2873,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         {:ok, Map.new(records, &{&1.id, &1})}
     end
   rescue
-    _error -> {:error, dgettext("errors", "could not be checked — try saving again")}
+    error ->
+      Scoping.raise_unreadable(error)
+      {:error, dgettext("errors", "could not be checked — try saving again")}
   end
 
   defp snapshot_title(%{"title" => title}) when is_binary(title) and title != "", do: title

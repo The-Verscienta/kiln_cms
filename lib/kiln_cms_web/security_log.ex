@@ -281,6 +281,7 @@ defmodule KilnCMSWeb.SecurityLog do
 
   def type_label(:provenance_key_rotated), do: gettext("Provenance signing key rotated")
   def type_label(:provenance_key_forgotten), do: gettext("Retired provenance signing key deleted")
+  def type_label(:provenance_key_trusted), do: gettext("Stored provenance signing key accepted")
 
   def type_label(:api_key_reuse_detected), do: gettext("Rotated API key used again")
   def type_label(:ip_block_refused), do: gettext("Blocked address refused")

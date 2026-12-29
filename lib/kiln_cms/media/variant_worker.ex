@@ -124,7 +124,10 @@ defmodule KilnCMS.Media.VariantWorker do
   # that isn't there) is retried, whatever holds the file (#3066), and leaves
   # the item's request standing for the sweep.
   defp unreadable(item, reason, tenant) do
-    if Storage.missing(reason, item, :public) == :object do
+    gone? = Storage.missing(reason, item, :public) == :object
+    reason = Storage.strip_error(reason)
+
+    if gone? do
       Logger.warning(
         "Variant processing for media #{item.id}: original unreadable (#{inspect(reason)}); nothing to derive."
       )
@@ -334,6 +337,8 @@ defmodule KilnCMS.Media.VariantWorker do
           {:cont, {:ok, stored}}
 
         {:error, reason} ->
+          reason = Storage.strip_error(reason)
+
           Logger.warning(
             "Variant processing for media #{item.id}: could not store #{variant.label} " <>
               "(#{inspect(reason)}); will retry."

@@ -127,4 +127,49 @@ defmodule KilnCMS.Forms.FieldOrderTest do
 
     assert :ok = FieldOrder.reorder(fields(form), ids(form, ~w(a)), actor: user(:editor))
   end
+
+  describe "an autoresponder that names the first email field" do
+    setup do
+      admin = user(:admin)
+      form = form!(admin)
+
+      for {name, i} <- Enum.with_index(~w(email work note)) do
+        type = if name == "note", do: :string, else: :email
+
+        CMS.create_form_field!(
+          %{form_id: form.id, name: name, label: name, field_type: type, position: i},
+          actor: admin
+        )
+      end
+
+      form =
+        CMS.update_form!(
+          form,
+          %{
+            autoresponder_enabled: true,
+            autoresponder_subject: "Thanks",
+            autoresponder_body: "To [field:email]"
+          },
+          actor: admin
+        )
+
+      %{admin: admin, form: form}
+    end
+
+    test "refuses an order that puts another email field first, and moves nothing",
+         %{admin: admin, form: form} do
+      assert {:error, {:autoresponder, %FormField{name: "email"}}} =
+               FieldOrder.reorder(fields(form), ids(form, ~w(work note email)), actor: admin)
+
+      assert positions(form) == %{"email" => 0, "work" => 1, "note" => 2}
+    end
+
+    test "allows an order that keeps it first, or any once the template lets go",
+         %{admin: admin, form: form} do
+      assert :ok = FieldOrder.reorder(fields(form), ids(form, ~w(note email work)), actor: admin)
+      CMS.update_form!(form, %{autoresponder_body: "Thanks"}, actor: admin)
+      assert :ok = FieldOrder.reorder(fields(form), ids(form, ~w(work email note)), actor: admin)
+      assert positions(form) == %{"work" => 0, "email" => 1, "note" => 2}
+    end
+  end
 end

@@ -40,6 +40,7 @@ config :kiln_cms, :erasure_backfill_on_boot, false
 config :kiln_cms, :section_layout_sweep_on_boot, false
 config :kiln_cms, :stranded_release_item_sweep_on_boot, false
 config :kiln_cms, :ml_dsa_key_generation_on_boot, false
+config :kiln_cms, :formatted_values_repair_on_boot, false
 
 # Keep DNS checks and the port-25 preflight off the network in tests; explicit
 # `dns:`/`tcp:` opts in DnsCheck tests still override these.

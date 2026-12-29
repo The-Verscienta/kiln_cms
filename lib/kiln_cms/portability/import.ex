@@ -66,6 +66,7 @@ defmodule KilnCMS.Portability.Import do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Slugs
   alias KilnCMS.Media.Ingest
+  alias KilnCMS.Webhooks
 
   # The authored fields the envelope carries beyond title/slug/blocks. `audience`
   # is the one that MUST travel: its attribute default is `:public`, so dropping
@@ -786,7 +787,12 @@ defmodule KilnCMS.Portability.Import do
           # A missing image is not a reason to abandon a migration — the post
           # still imports, keeping the source URL, and the failure is reported
           # so an operator can re-upload it.
-          Logger.warning("Import: could not sideload #{asset.url}: #{inspect(reason)}")
+          # The whole URL is in that report only: a path or a query can be a
+          # credential.
+          Logger.warning(
+            "Import: could not sideload #{Webhooks.display_url(asset.url)}: #{inspect(reason)}"
+          )
+
           {:error, %{url: asset.url, reason: reason}}
       end
 
@@ -813,9 +819,10 @@ defmodule KilnCMS.Portability.Import do
         [alt: asset.alt, uploaded_by: :none, cache_bust: :defer, fetch_timeout: fetch_timeout]
     )
   rescue
-    error -> {:error, {:exception, Exception.message(error)}}
+    # What it raised, not its message: that can quote the asset's URL.
+    error -> {:error, {:exception, KilnCMS.FetchError.describe(error)}}
   catch
-    :exit, reason -> {:error, {:exit, Exception.format_exit(reason)}}
+    :exit, reason -> {:error, {:exit, KilnCMS.FetchError.describe(reason)}}
   end
 
   defp host_of(%{url: url}) do

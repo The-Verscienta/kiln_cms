@@ -467,7 +467,7 @@ defmodule KilnCMS.Staging.PluginScrubTest do
       refute error.message =~ "psf_events"
 
       error = assert_raise RuntimeError, fn -> PluginScrub.assert_covered!(RaisingPlugin) end
-      assert error.message =~ "raising: staging_scrub/0 raised: no declaration today"
+      assert error.message =~ "raising: staging_scrub/0 raised: RuntimeError"
     end
   end
 
@@ -520,7 +520,7 @@ defmodule KilnCMS.Staging.PluginScrubTest do
     test "a callback that raises stops the scrub" do
       assert_refused(
         opts([RaisingPlugin]),
-        "raising: staging_scrub/0 raised: no declaration today"
+        "raising: staging_scrub/0 raised: RuntimeError"
       )
     end
 

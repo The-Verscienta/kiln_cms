@@ -222,6 +222,43 @@ defmodule KilnCMS.Billing.EntitlementsTest do
     end
   end
 
+  # A paid membership joins the reader to a site that reviews its
+  # registrations only if they hold a tier there already.
+  describe "a reader whose standing on the site cannot be read" do
+    test "is not left out: the recompute fails and runs again" do
+      site = org("reviewed")
+
+      KilnCMS.CMS.save_site_registration!(%{approval_required: true},
+        authorize?: false,
+        tenant: site.id
+      )
+
+      u = user()
+      membership(u, tier(%{}, site.id), :active, site.id)
+
+      joined = fn ->
+        Accounts.get_org_membership!(u.id, site.id, authorize?: false, not_found_error?: false)
+      end
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %KilnCMS.Accounts.Scoping.LookupError{}} =
+                 KilnCMS.Test.FailingReads.error_reads(
+                   :org_membership,
+                   fn -> Entitlements.recompute(u.id) end,
+                   action: :read
+                 )
+      end)
+
+      # Rolled back whole, so the next run does all of it.
+      assert audiences_of(u.id) == []
+      assert joined.() == nil
+
+      # Read: the site hasn't let them in, and the rest is applied.
+      assert {:ok, %{added: [@gated]}} = Entitlements.recompute(u.id)
+      assert joined.() == nil
+    end
+  end
+
   describe "granting and revoking" do
     test "an active membership grants its tier's audience" do
       u = user()

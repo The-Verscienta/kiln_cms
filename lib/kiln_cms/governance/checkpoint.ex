@@ -91,6 +91,7 @@ defmodule KilnCMS.Governance.Checkpoint do
   require Logger
 
   alias KilnCMS.CMS
+  alias KilnCMS.FetchError
   alias KilnCMS.Governance.Merkle
   alias KilnCMS.Governance.Witness
   alias KilnCMS.Provenance.Canonical
@@ -264,13 +265,13 @@ defmodule KilnCMS.Governance.Checkpoint do
         publication_failed(
           checkpoint,
           org_id,
-          "published to #{key} but could not read it back: #{inspect(reason)}"
+          "published to #{key} but could not read it back: #{describe_reason(reason)}"
         )
     end
   end
 
   defp publication_failed(checkpoint, org_id, reason) do
-    # `describe/1`, not `to_string/1`: adapters return raw terms — S3 gives
+    # `describe_reason/1`, not `to_string/1`: adapters return raw terms — S3 gives
     # `{:http_error, 503, resp}` for anything that is not the 412 it names, and
     # the File adapter's rescue gives an `%ErlangError{}`. Interpolating either
     # raises `Protocol.UndefinedError` out of `publish/2`, which the worker's
@@ -291,9 +292,11 @@ defmodule KilnCMS.Governance.Checkpoint do
     })
   end
 
+  # A binary is this module's own sentence. Anything else came from an adapter
+  # and may quote its request or the store's answer, so only what kind of error
+  # it was is kept.
   defp describe_reason(reason) when is_binary(reason), do: reason
-  defp describe_reason(reason) when is_atom(reason), do: inspect(reason)
-  defp describe_reason(reason), do: inspect(reason)
+  defp describe_reason(reason), do: FetchError.describe(reason)
 
   @doc """
   The canonical JSON document published to the witness.

@@ -59,7 +59,8 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   """
 
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, clear_flash: 2, push_event: 3, put_flash: 3]
+  import KilnCMSWeb.AccessHold, only: [attach_hook: 4]
+  import Phoenix.LiveView, only: [clear_flash: 2, push_event: 3, put_flash: 3]
   import KilnCMSWeb.ContentEditor.Preview, only: [broadcast_preview: 1, refresh_preview: 1]
 
   import KilnCMSWeb.ContentEditor.Shared,
@@ -534,21 +535,22 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   defp collab_peers(editors), do: Enum.reject(editors, &Map.get(&1, :solo?, false))
 
   # A timer scheduled before the record went (#2332): there is no row to save to.
-  defp perform_autosave(%{assigns: %{gone: true}} = socket),
+  @doc false
+  def perform_autosave(%{assigns: %{gone: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   # Nor while saving is paused, before "Reload latest" (see `mark_dirty/2`).
-  defp perform_autosave(%{assigns: %{conflict: true}} = socket),
+  def perform_autosave(%{assigns: %{conflict: true}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
   # Nor while a Save cascade (#2283) is saving the record cards (#3248): the
   # parent is written once they are, and a second write now would race it.
   # The text stays `:pending`; the cascade's own write takes it, and a stopped
   # cascade re-arms the timer (`ContentEditorLive`'s `resume_autosave/1`).
-  defp perform_autosave(%{assigns: %{cascade: %{}}} = socket),
+  def perform_autosave(%{assigns: %{cascade: %{}}} = socket),
     do: assign(socket, :autosave_timer, nil)
 
-  defp perform_autosave(%{assigns: %{save_state: :pending}} = socket) do
+  def perform_autosave(%{assigns: %{save_state: :pending}} = socket) do
     cond do
       not autosaves?(socket) ->
         assign(socket, :autosave_timer, nil)
@@ -568,7 +570,7 @@ defmodule KilnCMSWeb.ContentEditor.Session do
   end
 
   # Stale timer (already saved, or state moved on) — no-op.
-  defp perform_autosave(socket), do: assign(socket, :autosave_timer, nil)
+  def perform_autosave(socket), do: assign(socket, :autosave_timer, nil)
 
   # Stop autosaving and put the editor into a conflict state until the user
   # reloads. Surface a flash so a blocked Save gets immediate feedback (#137) —

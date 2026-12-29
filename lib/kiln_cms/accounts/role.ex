@@ -97,6 +97,11 @@ defmodule KilnCMS.Accounts.Role do
       # The foreign key takes the role off every member who holds it, with no
       # membership action to record that (#4042). After the lock above.
       change KilnCMS.Security.Changes.RecordCustomRoleDeletion
+
+      # Those members lose the role's scopes, and what their membership or
+      # account says instead may be narrower. Their open pages and sockets
+      # were authorized under the role. After the lock, too.
+      change {KilnCMS.Accounts.Changes.EvictRoleMembers, reason: :role_deleted}
     end
 
     read :for_org do

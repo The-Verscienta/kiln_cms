@@ -1102,6 +1102,24 @@ defmodule KilnCMS.Portability.ImportTest do
       end
     end
 
+    # The path can be a credential, as in a signed or tokened URL.
+    test "the log names a failed image by its masked URL, the report by its own", %{
+      actor: actor
+    } do
+      Req.Test.stub(KilnCMS.Media.Ingest, &Plug.Conn.send_resp(&1, 404, ""))
+      path = "/media/S3NTINEL/pic.jpg?sig=S3NTINEL"
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          {:ok, report} = Import.run_envelope(sideload_envelope([path]), actor: actor)
+          send(self(), {:failed, report.media.failed})
+        end)
+
+      assert_received {:failed, [%{url: "https://old.example.com" <> ^path}]}
+      assert log =~ "could not sideload https://old.example.com/…/INEL: {:http_status, 404}"
+      refute log =~ "S3NTINEL"
+    end
+
     test "a success resets the count, so scattered timeouts never trip the breaker", %{
       actor: actor
     } do

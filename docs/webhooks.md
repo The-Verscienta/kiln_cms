@@ -225,6 +225,12 @@ What can go wrong:
 - **"Couldn't reveal that URL."**: the endpoint was not found (another admin
   deleted it after your page loaded) or you are no longer an admin of the
   site. Reload the page.
+- **"has a character in its path or query that must be percent-encoded"**
+  when you add an endpoint or change its URL: the path or query holds a space,
+  a `|`, a `{`, an accented letter or a stray `%`. Kiln could never send to
+  such an address. Write the character percent-encoded (`%20` for a space). An
+  endpoint saved with one before 1.19 stays listed and can still be edited, but
+  its deliveries fail until you set a corrected URL.
 - **"That webhook no longer exists."**: you clicked **Edit** on an endpoint
   another admin deleted after your page loaded. The list is reloaded without
   it.

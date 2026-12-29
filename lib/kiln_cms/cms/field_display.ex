@@ -34,6 +34,7 @@ defmodule KilnCMS.CMS.FieldDisplay do
   alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.ReferenceSnapshots
+  alias KilnCMS.CMS.TextFormat
   alias KilnCMS.CMS.VersionDiff
   alias KilnCMS.PlainText
 
@@ -144,6 +145,7 @@ defmodule KilnCMS.CMS.FieldDisplay do
   defp display(%{field_type: :text, format: :rich}, value, _context, _depth)
        when is_binary(value) do
     value
+    |> TextFormat.readable()
     |> PlainText.strip_tags()
     |> PlainText.decode_entities()
     |> String.split()

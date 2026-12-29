@@ -19,6 +19,7 @@ defmodule Kiln.Advisory.Registry do
 
   alias Kiln.Advisory.Context
   alias Kiln.Advisory.Finding
+  alias KilnCMS.FetchError
 
   @type outcome :: {module(), Kiln.Advisory.outcome()}
 
@@ -93,12 +94,12 @@ defmodule Kiln.Advisory.Registry do
     |> Enum.map(&{module, &1})
   rescue
     exception ->
-      Logger.error("Advisory check #{inspect(module)} raised: #{Exception.message(exception)}")
+      Logger.error("Advisory check #{inspect(module)} raised: #{FetchError.message(exception)}")
 
       []
   catch
     kind, reason ->
-      Logger.error("Advisory check #{inspect(module)} #{kind}: #{inspect(reason)}")
+      Logger.error("Advisory check #{inspect(module)} #{FetchError.crash(kind, reason)}")
       []
   end
 

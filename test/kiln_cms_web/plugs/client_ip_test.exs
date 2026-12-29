@@ -10,8 +10,11 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
   that (trusting `X-Forwarded-For` unconditionally is strictly worse), so it says
   so instead.
 
-  `async: false`: `:trusted_proxies`, `:client_ip_header` and the warning
-  latches are global.
+  With `TRUSTED_PROXIES` set, the rule is ADR 0123's: only listed addresses are
+  proxies, one header is read, and a client that can't be named is unknown.
+
+  `async: false`: `:trusted_proxies`, `:trusted_proxy_header`,
+  `:client_ip_header` and the warning latches are global.
   """
   use ExUnit.Case, async: false
 
@@ -21,6 +24,8 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
 
   alias KilnCMSWeb.Plugs.ClientIp
 
+  @moduletag :capture_log
+
   # What the test config says, restored after each test rather than a captured
   # value (memory of #1614: a captured `nil` faithfully re-applies a leak).
   @configured_header Application.compile_env(:kiln_cms, :client_ip_header)
@@ -29,10 +34,14 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
     previous = Application.get_env(:kiln_cms, :trusted_proxies)
     ClientIp.reset_forwarding_warning()
     ClientIp.reset_refused_header_warning()
+    ClientIp.reset_proxy_warnings()
+    Application.delete_env(:kiln_cms, :trusted_proxy_header)
 
     on_exit(fn ->
       ClientIp.reset_forwarding_warning()
       ClientIp.reset_refused_header_warning()
+      ClientIp.reset_proxy_warnings()
+      Application.delete_env(:kiln_cms, :trusted_proxy_header)
 
       case @configured_header do
         nil -> Application.delete_env(:kiln_cms, :client_ip_header)
@@ -48,8 +57,8 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
     :ok
   end
 
-  # The RemoteIp options cache is keyed on the proxy list itself, so switching
-  # lists rebuilds rather than serving a previous test's compiled config.
+  # The parsed list is cached per list, so switching lists parses the new one
+  # rather than serving a previous test's.
   defp trust(proxies), do: Application.put_env(:kiln_cms, :trusted_proxies, proxies)
 
   defp forwarded(client_ip) do
@@ -110,17 +119,160 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
     end
   end
 
-  describe "with a malformed proxy list" do
+  # `TRUSTED_PROXIES=none`: clients connect directly, so a forwarding header is
+  # the client's own.
+  describe "with TRUSTED_PROXIES=none" do
+    @visitor {198, 51, 100, 20}
+
     setup do
-      trust([" 172.16.0.0/12"])
-      on_exit(fn -> :persistent_term.erase({ClientIp, :warned_bad_proxies?}) end)
-      :persistent_term.erase({ClientIp, :warned_bad_proxies?})
+      Application.delete_env(:kiln_cms, :client_ip_header)
+      trust(["none"])
       :ok
     end
 
-    # `RemoteIp.init/1` raises on a bad CIDR, and this plug sits in the endpoint
-    # ahead of the router — unrescued, that 500s every request including `/up`,
-    # forever, because the opts cache is only written on success.
+    defp arrived(peer, headers), do: %{conn(:get, "/") | remote_ip: peer, req_headers: headers}
+
+    defp sent_headers,
+      do: for(name <- RemoteIp.Options.default(:headers), do: {name, "203.0.113.9"})
+
+    test "the peer is the client over HTTP, whatever it sends, and nothing is logged" do
+      log =
+        capture_log(fn ->
+          for header <- sent_headers() do
+            conn = ClientIp.call(arrived(@visitor, [header]), [])
+
+            assert conn.remote_ip == @visitor
+            assert ClientIp.access_ip(conn) == @visitor
+            refute ClientIp.untrusted_forwarding?(conn)
+            refute ClientIp.untrusted_forwarding?([header])
+          end
+        end)
+
+      assert log == ""
+    end
+
+    test "the peer is the client on a socket, whatever the header or the endpoint's marker says" do
+      for x_headers <- [
+            [],
+            [{"x-kiln-forwarded", "0"}],
+            [{"x-kiln-forwarded", "1"}],
+            [{"x-forwarded-for", "203.0.113.9"}, {"x-kiln-forwarded", "1"}]
+          ] do
+        assert ClientIp.resolve(x_headers, @visitor) == @visitor
+        assert ClientIp.socket_client(x_headers, @visitor) == @visitor
+        assert ClientIp.socket_access(x_headers, @visitor) == {:ok, @visitor}
+      end
+    end
+
+    test "an honoured platform header still decides" do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+
+      named = ClientIp.call(arrived(@visitor, [{"fly-client-ip", "203.0.113.9"}]), [])
+      assert ClientIp.access_ip(named) == {203, 0, 113, 9}
+
+      unnamed = ClientIp.call(arrived(@visitor, sent_headers()), [])
+      assert ClientIp.access_ip(unnamed) == nil
+    end
+
+    # One setting says there is a proxy and the other that there is none.
+    test "a refused platform header leaves a forwarded request without a client" do
+      Application.put_env(:kiln_cms, :client_ip_header, {:refused, "fly-client-ip", "not Fly"})
+
+      {forwarded, _log} =
+        with_log(fn -> ClientIp.call(arrived(@visitor, sent_headers()), []) end)
+
+      assert forwarded.remote_ip == @visitor
+      assert ClientIp.access_ip(forwarded) == nil
+      assert ClientIp.untrusted_forwarding?(forwarded)
+      assert ClientIp.untrusted_forwarding?(sent_headers())
+      assert ClientIp.socket_access([{"x-kiln-forwarded", "1"}], @visitor) == :refused
+
+      assert ClientIp.access_ip(ClientIp.call(arrived(@visitor, []), [])) == @visitor
+      assert ClientIp.socket_access([{"x-kiln-forwarded", "0"}], @visitor) == {:ok, @visitor}
+    end
+
+    test "a forwarding header from a loopback or private peer is logged once, without its value" do
+      for peer <- [
+            {127, 0, 0, 1},
+            {10, 9, 9, 9},
+            {100, 64, 0, 1},
+            {0, 0, 0, 0, 0, 0xFFFF, 0xAC12, 0x0001},
+            {0xFD00, 0, 0, 0, 0, 0, 0, 1}
+          ] do
+        ClientIp.reset_proxy_warnings()
+
+        log =
+          capture_log(fn ->
+            # Neither says anything about a proxy.
+            ClientIp.call(arrived(peer, []), [])
+            ClientIp.call(arrived(@visitor, sent_headers()), [])
+
+            for _ <- 1..5, do: ClientIp.call(arrived(peer, sent_headers()), [])
+            ClientIp.resolve([{"x-forwarded-for", "203.0.113.9"}], peer)
+          end)
+
+        assert log |> String.split("TRUSTED_PROXIES is none") |> length() == 2, inspect(peer)
+        refute log =~ "TRUSTED_PROXIES is unset"
+        refute log =~ "203.0.113.9"
+        refute log =~ to_string(:inet.ntoa(peer))
+      end
+    end
+
+    test "none beside an address trusts nothing, and the one error says why" do
+      trust(["none", "10.0.0.0/8"])
+
+      {conn, log} =
+        with_log(fn ->
+          ClientIp.call(forwarded("203.0.113.9"), [])
+          ClientIp.call(forwarded("203.0.113.9"), [])
+        end)
+
+      assert conn.remote_ip == {10, 0, 0, 1}
+      assert ClientIp.access_ip(conn) == nil
+      assert ClientIp.untrusted_forwarding?(conn)
+      assert log |> String.split("TRUSTED_PROXIES could not be parsed") |> length() == 2
+      assert log =~ "can't be combined with anything else"
+    end
+  end
+
+  describe "unvouched_forwarding/0" do
+    test "names the setting that leaves every forwarded request without a sender" do
+      refused = {:refused, "fly-client-ip", "not Fly"}
+      honoured = {:header, "fly-client-ip"}
+
+      for {header, proxies, expected} <- [
+            {nil, [], :proxies_unset},
+            {nil, ["none"], nil},
+            {nil, ["10.0.0.0/8"], nil},
+            {nil, ["none", "10.0.0.0/8"], :proxies_unreadable},
+            {honoured, [], nil},
+            {honoured, ["10.0.0.0/33"], nil},
+            {refused, [], :header_refused},
+            {refused, ["none"], :header_refused},
+            {refused, ["10.0.0.0/8"], nil},
+            {refused, ["10.0.0.0/33"], :proxies_unreadable}
+          ] do
+        Application.put_env(:kiln_cms, :client_ip_header, header)
+        trust(proxies)
+
+        assert ClientIp.unvouched_forwarding() == expected, inspect({header, proxies})
+
+        assert ClientIp.untrusted_forwarding?([{"x-forwarded-for", "x"}]) == (expected != nil)
+        refute ClientIp.untrusted_forwarding?([])
+      end
+    end
+  end
+
+  describe "with a malformed proxy list" do
+    setup do
+      # Was " 172.16.0.0/12": a stray space is now read as meant, since
+      # `KilnCMS.Security.Cidr` trims where the library's parser raised.
+      trust(["10.0.0.0/8", "172.16.0.0/33"])
+      :ok
+    end
+
+    # This plug sits in the endpoint ahead of the router, so a raise here would
+    # 500 every request including `/up`.
     test "degrades to trusting nothing instead of raising" do
       {conn, log} =
         with_log(fn -> ClientIp.call(forwarded("203.0.113.9"), []) end)
@@ -134,6 +286,24 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
         conn = with_log(fn -> ClientIp.call(forwarded("203.0.113.9"), []) end) |> elem(0)
         assert conn.remote_ip == {10, 0, 0, 1}
       end
+    end
+
+    test "admits nobody by address where a proxy is in front" do
+      capture_log(fn ->
+        # Forwarded, from any peer: the list was meant to name a proxy.
+        assert ClientIp.access_ip(ClientIp.call(forwarded("203.0.113.9"), [])) == nil
+
+        stranger = %{forwarded("203.0.113.9") | remote_ip: {198, 51, 100, 1}}
+        assert ClientIp.access_ip(ClientIp.call(stranger, [])) == nil
+        assert ClientIp.untrusted_forwarding?(ClientIp.call(stranger, []))
+
+        # Not forwarded: a peer in an entry that does parse is still a proxy.
+        direct = %{conn(:get, "/") | remote_ip: {10, 0, 0, 1}}
+        assert ClientIp.access_ip(ClientIp.call(direct, [])) == nil
+
+        direct = %{conn(:get, "/") | remote_ip: {198, 51, 100, 1}}
+        assert ClientIp.access_ip(ClientIp.call(direct, [])) == {198, 51, 100, 1}
+      end)
     end
   end
 
@@ -160,10 +330,10 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
   end
 
   describe "the forwarding-header set" do
-    # The detection mirrors `RemoteIp`'s default headers. Asserted against the
-    # library rather than a second literal, so a `remote_ip` bump that adds a
-    # header cannot silently re-narrow the detection below what is honoured.
-    test "matches what RemoteIp actually honours" do
+    # Detection stays wide while only one header is ever believed: any of these
+    # says there is a proxy in front. Asserted against the library's list rather
+    # than a second literal, so a `remote_ip` bump that adds a header widens it.
+    test "detects every common forwarding header" do
       for header <- RemoteIp.Options.default(:headers) do
         ClientIp.reset_forwarding_warning()
         Application.put_env(:kiln_cms, :trusted_proxies, [])
@@ -207,35 +377,26 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
       assert ClientIp.resolve(@x_headers, @proxy) == @client
     end
 
-    # Worth pinning because it is the opposite of what the name suggests, and I
-    # asserted the wrong thing here first. `RemoteIp`'s `:proxies` names *which
-    # hops to skip while walking the forwarded chain*, not *who is allowed to
-    # forward* — no peer is consulted. So once the list is non-empty the header
-    # is honoured whatever the peer's address, and `TRUSTED_PROXIES` must be set
-    # only on a deployment that really is behind a proxy. Both doors do this, so
-    # the socket is no weaker than the plug; the config is the boundary.
-    test "any non-empty list honours the header, whatever the peer's address" do
+    # Until ADR 0123 any non-empty list honoured the header whatever the peer's
+    # address, so whoever reached the app directly chose its own.
+    test "a peer the list does not name is not believed" do
       trust(["192.168.0.0/16"])
 
-      assert ClientIp.resolve(@x_headers, @proxy) == @client
+      capture_log(fn ->
+        assert ClientIp.resolve(@x_headers, @proxy) == @proxy
+        assert ClientIp.socket_client(@x_headers, @proxy) == nil
+      end)
     end
 
-    # The configured CIDRs have to actually be *used*, not merely be non-empty.
-    # Every private range is in `RemoteIp`'s hardcoded reserved set and is
-    # skipped whatever `:proxies` says, so a single-hop chain behind a private
-    # peer answers the same for any valid list — a regression that passed the
-    # wrong list through would not show. A public-IP load balancer is where the
-    # list does the work: two hops, and only the configured CIDR distinguishes
-    # the client from the proxy that forwarded it.
+    # Two hops: the configured ranges are all that separate the client from the
+    # load balancer that forwarded it.
     test "the configured CIDRs decide which hop is the client" do
       chain = [{"x-forwarded-for", "203.0.113.7, 198.51.100.4"}]
 
-      trust(["198.51.100.0/24"])
+      trust(["10.0.0.0/8", "198.51.100.0/24"])
       assert ClientIp.resolve(chain, @proxy) == @client
 
-      # The same chain with an unrelated list: the LB is no longer a known hop,
-      # so it is taken for the client — one bucket for the whole internet, which
-      # is #564's trap arriving through a *configured* deployment.
+      # The load balancer left out of the list is taken for the client.
       trust(["10.0.0.0/8"])
       assert ClientIp.resolve(chain, @proxy) == {198, 51, 100, 4}
     end
@@ -256,8 +417,8 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
 
     # The docstring promises RFC 7239 `Forwarded:` cannot reach here, because
     # LiveView's `:x_headers` is exactly the `x-`-prefixed headers. That is an
-    # upstream property, and `resolve/2` *would* honour the header if handed one
-    # — so the guarantee lives in the transport, and this is what pins it.
+    # upstream property, so the guarantee lives in the transport, and this is
+    # what pins it.
     test "the transport hands over only x- headers, so Forwarded cannot arrive" do
       x_headers =
         :get
@@ -285,7 +446,9 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
             "203.0.113.7" |> forwarded() |> ClientIp.call([]) |> Map.fetch!(:remote_ip)
           end)
 
-        assert ClientIp.resolve(@x_headers, @proxy) == plug_answer,
+        {socket_answer, _log} = with_log(fn -> ClientIp.resolve(@x_headers, @proxy) end)
+
+        assert socket_answer == plug_answer,
                "socket and plug disagreed with trusted_proxies=#{inspect(proxies)}"
       end
     end
@@ -359,15 +522,37 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
       assert conn.remote_ip == {203, 0, 113, 9}
     end
 
-    test "a request without the header falls through to the proxy path" do
+    # Until ADR 0123 such a request fell through to TRUSTED_PROXIES. The platform's
+    # proxy always writes its header, so a request without it did not come
+    # through that proxy, and nothing else on it is believed.
+    test "a request without the header keeps the peer, never the proxy path" do
       configure(Map.put(@fly, "CLIENT_IP_HEADER", "fly-client-ip"))
 
-      trust(["10.0.0.0/8"])
-      assert ClientIp.call(forwarded("198.51.100.4"), []).remote_ip == {198, 51, 100, 4}
+      for proxies <- [["10.0.0.0/8"], []] do
+        trust(proxies)
+        conn = ClientIp.call(forwarded("198.51.100.4"), [])
 
-      Application.put_env(:kiln_cms, :trusted_proxies, [])
-      {conn, _log} = with_log(fn -> ClientIp.call(forwarded("198.51.100.4"), []) end)
-      assert conn.remote_ip == {10, 0, 0, 1}
+        assert conn.remote_ip == {10, 0, 0, 1}
+        assert ClientIp.access_ip(conn) == nil
+        assert ClientIp.resolve(@x_headers, {10, 0, 0, 1}) == {10, 0, 0, 1}
+        assert ClientIp.socket_client(@x_headers, {10, 0, 0, 1}) == nil
+      end
+    end
+
+    test "Railway's missing or malformed header leaves a socket without a client" do
+      configure(Map.put(@railway, "CLIENT_IP_HEADER", "x-real-ip"))
+      trust(["10.0.0.0/8"])
+
+      for headers <- [
+            @x_headers,
+            [{"x-real-ip", "nobody"} | @x_headers],
+            [{"x-real-ip", "203.0.113.9"}, {"x-real-ip", "203.0.113.10"}]
+          ] do
+        assert ClientIp.socket_client(headers, {10, 0, 0, 1}) == nil
+        assert ClientIp.resolve(headers, {10, 0, 0, 1}) == {10, 0, 0, 1}
+        conn = ClientIp.call(from_proxy(headers), [])
+        assert {conn.remote_ip, ClientIp.access_ip(conn)} == {{10, 0, 0, 1}, nil}
+      end
     end
 
     test "anything but exactly one address is not the proxy's and is ignored" do
@@ -459,6 +644,514 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
     end
   end
 
+  # ADR 0123: with TRUSTED_PROXIES set, one header is read, only listed
+  # addresses are proxies, and an entry that can't be read names nobody.
+  describe "one header from a listed proxy" do
+    @headers ["x-forwarded-for", "x-real-ip", "x-client-ip", "forwarded"]
+
+    setup do
+      trust(["10.0.0.0/8", "fd00::/8"])
+      :ok
+    end
+
+    defp read_header(name) do
+      Application.put_env(
+        :kiln_cms,
+        :trusted_proxy_header,
+        ClientIp.proxy_header_setting(%{"TRUSTED_PROXY_HEADER" => name})
+      )
+    end
+
+    # A conn holding exactly `headers`, in order, duplicates kept.
+    defp from_proxy(headers, peer \\ {10, 0, 0, 1}),
+      do: %{conn(:get, "/") | remote_ip: peer, req_headers: headers}
+
+    defp header(name, address)
+    defp header("forwarded", address), do: {"forwarded", "for=" <> address}
+    defp header(name, address), do: {name, address}
+
+    # What both doors say about one request: `{address, client}`.
+    defp http(headers, peer \\ {10, 0, 0, 1}) do
+      conn = ClientIp.call(from_proxy(headers, peer), [])
+      {conn.remote_ip, ClientIp.access_ip(conn)}
+    end
+
+    # The socket's half, through what `Endpoint.call/2` adds first.
+    defp socket(headers, peer \\ {10, 0, 0, 1}) do
+      x_headers = handshake(headers, peer)
+      {ClientIp.resolve(x_headers, peer), ClientIp.socket_client(x_headers, peer)}
+    end
+
+    defp handshake(headers, peer) do
+      headers
+      |> from_proxy(peer)
+      |> ClientIp.mark_forwarding()
+      |> Map.fetch!(:req_headers)
+      |> Enum.filter(fn {name, _value} -> String.starts_with?(name, "x-") end)
+    end
+
+    @client {203, 0, 113, 9}
+    @unknown {{10, 0, 0, 1}, nil}
+
+    test "every pair of headers, in both orders: only the chosen one is read" do
+      for chosen <- @headers, other <- @headers -- [chosen], order <- [:first, :last] do
+        read_header(chosen)
+        pair = [header(chosen, "203.0.113.9"), header(other, "198.51.100.66")]
+        headers = if order == :first, do: pair, else: Enum.reverse(pair)
+        label = "#{chosen} with #{other}, #{chosen} #{order}"
+
+        capture_log(fn ->
+          assert http(headers) == {@client, @client}, label
+
+          if chosen == "forwarded",
+            do: assert(socket(headers) == @unknown, label),
+            else: assert(socket(headers) == http(headers), label)
+
+          # Without the chosen header, the other one still names nobody.
+          assert http([header(other, "198.51.100.66")]) == @unknown, label
+          assert socket([header(other, "198.51.100.66")]) == @unknown, label
+        end)
+      end
+    end
+
+    test "all four at once, in every order" do
+      for chosen <- @headers do
+        read_header(chosen)
+
+        headers =
+          for name <- @headers,
+              do: header(name, if(name == chosen, do: "203.0.113.9", else: "198.51.100.66"))
+
+        capture_log(fn ->
+          for order <- permutations(headers), do: assert(http(order) == {@client, @client})
+        end)
+      end
+    end
+
+    defp permutations([]), do: [[]]
+    defp permutations(list), do: for(x <- list, rest <- permutations(list -- [x]), do: [x | rest])
+
+    test "copies of a list header are one list, in the order they arrived" do
+      for {values, expected} <- [
+            {["198.51.100.66", "203.0.113.9"], {@client, @client}},
+            {["203.0.113.9", "10.0.0.7"], {@client, @client}},
+            {["198.51.100.66, 203.0.113.9", "10.0.0.7, 10.0.0.8"], {@client, @client}},
+            {["203.0.113.9", "unknown"], @unknown},
+            {["203.0.113.9", ""], @unknown}
+          ] do
+        read_header("x-forwarded-for")
+        headers = Enum.map(values, &{"x-forwarded-for", &1})
+        assert http(headers) == expected, inspect(values)
+        assert socket(headers) == expected, inspect(values)
+
+        read_header("forwarded")
+
+        values =
+          Enum.map(values, fn value ->
+            value |> String.split(", ") |> Enum.map_join(", ", &("for=" <> &1))
+          end)
+
+        assert http(Enum.map(values, &{"forwarded", &1})) == expected, inspect(values)
+      end
+    end
+
+    test "a single-value header needs one copy holding one address that is not a proxy" do
+      for name <- ["x-real-ip", "x-client-ip"] do
+        read_header(name)
+        assert http([{name, " 203.0.113.9 "}]) == {@client, @client}
+
+        for headers <- [
+              [{name, "203.0.113.9"}, {name, "203.0.113.9"}],
+              [{name, "198.51.100.66, 203.0.113.9"}],
+              [{name, "10.0.0.7"}],
+              [{name, "unknown"}],
+              [{name, ""}]
+            ] do
+          assert http(headers) == @unknown, inspect(headers)
+          assert socket(headers) == @unknown, inspect(headers)
+        end
+      end
+    end
+
+    test "a private hop counts as a proxy only when it is listed" do
+      chain = [{"x-forwarded-for", "203.0.113.9, 192.168.1.4"}]
+      assert http(chain) == {{192, 168, 1, 4}, {192, 168, 1, 4}}
+      assert socket(chain) == http(chain)
+
+      loopback = [{"x-forwarded-for", "203.0.113.9, 127.0.0.1"}]
+      assert http(loopback) == {{127, 0, 0, 1}, {127, 0, 0, 1}}
+
+      trust(["10.0.0.0/8", "192.168.1.0/24"])
+      assert http(chain) == {@client, @client}
+      assert socket(chain) == {@client, @client}
+    end
+
+    test "entries may carry a port, and a mapped address is the IPv4 address it carries" do
+      v6 = {0x2001, 0xDB8, 0, 0, 0, 0, 0, 7}
+
+      for {entry, address} <- [
+            {"203.0.113.9:51234", @client},
+            {"203.0.113.9:0", @client},
+            {"2001:db8::7", v6},
+            {"[2001:db8::7]", v6},
+            {"[2001:db8::7]:443", v6},
+            {"::ffff:203.0.113.9", @client},
+            {"[::ffff:203.0.113.9]:443", @client}
+          ] do
+        read_header("x-forwarded-for")
+        headers = [{"x-forwarded-for", "198.51.100.66, #{entry}, 10.0.0.7:8080, [fd00::1]:80"}]
+        assert http(headers) == {address, address}, entry
+        assert socket(headers) == {address, address}, entry
+
+        read_header("x-real-ip")
+        assert http([{"x-real-ip", entry}]) == {address, address}, entry
+
+        read_header("forwarded")
+        headers = [{"forwarded", ~s(for=198.51.100.66, For="#{entry}";proto=https)}]
+        assert http(headers) == {address, address}, entry
+      end
+    end
+
+    test "an entry that is not an address names nobody, and nothing further left is read" do
+      for entry <- [
+            "unknown",
+            "_hidden",
+            "",
+            "203.0.113",
+            "203.0.113.9.1",
+            "203.0.113.256",
+            "0203.0.113.9",
+            "203.0.113.9/32",
+            "203.0.113.9:",
+            "203.0.113.9:99999",
+            "203.0.113.9:http",
+            "[203.0.113.9]",
+            "[2001:db8::7",
+            "[2001:db8::7]443",
+            "fe80::1%eth0",
+            "client.example.com",
+            <<0xFF, 0xFE>>
+          ] do
+        read_header("x-forwarded-for")
+
+        for tail <- ["", ", 10.0.0.7"] do
+          headers = [{"x-forwarded-for", "198.51.100.66, " <> entry <> tail}]
+          assert http(headers) == @unknown, inspect(entry)
+          assert socket(headers) == @unknown, inspect(entry)
+        end
+
+        read_header("x-real-ip")
+        assert http([{"x-real-ip", entry}]) == @unknown, inspect(entry)
+      end
+    end
+
+    test "a chain of proxies only, or no header at all, names nobody" do
+      for headers <- [[{"x-forwarded-for", "10.0.0.7, 10.0.0.8"}], []] do
+        assert http(headers) == @unknown
+        assert socket(headers) == @unknown
+      end
+    end
+
+    test "at most #{ClientIp.max_entries()} entries are read" do
+      hops = &List.duplicate("10.0.0.7", &1)
+      chain = &[{"x-forwarded-for", Enum.join(["203.0.113.9" | hops.(&1)], ", ")}]
+
+      assert http(chain.(ClientIp.max_entries() - 1)) == {@client, @client}
+      assert http(chain.(ClientIp.max_entries())) == @unknown
+    end
+
+    test "Forwarded: the rightmost element is read as its proxy wrote it" do
+      read_header("forwarded")
+
+      for {value, expected} <- [
+            {~s(for=198.51.100.66;proto=http;by=10.0.0.1, FOR=203.0.113.9), {@client, @client}},
+            {~s(for=203.0.113.9;host="a,b;c";), {@client, @client}},
+            # A quote left open further left changes nothing to its right.
+            {~s(for="198.51.100.66, for=203.0.113.9), {@client, @client}},
+            {~s(by=203.0.113.9), @unknown},
+            {~s(for=203.0.113.9;for=198.51.100.66), @unknown},
+            {~s(for="203.0.113.9), @unknown},
+            {~s(for=203.0.113.9;proto), @unknown},
+            {~s(for=203.0.113.9;host="a\\", for=198.51.100.66;x=\\"b"), @unknown},
+            {"", @unknown}
+          ] do
+        assert http([{"forwarded", value}]) == expected, value
+      end
+    end
+
+    test "with `forwarded` chosen a socket never learns whom a listed proxy names" do
+      read_header("forwarded")
+      sent = [{"forwarded", "for=203.0.113.9"}]
+
+      assert http(sent) == {@client, @client}
+      assert socket(sent) == @unknown
+      assert ClientIp.socket_access(handshake(sent, {10, 0, 0, 1}), {10, 0, 0, 1}) == :unseen
+    end
+
+    # `Forwarded:` reaches a socket only as the endpoint's marker.
+    test "an unlisted peer: the header is not read, and the address admits nobody" do
+      for peer <- [{198, 51, 100, 1}, {192, 168, 1, 4}, {127, 0, 0, 1}],
+          chosen <- @headers,
+          sent <- @headers do
+        read_header(chosen)
+        headers = [header(sent, "203.0.113.9")]
+
+        capture_log(fn ->
+          assert http(headers, peer) == {peer, nil}
+          assert socket(headers, peer) == {peer, nil}
+          assert ClientIp.socket_access(handshake(headers, peer), peer) == :refused
+        end)
+
+        assert ClientIp.untrusted_forwarding?(
+                 capture_conn(fn -> ClientIp.call(from_proxy(headers, peer), []) end)
+               )
+
+        # With no forwarding header it is simply the client.
+        assert http([], peer) == {peer, peer}
+        assert socket([], peer) == {peer, peer}
+      end
+    end
+
+    test "a socket without the endpoint's marker admits an unlisted peer nowhere a proxy is configured" do
+      peer = {198, 51, 100, 1}
+
+      for proxies <- [["10.0.0.0/8"], ["10.0.0.0/8", "bad"], [","]],
+          x_headers <- [[], [{"x-kiln-forwarded", "maybe"}]] do
+        trust(proxies)
+
+        capture_log(fn ->
+          assert ClientIp.socket_access(x_headers, peer) == :refused
+          assert ClientIp.resolve(x_headers, peer) == peer
+        end)
+      end
+
+      # A listed proxy that names a client needs no marker.
+      trust(["10.0.0.0/8"])
+      named = [{"x-forwarded-for", "203.0.113.9"}]
+      assert ClientIp.socket_access(named, {10, 0, 0, 1}) == {:ok, @client}
+
+      # With nothing configured the peer is the client, as before.
+      trust([])
+      assert ClientIp.socket_access([], peer) == {:ok, peer}
+    end
+
+    test "a listed proxy's header that names nobody is refused, a missing one is unseen" do
+      capture_log(fn ->
+        for value <- ["10.0.0.7", "unknown", ""] do
+          x_headers = handshake([{"x-forwarded-for", value}], {10, 0, 0, 1})
+          assert ClientIp.socket_access(x_headers, {10, 0, 0, 1}) == :refused, value
+        end
+
+        assert ClientIp.socket_access(handshake([], {10, 0, 0, 1}), {10, 0, 0, 1}) == :unseen
+      end)
+    end
+
+    test "a refused CLIENT_IP_HEADER with no list: a forwarded request has no client" do
+      Application.put_env(:kiln_cms, :client_ip_header, {:refused, "fly-client-ip", "not Fly"})
+      trust([])
+
+      capture_log(fn ->
+        for name <- @headers do
+          assert http([header(name, "203.0.113.9")]) == @unknown, name
+          assert socket([header(name, "203.0.113.9")]) == @unknown, name
+        end
+
+        assert http([]) == {{10, 0, 0, 1}, {10, 0, 0, 1}}
+        assert socket([]) == {{10, 0, 0, 1}, {10, 0, 0, 1}}
+
+        # Neither setting: the peer stands, whatever it sends.
+        Application.delete_env(:kiln_cms, :client_ip_header)
+
+        for name <- @headers do
+          assert http([header(name, "203.0.113.9")]) == {{10, 0, 0, 1}, {10, 0, 0, 1}}
+          assert socket([header(name, "203.0.113.9")]) == {{10, 0, 0, 1}, {10, 0, 0, 1}}
+        end
+      end)
+    end
+
+    defp capture_conn(fun), do: fun |> with_log() |> elem(0)
+
+    test "a listed IPv4 proxy that connects as an IPv4-mapped address is that proxy" do
+      peer = {0, 0, 0, 0, 0, 0xFFFF, 0x0A00, 0x0001}
+      headers = [{"x-forwarded-for", "203.0.113.9"}]
+      assert http(headers, peer) == {@client, @client}
+      assert socket(headers, peer) == {@client, @client}
+    end
+
+    test "a conn this plug never saw answers its own remote_ip" do
+      conn = from_proxy([{"x-forwarded-for", "203.0.113.9"}])
+      assert ClientIp.access_ip(conn) == {10, 0, 0, 1}
+      refute ClientIp.untrusted_forwarding?(conn)
+    end
+
+    test "HTTP and sockets agree on every x- header, value and peer" do
+      values = ["203.0.113.9", "10.0.0.7", "unknown", "", "198.51.100.66, 203.0.113.9:1"]
+
+      capture_log(fn ->
+        for chosen <- ["x-forwarded-for", "x-real-ip", "x-client-ip", "nonsense"],
+            sent <- ["x-forwarded-for", "x-real-ip", "x-client-ip"],
+            value <- values,
+            peer <- [{10, 0, 0, 1}, {198, 51, 100, 1}],
+            proxies <- [[], ["10.0.0.0/8"], ["10.0.0.0/8", "bad"]] do
+          trust(proxies)
+          read_header(chosen)
+
+          assert socket([{sent, value}], peer) == http([{sent, value}], peer),
+                 inspect({chosen, sent, value, peer, proxies})
+        end
+      end)
+    end
+  end
+
+  describe "TRUSTED_PROXY_HEADER" do
+    test "unset or blank is X-Forwarded-For; a known name is taken in any case, trimmed" do
+      for env <- [%{}, %{"TRUSTED_PROXY_HEADER" => ""}, %{"TRUSTED_PROXY_HEADER" => "  "}],
+          do: assert(ClientIp.proxy_header_setting(env) == {:header, "x-forwarded-for"})
+
+      for name <- @headers, spelling <- [name, String.upcase(name), " #{name}\n"] do
+        assert ClientIp.proxy_header_setting(%{"TRUSTED_PROXY_HEADER" => spelling}) ==
+                 {:header, name}
+      end
+    end
+
+    test "any other value believes no header, and says so once" do
+      trust(["10.0.0.0/8"])
+
+      for value <- ["cf-connecting-ip", "x-forwarded-for,x-real-ip", "true", "x_real_ip"] do
+        assert {:refused, ^value, reason} =
+                 ClientIp.proxy_header_setting(%{"TRUSTED_PROXY_HEADER" => value})
+
+        assert reason =~ "Supported: forwarded, x-client-ip, x-forwarded-for, x-real-ip."
+        read_header(value)
+        ClientIp.reset_proxy_warnings()
+
+        log =
+          capture_log(fn ->
+            for name <- [value | @headers], _again <- 1..2 do
+              assert http([header(name, "203.0.113.9")]) == @unknown
+              assert socket([header(name, "203.0.113.9")]) == @unknown
+            end
+          end)
+
+        assert length(String.split(log, "TRUSTED_PROXY_HEADER=")) == 2
+        refute log =~ "203.0.113.9"
+      end
+    end
+
+    test "the setting is read with the list, so changing either takes effect" do
+      headers = [{"x-forwarded-for", "203.0.113.9"}, {"x-real-ip", "198.51.100.66"}]
+
+      capture_log(fn ->
+        for proxies <- [["10.0.0.0/8"], ["10.0.0.1"]],
+            {name, client} <- [
+              {"x-forwarded-for", @client},
+              {"x-real-ip", {198, 51, 100, 66}},
+              {"x-forwarded-for", @client}
+            ] do
+          trust(proxies)
+          read_header(name)
+          assert http(headers) == {client, client}
+        end
+      end)
+    end
+  end
+
+  describe "the settings-mismatch warnings" do
+    setup do
+      trust(["10.0.0.0/8"])
+      :ok
+    end
+
+    defp logged(fun), do: capture_log(fn -> for _ <- 1..3, do: fun.() end)
+    defp times(log, text), do: length(String.split(log, text)) - 1
+
+    test "the chosen header is absent while another one arrives" do
+      log = logged(fn -> http([{"x-real-ip", "203.0.113.9"}]) end)
+
+      assert times(log, "but not x-forwarded-for") == 1
+      assert log =~ "TRUSTED_PROXY_HEADER"
+      refute log =~ "203.0.113.9"
+
+      # A plain health probe is not a mismatch.
+      ClientIp.reset_proxy_warnings()
+      assert logged(fn -> http([]) end) == ""
+    end
+
+    test "a socket does not report `Forwarded` as absent: it never receives it" do
+      read_header("forwarded")
+      assert logged(fn -> socket([{"x-forwarded-for", "203.0.113.9"}]) end) == ""
+    end
+
+    test "the chosen header and another one name different clients" do
+      headers = [{"x-forwarded-for", "203.0.113.9"}, {"x-real-ip", "198.51.100.66"}]
+      log = logged(fn -> http(headers) end)
+
+      assert times(log, "named one client in x-forwarded-for and another in x-real-ip") == 1
+      assert log =~ "TRUSTED_PROXY_HEADER=x-real-ip"
+      assert log =~ "a visitor who sent x-real-ip causes this too"
+      refute log =~ "203.0.113.9"
+      refute log =~ "198.51.100.66"
+
+      ClientIp.reset_proxy_warnings()
+      agreeing = [{"x-forwarded-for", "203.0.113.9"}, {"x-real-ip", "203.0.113.9"}]
+      assert logged(fn -> http(agreeing) end) == ""
+    end
+
+    test "a listed proxy's header names nobody: the usual cause is named" do
+      for value <- ["10.0.0.7", "unknown"] do
+        ClientIp.reset_proxy_warnings()
+        log = logged(fn -> http([{"x-forwarded-for", value}]) end)
+
+        assert times(log, "sent x-forwarded-for, but it names no visitor") == 1
+        assert log =~ "covers the visitors' own"
+        refute log =~ "10.0.0.7"
+      end
+
+      ClientIp.reset_proxy_warnings()
+      assert logged(fn -> http([{"x-forwarded-for", "203.0.113.9"}]) end) == ""
+    end
+
+    test "each kind of unlisted address has its own latch" do
+      sent = [{"x-forwarded-for", "203.0.113.9"}]
+
+      log =
+        logged(fn ->
+          http(sent, {198, 51, 100, 1})
+          http(sent, {198, 51, 100, 2})
+          http(sent, {192, 168, 7, 4})
+        end)
+
+      assert times(log, "arrived from a public address") == 1
+      assert times(log, "arrived from a private address") == 1
+    end
+
+    test "the endpoint's marker is not a forwarding header to any warning" do
+      for proxies <- [[], ["10.0.0.0/8"]], peer <- [{10, 0, 0, 1}, {192, 168, 7, 4}] do
+        trust(proxies)
+        ClientIp.reset_forwarding_warning()
+        ClientIp.reset_proxy_warnings()
+        assert logged(fn -> socket([{"forwarded", "for=203.0.113.9"}], peer) end) == ""
+      end
+    end
+
+    test "an unlisted peer sends the chosen header: its kind is named, not its address" do
+      for {peer, text, kind} <- [
+            {{192, 168, 7, 4}, "192.168.7.4", "private"},
+            {{198, 51, 100, 1}, "198.51.100.1", "public"},
+            {{127, 0, 0, 1}, "127.0.0.1", "loopback"}
+          ] do
+        ClientIp.reset_proxy_warnings()
+        log = logged(fn -> http([{"x-forwarded-for", "203.0.113.9"}], peer) end)
+
+        assert times(log, "arrived from a #{kind} address that TRUSTED_PROXIES does not list") ==
+                 1
+
+        refute log =~ text
+        refute log =~ "203.0.113.9"
+      end
+    end
+  end
+
   # #2494, ADR 0115: the endpoint copies the trusted platform header into an
   # app-owned `x-` header, the only kind a socket handshake can see, and strips
   # every copy a client sends, whatever the configuration.
@@ -510,6 +1203,11 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
 
       assert copies(conn) == ["203.0.113.9"]
 
+      # Two copies did not come from the platform's proxy: neither is copied.
+      assert spoofed([{"fly-client-ip", "203.0.113.9"}, {"fly-client-ip", "203.0.113.10"}])
+             |> ClientIp.forward_platform_header()
+             |> copies() == []
+
       # A request without the platform header gets no copy at all.
       assert spoofed([{"x-kiln-client-ip", "198.51.100.1"}])
              |> ClientIp.forward_platform_header()
@@ -543,10 +1241,38 @@ defmodule KilnCMSWeb.Plugs.ClientIpTest do
         Application.put_env(:kiln_cms, :client_ip_header, setting)
 
         capture_log(fn ->
+          # The endpoint's marker is there on every real handshake; without it a
+          # refused setting would refuse the peer too (ADR 0123).
+          x_headers = [{"x-kiln-forwarded", "0"} | x_headers]
           assert ClientIp.resolve(x_headers, proxy) == proxy
           assert ClientIp.socket_client(x_headers, proxy) == proxy
         end)
       end
+    end
+  end
+
+  # ADR 0123: a socket receives only `x-` headers, so the endpoint tells it
+  # whether the request carried any forwarding header at all.
+  describe "mark_forwarding/1" do
+    defp markers(conn), do: for({"x-kiln-forwarded", value} <- conn.req_headers, do: value)
+
+    test "states what the request carried, whatever the configuration" do
+      for setting <- [nil, {:header, "fly-client-ip"}, {:refused, "x", "no"}],
+          proxies <- [[], ["10.0.0.0/8"]] do
+        Application.put_env(:kiln_cms, :client_ip_header, setting)
+        trust(proxies)
+
+        assert [] |> spoofed() |> ClientIp.mark_forwarding() |> markers() == ["0"]
+
+        for name <- RemoteIp.Options.default(:headers) do
+          assert [{name, "x"}] |> spoofed() |> ClientIp.mark_forwarding() |> markers() == ["1"]
+        end
+      end
+    end
+
+    test "replaces every copy a client sent" do
+      sent = [{"x-kiln-forwarded", "0"}, {"forwarded", "for=x"}, {"x-kiln-forwarded", "0"}]
+      assert sent |> spoofed() |> ClientIp.mark_forwarding() |> markers() == ["1"]
     end
   end
 end

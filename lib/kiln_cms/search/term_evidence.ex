@@ -49,6 +49,8 @@ defmodule KilnCMS.Search.TermEvidence do
   require Ash.Sort
   import Ash.Expr, only: [expr: 1]
 
+  alias KilnCMS.CMS.NameFields
+
   defstruct terms: [],
             share: 1.0,
             named?: false,
@@ -259,12 +261,21 @@ defmodule KilnCMS.Search.TermEvidence do
   # The name sources: the title, each field flagged as a name, and the names
   # of the tags the records carry — a tag names what its records are about,
   # and the tag leg answers a query by it.
+  #
+  # A flagged field carries the `custom_fields` it is read from
+  # (`NameFields.row_fields/3`): on the shared entry tier that is the row's
+  # own only where the row's type flags the field, so a same-named field of
+  # another dynamic type, which may be private, is neither a name nor near
+  # one.
   defp name_fields(resource, read_opts) do
+    tenant = read_opts[:tenant]
     tags = if Ash.Resource.Info.relationship(resource, :tags), do: [{:tags, nil}], else: []
 
-    [{:title, nil}] ++
-      Enum.map(KilnCMS.CMS.NameFields.for_resource(resource, read_opts[:tenant]), &{:custom, &1}) ++
-      tags
+    custom =
+      for field <- NameFields.for_resource(resource, tenant),
+          do: {:custom, {field, NameFields.row_fields(resource, tenant, field)}}
+
+    [{:title, nil}] ++ custom ++ tags
   end
 
   defp aggregates(terms, names) do
@@ -325,7 +336,9 @@ defmodule KilnCMS.Search.TermEvidence do
 
   defp name_source({:title, nil}), do: expr(title)
   defp name_source({:tag_name, nil}), do: expr(name)
-  defp name_source({:custom, field}), do: expr(fragment("? ->> ?::text", custom_fields, ^field))
+
+  defp name_source({:custom, {field, fields}}),
+    do: expr(fragment("? ->> ?::text", ^fields, ^field))
 
   # `%{typo => name word}`: the names near the candidate terms, read once —
   # the rows near the most of them first — and each candidate corrected to
@@ -348,11 +361,11 @@ defmodule KilnCMS.Search.TermEvidence do
       resource
       |> Ash.Query.filter(locale == ^locale)
       |> Ash.Query.filter(^Enum.reduce(near, &expr(^&2 or ^&1)))
-      |> Ash.Query.select([:id, :title] ++ custom_fields_select(names))
+      |> Ash.Query.select([:id, :title] ++ custom_fields_select(resource, names))
       |> Ash.Query.sort([{Ash.Sort.expr_sort(^near_count, :integer), :desc}])
       |> Ash.Query.limit(@correction_rows)
       |> Ash.read!(read_opts)
-      |> Enum.map(&name_words(&1, names))
+      |> Enum.map(&name_words(&1, names, NameFields.record_names(resource, read_opts[:tenant])))
 
     frequency = rows |> List.flatten() |> Enum.frequencies()
 
@@ -363,14 +376,33 @@ defmodule KilnCMS.Search.TermEvidence do
         do: {candidate.word, best}
   end
 
-  defp custom_fields_select(names),
-    do: if(Enum.any?(names, &match?({:custom, _}, &1)), do: [:custom_fields], else: [])
+  # The row's type too, where the resource has one: which of the flagged
+  # fields name a row of the shared entry tier depends on it.
+  defp custom_fields_select(resource, names) do
+    cond do
+      not Enum.any?(names, &match?({:custom, _}, &1)) ->
+        []
 
-  defp name_words(record, names) do
+      Ash.Resource.Info.attribute(resource, :type_definition_id) ->
+        [:custom_fields, :type_definition_id]
+
+      true ->
+        [:custom_fields]
+    end
+  end
+
+  # `flagged` answers the names the record's own type flags
+  # (`NameFields.record_names/2`), as the SQL side holds each row to them.
+  defp name_words(record, names, flagged) do
+    own = flagged.(record)
+
     names
     |> Enum.flat_map(fn
-      {:title, nil} -> [record.title]
-      {:custom, field} -> List.wrap(get_in(record.custom_fields || %{}, [field]))
+      {:title, nil} ->
+        [record.title]
+
+      {:custom, {field, _fields}} ->
+        if field in own, do: List.wrap(get_in(record.custom_fields || %{}, [field])), else: []
     end)
     |> Enum.filter(&is_binary/1)
     |> Enum.flat_map(&words/1)

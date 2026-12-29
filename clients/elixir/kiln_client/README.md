@@ -266,9 +266,16 @@ break is one step, a closed form has none, and older servers send no
 `submit_form/3` once, at the end, with every step's answers. See
 [Split a form into steps](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#split-a-form-into-steps).
 
+A field of type `"file"` is a file upload, which the API doesn't take: its
+`"supported"` is `false`, and a value sent under its name is refused. A form
+that requires one can't be submitted through the API. Send the visitor to the
+form's own page instead. See
+[Take a file on a form](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#take-a-file-on-a-form).
+
 A form whose schema has a `"challenge"` asks for a human-verification check
-(the operator's provider: Cloudflare Turnstile, Google reCAPTCHA v2 or a
-plugin's), which the visitor's browser has to draw from the schema's
+(Cloudflare Turnstile, Google reCAPTCHA v2 or a plugin's, set up by the
+operator or by the site itself, so read the provider and site key from each
+form), which the visitor's browser has to draw from the schema's
 `"script_url"`, `"global"`, `"render_options"`, `"site_key"`,
 `"action_option"` and `"onload_param"` (see
 [Draw the widget in your own front end](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/api.md#draw-the-widget-in-your-own-front-end)).

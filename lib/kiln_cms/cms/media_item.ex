@@ -573,6 +573,22 @@ defmodule KilnCMS.CMS.MediaItem do
              )
     end
 
+    # ## A restricted file's earlier public copies
+    #
+    # System-only: `KilnCMS.Media.PublicCopyRemoval` keeps
+    # `leftover_public_keys` with it. `left` are public files of the item that
+    # could not be deleted, `removed` ones that are gone now. Decided from the
+    # row under its lock (`Changes.NoteLeftoverPublicCopies`), so two jobs of
+    # one item don't undo each other. A trashed item is written too: its
+    # earlier copy is as reachable as a live item's.
+    update :note_public_copies do
+      accept []
+      require_atomic? false
+      argument :left, {:array, :string}, default: []
+      argument :removed, {:array, :string}, default: []
+      change KilnCMS.CMS.Changes.NoteLeftoverPublicCopies
+    end
+
     # One site's held uploads whose strip the sweep should ask for again: held
     # since before `requested_before` (the upload's own job gets that long),
     # and with no strip waiting or running. Each wait is half of the time from
@@ -658,6 +674,8 @@ defmodule KilnCMS.CMS.MediaItem do
       # the admin trash too.
       change filter(expr(not is_nil(^ref(:archived_at))))
       change KilnCMS.CMS.Changes.LockMediaRow
+      # After the lock: reads the row it put on the changeset.
+      change KilnCMS.CMS.Changes.QueueLeftoverPublicCopyRemoval
     end
 
     # The media pipeline's hard delete (#1659, #2610): `AVStripWorker` purges
@@ -801,7 +819,9 @@ defmodule KilnCMS.CMS.MediaItem do
     # writes. Above the admin bypass on purpose: the marker decides what the
     # sweep downloads and when it stops, and the two completing writes put
     # derived files on the row. A held upload's strip attempts (#3990) likewise:
-    # they decide when the reaper may delete it.
+    # they decide when the reaper may delete it. And the note of a restricted
+    # file's earlier public copies: it is what tells an editor the file can
+    # still be fetched, so no person sets or clears it.
     policy action([
              :request_derivation,
              :complete_derivation,
@@ -813,7 +833,8 @@ defmodule KilnCMS.CMS.MediaItem do
              :record_strip_attempt,
              :count_strip_attempt,
              :excuse_strip_attempt,
-             :strip_due
+             :strip_due,
+             :note_public_copies
            ]) do
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
     end
@@ -895,7 +916,8 @@ defmodule KilnCMS.CMS.MediaItem do
                       :abandon_derivation,
                       :record_strip_attempt,
                       :count_strip_attempt,
-                      :excuse_strip_attempt
+                      :excuse_strip_attempt,
+                      :note_public_copies
                     ])
 
       authorize_if {KilnCMS.Checks.SystemActor, subsystem: :media}
@@ -1146,6 +1168,14 @@ defmodule KilnCMS.CMS.MediaItem do
       public? false
       writable? false
     end
+
+    # Public files this item used before it was restricted to an audience (its
+    # original, a video's poster) that Kiln could not delete yet, so anyone
+    # with the old address can still fetch them. `nil` for none, which is
+    # every row from before the column existed. Written only by
+    # `:note_public_copies`, for `KilnCMS.Media.PublicCopyRemoval`; the console
+    # shows it on the item.
+    attribute :leftover_public_keys, {:array, :string}, public?: false, writable?: false
 
     # Focal point (0.0–1.0) for smart cropping. Constrained since the upload
     # API made it client-writable; the library's own writes already clamp

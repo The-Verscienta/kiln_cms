@@ -38,6 +38,7 @@ defmodule KilnCMS.CMS.HealthSummary do
   require Ash.Sort
   require Logger
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.ContentTypes
 
   # Everything that is not `:fresh`, worst first — the order the dashboard
@@ -181,6 +182,7 @@ defmodule KilnCMS.CMS.HealthSummary do
     end)
   rescue
     error ->
+      Scoping.raise_unreadable(error)
       # One misbehaving type must not blank the whole panel.
       Logger.warning("Health summary failed for #{inspect(ct.type)}: #{inspect(error)}")
       []
@@ -206,6 +208,7 @@ defmodule KilnCMS.CMS.HealthSummary do
     |> Enum.any?()
   rescue
     error ->
+      Scoping.raise_unreadable(error)
       Logger.warning("Health cadence probe failed for #{inspect(ct.type)}: #{inspect(error)}")
       false
   end

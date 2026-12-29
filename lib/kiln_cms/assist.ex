@@ -211,11 +211,11 @@ defmodule KilnCMS.Assist do
     |> normalize(request, route)
   rescue
     exception ->
-      Logger.error("Assist generator crashed: #{Exception.message(exception)}")
+      Logger.error("Assist generator crashed: #{KilnCMS.FetchError.describe(exception)}")
       {:error, :crashed}
   catch
     :exit, reason ->
-      Logger.error("Assist generator exited: #{inspect(reason)}")
+      Logger.error("Assist generator exited: #{KilnCMS.FetchError.describe(reason)}")
       {:error, :crashed}
   end
 
@@ -231,8 +231,14 @@ defmodule KilnCMS.Assist do
     end
   end
 
-  defp normalize({:error, reason}, _request, _route), do: {:error, reason}
-  defp normalize(other, _request, _route), do: {:error, {:unexpected, other}}
+  # A generator's own sentence as it is; of anything else, nothing it sent.
+  defp normalize({:error, reason}, _request, _route) when is_binary(reason), do: {:error, reason}
+
+  defp normalize({:error, reason}, _request, _route),
+    do: {:error, KilnCMS.FetchError.strip(reason)}
+
+  defp normalize(other, _request, _route),
+    do: {:error, {:unexpected, KilnCMS.FetchError.strip(other)}}
 
   # Only a site's route is handed over: it always runs the shipped adapter,
   # and an operator's bespoke generator is given exactly what it was before.

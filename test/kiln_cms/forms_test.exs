@@ -205,7 +205,7 @@ defmodule KilnCMS.FormsTest do
           autoresponder_body: "<p>We got your message, from [form-name].</p>"
         },
         [
-          %{name: "name", label: "Name", field_type: :string},
+          %{name: "name", label: "Name", field_type: :select, options: ["Ada"]},
           %{name: "email", label: "Email", field_type: :email}
         ]
       )
@@ -227,10 +227,10 @@ defmodule KilnCMS.FormsTest do
         %{
           autoresponder_enabled: true,
           autoresponder_subject: "Thanks, [field:name]!",
-          autoresponder_body: "<p>We got [field:message].</p>"
+          autoresponder_body: "<p>We got it.</p>"
         },
         [
-          %{name: "name", label: "Name", field_type: :string},
+          %{name: "name", label: "Name", field_type: :select, options: ["Ada"]},
           %{name: "email", label: "Email", field_type: :email},
           %{name: "message", label: "Message", field_type: :text}
         ]
@@ -275,10 +275,12 @@ defmodule KilnCMS.FormsTest do
 
     refute_received {:email, _}
 
-    for to <- ["team@example.com", "visitor-secret@example.com"] do
-      assert email = Enum.find(emails, &(&1.to == [{"", to}])), "no mail to #{to}"
-      assert email.html_body =~ "a private note"
-    end
+    assert notification = Enum.find(emails, &(&1.to == [{"", "team@example.com"}]))
+    assert notification.html_body =~ "a private note"
+
+    assert reply = Enum.find(emails, &(&1.to == [{"", "visitor-secret@example.com"}]))
+    assert reply.subject == "Thanks, Ada!"
+    refute reply.html_body =~ "a private note"
 
     for job <- jobs do
       row = KilnCMS.Repo.get!(Oban.Job, job.id)

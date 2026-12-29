@@ -195,7 +195,9 @@ defmodule KilnCMSWeb.Plugs.RateLimit do
   end
 
   defp search_engine_class(conn, engine) do
-    forwarded_untrusted? = ClientIp.untrusted_forwarding?(conn.req_headers)
+    # No client either way: the address is a proxy's, not the crawler's.
+    forwarded_untrusted? =
+      ClientIp.untrusted_forwarding?(conn) or is_nil(ClientIp.access_ip(conn))
 
     case CrawlerVerification.check(engine, conn.remote_ip,
            forwarded_untrusted?: forwarded_untrusted?

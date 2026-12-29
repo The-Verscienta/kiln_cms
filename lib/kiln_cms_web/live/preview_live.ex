@@ -96,7 +96,9 @@ defmodule KilnCMSWeb.PreviewLive do
     |> Enum.map(&%{id: &1.id, locale: &1.locale})
     |> Enum.sort_by(& &1.locale)
   rescue
-    _ -> [%{id: record.id, locale: record.locale}]
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      [%{id: record.id, locale: record.locale}]
   end
 
   # What the ribbon says this preview is of. Three honest answers: a draft
@@ -250,6 +252,8 @@ defmodule KilnCMSWeb.PreviewLive do
           :if={length(@variants) > 1}
           id="preview-locale-form"
           phx-change="switch_variant"
+          data-writes-at-once
+          phx-auto-recover="ignore"
           class="flex items-center"
         >
           <label for="preview-locale-switch" class="sr-only">{gettext("Locale")}</label>
@@ -371,7 +375,9 @@ defmodule KilnCMSWeb.PreviewLive do
     end)
     |> reply_counts(kind, record_id, actor, org)
   rescue
-    _error -> %{}
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      %{}
   end
 
   # A thread's pin shows the whole conversation's size, not just its root.

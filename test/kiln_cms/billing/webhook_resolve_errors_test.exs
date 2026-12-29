@@ -348,11 +348,14 @@ defmodule KilnCMS.Billing.WebhookResolveErrorsTest do
 
       break("billing_memberships")
 
-      assert {:error, %Ash.Error.Unknown{}} =
+      # Its kind only: a database error's own text can quote the row, and Oban
+      # and the ledger both store what is returned.
+      assert {:error, {:exception, "Ash.Error.Unknown.UnknownError"} = reason} =
                WebhookWorker.perform(%Oban.Job{args: %{"webhook_event_id" => row.id}})
 
       reloaded = reload_event(row)
       assert reloaded.status == :failed
+      assert reloaded.error == inspect(reason)
       refute reloaded.status == :ignored
     end
 

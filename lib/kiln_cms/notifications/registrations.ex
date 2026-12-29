@@ -122,12 +122,37 @@ defmodule KilnCMS.Notifications.Registrations do
 
   @doc """
   The accounts `announce_org/1` notifies on `org` — see the moduledoc.
+
+  An account whose memberships cannot be read is left out and logged: one
+  failure does not keep the notice from the others. A job that can run again
+  uses `judged_recipients/1` instead.
   """
   @spec recipients(Accounts.Organization.t() | Ash.UUID.t() | nil) :: [Accounts.User.t()]
-  def recipients(org) do
-    org
-    |> Scoping.recipients_with_tier([:admin])
-    |> Enum.filter(&recipient?(&1, org))
+  def recipients(org), do: org |> judged_recipients() |> elem(0)
+
+  @doc """
+  `recipients/1`, and how many accounts had to be left out because their
+  memberships could not be read. For a job that tells each account once and is
+  retried until everybody is told.
+  """
+  @spec judged_recipients(Accounts.Organization.t() | Ash.UUID.t() | nil) ::
+          {[Accounts.User.t()], unreadable :: non_neg_integer()}
+  def judged_recipients(org) do
+    judged =
+      for user <- Scoping.recipients_with_tier(org, [:admin]),
+          # `false` ends here.
+          verdict = judge_recipient(user, org),
+          do: {verdict, user}
+
+    {for({true, user} <- judged, do: user), Enum.count(judged, &match?({:unreadable, _}, &1))}
+  end
+
+  defp judge_recipient(user, org) do
+    recipient?(user, org)
+  rescue
+    error in Scoping.LookupError ->
+      Logger.error("Admin notice skips an account: #{Exception.message(error)}")
+      :unreadable
   end
 
   @doc """

@@ -272,12 +272,17 @@ defmodule KilnCMS.Firing.Delivery do
 
   @doc """
   Whether an error means the database is unavailable (vs a genuine bug we must
-  not swallow). Handles a raw `DBConnection`/`Postgrex` struct, and recurses
+  not swallow). Handles a raw `DBConnection`/`Postgrex` struct, a membership
+  that could not be read (`KilnCMS.Accounts.Scoping.LookupError`), and recurses
   through Ash's wrapping (`%Ash.Error.Unknown{errors: [%{error: "…"}]}`) down to
   the stringified exception message.
   """
   @spec db_unavailable?(term()) :: boolean()
   def db_unavailable?(%mod{}) when mod in @db_error_modules, do: true
+
+  # A membership read that failed, whatever made it fail: the tier it was for is
+  # not known, so the answer is "not now", never "not found".
+  def db_unavailable?(%KilnCMS.Accounts.Scoping.LookupError{}), do: true
 
   def db_unavailable?(%{errors: errors}) when is_list(errors),
     do: Enum.any?(errors, &db_unavailable?/1)

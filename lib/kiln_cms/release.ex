@@ -6,6 +6,7 @@ defmodule KilnCMS.Release do
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.Errors.SigningKeyRefused
   alias KilnCMS.Provenance.MlDsaKey
+  alias KilnCMS.Provenance.StoredRsaKey
 
   @app :kiln_cms
 
@@ -358,6 +359,59 @@ defmodule KilnCMS.Release do
     with :ok <- stranded_org_id(opts[:org_id]) do
       cancel_stranded(opts, serving?)
     end
+  end
+
+  @doc """
+  Store the values of every formatted text field as a save would store them, on
+  every site (#3944): earlier releases left some as typed. The boot job
+  `KilnCMS.CMS.FormattedValuesRepair` does this ten minutes after each start; run
+  this right after an upgrade, once every node runs the new release, and after
+  restoring an older backup. Artifacts fired before are served as they were until
+  it has finished. It commits in pages, so it can be stopped and run again.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.repair_formatted_values(dry_run: true)'
+      bin/kiln_cms rpc 'KilnCMS.Release.repair_formatted_values()'
+
+  Options: `dry_run: true` counts what it would rewrite and writes nothing;
+  `org_id: "<uuid>"` limits it to one site. Prints each field with the records
+  concerned and a summary, and returns the result, or `{:error, message}` (an
+  `org_id:` that is not a UUID is one).
+
+  Through `rpc`, not `eval`, like `prune_section_layouts/1`: the boot job
+  covers a node that is not serving yet.
+  """
+  @spec repair_formatted_values(keyword()) ::
+          KilnCMS.CMS.FormattedValuesRepair.result() | {:error, String.t()}
+  def repair_formatted_values(opts \\ []), do: run_formatted_values_repair(opts, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_formatted_values_repair(opts, serving?) do
+    with :ok <- stranded_org_id(opts[:org_id]) do
+      repair_formatted(opts, serving?)
+    end
+  end
+
+  defp repair_formatted(opts, true) do
+    alias KilnCMS.CMS.FormattedValuesRepair
+
+    result = FormattedValuesRepair.run(opts)
+    verb = if result.dry_run?, do: "Would rewrite", else: "Rewrote"
+
+    for field <- result.fields do
+      IO.puts(
+        "#{verb} #{field.field} on #{length(field.ids)} #{field.type} record(s) " <>
+          "in org #{field.org_id}: #{FormattedValuesRepair.listed(field.ids)}"
+      )
+    end
+
+    IO.puts("Formatted values: " <> FormattedValuesRepair.summary(result))
+    result
+  end
+
+  defp repair_formatted(_opts, false) do
+    IO.puts(@needs_running_node)
+    {:error, @needs_running_node}
   end
 
   # The sweep raises on an `org_id:` that is not a UUID; an operator typing
@@ -1398,6 +1452,7 @@ defmodule KilnCMS.Release do
       case status do
         {:revoked, key_id} -> "the RSA key #{key_id} is revoked"
         :undecryptable -> "the RSA key can't be decrypted with SECRET_KEY_BASE"
+        :unverified -> "the stored RSA key is refused (see trust_provenance_rsa_key/0)"
         :missing -> "there is no usable RSA key"
       end
 
@@ -1538,6 +1593,137 @@ defmodule KilnCMS.Release do
 
     with {:error, message} <- result, do: IO.puts(message)
     result
+  end
+
+  @doc """
+  Accept the RSA provenance signing key stored in the database, named by its id,
+  when Kiln refuses it. With no argument it prints the key's id and whether Kiln
+  uses it, and changes nothing.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_provenance_rsa_key()'
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_provenance_rsa_key("sha256:4f1c…")'
+
+  Kiln refuses a key it isn't known to have put there. That includes every key from
+  release 1.18.1 or earlier until it is accepted once. **Compare the id with a copy kept
+  outside the database first.** The id this prints is the stored key's, whoever
+  made it, so it proves nothing by itself. With no such copy, mount a new key
+  instead (`KILN_PROVENANCE_KEY_FILE`) and fire the content again.
+
+  Accepting a key from an earlier release also seals it, and 1.18.1 can't read it
+  there. So **run this once every node runs the new release**: a node still on 1.18.1
+  signs nothing once it restarts, and neither does one after a rollback.
+
+  Then fire everything again (`KilnCMS.Firing.Sweep.run()`). What was fired while the
+  key was refused is unsigned, and that is more than what was published: the repair of
+  formatted values (`repair_formatted_values/1`) fires what it rewrites too.
+
+  Runs as the `:release_provenance_keys` system actor and records
+  `provenance_key_trusted` in the instance security log, in the same transaction.
+  Through `rpc`, as `rotate_provenance_signing_key/1`. Returns `{:ok, key_id}` or
+  `{:error, message}`.
+  """
+  @spec trust_provenance_rsa_key(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def trust_provenance_rsa_key(key_id \\ nil),
+    do: run_trust_provenance_rsa_key(key_id, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_trust_provenance_rsa_key(key_id, serving?) do
+    result =
+      with true <- serving? || {:error, @needs_running_node},
+           {:ok, row} <- provenance_rsa_key_row() do
+        cond do
+          is_nil(key_id) -> show_provenance_rsa_key(row)
+          is_binary(key_id) -> do_trust_provenance_rsa_key(row, key_id)
+          true -> {:error, "Give the key's id as a string."}
+        end
+      end
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp provenance_rsa_key_row do
+    # authorize?: false — the operator's lookup at a shell on the host. `:trust`
+    # authorizes, and reads the row again under a lock.
+    case KilnCMS.Firing.get_provenance_settings(authorize?: false, not_found_error?: false) do
+      {:ok, nil} -> {:error, "No RSA provenance signing key is stored in the database."}
+      {:ok, row} -> {:ok, row}
+      {:error, _reason} -> {:error, "The stored signing key could not be read."}
+    end
+  end
+
+  defp show_provenance_rsa_key(row) do
+    case StoredRsaKey.identify(row) do
+      {:ok, %{key_id: key_id}} ->
+        IO.puts("The RSA provenance signing key in the database is #{key_id}")
+        IO.puts(provenance_rsa_key_advice(StoredRsaKey.open(row), key_id))
+        {:ok, key_id}
+
+      {:error, :decrypt_failed} ->
+        {:error, "The stored RSA provenance signing key can't be decrypted with SECRET_KEY_BASE."}
+
+      {:error, :unusable} ->
+        {:error, "What is stored as the RSA provenance signing key is not an RSA key."}
+    end
+  end
+
+  defp provenance_rsa_key_advice({:ok, _pem}, _key_id), do: "Kiln accepts it. Nothing changed."
+
+  defp provenance_rsa_key_advice({:error, _refused}, key_id) do
+    """
+    Kiln refuses it, because it isn't known to have put it there. A key from release
+    1.18.1 or earlier has to be accepted once. Nothing changed.
+    This id proves nothing by itself: compare it with a copy kept outside the database.
+    Only if they are the same, accept the key:
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_provenance_rsa_key("#{key_id}")'\
+    """
+  end
+
+  defp do_trust_provenance_rsa_key(row, key_id) do
+    # The id is compared first, for an accepted key too: naming another one says
+    # that the operator's copy and the stored key differ. An accepted key is then
+    # left as it is: there is nothing to do or to record.
+    with :ok <- named_rsa_key(row, key_id),
+         {:error, _refused} <- StoredRsaKey.open(row),
+         {:ok, row} <-
+           KilnCMS.Firing.trust_provenance_rsa_key(row, key_id, actor: MlDsaKey.shell()) do
+      Provenance.forget_stored_key()
+      # Its boot job gives up while no RSA key can be used.
+      Provenance.GenerateMlDsaKeyWorker.enqueue()
+      IO.puts("Kiln now accepts the RSA provenance signing key #{row.key_id}.")
+
+      IO.puts(
+        "Whatever was fired while it was refused is unsigned. Fire everything again to sign it:\n" <>
+          "  bin/kiln_cms rpc 'KilnCMS.Firing.Sweep.run()'\n" <>
+          "This is in the instance security log."
+      )
+
+      {:ok, row.key_id}
+    else
+      {:ok, _pem} ->
+        show_provenance_rsa_key(row)
+
+      {:error, message} when is_binary(message) ->
+        {:error, message}
+
+      {:error, error} ->
+        {:error, "The signing key was not accepted: #{Exception.message(error)}"}
+    end
+  end
+
+  # Only for a key Kiln already accepts: `:trust` makes the comparison itself, on
+  # the row it has locked, and says why it refuses.
+  defp named_rsa_key(row, key_id) do
+    with {:ok, _pem} <- StoredRsaKey.open(row),
+         {:ok, %{key_id: stored}} <- StoredRsaKey.identify(row),
+         false <- Provenance.KeyRegistry.normalize_key_id(key_id) == {:ok, stored} do
+      {:error,
+       "The id given is not the stored key's, which is #{stored} and which Kiln already " <>
+         "accepts. If the id is from your own copy, find out who changed the stored key."}
+    else
+      _same_or_not_accepted -> :ok
+    end
   end
 
   defp provenance_signing_key_row(id) when is_binary(id) do

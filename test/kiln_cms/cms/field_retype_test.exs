@@ -238,7 +238,8 @@ defmodule KilnCMS.CMS.FieldRetypeTest do
 
       {{:put, html}, 0, 1} = convert("<p>Hi<script>x</script></p>", :string, :text)
       refute html =~ "<script"
-      assert convert("a < b", :string, :text) == {:keep, 0, 0}
+      assert convert("a & b", :string, :text) == {:keep, 0, 0}
+      assert convert("a < b", :string, :text) == {{:put, "a &lt; b"}, 0, 1}
     end
   end
 

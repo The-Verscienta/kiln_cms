@@ -15,7 +15,7 @@ defmodule KilnCMS.Backups.Before.OperationsTest do
   alias KilnCMS.{Accounts, Backups, CMS, Repo}
   alias KilnCMS.Backups.Before
   alias KilnCMS.Backups.Before.{Operations, OperationWorker, Orphans}
-  alias KilnCMS.Test.ShadowTable
+  alias KilnCMS.Test.{FailingReads, ShadowTable}
 
   @moduletag :capture_log
 
@@ -214,6 +214,58 @@ defmodule KilnCMS.Backups.Before.OperationsTest do
       assert {:error, %{__exception__: true}} = request(ctx)
       assert all_enqueued(worker: OperationWorker) == []
       assert active?(ctx.form)
+    end
+
+    test "the admin's tier can't be read, at any point of the request", ctx do
+      asker = KilnCMS.Test.BackupSchedules.user(:viewer)
+
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        organization_id: ctx.org.id,
+        user_id: asker.id,
+        role: :admin
+      })
+
+      # Another form's request, to count the reads one makes.
+      other = KilnCMS.FormFixtures.form!(%{}, actor: ctx.admin)
+
+      CMS.create_form_submission!(%{form_id: other.id, data: %{"email" => "a@example.com"}},
+        authorize?: false,
+        tenant: ctx.org.id
+      )
+
+      ask = fn form ->
+        try do
+          request(%{ctx | admin: asker, form: form})
+        rescue
+          error -> {:raised, error.__struct__}
+        end
+      end
+
+      reads = FailingReads.count_reads(:org_membership, fn -> {:queued, _} = ask.(other) end)
+      queued = length(all_enqueued(worker: OperationWorker))
+
+      results =
+        for n <- 1..reads do
+          result = FailingReads.error_reads(:org_membership, fn -> ask.(ctx.form) end, only: n)
+          assert active?(ctx.form), "left closed though read #{n} failed"
+          assert length(all_enqueued(worker: OperationWorker)) == queued
+          result
+        end
+
+      # Never `{:error, :forbidden}`, what somebody who is no admin gets.
+      assert results == [
+               # The check that the asker is an admin.
+               {:raised, KilnCMS.Accounts.Scoping.LookupError},
+               {:raised, KilnCMS.Accounts.Scoping.LookupError},
+               # The policies of the reads and writes it makes as them.
+               {:raised, Ash.Error.Unknown},
+               {:raised, Ash.Error.Unknown},
+               # The look for work already queued, under the lock.
+               {:error, {:read_jobs, "database"}},
+               {:error, {:read_jobs, "database"}}
+             ]
+
+      assert {:queued, _ref} = ask.(ctx.form)
     end
 
     test "an editor", ctx do

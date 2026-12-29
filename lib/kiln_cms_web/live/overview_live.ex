@@ -155,6 +155,17 @@ defmodule KilnCMSWeb.OverviewLive do
            )
          )}
 
+      {:error, :unverified_stored_key} ->
+        {:noreply,
+         socket
+         |> assign_provenance_warning()
+         |> put_flash(
+           :error,
+           gettext(
+             "A signing key is already stored but refused, so a new one can't be generated."
+           )
+         )}
+
       # The button is not rendered for a revoked key; an event that arrives
       # anyway is declined before anything is written.
       {:error, {:revoked_key_id, _key_id}} ->
@@ -623,6 +634,14 @@ defmodule KilnCMSWeb.OverviewLive do
           <%!-- A stored key no SECRET_KEY_BASE opens (#3699): the row is a
                 singleton, so Generate would only fail on its identity.
                 Says what does work instead. --%>
+          <%= if @provenance_unverified? do %>
+            <span class="block text-sm font-medium">
+              {gettext("Published content is served unsigned: the stored signing key is refused.")}
+            </span>
+            <span id="overview-provenance-unverified" class="block text-xs text-base-content/70">
+              {KilnCMSWeb.ContentSigningPhrases.rsa_unverified()}
+            </span>
+          <% end %>
           <%= if @provenance_undecryptable? do %>
             <span class="block text-sm font-medium">
               {gettext(
@@ -637,7 +656,8 @@ defmodule KilnCMSWeb.OverviewLive do
                 "SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
               )}
             </span>
-          <% else %>
+          <% end %>
+          <%= if not @provenance_undecryptable? and not @provenance_unverified? do %>
             <span class="block text-sm font-medium">
               {gettext("Published content is served unsigned: there is no provenance signing key.")}
             </span>
@@ -649,7 +669,10 @@ defmodule KilnCMSWeb.OverviewLive do
           <% end %>
           <span class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
             <button
-              :if={is_nil(@origin_refusal) and not @provenance_undecryptable?}
+              :if={
+                is_nil(@origin_refusal) and not @provenance_undecryptable? and
+                  not @provenance_unverified?
+              }
               type="button"
               id="overview-provenance-generate"
               phx-click="generate_provenance_key"
@@ -1352,8 +1375,9 @@ defmodule KilnCMSWeb.OverviewLive do
       end
 
     socket
-    |> assign(:provenance_unsigned?, status in [:missing, :undecryptable])
+    |> assign(:provenance_unsigned?, status in [:missing, :undecryptable, :unverified])
     |> assign(:provenance_undecryptable?, status == :undecryptable)
+    |> assign(:provenance_unverified?, status == :unverified)
     |> assign(:provenance_revoked_key, revoked_key)
     |> assign(
       :provenance_both_advice,

@@ -236,6 +236,7 @@ defmodule KilnCMSWeb.RedirectLive do
       Ash.Error.Framework,
       DBConnection.ConnectionError
     ] ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
       Logger.warning("redirect import failed: " <> Exception.message(error))
       {:error, gettext("Couldn't read this site's redirects. Nothing was written; try again.")}
   end

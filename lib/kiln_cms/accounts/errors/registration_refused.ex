@@ -32,8 +32,9 @@ defmodule KilnCMS.Accounts.Errors.RegistrationRefused do
       it closed tried to confirm its address, an account with nothing on the
       site tried to start a paid membership there, or a registration the
       expiry turned away asked to wait again;
-    * `:settings_unavailable` — the site's registration settings could not be
-      read, so the registration was refused rather than let in unreviewed. Worth
+    * `:settings_unavailable` — the site's registration settings, or (starting
+      a paid membership) the account's own standing there, could not be read,
+      so the registration was refused rather than let in unreviewed. Worth
       retrying: nothing was created.
 
   `:invalid`-class, on a field, so `AshPhoenix.Form` and the console's flash

@@ -384,12 +384,52 @@ defmodule KilnCMS.Media.AVQuarantineTest do
 
         log =
           capture_log(fn ->
-            assert {:error, ^reason} =
+            assert {:error, {:http_error, 404}} =
                      AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)})
           end)
 
         assert log =~ "will retry"
         assert CMS.get_media_item!(item.id, actor: editor).quarantined
+      end
+    end
+
+    test "a store's refusal is kept and logged by its status, not its answer" do
+      editor = user(%{role: :editor})
+      answer = {:http_error, 403, %{status_code: 403, body: "S3NTINEL"}}
+
+      hooks = [
+        %{fetch_private_range: {:error, answer}},
+        %{store: {:error, answer}},
+        # The upload is purged meanwhile, and neither copy can be deleted.
+        %{
+          store: fn -> :purge end,
+          delete: {:error, answer},
+          delete_private: {:error, answer}
+        }
+      ]
+
+      for hook <- hooks do
+        item = quarantined_upload!(editor)
+
+        hook =
+          if is_function(hook[:store]),
+            do: %{hook | store: fn -> assert QuarantineReaper.reap(item, "test") end},
+            else: hook
+
+        HookedStorage.install(hook)
+
+        log =
+          capture_log([level: :info], fn ->
+            assert AVStripWorker.perform(%Oban.Job{args: strip_job_args(item)}) in [
+                     {:error, {:http_error, 403}},
+                     # An unstripped promotion hands back the store's own tuple.
+                     {:error, {:error, {:http_error, 403}}},
+                     :ok
+                   ]
+          end)
+
+        assert log =~ "{:http_error, 403}"
+        refute log =~ "S3NTINEL"
       end
     end
 

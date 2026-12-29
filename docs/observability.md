@@ -97,6 +97,13 @@ A rise in the refused counter right after you add a rule is expected. A rise on 
 change, or a rule that suddenly matches everyone (a proxy not declared in
 `TRUSTED_PROXIES`), is worth a look.
 
+A sudden rise of `kiln_cms.admin_allowlist.refused.count` or of
+`api_key_network_refused` events that all name one address, a proxy's, means
+Kiln can't tell who the visitors are. The application log usually says why, once
+per node. The exception is a listed proxy that sends no forwarding header at all,
+which looks like a health check. The lines and what to do about each are in
+[Checking what Kiln sees](deploy-platforms.md#checking-what-kiln-sees).
+
 ## Cache fills discarded after a bust
 
 The IP block list, the host cache (`KilnCMS.Cache.Hosts`) and, since #3431,
@@ -390,7 +397,8 @@ Useful panels:
 - `sum(rate(kiln_cms_delivery_unverified_crawler_count[5m])) by (reason)`:
   `failed` is claims DNS proved false and `not_listed` DuckDuckBot claims
   outside DuckDuckGo's list, both charged as `empty`; a large `not_public`
-  share means the node sees a proxy's address (set `TRUSTED_PROXIES`).
+  share means the node sees a proxy's address (list every hop in
+  `TRUSTED_PROXIES`).
 - `sum(rate(kiln_cms_crawler_verification_skipped_count[5m])) by (reason)`:
   should be near zero. A steady `busy` rate means lookups are slow.
 - `sum(increase(kiln_cms_crawler_verification_ranges_fetch_count{result!="ok"}[1d])) by (engine, result)`:
@@ -575,7 +583,8 @@ any of them.
   check before the provider is asked), `:invalid`, `:expired`,
   `:hostname_mismatch`, `:action_mismatch`; or why the provider could not be
   asked: `:timeout`, `:transport`, `:http_status`, `:malformed_response`,
-  `:not_configured` (the secret is unreadable or the provider rejected it),
+  `:not_configured` (the secret is unreadable, or the provider rejected a
+  site's own, or named the operator's as wrong in a `200` answer),
   `:crashed`; or why this node could not run the check: `:busy`,
   `:too_many_outbound_requests`, `:lookup_unavailable` or `:no_socket` (see
   [When this server cannot run the check](human-verification.md#when-this-server-cannot-run-the-check)).
@@ -583,9 +592,9 @@ any of them.
   applies, a wait for a slot comes first, then `:busy`, then a lookup, then
   `:no_socket`. A provider answering outside its contract is counted
   conservatively: a refusal Kiln does not know is `:invalid`, and any other
-  unexpected answer is `:crashed`. With reCAPTCHA a wrong secret shows as
-  `:invalid`, not `:not_configured`: Google answers it with the code for a
-  bad token.
+  unexpected answer is `:crashed`. A wrong secret of the operator's shows as
+  `:invalid` as both providers answer today: Cloudflare names it in a `400`,
+  and the log says so; Google answers with the code for a bad token.
 - For the probe, `:result` is `:healthy` (the provider gave a real answer,
   normally refusing the probe's fixed token) or the class it could not be
   asked under: `:timeout`, `:transport`, `:http_status`,
@@ -635,12 +644,12 @@ deployment does not serve; it was held as spam. If that is your own site,
 add it to CHALLENGE_HOSTNAMES." at most once a minute per node, naming the
 host the provider reported. A high `missing` share on a form usually means a
 headless front end is not sending `_kiln_challenge`.
-`result="not_configured"` in the verify counter is the secret (wrong or
-unreadable), and with `action="form"` it may be one site's own rather than
-yours: the log line then starts "Human verification for site" and names it.
+`result="not_configured"` in the verify counter is a secret that can't be read, or
+that the provider named as wrong in a `200` answer, and with `action="form"` it may be one site's own, unreadable or
+wrong, rather than yours: the log line then starts "Human verification for site" and names it.
 `timeout` or `transport` is usually the network path to the provider
 (`challenges.cloudflare.com` for Turnstile, `www.recaptcha.net` for
-reCAPTCHA). With reCAPTCHA, `result="invalid"` on nearly every check, with
+reCAPTCHA). `result="invalid"` on nearly every check, with
 no `passed`, points at a wrong secret first. Any `fail_closed` means password sign-in is being
 refused for some addresses, and the log says "Human verification is
 unavailable (...); refusing password sign-ins from client addresses past the

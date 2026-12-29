@@ -223,7 +223,7 @@ defmodule KilnCMS.Storage.SiteStorageRoutingTest do
     Req.Test.stub(KilnCMS.Storage.S3, fn conn -> Plug.Conn.send_resp(conn, 403, "") end)
 
     ExUnit.CaptureLog.capture_log(fn ->
-      assert {:error, {:http_error, 403, _}} =
+      assert {:error, {:http_error, 403}} =
                KilnCMS.Media.VariantWorker.perform(%Oban.Job{args: args})
     end)
 
@@ -238,7 +238,7 @@ defmodule KilnCMS.Storage.SiteStorageRoutingTest do
       answer.(body)
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert {:error, {:http_error, 404, _}} =
+        assert {:error, {:http_error, 404}} =
                  KilnCMS.Media.VariantWorker.perform(%Oban.Job{args: args})
       end)
     end

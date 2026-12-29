@@ -42,6 +42,7 @@ defmodule Kiln.Forms.SpamCheck.RegistryTest do
     use Kiln.Forms.SpamCheck
 
     @impl Kiln.Forms.SpamCheck
+    def check(%{data: %{"odd" => odd}}), do: odd
     def check(_context), do: nil
   end
 
@@ -70,10 +71,16 @@ defmodule Kiln.Forms.SpamCheck.RegistryTest do
   end
 
   describe "failure containment" do
-    @tag :capture_log
     test "a raising check is dropped and the rest still run" do
-      # A bad plugin check must not fail a visitor's submission.
-      outcomes = Registry.run(context(), [CleanCheck, RaisingCheck, FlaggingCheck])
+      # A bad plugin check must not fail a visitor's submission. What it raised
+      # may quote a request it made: the log names its kind.
+      {outcomes, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Registry.run(context(), [CleanCheck, RaisingCheck, FlaggingCheck])
+        end)
+
+      assert log =~ "RaisingCheck raised: RuntimeError"
+      refute log =~ "bad day"
 
       assert [{CleanCheck, :ok}, {FlaggingCheck, {:flag, :something_off, 25}}] = outcomes
     end
@@ -87,6 +94,24 @@ defmodule Kiln.Forms.SpamCheck.RegistryTest do
       assert [{CleanCheck, :ok}, {FlaggingCheck, {:flag, :something_off, 25}}] = outcomes
       assert Registry.score(outcomes) == 25
     end
+  end
+
+  test "an exit or a malformed outcome is logged without its contents" do
+    defmodule ExitingCheck do
+      use Kiln.Forms.SpamCheck
+
+      @impl Kiln.Forms.SpamCheck
+      def check(_context), do: exit({:timeout, "S3NTINEL"})
+    end
+
+    {[], log} =
+      ExUnit.CaptureLog.with_log(fn ->
+        Registry.run(context(%{"odd" => {:error, "S3NTINEL"}}), [ExitingCheck, MalformedCheck])
+      end)
+
+    assert log =~ "ExitingCheck exit: :timeout"
+    assert log =~ "malformed outcome: :error"
+    refute log =~ "S3NTINEL"
   end
 
   describe "discovery" do

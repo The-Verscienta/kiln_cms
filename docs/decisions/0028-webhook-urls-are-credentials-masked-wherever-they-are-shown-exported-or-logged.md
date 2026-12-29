@@ -109,7 +109,16 @@ apart, carries `endpoint_id`.
   ledger snapshot only names it.
 - A failed delivery's `last_error` is one of Kiln's own messages
   (`endpoint returned HTTP 503`), a `KilnCMS.SafeFetch` refusal reason, which
-  names no URL, or an inspected transport error (`Req.TransportError`,
-  `Mint.TransportError`, which carry a reason and no URL). Webhook deliveries
-  follow no redirects, so `SafeFetch`'s "blocked redirect from (url)" message
-  cannot reach it.
+  names no URL, or what `KilnCMS.FetchError` keeps of the HTTP client's error:
+  a transport error's reason, or the kind of any other (`:invalid_request_target`).
+  *Corrected 2026-12-27:* this ADR first said that a client's error carries no
+  URL. A transport error doesn't, but a client that refuses to send a request
+  quotes its path and query, or the header it refused, and that text was
+  stored. `20261227160000_drop_quoted_requests_from_stored_errors` cuts it out
+  of the rows already stored. A backup made earlier still holds it, and so
+  does a row that a node on an older release writes after the migration ran.
+- A webhook URL whose path or query a client would refuse to send is refused
+  when it is saved. An endpoint that already has one stays editable; its
+  deliveries fail until the URL is changed.
+- `SafeFetch` names a refused redirect by the origin it came from, not by its
+  URL. Webhook deliveries follow no redirects.

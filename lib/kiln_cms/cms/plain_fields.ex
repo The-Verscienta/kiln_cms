@@ -25,6 +25,7 @@ defmodule KilnCMS.CMS.PlainFields do
   reads text.
   """
 
+  alias KilnCMS.CMS.TextFormat
   alias KilnCMS.PlainText
 
   @doc "The names of the fields among `definitions` that deliver a plain rendition."
@@ -64,6 +65,8 @@ defmodule KilnCMS.CMS.PlainFields do
   end
 
   defp plain(value, definition) when is_binary(value) do
+    value = TextFormat.readable(value)
+
     if Map.get(definition, :plain_breaks) == true,
       do: PlainText.from_html_paragraphs(value),
       else: PlainText.from_html(value)

@@ -296,6 +296,27 @@ defmodule KilnCMS.Security.ApiKeyTripTest do
       assert length(trip_events()) == 2
     end
 
+    @tag :console_host_declared
+    test "an owner whose site can't be read: in no site's log, and said in the server's", ctx do
+      site = org("trip-unread")
+      owner = member!(user(:editor), site.id, :editor)
+      {key, secret} = mint(ctx, owner)
+      limit(:api, 1)
+      ip = client_address()
+      json_api(ip, secret)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
+            assert json_api(ip, secret).status == 429
+          end)
+        end)
+
+      assert trip_events() == []
+      assert log =~ "api_key_rate_limited for API key #{key.id} (bucket api) not recorded"
+      refute log =~ key.name
+    end
+
     test "a flood is one event and one alert; a second bucket adds an event and the summary counts both",
          ctx do
       {key, secret} = mint(ctx, user(:editor))

@@ -22,6 +22,7 @@ defmodule KilnCMS.Security.ScannerGuardTest do
   alias KilnCMS.SystemActor
   alias KilnCMS.Test.PublicAddress
   alias KilnCMS.Test.StubCrawlerResolver
+  alias KilnCMSWeb.Plugs.ClientIp
 
   @moduletag :capture_log
 
@@ -372,6 +373,78 @@ defmodule KilnCMS.Security.ScannerGuardTest do
     test "a forwarding header with no trusted proxy configured is never counted" do
       Application.put_env(:kiln_cms, :trusted_proxies, [])
       miss(10, "/wp-login.php", headers: [{"x-forwarded-for", "198.51.100.7"}])
+      assert counter_rows() == 0
+    end
+
+    # Through the plug, as a request arrives: the guard reads what it recorded.
+    defp forwarded_miss(times, path, opts \\ []) do
+      headers = [{"x-forwarded-for", "198.51.100.7"}, {"forwarded", "for=198.51.100.7"}]
+      conn = conn(Keyword.put_new(opts, :headers, headers))
+      for _ <- 1..times, do: ScannerGuard.record_miss(ClientIp.call(conn, []), path)
+      :ok
+    end
+
+    test "with TRUSTED_PROXIES=none a forwarded miss counts against the address that connected" do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+
+      forwarded_miss(3, "/nope")
+      assert rules() == []
+
+      forwarded_miss(1, "/nope")
+      assert [%{cidr: "203.0.113.9/32"}] = rules()
+      assert [%{metadata: %{"reason" => "miss_threshold"}, ip: "203.0.113.9"}] = events()
+    end
+
+    test "with TRUSTED_PROXIES=none a forwarded bait hit counts too" do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+
+      forwarded_miss(2, "/wp-login.php")
+      assert rules() == []
+
+      forwarded_miss(1, "/wp-login.php")
+      assert [%{cidr: "203.0.113.9/32"}] = rules()
+      assert [%{metadata: %{"reason" => "bait_path"}}] = events()
+    end
+
+    test "with TRUSTED_PROXIES unset a forwarded miss is not counted, bait or not" do
+      for unset <- [
+            &Application.delete_env(:kiln_cms, &1),
+            &Application.put_env(:kiln_cms, &1, [])
+          ] do
+        unset.(:trusted_proxies)
+        forwarded_miss(10, "/nope")
+        forwarded_miss(10, "/wp-login.php")
+      end
+
+      assert counter_rows() == 0
+    end
+
+    test "TRUSTED_PROXIES=none never gets a private address blocked" do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+
+      for ip <- [{127, 0, 0, 1}, {10, 1, 2, 3}, {100, 64, 0, 1}],
+          do: forwarded_miss(10, "/wp-login.php", ip: ip)
+
+      assert counter_rows() == 0
+    end
+
+    test "TRUSTED_PROXIES=none beside an address, or a refused CLIENT_IP_HEADER, counts nothing" do
+      previous = Application.fetch_env(:kiln_cms, :client_ip_header)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:kiln_cms, :client_ip_header, value)
+          :error -> Application.delete_env(:kiln_cms, :client_ip_header)
+        end
+      end)
+
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none", "10.0.0.0/8"])
+      forwarded_miss(10, "/wp-login.php")
+
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+      Application.put_env(:kiln_cms, :client_ip_header, {:refused, "fly-client-ip", "not Fly"})
+      forwarded_miss(10, "/wp-login.php")
+
       assert counter_rows() == 0
     end
 

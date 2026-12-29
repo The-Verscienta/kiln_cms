@@ -18,7 +18,7 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
   alias KilnCMS.{Accounts, Backups, CMS, Repo}
   alias KilnCMS.Backups.{Before, OperationHoldSweepWorker}
   alias KilnCMS.Backups.Before.{Operations, OperationWorker, Orphans}
-  alias KilnCMS.Test.ShadowTable
+  alias KilnCMS.Test.{FailingReads, ShadowTable}
 
   @moduletag :capture_log
 
@@ -499,6 +499,36 @@ defmodule KilnCMS.Backups.Before.OrphansTest do
       assert meta(job)["settled"] == "swept"
       # The page heard why the first time, and not that a deploy stopped it.
       refute_received {:backup_operation, _}
+    end
+
+    test "an admin whose tier can't be read: the form is left to a sweep that can read it",
+         %{org: org, admin: admin} do
+      form = closed_form!(admin)
+      asker = KilnCMS.Test.BackupSchedules.user(:viewer)
+
+      Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+        organization_id: org.id,
+        user_id: asker.id,
+        role: :admin
+      })
+
+      job = job!(org, form, asker, "available")
+
+      FailingReads.error_reads(:org_membership, fn ->
+        assert {:cancel, {:read_actor, _kind}} = OperationWorker.perform(job)
+      end)
+
+      refute active?(form)
+      refute Map.has_key?(meta(job), "settled")
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [state: "cancelled"])
+
+      # Nor does a sweep that can't read it settle the job.
+      FailingReads.error_reads(:org_membership, fn -> Orphans.run() end)
+      refute active?(form)
+      refute Map.has_key?(meta(job), "settled")
+
+      Orphans.run()
+      assert active?(form)
     end
 
     test "a refusal whose reopen the database fails is left to the sweep too (#3852)",

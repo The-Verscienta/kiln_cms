@@ -12,6 +12,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
   alias KilnCMS.Keys.Vault
   alias KilnCMS.Keys.Vault.Ciphertext
   alias KilnCMS.Keys.Vault.EncryptedBinary
+  alias KilnCMS.Keys.Vault.Seal
 
   @old "old-secret-key-base-" <> String.duplicate("o", 64)
   @new "new-secret-key-base-" <> String.duplicate("n", 64)
@@ -106,6 +107,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Federation.SiteFederation, :private_key_encrypted},
       {KilnCMS.Mail.Settings, :dkim_private_key_encrypted},
       {KilnCMS.Provenance.Settings, :private_key_encrypted},
+      {KilnCMS.Provenance.Settings, :sealed_private_key},
       {KilnCMS.Provenance.SigningKey, :private_key_encrypted},
       {KilnCMS.Provenance.SigningKey, :sealed_public_key},
       {KilnCMS.Social.Account, :credential_encrypted},
@@ -151,7 +153,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
 
       unaccounted =
         for {resource, name, type} <- binary_attributes,
-            type not in [Ciphertext, EncryptedBinary],
+            type not in [Ciphertext, EncryptedBinary, Seal],
             not Map.has_key?(@not_vault, {resource, name}),
             do: {resource, name}
 
@@ -162,7 +164,8 @@ defmodule KilnCMS.Keys.VaultRotationTest do
         #{inspect(unaccounted)}
 
       If one holds `Vault.encrypt/1` output, declare it as
-      `KilnCMS.Keys.Vault.Ciphertext` so `mix kiln.vault.reencrypt` walks it —
+      `KilnCMS.Keys.Vault.Ciphertext` (`KilnCMS.Keys.Vault.Seal` for
+      `Vault.seal/1`) so `mix kiln.vault.reencrypt` walks it —
       otherwise rotating SECRET_KEY_BASE orphans it. If not, add it to
       @not_vault with the reason.
       """

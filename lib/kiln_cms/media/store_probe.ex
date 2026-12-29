@@ -89,7 +89,7 @@ defmodule KilnCMS.Media.StoreProbe do
 
   Always `:ok` for an object store: it answers a store itself, or doesn't.
   """
-  @spec public_dir_ready(struct()) :: :ok | {:error, :public_volume_away}
+  @spec public_dir_ready(map()) :: :ok | {:error, :public_volume_away}
   def public_dir_ready(item) do
     if on_local?(item) and not public_dir_ready?(item),
       do: {:error, :public_volume_away},
@@ -187,5 +187,5 @@ defmodule KilnCMS.Media.StoreProbe do
   defp refusal(:range_not_satisfiable), do: :present
   defp refusal({:no_content_range, _first}), do: {:unsure, "no content-range"}
   defp refusal(:invalid_key), do: {:unsure, "invalid key"}
-  defp refusal(reason), do: {:unreachable, inspect(reason)}
+  defp refusal(reason), do: {:unreachable, inspect(Storage.strip_error(reason))}
 end

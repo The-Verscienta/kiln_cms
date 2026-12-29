@@ -365,9 +365,33 @@ defmodule KilnCMS.Billing do
       "Connected to the payment provider, but the result could not be saved. Check the server logs."
 
   def describe_error(%{__exception__: true} = error),
-    do: "Could not reach the payment provider: #{Exception.message(error)}"
+    do: "Could not reach the payment provider: #{KilnCMS.FetchError.message(error)}"
 
   def describe_error(reason), do: KilnCMS.Keys.describe_error(reason)
+
+  @doc false
+  # A failed provider call or transition, as the billing workers log and store
+  # it. An Ash error for a write we refused is kept as it is. From anything else
+  # only what kind of failure it was: a client's error can quote the request
+  # (the secret key is in a header), an answer's body carries account details,
+  # and a database error quotes the row.
+  @spec failure(term()) :: term()
+  def failure(%module{} = error) do
+    cond do
+      not ash_error?(module) -> KilnCMS.FetchError.strip(error)
+      ErrorSummary.foreign?(error) -> {:exception, ErrorSummary.describe(error)}
+      true -> error
+    end
+  end
+
+  # `KilnCMS.Billing.WebhookWorker` made this text (`ErrorSummary`, or
+  # `FetchError`).
+  def failure({kind, text}) when kind in [:exception, :exit, :throw] and is_binary(text),
+    do: {kind, text}
+
+  def failure(reason), do: KilnCMS.FetchError.strip(reason)
+
+  defp ash_error?(module), do: match?(["Ash", "Error" | _rest], Module.split(module))
 
   # A live secret key is `sk_live_…` (or `rk_live_…` for a restricted key). Any
   # other prefix — including a test key — is treated as not-live, so the console

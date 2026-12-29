@@ -147,7 +147,7 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
     end
   end
 
-  # Any field deleted or retyped (#3416), flagged or not, at any depth: a
+  # Any field deleted, retyped (#3416) or made formatted text, flagged or not, at any depth: a
   # top-level field, a group or item-type sub-field, a link field, an item type
   # (#2282). `SyncFieldValues` purges or reshapes the stored values in SQL, but
   # an already-fired artifact kept serving the deleted key, or the value under
@@ -155,7 +155,8 @@ defmodule KilnCMS.CMS.Changes.BustTypeRegistry do
   # flag-specific destroy arms below predate this and are now covered by it.
   defp destroyed_or_retyped?(changeset) do
     changeset.action_type == :destroy or
-      Ash.Changeset.changing_attribute?(changeset, :field_type)
+      Ash.Changeset.changing_attribute?(changeset, :field_type) or
+      KilnCMS.CMS.Changes.SyncFieldValues.converts?(changeset)
   end
 
   # `names_record` too: a flagged field's value is in the `A` bucket of

@@ -52,7 +52,7 @@ shipped yet; the
 [guide](docs/right-everywhere-provably.md#what-is-not-built-yet) lists what
 is still to come.
 
-**Stable (`v1.18.1`), single maintainer, and consumed as a source overlay
+**Stable (`v1.19.0`), single maintainer, and consumed as a source overlay
 rather than a package.** If you are evaluating KilnCMS for a team, read this
 section before the feature list.
 
@@ -85,7 +85,7 @@ docker pull ghcr.io/the-verscienta/kiln_cms:latest   # linux/amd64
 ```
 
 `latest` is for trying it out. For a site you keep, pin the exact version
-(`:1.18.1`), or the floating major (`:1`) if you want patches and
+(`:1.19.0`), or the floating major (`:1`) if you want patches and
 minor releases without editing the tag;
 [which tag to pin](docs/deploy-platforms.md#which-tag-to-pin) has the
 trade-offs.
@@ -118,9 +118,13 @@ table:
 | **Experimental** | Incomplete, or resting on a dependency that is not stable yet. May change or be withdrawn in a minor | Semantic and hybrid search and the Meilisearch backend (both feature-flagged off, and the models need a `KILN_ML=1` build); `/api/content/:type/:slug/related`, which is empty without semantic search; the Bumblebee cross-encoder reranker (`rerank: false`; its model path is not exercised in CI); the CRDT collaborative-editing prototype (`:collab_prototype`, dev and test only); GraphQL subscriptions over `/ws/gql` (on, but built on `ash_graphql`'s subscription DSL, which is still beta); the updater's endpoints, `/api/updater/request`, `/api/updater/request/claim` and `/api/updater/reports` (built additive only under a version of their own, but no shipped updater calls them yet); the `bin/upgrade-policy` command's input, output, exit codes and reasons (*The policy command* in `docs/releasing.md`), for the same reason, and built to be frozen once one does |
 <!-- surface-labels:end -->
 
-One exception, written down in [ADR 0084](docs/decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md): a minor release may refuse
+There are two exceptions. The first is written down in [ADR 0084](docs/decisions/0084-a-minor-release-may-tighten-a-documented-write-when-the-old-input-corrupted-data-or-bypassed-review.md): a minor release may refuse
 input a documented write used to accept when accepting it broke reads, corrupted content or let a change
 skip review. It is listed under Breaking, with the request before and after.
+
+The second is a single security exception ([ADR 0124](docs/decisions/0124-the-manifest-endpoint-answers-not-found-for-content-with-no-stored-manifest-and-that-ships-without-a-major-release.md)):
+the provenance endpoints no longer sign a manifest on request, so content with no stored manifest
+answers `404`. Any other needs a decision of its own.
 
 **Bus factor is one.** KilnCMS has a single maintainer
 ([@The-Verscienta](https://github.com/The-Verscienta)), and 1.0 did not wait
@@ -429,10 +433,12 @@ the front-end integration guide.
   `DATABASE_SSL_CACERTFILE` at the provider CA bundle to verify the server certificate
   (otherwise the connection is encrypted but uses `verify_none`).
 - **Behind a reverse proxy** — Coolify, Traefik, nginx, a cloud load balancer — set
-  `TRUSTED_PROXIES` (comma-separated CIDRs, e.g. `10.0.0.0/8`) so rate limiting keys
-  on the real client IP from `X-Forwarded-For` instead of the proxy address. Leave it
-  unset only when the app is internet-facing directly, where the header is spoofable.
-  Unset *behind* a proxy, every request looks like it came from the proxy, so all
+  `TRUSTED_PROXIES` (comma-separated CIDRs, e.g. `172.18.0.0/16`) so rate limiting keys
+  on the real client IP from `X-Forwarded-For` instead of the proxy address. List every
+  hop, private addresses included, and set `TRUSTED_PROXY_HEADER` if your proxy writes a
+  different header. With
+  no proxy, load balancer or CDN in front, set `TRUSTED_PROXIES` to `none`.
+  Unset *behind* a proxy, every request looks like it came from the proxy, so every
   rate-limit bucket collapses into one counter for the entire internet: one
   noisy client exhausts `:auth` (40/min) for everybody, and the per-IP brute-force
   protection on `/sign-in` stops being per-IP. Nothing errors — the app logs a warning
@@ -600,6 +606,24 @@ tools for tags and categories, menus, redirects, the media library and version h
 ([`docs/mcp.md`](docs/mcp.md#tools)); and site admins inviting editors and viewers to
 their own site
 ([`docs/account-administration.md`](docs/account-administration.md#invite-someone-as-a-site-admin)).
+
+What 1.17 and 1.18 added is in their What's new guides
+([1.17](docs/whats-new/v1.17.md), [1.18](docs/whats-new/v1.18.md)).
+
+Since 1.19, also: published content signed with post-quantum ML-DSA-65 beside RSA, with
+a key a platform admin can rotate
+([`docs/provenance.md`](docs/provenance.md#manifests-with-two-signatures)); **Rescan**,
+which finds backups on your destinations that aren't in History, and a setup step that
+makes a backup encryption key
+([`docs/backups.md`](docs/backups.md#rescan-for-backups-missing-from-history)); a form
+field that takes a file, scanned for malware and kept private
+([`docs/forms.md`](docs/forms.md#take-a-file-on-a-form)); a site's own human-verification
+keys for its forms
+([`docs/human-verification.md`](docs/human-verification.md#a-sites-own-keys)); closing
+registration on one site
+([`docs/account-administration.md`](docs/account-administration.md#close-registration-on-a-site));
+and a signed statement of where each release image was built
+([`docs/deploy.md`](docs/deploy.md#verifying-the-published-image)).
 
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's

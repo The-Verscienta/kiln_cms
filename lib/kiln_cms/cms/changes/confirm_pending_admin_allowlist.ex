@@ -14,7 +14,8 @@ defmodule KilnCMS.CMS.Changes.ConfirmPendingAdminAllowlist do
       from, which the console's pages are judged on too. **Required**: an
       address, or `:unseen` when a connected page's socket cannot see the
       client, where the console's own gate relies on the HTTP address alone
-      (`KilnCMSWeb.AdminAllowlist`, "Which address"). The controller takes it
+      (`KilnCMSWeb.AdminAllowlist`, "Which address"), or `:refused` when its
+      handshake shows the client can't be told. The controller takes it
       from the page's signed token (`KilnCMSWeb.AdminAllowlistConfirmation`)
       and leaves it out when that does not verify;
     * `untrusted_forwarding?`.
@@ -32,7 +33,8 @@ defmodule KilnCMS.CMS.Changes.ConfirmPendingAdminAllowlist do
       #3941): a release that knows no pending lists changed the active one, or
       one that stores no hash saved this one;
     * a forwarding header arrived that nothing trusts, so `client_ip` is a
-      proxy's;
+      proxy's, or `socket_ip` is `:refused`: every live page of the console
+      would be;
     * `client_ip` is unknown, or `socket_ip` was not given;
     * the pending list does not admit `client_ip`, or does not admit
       `socket_ip`.
@@ -136,7 +138,7 @@ defmodule KilnCMS.CMS.Changes.ConfirmPendingAdminAllowlist do
     socket_ip = Map.get(context, :socket_ip)
 
     cond do
-      Map.get(context, :untrusted_forwarding?) == true ->
+      Map.get(context, :untrusted_forwarding?) == true or socket_ip == :refused ->
         [message: untrusted_message()]
 
       is_nil(client_ip) ->

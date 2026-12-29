@@ -897,7 +897,10 @@ defmodule KilnCMS.Challenge do
     result =
       case secret() do
         {:ok, secret} ->
-          run_check(fn post -> Siteverify.probe(url, secret, post) end, built_in?(config))
+          run_check(
+            fn post -> Siteverify.probe(url, secret, provider_post(config, post)) end,
+            built_in?(config)
+          )
 
         {:error, reason} ->
           secret_error(reason)
@@ -1044,11 +1047,16 @@ defmodule KilnCMS.Challenge do
   # the token being refused. With a site's own keys that would turn every
   # visitor away for a typo in the settings, so there it is read as the secret
   # being refused and the submission is held. Not for the operator's keys: the
-  # same reading at sign-in would open the outage window where it is closed.
+  # same reading at sign-in would open the outage window where it is closed. So
+  # there the visitor is refused and the operator is told in the log (#4016).
   defp provider_post(%Config{source: {:site, _org_id}} = config, post),
     do: if(built_in?(config), do: Siteverify.secret_refusals(post), else: post)
 
-  defp provider_post(%Config{}, post), do: post
+  defp provider_post(%Config{} = config, post) do
+    if built_in?(config),
+      do: Siteverify.noticing_secret_refusal(post, fn -> log_secret_rejected(config) end),
+      else: post
+  end
 
   defp secret(%Config{source: {:site, _org_id}} = config), do: SiteSettings.secret(config)
   defp secret(%Config{}), do: secret()
@@ -1656,6 +1664,37 @@ defmodule KilnCMS.Challenge do
     :ok
   end
 
+  # The provider said that the operator's secret is wrong, in an answer that is
+  # read as the visitor being refused (`provider_post/2`). At most once a minute
+  # per node. Runs inside the check, so nothing here may raise: a check that
+  # crashes counts as the provider being down, which lets sign-ins through.
+  defp log_secret_rejected(config) do
+    if secret_rejected_loggable?() do
+      Logger.error(
+        "Human verification (#{provider_id(config)}): the provider says the secret key is " <>
+          "wrong, so nobody who must pass the check can sign in, register or send a form. " <>
+          "Correct CHALLENGE_SECRET_KEY and restart, or the file CHALLENGE_SECRET_KEY_FILE " <>
+          "names. It must belong to the same widget as CHALLENGE_SITE_KEY."
+      )
+    end
+
+    :ok
+  end
+
+  defp secret_rejected_loggable? do
+    match?(
+      {:allow, _count},
+      KilnCMS.Accounts.ThrottleStore.Local.hit(
+        :challenge_secret_rejected_logged,
+        :timer.minutes(1),
+        1
+      )
+    )
+  rescue
+    # The node-local table is not running: say it rather than nothing.
+    ArgumentError -> true
+  end
+
   # reCAPTCHA answers a wrong secret key with `invalid-input-response`, the
   # code for a bad token, so `log_secret_refused/1` never fires and every
   # check is refused as `:invalid` (#2508). Counted per node in a fixed
@@ -1810,7 +1849,7 @@ defmodule KilnCMS.Challenge do
       {:error, problems} -> {:invalid_provider, problems}
     end
   rescue
-    error -> {:invalid_provider, [Exception.message(error)]}
+    error -> {:invalid_provider, [KilnCMS.FetchError.message(error)]}
   end
 
   defp to_descriptor(module, %{id: id, label: label, widget: widget, csp_sources: csp}) do

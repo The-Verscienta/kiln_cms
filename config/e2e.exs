@@ -107,6 +107,7 @@ config :kiln_cms, :erasure_backfill_on_boot, false
 config :kiln_cms, :section_layout_sweep_on_boot, false
 config :kiln_cms, :stranded_release_item_sweep_on_boot, false
 config :kiln_cms, :ml_dsa_key_generation_on_boot, false
+config :kiln_cms, :formatted_values_repair_on_boot, false
 config :kiln_cms, :private_args_scrub_on_boot, false
 
 config :kiln_cms, token_signing_secret: "e2eTokenSigningSecretForBrowserTests0"

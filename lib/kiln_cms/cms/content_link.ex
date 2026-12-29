@@ -240,6 +240,14 @@ defmodule KilnCMS.CMS.ContentLink do
     end
   end
 
+  preparations do
+    # The read policy drops rows after they are fetched, so a page is cut
+    # from the readable links only.
+    prepare KilnCMS.CMS.Preparations.PageReadableLinks
+    # A reference field's link values, as the record itself serves them.
+    prepare KilnCMS.CMS.Preparations.CleanFormattedText
+  end
+
   # Multi-tenancy (epic #336): a link belongs to the same site as the records it
   # joins. `global?: true` keeps a tenant OPTIONAL; via `manage_relationship` the
   # tenant is propagated from the parent content changeset (and the direct

@@ -665,7 +665,8 @@ defmodule KilnCMS.CMS.RenameFieldReferencesTest do
       {owner, _type} = owner(:dynamic, ctx.admin)
       read_public = field!(ctx.admin, Map.put(owner, :name, "town"))
       open = copy!(ctx.admin, owner, "town")
-      CMS.update_field_definition!(read_public, %{private: true}, actor: ctx.admin)
+      # A save refuses this pair now; an older release could store it.
+      Ash.Seed.update!(read_public, %{private: true})
 
       rename!(read_public, "city", ctx.admin)
 

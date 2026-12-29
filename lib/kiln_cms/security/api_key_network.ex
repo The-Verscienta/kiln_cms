@@ -5,17 +5,18 @@ defmodule KilnCMS.Security.ApiKeyNetwork do
 
     * `KilnCMSWeb.Plugs.ApiKeyAuth.verify_key/3`, which every HTTP key surface
       runs: `/api` (JSON:API, the feed, the API docs), `/gql`, and `/mcp`
-      (`KilnCMSWeb.Plugs.RequireApiKey`), with `conn.remote_ip`;
+      (`KilnCMSWeb.Plugs.RequireApiKey`), with
+      `KilnCMSWeb.Plugs.ClientIp.access_ip/1`;
     * `KilnCMSWeb.ApiKeyRotationController` (`POST /api/keys/rotate`), which
-      verifies the key itself, with `conn.remote_ip`;
+      verifies the key itself, with the same;
     * `KilnCMSWeb.BridgeSocket`'s connect (`/ws/bridge`), with
       `KilnCMSWeb.Plugs.ClientIp.socket_client/2`. At connect only: the
       socket's address does not change under it.
 
   `check/2` is pure. A key with no networks (the default) is never refused; a
   bound key is refused when the address is outside every entry, or unknown
-  (`nil`: a socket that cannot see the client, such as one whose request
-  carried no platform header while `CLIENT_IP_HEADER` is honoured). It fails
+  (`nil`: a request or socket whose client is not known, because the proxy did
+  not name one or `TRUSTED_PROXIES` does not list it). It fails
   closed on an unknown address, but not on a wrong one: behind a proxy with
   neither `TRUSTED_PROXIES` nor `CLIENT_IP_HEADER` in effect the address is the
   proxy's, on every surface, so a key whose networks include the proxy is
@@ -28,8 +29,9 @@ defmodule KilnCMS.Security.ApiKeyNetwork do
   its name and the surface as metadata, the request's address and user agent,
   and no actor. At most once per key per alert window on each node
   (`KilnCMSWeb.RateLimit`, the gate `KilnCMS.Security.ApiKeyTrip` uses), then
-  sampled across the cluster (`Recorder.record_sampled/2`). It raises no
-  alert of its own.
+  sampled across the cluster (`Recorder.record_sampled/2`). When the owner's
+  site cannot be read it goes to the server log instead of another site's. It
+  raises no alert of its own.
 
   Telemetry: `[:kiln_cms, :security, :api_key_network_refused]`, measurement
   `count: 1`, metadata `result: :noted | :debounced` and `surface`. No key,
@@ -113,16 +115,22 @@ defmodule KilnCMS.Security.ApiKeyNetwork do
   end
 
   defp record(%{key: key, owner: owner, surface: surface, request: request}) do
-    Recorder.record_sampled(:api_key_network_refused,
-      tenant: ApiKeyTrip.owner_org_id(%{user: owner}),
-      user: nil,
-      target_type: "api_key",
-      target_id: key.id,
-      sample_key: key.id,
-      limit: 1,
-      scale: Alerts.window_ms(),
-      metadata: %{"name" => key.name, "surface" => Atom.to_string(surface)},
-      request: request
-    )
+    case ApiKeyTrip.owner_org_id(%{user: owner}) do
+      {:ok, org_id} ->
+        Recorder.record_sampled(:api_key_network_refused,
+          tenant: org_id,
+          user: nil,
+          target_type: "api_key",
+          target_id: key.id,
+          sample_key: key.id,
+          limit: 1,
+          scale: Alerts.window_ms(),
+          metadata: %{"name" => key.name, "surface" => Atom.to_string(surface)},
+          request: request
+        )
+
+      {:error, _unreadable} ->
+        ApiKeyTrip.unattributed(:api_key_network_refused, key.id, "surface #{surface}")
+    end
   end
 end

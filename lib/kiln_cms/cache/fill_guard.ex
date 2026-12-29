@@ -88,7 +88,8 @@ defmodule KilnCMS.Cache.FillGuard do
   clear leaves one.
 
   The largest such wave is a re-fire: `KilnCMS.Firing.FireWorker` and
-  `KilnCMS.Firing.RefireWorker` call `KilnCMS.Cache.bust/3` once per fired
+  `KilnCMS.Firing.RefireWorker` call `KilnCMS.Cache.bust/3` (or, in a wave a
+  withdrawal started, `KilnCMS.Cache.bust_everywhere/3`) once per fired
   document, so a sweep that re-fires `n` documents leaves `n × locales × 2`
   marks for ten minutes, and runs `n` bust transactions through the content
   cache's lock queue, where every content fill's check-and-put also waits.

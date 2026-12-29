@@ -260,9 +260,9 @@ defmodule Mix.Tasks.Kiln.Gen.PluginTest do
         end)
       end
 
-      # The bundled SDK's minor: 1.8.0 → "~> 1.8".
+      # The bundled SDK's minor: 1.9.0 → "~> 1.9".
       sdk = Plugin.sdk_requirement()
-      assert sdk == "~> 1.8"
+      assert sdk == "~> 1.9"
 
       assert deps.(Plugin.dep_mix_source("Ratings", "ratings", nil)) ==
                [{:kiln_plugin, sdk}]

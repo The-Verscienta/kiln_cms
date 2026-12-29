@@ -68,7 +68,13 @@
 #                           (upgrades included) fails on the dependency.
 #                           (`up -d --no-deps app` works but has to be
 #                           remembered on every up; deleting does not.)
-#   optional, passed through TRUSTED_PROXIES (set it — see docs/deploy.md),
+#   optional, passed through TRUSTED_PROXIES (set it to this stack's network,
+#                           `docker network inspect kiln-prod_default`, though
+#                           it is private — see docs/deploy.md; `none` is wrong
+#                           here, because the port below is published on
+#                           loopback for a proxy),
+#                           TRUSTED_PROXY_HEADER (only if your proxy writes a
+#                           header other than X-Forwarded-For),
 #                           CHECK_ORIGINS, CORS_ORIGINS, S3_* / AWS_*,
 #                           CSP_IMG_SRC, MEILI_*, and anything else
 #   profile services        MINIO_ROOT_USER / MINIO_ROOT_PASSWORD (storage),
@@ -151,9 +157,9 @@ services:
     ports:
       # Bind to loopback: the reverse proxy on THIS host forwards to
       # 127.0.0.1:${PORT}. Do not publish on 0.0.0.0 — a Docker-published port
-      # bypasses the host firewall, and with TRUSTED_PROXIES set the app
-      # honours X-Forwarded-For from whoever reaches it, so a direct client
-      # could spoof its address past the per-IP rate limits. A proxy on
+      # bypasses the host firewall, and Docker can hand on its connections
+      # from the bridge's own address, which TRUSTED_PROXIES lists, so a direct
+      # client could spoof its address past the per-IP rate limits. A proxy on
       # another machine belongs on a private interface (bind that address
       # here) or inside this compose network.
       - "127.0.0.1:${PORT:-4000}:${PORT:-4000}"

@@ -3,7 +3,7 @@
 A Kiln site can be a fediverse actor: followable from Mastodon, with published
 content arriving in followers' timelines as it is published (#491).
 
-This is **phase 1** — a read-only actor. A site publishes, followers receive.
+It is a read-only actor. A site publishes, followers receive.
 Replies, likes and boosts are accepted and ignored; inbound moderation is a
 later phase and deliberately intersects the visitor-comments non-goal.
 
@@ -19,13 +19,23 @@ one: it makes the server sign and POST to hosts chosen by strangers who
 followed the site, indefinitely, with nobody watching. An operator whose egress
 policy forbids that must be able to say so once, centrally.
 
-**2. The site.**
+**2. The site.** An admin of the site does this once:
+
+1. Open **Federation** under **Configure → Outbound** (`/editor/federation`).
+   Under **Status**, **Deployment** reads "enabled". If it reads "disabled", the
+   variable above isn't set.
+2. Check **Username** and **Origin**. Both are permanent once you enable
+   ([The identity is permanent](#the-identity-is-permanent)).
+3. Select **Enable federation**. You see "Federation enabled. This site's handle
+   is now permanent.", and **Status** shows the **Handle** to announce.
+
+From a source checkout, a task does the same:
 
 ```bash
 mix kiln.federation enable
 ```
 
-which prints the handle to announce:
+It prints the handle:
 
 ```
 Federation enabled for this site.
@@ -34,8 +44,9 @@ Actor:  https://acme.example.com/actor
 ```
 
 `mix kiln.federation status` shows both halves of the gate and the follower
-count; `mix kiln.federation disable` turns the site half off. There is no admin
-screen yet — the settings UI and follower management are phase 2.
+count; `mix kiln.federation disable`, or **Disable federation** on the page,
+turns the site half off. The rest of what the page does is in the section on
+managing it, below.
 
 ## The identity is permanent
 
@@ -305,7 +316,11 @@ differences the fediverse forces:
   consecutive failures it is deleted — and that instance is free to follow again
   if it comes back.
 
-Ledger rows are pruned after 30 days.
+Ledger rows are deleted once they are 30 days old, by a job that starts at 03:40
+UTC. Neither the time nor the 30 days has a setting. Before 1.19 the job deleted
+nothing, so the first run after that upgrade can have many rows to remove. It
+queues one job per row on the `default` queue, behind everything else there. If
+you want to keep the old rows, export `federation_deliveries` before you upgrade.
 
 ### One POST per inbox (#2753)
 

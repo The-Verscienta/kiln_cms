@@ -38,9 +38,13 @@ defmodule KilnCMS.Security.ScannerGuard do
       (anything `Cidr.public_unicast?/1` refuses), and any `TRUSTED_PROXIES`
       range: those are a proxy, a health check or a whole office behind one
       NAT, never one scanner
-    * a request carrying a forwarding header while no proxy is trusted
+    * a request carrying a forwarding header that no trusted proxy vouches for
       (`Plugs.ClientIp.untrusted_forwarding?/1`): `remote_ip` is then the
-      proxy's, and blocking it would block the site
+      proxy's, and blocking it would block the site. Any client can send such
+      a header, so where clients connect to Kiln directly the operator sets
+      `TRUSTED_PROXIES=none`: the request is then counted against the address
+      that connected. Until then the IP block page says that these requests
+      are skipped (`Plugs.ClientIp.unvouched_forwarding/0`)
     * an address the block list already matches
     * a search-engine claim (`KilnCMS.BotClass.search_engine/1`: Googlebot,
       bingbot, ...) is exempt from the miss threshold only, and only until
@@ -272,10 +276,10 @@ defmodule KilnCMS.Security.ScannerGuard do
     with true <- conn.method in ["GET", "HEAD"],
          %{id: org_id} <- conn.assigns[:current_org],
          nil <- conn.assigns[:current_user],
-         ip when is_tuple(ip) <- conn.remote_ip,
+         ip when is_tuple(ip) <- ClientIp.access_ip(conn),
          true <- Cidr.public_unicast?(ip),
          false <- trusted_proxy?(ip),
-         false <- ClientIp.untrusted_forwarding?(conn.req_headers),
+         false <- ClientIp.untrusted_forwarding?(conn),
          {:ok, cidr} <- block_cidr(ip) do
       browser_signed? = browser_signed?(conn)
 

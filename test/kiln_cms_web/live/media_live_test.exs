@@ -1346,7 +1346,8 @@ defmodule KilnCMSWeb.MediaLiveTest do
       local_storage_with_private("kiln_ui_purge_gated_fail")
       key = store_private_file("purge-gated-fail", ".pdf")
       item = seed_trashable(key, "stuck.pdf", "application/pdf", %{audience: :member})
-      HookedStorage.install(%{delete_private: {:error, :eio}})
+      # The log names the status, not the store's answer.
+      HookedStorage.install(%{delete_private: {:error, {:http_error, 403, %{body: "S3NTINEL"}}}})
 
       admin = authed_user(:admin)
       :ok = CMS.destroy_media_item(item, actor: admin)
@@ -1361,7 +1362,7 @@ defmodule KilnCMSWeb.MediaLiveTest do
 
       assert log =~
                "Purged media #{item.id} left its private blob #{key} behind in " <>
-                 "the operator's store, private copy: :eio"
+                 "the operator's store, private copy: {:http_error, 403}"
 
       assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
     end
@@ -1369,6 +1370,245 @@ defmodule KilnCMSWeb.MediaLiveTest do
     test "non-admins don't see the trash toggle", %{conn: conn} do
       {:ok, _lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media")
       refute html =~ ~s(phx-click="show_trash")
+    end
+  end
+
+  describe "a restricted item whose earlier public copy is left" do
+    defp still_public_item(attrs \\ %{}) do
+      n = System.unique_integer([:positive])
+
+      Ash.Seed.seed!(
+        KilnCMS.CMS.MediaItem,
+        Map.merge(
+          %{
+            filename: "members-#{n}.pdf",
+            content_type: "application/pdf",
+            storage_key: "private-#{n}.pdf",
+            audience: :member,
+            leftover_public_keys: ["earlier-#{n}.pdf"]
+          },
+          attrs
+        )
+      )
+    end
+
+    defp removal_jobs do
+      import Ecto.Query, only: [from: 2]
+
+      KilnCMS.Repo.all(from(j in Oban.Job, where: j.worker == "KilnCMS.Media.PublicCopyRemoval"))
+    end
+
+    test "the library and the drawer say so, with the old address", %{conn: conn} do
+      local_storage("kiln_ui_still_public")
+      item = still_public_item()
+      [key] = item.leftover_public_keys
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      assert html =~ "Still public"
+      assert has_element?(lv, "#media-still-public[role=alert]", "is still reachable")
+      assert has_element?(lv, "#media-still-public li", "/uploads/#{key}")
+    end
+
+    test "an item with nothing left says nothing", %{conn: conn} do
+      item = still_public_item(%{leftover_public_keys: nil})
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      refute html =~ "Still public"
+      refute has_element?(lv, "#media-still-public")
+    end
+
+    test "\"Try again\" queues another round of deletes", %{conn: conn} do
+      local_storage("kiln_ui_still_public_retry")
+      item = still_public_item()
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      html = lv |> element(~s(button[phx-click="retry_public_copy_removal"])) |> render_click()
+
+      assert html =~ "Trying again to delete the earlier public copy"
+      assert [job] = removal_jobs()
+      assert job.args["media_item_id"] == item.id
+      assert job.args["keys"] == item.leftover_public_keys
+    end
+
+    # The handler decides on the row as it is now, not on the drawer's copy.
+    test "\"Try again\" is refused for an item trashed since the drawer opened", %{conn: conn} do
+      local_storage("kiln_ui_still_public_trashed")
+      item = still_public_item()
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      :ok = CMS.destroy_media_item(item, actor: authed_user(:admin))
+
+      html = render_click(lv, "retry_public_copy_removal", %{})
+
+      assert html =~ "Couldn&#39;t try again."
+      assert removal_jobs() == []
+    end
+
+    test "\"Try again\" with no drawer open queues nothing", %{conn: conn} do
+      still_public_item()
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media")
+
+      assert render_click(lv, "retry_public_copy_removal", %{}) =~ "Couldn&#39;t try again."
+      assert removal_jobs() == []
+    end
+
+    # The wording holds for an item made public again while the copy is left.
+    test "an item made public again since is not called restricted", %{conn: conn} do
+      local_storage("kiln_ui_still_public_again")
+      item = still_public_item(%{audience: :public})
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      assert has_element?(lv, "#media-still-public", "before it was restricted to an audience")
+      refute html =~ "It is restricted"
+    end
+
+    # The address list is resolved when the drawer opens, and follows the item.
+    test "the addresses are those of the item in the drawer", %{conn: conn} do
+      local_storage("kiln_ui_still_public_switch")
+      first = still_public_item()
+      second = still_public_item()
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{first.id}")
+
+      html = render_patch(lv, ~p"/media?id=#{second.id}")
+
+      assert html =~ "/uploads/#{hd(second.leftover_public_keys)}"
+      refute html =~ "/uploads/#{hd(first.leftover_public_keys)}"
+
+      refute render_patch(lv, ~p"/media") =~ "/uploads/#{hd(second.leftover_public_keys)}"
+    end
+
+    # The job runs as the media pipeline, so the click is where the person's
+    # own rights are checked, as they are now.
+    test "\"Try again\" is refused for someone who may no longer edit media", %{conn: conn} do
+      local_storage("kiln_ui_still_public_demoted")
+      item = still_public_item()
+      actor = authed_user(:editor)
+
+      {:ok, membership} =
+        KilnCMS.Accounts.create_org_membership(
+          %{user_id: actor.id, organization_id: KilnCMS.Accounts.default_org_id(), role: :editor},
+          authorize?: false
+        )
+
+      {:ok, lv, _html} = conn |> log_in(actor) |> live(~p"/media?id=#{item.id}")
+
+      {:ok, _} =
+        KilnCMS.Accounts.update_org_membership(membership, %{role: :viewer}, authorize?: false)
+
+      html = lv |> element(~s(button[phx-click="retry_public_copy_removal"])) |> render_click()
+
+      assert html =~ "Couldn&#39;t try again."
+      assert removal_jobs() == []
+    end
+
+    test "purging the item from the trash queues the deletes with it", %{conn: conn} do
+      local_storage_with_private("kiln_ui_still_public_purge")
+      key = store_private_file("still-public-purge", ".pdf")
+      item = still_public_item(%{storage_key: key})
+
+      admin = authed_user(:admin)
+      :ok = CMS.destroy_media_item(item, actor: admin)
+      lv = open_trash(conn, admin)
+
+      click_trash_button(lv, "purge", item)
+
+      assert {:error, _} = CMS.get_media_item(item.id, authorize?: false)
+      assert [job] = removal_jobs()
+      assert job.args["keys"] == item.leftover_public_keys
+    end
+  end
+
+  describe "a trashed item whose earlier public copy is left" do
+    test "says so in the trash, and \"Try again\" queues another round", %{conn: conn} do
+      local_storage("kiln_ui_trash_still_public")
+      admin = authed_user(:admin)
+      item = still_public_item()
+      quiet = still_public_item(%{leftover_public_keys: nil})
+      :ok = CMS.destroy_media_item(item, actor: admin)
+      :ok = CMS.destroy_media_item(quiet, actor: admin)
+
+      lv = open_trash(conn, admin)
+
+      assert has_element?(lv, "#trash-#{item.id}", "Still public")
+      refute has_element?(lv, "#trash-#{quiet.id}", "Still public")
+      refute has_element?(lv, trash_button("retry_public_copy_removal", quiet))
+
+      html = click_trash_button(lv, "retry_public_copy_removal", item)
+
+      assert html =~ "Trying again to delete the earlier public copy"
+      assert [job] = removal_jobs()
+      assert job.args["media_item_id"] == item.id
+      assert job.args["keys"] == item.leftover_public_keys
+    end
+
+    # The trash is the admin's: an editor can't reach a trashed item's retry
+    # by naming it, and an admin who lost the tier since can't either.
+    test "\"Try again\" on a trashed item is refused for anyone but an admin", %{conn: conn} do
+      local_storage("kiln_ui_trash_still_public_refused")
+      item = still_public_item()
+      :ok = CMS.destroy_media_item(item, actor: authed_user(:admin))
+
+      {:ok, lv, _html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media")
+
+      assert render_click(lv, "retry_public_copy_removal", %{"id" => item.id}) =~
+               "Couldn&#39;t try again."
+
+      assert render_click(lv, "retry_public_copy_removal", %{"id" => "not-an-id"}) =~
+               "Couldn&#39;t try again."
+
+      assert removal_jobs() == []
+    end
+
+    test "\"Try again\" on a trashed item is refused for an admin demoted since", %{conn: conn} do
+      local_storage("kiln_ui_trash_still_public_demoted")
+      actor = authed_user(:editor)
+
+      {:ok, membership} =
+        KilnCMS.Accounts.create_org_membership(
+          %{user_id: actor.id, organization_id: KilnCMS.Accounts.default_org_id(), role: :admin},
+          authorize?: false
+        )
+
+      item = still_public_item()
+      :ok = CMS.destroy_media_item(item, actor: authed_user(:admin))
+      lv = open_trash(conn, actor)
+
+      {:ok, _} =
+        KilnCMS.Accounts.update_org_membership(membership, %{role: :viewer}, authorize?: false)
+
+      assert click_trash_button(lv, "retry_public_copy_removal", item) =~
+               "Couldn&#39;t try again."
+
+      assert removal_jobs() == []
+    end
+
+    # Where a notice about the item links to.
+    test "a link to the item opens the trash for an admin", %{conn: conn} do
+      local_storage("kiln_ui_trash_still_public_link")
+      admin = authed_user(:admin)
+      item = still_public_item()
+      :ok = CMS.destroy_media_item(item, actor: admin)
+
+      {:ok, lv, html} = conn |> log_in(admin) |> live(~p"/media?id=#{item.id}")
+
+      assert html =~ "That item is in the trash."
+      refute html =~ "That item no longer exists."
+      assert has_element?(lv, "#trash-#{item.id}", "Still public")
+      assert has_element?(lv, trash_button("retry_public_copy_removal", item))
+    end
+
+    test "a link to the item tells an editor nothing about the trash", %{conn: conn} do
+      item = still_public_item()
+      :ok = CMS.destroy_media_item(item, actor: authed_user(:admin))
+
+      {:ok, lv, html} = conn |> log_in(authed_user(:editor)) |> live(~p"/media?id=#{item.id}")
+
+      assert html =~ "That item no longer exists."
+      refute html =~ "in the trash"
+      refute has_element?(lv, "#trash-#{item.id}")
     end
   end
 

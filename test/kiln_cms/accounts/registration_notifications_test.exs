@@ -517,6 +517,23 @@ defmodule KilnCMS.Accounts.RegistrationNotificationsTest do
       end
     end
 
+    test "an admin whose membership can't be read is skipped, the others are told" do
+      site = org("regwho-unread")
+      admins = [site_admin(site.id), site_admin(site.id), site_admin(site.id)]
+
+      log =
+        capture_log(fn ->
+          KilnCMS.Test.FailingReads.error_reads(
+            :org_membership,
+            fn -> assert :ok = Registrations.announce_org(site.id) end,
+            only: 2
+          )
+        end)
+
+      assert admins |> Enum.map(&length(notices(&1, site.id))) |> Enum.sort() == [0, 1, 1]
+      assert log =~ "Admin notice skips an account"
+    end
+
     test "on the default site, a membership-less admin hears" do
       legacy_admin = user(:admin)
       default_id = Accounts.default_org_id()

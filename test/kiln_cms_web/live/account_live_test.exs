@@ -319,6 +319,27 @@ defmodule KilnCMSWeb.AccountLiveTest do
       assert reloaded_user.audiences == [@gated]
     end
 
+    test "a failed reconcile is logged by its status, not the provider's answer", %{conn: conn} do
+      user = authed_user()
+      membership(user, tier(), %{status: :incomplete})
+
+      KilnCMS.StubBillingProvider.put(
+        :checkout_session_retrieve,
+        {:error, {:http_status, 402, %{"message" => "S3NTINEL"}}}
+      )
+
+      conn = log_in(conn, user)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          {:ok, view, _html} = live(conn, ~p"/account?checkout=success&session_id=cs_no")
+          render_async(view, 2_000)
+        end)
+
+      assert log =~ "checkout reconcile failed: {:http_status, 402}"
+      refute log =~ "S3NTINEL"
+    end
+
     test "no reconcile happens when nothing is pending", %{conn: conn} do
       # A refresh of `?checkout=success` on an already-active membership must not
       # keep calling the provider.

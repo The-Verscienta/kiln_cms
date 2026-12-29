@@ -382,6 +382,7 @@ defmodule KilnCMS.Application do
       enqueue_section_layout_sweep()
       enqueue_stranded_release_item_sweep()
       enqueue_ml_dsa_key_generation()
+      enqueue_formatted_values_repair()
       {:ok, pid}
     end
   end
@@ -486,6 +487,16 @@ defmodule KilnCMS.Application do
   defp enqueue_ml_dsa_key_generation do
     if Application.get_env(:kiln_cms, :ml_dsa_key_generation_on_boot, true) do
       KilnCMS.Provenance.GenerateMlDsaKeyWorker.enqueue()
+    end
+  end
+
+  # Formatted text stored by a release that did not convert it when the field
+  # stopped being plain (#3944) is put right: see
+  # `KilnCMS.CMS.FormattedValuesRepair`. Off in `:test` and `:e2e` for the
+  # committed-`oban_jobs` reason above.
+  defp enqueue_formatted_values_repair do
+    if Application.get_env(:kiln_cms, :formatted_values_repair_on_boot, true) do
+      KilnCMS.CMS.FormattedValuesRepair.enqueue()
     end
   end
 

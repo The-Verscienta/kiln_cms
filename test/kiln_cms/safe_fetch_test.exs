@@ -83,7 +83,7 @@ defmodule KilnCMS.SafeFetchTest do
       end)
 
       assert {:error, message} = SafeFetch.get(@url, opts(max_redirects: 3))
-      assert message =~ "blocked redirect from https://example.test/start"
+      assert message =~ "blocked redirect from https://example.test: "
       assert message =~ "private or link-local"
     end
 
@@ -640,21 +640,28 @@ defmodule KilnCMS.SafeFetchTest do
         :eacces,
         :eperm,
         {:tls_alert, {:handshake_failure, ~c"emfile"}},
-        {:error, :emfile},
         {:shutdown, :econnrefused},
         {:shutdown, :closed},
         {:shutdown, {:shutdown, :emfile}},
-        {:shutdown, "emfile"},
-        "emfile"
+        {:error, :emfile}
       ]
 
-      others = [
-        %Req.HTTPError{protocol: :http1, reason: :emfile},
-        %RuntimeError{message: "%Req.TransportError{reason: :emfile}"}
+      same =
+        for error <-
+              Enum.map(reasons, &%Req.TransportError{reason: &1}) ++
+                [%Req.HTTPError{protocol: :http1, reason: :emfile}],
+            do: {error, error}
+
+      # What `KilnCMS.FetchError` keeps of a reason that isn't on its list.
+      stripped = [
+        {%Req.TransportError{reason: {:shutdown, "emfile"}},
+         %Req.TransportError{reason: :shutdown}},
+        {%Req.TransportError{reason: "emfile"}, %Req.TransportError{reason: :unnamed_error}},
+        {%RuntimeError{message: "%Req.TransportError{reason: :emfile}"}, RuntimeError}
       ]
 
-      for error <- Enum.map(reasons, &%Req.TransportError{reason: &1}) ++ others do
-        assert failing(error) == request_failed(error)
+      for {error, told} <- same ++ stripped do
+        assert failing(error) == request_failed(told)
         assert [:resolving, {:resolved, _ms}] = events()
         flush()
       end

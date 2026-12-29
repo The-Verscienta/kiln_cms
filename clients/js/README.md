@@ -352,7 +352,8 @@ instead. Older servers send no `supported`. See
 [Take a file on a form](https://github.com/The-Verscienta/kiln_cms/blob/main/docs/forms.md#take-a-file-on-a-form).
 
 A form whose schema has a `challenge` asks for a human-verification check
-(the operator's provider: Cloudflare Turnstile, reCAPTCHA v2 or a plugin's).
+(Cloudflare Turnstile, reCAPTCHA v2 or a plugin's, set up by the operator or
+by the site itself, so read the provider and site key from each form).
 Load `challenge.script_url`; when `challenge.onload_param` is set, append
 `<onload_param>=<a global callback>` and wait for that callback before
 rendering. Then call `window[challenge.global].render(element, options)` with

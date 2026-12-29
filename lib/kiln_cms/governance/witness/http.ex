@@ -69,6 +69,7 @@ defmodule KilnCMS.Governance.Witness.HTTP do
   """
   @behaviour KilnCMS.Governance.Witness
 
+  alias KilnCMS.FetchError
   alias KilnCMS.Governance.Witness
 
   @impl true
@@ -201,10 +202,12 @@ defmodule KilnCMS.Governance.Witness.HTTP do
     end
   end
 
+  # Logged with every failed publication, so masked: a log behind a signing
+  # proxy may carry its credential in the URL.
   @impl true
   def describe do
     case url() do
-      {:ok, url} -> "http (#{url})"
+      {:ok, url} -> "http (#{KilnCMS.Webhooks.display_url(url)})"
       {:error, _reason} -> "http (unconfigured — set KILN_GOVERNANCE_WITNESS_URL)"
     end
   end
@@ -339,6 +342,9 @@ defmodule KilnCMS.Governance.Witness.HTTP do
     |> Req.new()
     |> Req.merge(Keyword.get(Witness.config(__MODULE__), :req_options, []))
     |> Req.request()
+    # Stored as `witness_error` and logged, and the client quotes a header it
+    # won't send: one holds the bearer token.
+    |> FetchError.strip_result()
   end
 
   defp join(url, key), do: String.trim_trailing(url, "/") <> "/" <> key

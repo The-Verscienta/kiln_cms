@@ -46,8 +46,14 @@ defmodule KilnCMSWeb.AdminAllowlist do
       DigitalOcean App Platform that is the endpoint's `x-kiln-client-ip`
       copy of the platform's header (#2494, ADR 0115): `Fly-Client-IP` and
       `do-connecting-ip` are not `x-` headers, so a socket can't see them
-      itself. A socket behind a proxy that sets only `Forwarded:`, or one
-      whose request carried no platform header, can't see the client.
+      itself. A socket whose proxy names the client only in `Forwarded:`, or
+      whose request named none, can't see the client.
+
+  "Can't see" is `:unseen` from `KilnCMSWeb.Plugs.ClientIp.socket_access/2`. Its
+  other answer without an address, `:refused` (a forwarding header from an
+  address no setting trusts, or a proxy's header that names nobody), is not: the
+  HTTP gate would refuse that request, and a visitor can bring it about by
+  sending a header. No stamp vouches for such a join while a list is on.
 
   Where the socket cannot see the client, the stamp is all there is, so it
   vouches only while it is fresh (`stamp_max_age_seconds/0`, five minutes).
@@ -81,7 +87,8 @@ defmodule KilnCMSWeb.AdminAllowlist do
   whenever the socket can see the client (on Fly.io and App Platform, the
   endpoint's copy of the platform header; see "Which address"), and otherwise
   on that stamp, for the site it was made for and only while it is fresh, as a
-  page's own join is. With neither, a connect is refused while a list is on.
+  page's own join is. With neither, or where the socket's client is `:refused`,
+  a connect is refused while a list is on.
   `KilnCMSWeb.CollabChannel` judges the same address again
   at every re-authorization, so a list change closes an open room within
   `KilnCMSWeb.SocketReauth`'s window.
@@ -126,12 +133,14 @@ defmodule KilnCMSWeb.AdminAllowlist do
   in the request's Ash context — which `ash_authentication_live_session` and the
   AshAuthentication route macros sign into the LiveView session as `"context"`.
   `live_session/1` signs it for a plain `live_session`. Called by the plug on
-  every request it lets through.
+  every request it lets through. The address is `ClientIp.access_ip/1`, so a
+  page opened while the client could not be resolved carries none, and vouches
+  for nothing once a list is on.
   """
   @spec stamp_conn(Plug.Conn.t(), Ash.UUID.t()) :: Plug.Conn.t()
   def stamp_conn(conn, org_id) do
     context = Ash.PlugHelpers.get_context(conn) || %{}
-    stamp = %{org_id: org_id, ip: conn.remote_ip, at: System.system_time(:second)}
+    stamp = %{org_id: org_id, ip: ClientIp.access_ip(conn), at: System.system_time(:second)}
     Ash.PlugHelpers.set_context(conn, Map.put(context, @stamp_key, stamp))
   end
 
@@ -263,8 +272,8 @@ defmodule KilnCMSWeb.AdminAllowlist do
   end
 
   defp judge(socket, session, org_id, surface) do
-    socket_ip = ClientIp.socket_client_from(socket)
-    ips = [vouching_ip(session, org_id, socket_ip) | List.wrap(socket_ip)]
+    access = ClientIp.socket_access_from(socket)
+    ips = join_ips(access, session, org_id)
 
     case AdminAllowlist.verdict(AdminAllowlist.policy(org_id, surface), ips) do
       :allowed ->
@@ -274,21 +283,31 @@ defmodule KilnCMSWeb.AdminAllowlist do
         count_refusal(:live, reason)
 
         if reason == :not_listed do
-          request = Recorder.request_context(socket)
-          ip = socket_ip || stamped_ip(session, org_id)
-          record_refusal(org_id, ip, %{request | ip: format_ip(ip)}, :live)
+          {ip, request} = refused_as(access, session, org_id, Recorder.request_context(socket))
+          record_refusal(org_id, ip, request, :live)
         end
 
         raise RefusedError
     end
   end
 
-  # The stamped address, when it may vouch for this join: always when the socket
-  # saw the client too (both are checked), and only while it is fresh when the
-  # stamp is all there is. A stamp from before the age limit was introduced
-  # carries no time and is stale.
-  defp vouching_ip(session, org_id, nil = _socket_ip), do: fresh_ip(stamp(session), org_id)
-  defp vouching_ip(session, org_id, _socket_ip), do: stamped_ip(session, org_id)
+  # Every address a join is judged on; a `nil` is never on a list. Where the
+  # socket saw the client, the stamp counts at any age (both are checked). Where
+  # it could not, the stamp is all there is and must be fresh; one from before
+  # the age limit was introduced carries no time and is stale. A client the
+  # handshake shows can't be told has no address, whatever the stamp says.
+  defp join_ips({:ok, ip}, session, org_id), do: [stamped_ip(session, org_id), ip]
+  defp join_ips(:unseen, session, org_id), do: [fresh_ip(stamp(session), org_id)]
+  defp join_ips(:refused, _session, _org_id), do: [nil]
+
+  # What the security log says of a refused join: the client if the socket saw
+  # it, the page's stamp if it could not see, else what connected.
+  defp refused_as(:refused, _session, _org_id, request), do: {nil, request}
+
+  defp refused_as(access, session, org_id, request) do
+    {:ok, ip} = with :unseen <- access, do: {:ok, stamped_ip(session, org_id)}
+    {ip, %{request | ip: format_ip(ip)}}
+  end
 
   defp fresh_ip(stamp, org_id) do
     case stamp do
@@ -350,17 +369,21 @@ defmodule KilnCMSWeb.AdminAllowlist do
         _none -> nil
       end
 
-    ip = ClientIp.socket_client(Map.get(connect_info, :x_headers) || [], peer)
+    access = ClientIp.socket_access(Map.get(connect_info, :x_headers) || [], peer)
 
     case KilnCMSWeb.Tenant.fetch_org_from_connect_info(connect_info) do
       {:ok, org} ->
-        judge_connect(surface, connect_info, org.id, ip || fresh_ip(stamp, org.id))
+        judge_connect(surface, connect_info, org.id, connect_ip(access, stamp, org.id))
 
       _error_or_unavailable ->
         count_refusal(surface, :unavailable)
         :error
     end
   end
+
+  defp connect_ip({:ok, ip}, _stamp, _org_id), do: ip
+  defp connect_ip(:unseen, stamp, org_id), do: fresh_ip(stamp, org_id)
+  defp connect_ip(:refused, _stamp, _org_id), do: nil
 
   defp judge_connect(surface, connect_info, org_id, ip) do
     case AdminAllowlist.check(org_id, ip) do

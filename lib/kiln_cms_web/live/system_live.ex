@@ -214,7 +214,7 @@ defmodule KilnCMSWeb.SystemLive do
 
   # A crashed check must not read as a clean one: every row shows unknown.
   def handle_async(:plugin_health, {:exit, reason}, socket) do
-    Logger.warning("Plugin health check crashed: #{inspect(reason)}")
+    Logger.warning("Plugin health check crashed: #{KilnCMS.FetchError.describe(reason)}")
     {:noreply, assign(socket, :plugin_health, :failed)}
   end
 
@@ -224,7 +224,7 @@ defmodule KilnCMSWeb.SystemLive do
 
   # Unknown, never "no notice": the same line as a feed that did not answer.
   def handle_async(:core_notices, {:exit, reason}, socket) do
-    Logger.warning("Security notices check crashed: #{inspect(reason)}")
+    Logger.warning("Security notices check crashed: #{KilnCMS.FetchError.describe(reason)}")
     {:noreply, assign(socket, :core_notices, {:error, :crashed})}
   end
 

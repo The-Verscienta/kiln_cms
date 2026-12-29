@@ -10,6 +10,8 @@ defmodule KilnCMS.Billing.MembershipStartTest do
   """
   use KilnCMS.DataCase, async: false
 
+  @moduletag :capture_log
+
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.Errors.RegistrationRefused
   alias KilnCMS.Accounts.OrgMembership
@@ -19,6 +21,7 @@ defmodule KilnCMS.Billing.MembershipStartTest do
   alias KilnCMS.Billing.Membership
   alias KilnCMS.Billing.MembershipEvent
   alias KilnCMS.CMS.Audiences
+  alias KilnCMS.Test.ShadowTable
 
   @gated hd(Audiences.gated())
   @period_end ~U[2027-03-05 00:00:00.000000Z]
@@ -216,6 +219,29 @@ defmodule KilnCMS.Billing.MembershipStartTest do
         assert stored.status == :canceled
         assert Map.take(stored, Map.keys(@old_subscription)) == @old_subscription
       end
+    end
+
+    # Not as if the account had no registration here, which an open site takes.
+    test "while the account's registration cannot be read" do
+      u = user()
+      t = tier()
+      row = seed(u, t, :canceled, @old_subscription)
+
+      Ash.Seed.seed!(OrgMembership, %{
+        user_id: u.id,
+        organization_id: org_id(),
+        role: :viewer,
+        status: :rejected
+      })
+
+      ShadowTable.shadow!("org_memberships")
+      KilnCMS.Repo.query!("ALTER TABLE pg_temp.org_memberships DROP COLUMN status CASCADE")
+
+      assert {:error, error} = start(u, t)
+      assert RegistrationRefused.reason(error) == :settings_unavailable
+
+      ShadowTable.unshadow!()
+      assert reload(row).status == :canceled
     end
   end
 end

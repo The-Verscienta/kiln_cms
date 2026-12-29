@@ -1187,7 +1187,9 @@ defmodule KilnCMSWeb.WebhookLive do
                   <button
                     :if={
                       endpoint.format != :slack and
-                        CMS.can_rotate_webhook_secret?(@actor, endpoint, tenant: @current_org)
+                        KilnCMSWeb.AccessHold.allowed?(fn ->
+                          CMS.can_rotate_webhook_secret?(@actor, endpoint, tenant: @current_org)
+                        end)
                     }
                     type="button"
                     id={"rotate-secret-#{endpoint.id}"}

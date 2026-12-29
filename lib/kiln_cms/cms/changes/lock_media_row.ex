@@ -65,6 +65,23 @@ defmodule KilnCMS.CMS.Changes.LockMediaRow do
     error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, error}
   end
 
+  @doc """
+  As `current/1`, for a caller that knows the row by its id alone and has to
+  tell a row that is gone from one that is another site's: the row `id` of
+  whichever site, locked, or `nil`.
+
+  For `KilnCMS.Media.PublicCopyRemoval`, whose job arguments name the site:
+  read through `current/1`, arguments that named the wrong one would look like
+  an item that was purged. It compares the row's site with them and refuses a
+  row that differs, so nothing of another site's is acted on or returned.
+  """
+  @spec current_in_any_site(Ash.UUID.t()) :: {:ok, struct() | nil} | {:error, Exception.t()}
+  def current_in_any_site(id) do
+    {:ok, from(m in MediaItem, where: m.id == ^id) |> lock("FOR NO KEY UPDATE") |> Repo.one()}
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, error}
+  end
+
   defp locked_query(item), do: item |> row_query() |> lock("FOR NO KEY UPDATE")
 
   # The table directly, as `Media.AVStripWorker` asks whether a row is left:

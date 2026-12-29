@@ -20,6 +20,10 @@ defmodule KilnCMSWeb.Plugs.SecondFactorGate do
       so a held account is served as anonymous there (a gated image is
       refused, a public one served).
 
+  On a site with a policy, an account whose tier cannot be read is neither held
+  nor let through: a public page is served signed out, with the session
+  untouched, and anything else is a 503 (`KilnCMSWeb.UnreadableMembership`).
+
   ## What a held account can still reach
 
   The exempt list below, by method and path. A passkey-only account's
@@ -47,12 +51,15 @@ defmodule KilnCMSWeb.Plugs.SecondFactorGate do
   import Plug.Conn
 
   alias KilnCMSWeb.SecondFactorGate
+  alias KilnCMSWeb.UnreadableMembership
 
   @impl true
   def init(mode) when mode in [:redirect, :read_only], do: mode
 
   @impl true
-  def call(conn, mode) do
+  def call(conn, mode), do: UnreadableMembership.request(conn, fn -> gate(conn, mode) end)
+
+  defp gate(conn, mode) do
     cond do
       account_free?(conn) -> conn
       step_up_owed?(conn) -> step_up(conn, mode)

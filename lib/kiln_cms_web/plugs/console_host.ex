@@ -93,6 +93,28 @@ defmodule KilnCMSWeb.Plugs.ConsoleHost do
 
   defp console_host_name?(_host, _console), do: false
 
+  @session_key "served_on_console_host"
+
+  @doc """
+  The `session:` of a `live_session` that asks `served_on_console_host?/1`:
+  whether a console host served the page, signed into its LiveView session.
+  """
+  @spec live_session(Plug.Conn.t()) :: map()
+  def live_session(conn), do: %{@session_key => on_console_host?(conn, console_host())}
+
+  @doc """
+  Whether the page a LiveView `session` was signed for was served on a console
+  host. `false` when the session doesn't say.
+
+  The host a socket connects on is not enough to answer that. The signed
+  session is in the page, so injected code on a site's host can read it, and
+  it carries the member's sign-in: joined from elsewhere over a connection to
+  the console host, it mounts the member's page there. What the page was
+  signed with travels with it and can't be changed.
+  """
+  @spec served_on_console_host?(map()) :: boolean()
+  def served_on_console_host?(session), do: Map.get(session, @session_key) == true
+
   @doc """
   The org slug an org's console host names — `"acme"` for
   `acme.<console host>` — or `nil` for the bare console host, a deeper

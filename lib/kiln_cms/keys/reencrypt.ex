@@ -21,9 +21,11 @@ defmodule KilnCMS.Keys.Reencrypt do
   ## How it walks
 
   The columns come from `KilnCMS.Keys.Vault.encrypted_attributes/0` — every
-  attribute of type `KilnCMS.Keys.Vault.Ciphertext` or
-  `KilnCMS.Keys.Vault.EncryptedBinary` — never from a list here. The walk
-  reads and writes the raw column, so the two types are the same to it.
+  attribute of type `KilnCMS.Keys.Vault.Ciphertext`,
+  `KilnCMS.Keys.Vault.EncryptedBinary` or `KilnCMS.Keys.Vault.Seal` — never from
+  a list here. The walk reads and writes the raw column, so the first two are the
+  same to it. A `Seal` is opened and written as a seal: the walk never turns a
+  value of the one kind into the other.
 
   One transaction per resource, reading its rows `FOR UPDATE`, so a write the
   application makes to the same row mid-walk waits for this transaction rather
@@ -176,14 +178,15 @@ defmodule KilnCMS.Keys.Reencrypt do
       dry_run?: dry_run?
     }
 
-    columns = Enum.map(attributes, &column(resource, &1))
+    columns = Enum.map(attributes, &{column(resource, &1), cipher(resource, &1)})
 
     {:ok, reports} =
       repo.transaction(fn ->
-        rows = rows(walk, columns)
+        rows = rows(walk, Enum.map(columns, &elem(&1, 0)))
 
-        Enum.map(columns, fn column ->
+        Enum.map(columns, fn {column, cipher} ->
           walk
+          |> Map.put(:cipher, cipher)
           |> walk_column(column, rows)
           |> Map.merge(%{resource: resource, table: walk.table, column: to_string(column)})
         end)
@@ -204,7 +207,7 @@ defmodule KilnCMS.Keys.Reencrypt do
   defp tally(walk, column, row, acc) do
     id = Map.fetch!(row, walk.pk)
 
-    case classify(Map.fetch!(row, column), walk.current, walk.old) do
+    case classify(walk.cipher, Map.fetch!(row, column), walk.current, walk.old) do
       {:rotate, plaintext} ->
         if not walk.dry_run?, do: write(walk, column, id, plaintext)
         Map.update!(acc, :rotated, &(&1 + 1))
@@ -217,23 +220,23 @@ defmodule KilnCMS.Keys.Reencrypt do
     end
   end
 
-  defp classify(nil, _current, _old), do: :empty
+  defp classify(_cipher, nil, _current, _old), do: :empty
 
   # The staging scrub empties a storage profile's secret (`<<>>`, #2973): the
   # column is NOT NULL, and an empty ciphertext opens under no key by design.
   # It holds nothing to rotate, so it counts as empty, not unreadable.
-  defp classify(<<>>, _current, _old), do: :empty
+  defp classify(_cipher, <<>>, _current, _old), do: :empty
 
-  defp classify(ciphertext, current, old) do
-    case Vault.decrypt(ciphertext, current) do
+  defp classify(cipher, ciphertext, current, old) do
+    case cipher.open.(ciphertext, current) do
       {:ok, _plaintext} -> :current
-      {:error, :decrypt_failed} -> open_with_old(ciphertext, old)
+      {:error, :decrypt_failed} -> open_with_old(cipher, ciphertext, old)
     end
   end
 
-  defp open_with_old(ciphertext, old) do
+  defp open_with_old(cipher, ciphertext, old) do
     Enum.find_value(old, :unreadable, fn secret ->
-      case Vault.decrypt(ciphertext, secret) do
+      case cipher.open.(ciphertext, secret) do
         {:ok, plaintext} -> {:rotate, plaintext}
         {:error, :decrypt_failed} -> nil
       end
@@ -251,7 +254,7 @@ defmodule KilnCMS.Keys.Reencrypt do
     {1, _} =
       walk.repo.update_all(
         from(r in walk.table, where: field(r, ^walk.pk) == ^id),
-        [set: [{column, Vault.encrypt(plaintext, walk.current)}]],
+        [set: [{column, walk.cipher.close.(plaintext, walk.current)}]],
         prefix: walk.prefix
       )
 
@@ -267,6 +270,13 @@ defmodule KilnCMS.Keys.Reencrypt do
         raise ArgumentError,
               "#{inspect(resource)} has a composite primary key #{inspect(keys)}; " <>
                 "the vault re-encryption walk expects a single key column"
+    end
+  end
+
+  defp cipher(resource, attribute) do
+    case Ash.Resource.Info.attribute(resource, attribute) do
+      %{type: Vault.Seal} -> %{open: &Vault.unseal/2, close: &Vault.seal/2}
+      _secret -> %{open: &Vault.decrypt/2, close: &Vault.encrypt/2}
     end
   end
 

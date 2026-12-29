@@ -11,6 +11,9 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   sends `custom_fields`, and in a held working copy as well. A value the write
   itself sends is the writer's own and is stored under the new type as usual.
 
+  A value that comes along to a field that is formatted text in the new type is
+  sanitized as a save under that type would, in the working copy too.
+
   A field private in both types stays out of public either way, so its value is
   kept. The exception is an editor whose read grants (#2281) hide it on the old
   type and not on the new one, where they could then read it.
@@ -29,6 +32,7 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   alias KilnCMS.CMS.Changes.ApplyCustomFields
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Entry
+  alias KilnCMS.CMS.FormattedValues
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.WorkingCopy
@@ -100,18 +104,24 @@ defmodule KilnCMS.CMS.Changes.LeaveOldTypeFields do
   defp leave(%{data: data} = changeset, actor) do
     new = declared(changeset, Ash.Changeset.get_attribute(changeset, :type_definition_id))
     names = travelling(changeset, data.type_definition_id, new, actor)
-    kept = PrivateFields.keep(data.custom_fields || %{}, names)
+    kept = carried(data.custom_fields || %{}, names, new)
 
     %{changeset | data: %{data | custom_fields: kept}}
     |> Ash.Changeset.set_context(%{kiln_type_change: %{stored: data.custom_fields}})
-    |> leave_held(names, kept)
+    |> leave_held(&carried(&1, names, new), kept)
   end
+
+  # The same name can also be plain text in the old type and formatted text in
+  # the new one, which is read as HTML: a value that comes along is put through
+  # the sanitizer a save under the new type would use.
+  defp carried(values, names, new),
+    do: values |> PrivateFields.keep(names) |> FormattedValues.sanitize(new)
 
   # The held map moves with the live one, and its lost-update base with both
   # (`WorkingCopy.rebase/5`): what is left behind is nobody's edit.
-  defp leave_held(%{data: data} = changeset, names, kept) do
+  defp leave_held(%{data: data} = changeset, carried, kept) do
     with %{"custom_fields" => %{} = held} = fields <- WorkingCopy.held_fields(data),
-         held_kept when held_kept != held <- PrivateFields.keep(held, names) do
+         held_kept when held_kept != held <- carried.(held) do
       base =
         WorkingCopy.rebase(
           changeset.resource,

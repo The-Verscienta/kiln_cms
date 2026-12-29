@@ -12,10 +12,8 @@ defmodule KilnCMS.Provenance do
   A manifest is signed with RSA and, when there is a key for it, with ML-DSA-65
   as well (#3829; `KilnCMS.Provenance.MlDsaKey` for the key,
   `KilnCMS.Provenance.Verdict` for the shape and what it is worth). It is stored
-  beside the artifact as it is fired. An artifact fired before 1.7 has none, and
-  gets one derived from its body on request: the same claim each time, but not
-  the same bytes, because an ML-DSA-65 signature is randomised. Don't compare
-  two of those or take a digest of one.
+  beside the artifact as it is fired, and at no other time. An artifact fired
+  before 1.7 has none until it is fired again.
 
   **On by default since 1.7** (#1929). `/setup` generates a signing key
   (`KilnCMS.Provenance.Settings`) unless one is mounted, and every fire stores
@@ -35,6 +33,7 @@ defmodule KilnCMS.Provenance do
   alias KilnCMS.Provenance.KeyRegistry
   alias KilnCMS.Provenance.MlDsaKey
   alias KilnCMS.Provenance.Signer
+  alias KilnCMS.Provenance.StoredRsaKey
   alias KilnCMS.Provenance.Verdict
 
   @manifest_version "1.0"
@@ -112,7 +111,11 @@ defmodule KilnCMS.Provenance do
   `mix kiln.vault.reencrypt` and the old value is gone. That is logged once
   per node, not once per fire, with the recovery step.
 
-  Cached once found. The row has no update action, so the key it holds never
+  `{:error, :unverified_stored_key}` when it opens and is not a key Kiln sealed
+  there (`KilnCMS.Provenance.StoredRsaKey`). It signs and verifies nothing, and that
+  is logged once per node too.
+
+  Cached once found. No action replaces the key in the row, so it never
   changes; a miss is not cached, so a key generated later is picked up on the
   next fire.
   """
@@ -128,14 +131,18 @@ defmodule KilnCMS.Provenance do
     # authorize?: false — the signer reads key material as the system, the
     # way `KilnCMS.Billing.get_settings/0` reads its credentials; the row's
     # policy is for people (platform admins).
-    with {:ok, %{private_key_encrypted: encrypted}} <-
+    with {:ok, %{sealed_private_key: _} = row} <-
            KilnCMS.Firing.get_provenance_settings(authorize?: false),
-         {:ok, pem} <- Keys.Vault.decrypt(encrypted) do
+         {:ok, pem} <- StoredRsaKey.open(row) do
       :persistent_term.put({__MODULE__, :stored_key}, pem)
       {:ok, pem}
     else
       {:error, :decrypt_failed} = error ->
         warn_undecryptable_once()
+        error
+
+      {:error, :unverified_stored_key} = error ->
+        warn_unverified_once()
         error
 
       _none ->
@@ -162,6 +169,21 @@ defmodule KilnCMS.Provenance do
     :ok
   end
 
+  defp warn_unverified_once do
+    unless :persistent_term.get({__MODULE__, :unverified_logged}, false) do
+      :persistent_term.put({__MODULE__, :unverified_logged}, true)
+
+      Logger.warning(
+        "Provenance: the stored RSA signing key is not one Kiln is known to have put there, " <>
+          "so it signs and verifies nothing. A key from release 1.18.1 or earlier has to be " <>
+          "accepted once. Otherwise the row was changed outside Kiln. " <>
+          "Unless a key is mounted, new fires are served unsigned. " <> StoredRsaKey.recovery()
+      )
+    end
+
+    :ok
+  end
+
   # The console strip (`KilnCMSWeb.OverviewLive`) says the same, translated.
   defp undecryptable_recovery do
     "Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt, " <>
@@ -174,13 +196,14 @@ defmodule KilnCMS.Provenance do
   # Tests that generate and drop keys; the staging scrub, which removes the key
   # on a clone (`KilnCMS.Staging.Scrub`, #2974); and the worker that generates
   # staging's own. Node-local: other nodes keep their cache until restarted.
-  # Also re-arms the undecryptable-key warning, and the ones about ignored
+  # Also re-arms the undecryptable- and unverified-key warnings, and the ones about ignored
   # `SigningKey` rows and about signing with RSA alone, so a key that goes bad
   # again after this is reported again.
   def forget_stored_key do
     KilnCMS.Provenance.StoredKeys.forget_logged()
     :persistent_term.erase(@rsa_alone_logged)
     :persistent_term.erase({__MODULE__, :undecryptable_logged})
+    :persistent_term.erase({__MODULE__, :unverified_logged})
     :persistent_term.erase({__MODULE__, :stored_key})
   end
 
@@ -195,12 +218,14 @@ defmodule KilnCMS.Provenance do
   that would sign is revoked (`KilnCMS.Provenance.KeyRegistry.revoked/0`), so
   nothing signs until a new key is mounted; `:undecryptable` when nothing is
   mounted and the generated key is stored but no configured
-  `SECRET_KEY_BASE` opens it (#3699); or `:missing` when no key resolves, or the
+  `SECRET_KEY_BASE` opens it (#3699); `:unverified` when it opens and is not
+  known to be Kiln's (`KilnCMS.Provenance.StoredRsaKey`); or `:missing` when no key resolves, or the
   one that does can't sign.
   Generating a key only helps when it is `:missing`: the generated key's row
   is a singleton and is never replaced.
   """
-  @spec key_status() :: :available | {:revoked, String.t()} | :undecryptable | :missing
+  @spec key_status() ::
+          :available | {:revoked, String.t()} | :undecryptable | :unverified | :missing
   def key_status do
     # The key as it would sign, so one that loads and can't is not `:available`.
     case Signer.signing_key() do
@@ -209,6 +234,11 @@ defmodule KilnCMS.Provenance do
 
       {:error, {:revoked_key_id, key_id}} ->
         {:revoked, key_id}
+
+      # Only when it is the stored key that would sign. A mounted one that can't
+      # be read is that file's problem.
+      {:error, :unverified_stored_key} ->
+        :unverified
 
       {:error, _none} ->
         if stored_key() == {:error, :decrypt_failed}, do: :undecryptable, else: :missing
@@ -226,7 +256,8 @@ defmodule KilnCMS.Provenance do
   `{:error, {:revoked_key_id, id}}` when the key that would sign is revoked:
   the fix is a mounted key, not a generated one. `{:error,
   :stored_key_undecryptable}` when the generated key is stored but cannot be
-  decrypted (#3699): a second row would only fail on the singleton identity.
+  decrypted (#3699), and `{:error, :unverified_stored_key}` when it is refused: a
+  second row would only fail on the singleton identity.
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
@@ -261,6 +292,9 @@ defmodule KilnCMS.Provenance do
 
       :undecryptable ->
         {:error, :stored_key_undecryptable}
+
+      :unverified ->
+        {:error, :unverified_stored_key}
 
       _off_or_available ->
         {:ok, :exists}
@@ -478,6 +512,8 @@ defmodule KilnCMS.Provenance do
   Build a signed manifest for `artifact` (a `PublishedArtifact` row) belonging
   to `document`. Returns `{:ok, manifest_map}` or `{:error, reason}` when the
   RSA signing key can't be resolved.
+
+  For `sign_fired/4`: `artifact` holds the body just made from the document.
 
   `signed_with` names the signatures it was made with, and is itself signed.
   Without an ML-DSA-65 key, or if signing with it fails, that is RSA alone; the

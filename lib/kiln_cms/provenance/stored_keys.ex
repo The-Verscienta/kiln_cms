@@ -22,15 +22,15 @@ defmodule KilnCMS.Provenance.StoredKeys do
   @columns [:id, :alg, :key_id, :public_key_pem, :sealed_public_key, :status]
   @logged {__MODULE__, :ignored_rows_logged}
 
-  # Says what was sealed, so nothing else the vault holds opens as one of these.
-  # The 0xFF keeps it apart from text, which is valid UTF-8 and never has one.
+  # Says what was sealed: private keys are sealed as well. That nobody else
+  # can write one is down to `Vault.seal/1` having a key of its own.
   @seal_prefix <<0xFF, "kiln provenance signing key v1", 0>>
 
   @type key :: %{public: Signing.public(), status: :active | :retired}
 
   @doc "The sealed copy of a public key and its algorithm, for `sealed_public_key`."
   @spec seal(Signing.public()) :: binary()
-  def seal(public), do: public |> sealed_form() |> Vault.encrypt()
+  def seal(public), do: public |> sealed_form() |> Vault.seal()
 
   @doc """
   Every stored key that passes its check, the active one first.
@@ -77,7 +77,7 @@ defmodule KilnCMS.Provenance.StoredKeys do
           {:ok, Signing.public()} | {:error, :undecryptable | :mismatch}
   def check(row) do
     with {:ok, {:mldsa65, _key} = public} <- Signing.public_from_pem(row.public_key_pem),
-         {:ok, sealed} <- Vault.decrypt(row.sealed_public_key),
+         {:ok, sealed} <- Vault.unseal(row.sealed_public_key),
          true <- sealed == sealed_form(public),
          true <- row.alg == Signing.alg(public),
          true <- row.key_id == KeyRegistry.key_id(Signing.spki_b64(public)) do

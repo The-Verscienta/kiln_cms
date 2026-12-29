@@ -21,8 +21,9 @@ defmodule KilnCMSWeb.Plugs.AdminAllowlist do
   session, so a refused request reads no session and is never signed in by a
   remember-me cookie (whose `Set-Cookie` it would otherwise carry).
 
-  The address is `conn.remote_ip`, already resolved by
-  `KilnCMSWeb.Plugs.ClientIp`; the endpoint's `KilnCMSWeb.Plugs.IpBlock` has
+  The address is `KilnCMSWeb.Plugs.ClientIp.access_ip/1`: `conn.remote_ip` as
+  that plug resolved it, or none when the request came through a proxy that did
+  not say who the client is, which a list refuses. The endpoint's `KilnCMSWeb.Plugs.IpBlock` has
   already run, so a block always wins over the allowlist.
 
   ## What a refused request gets
@@ -53,6 +54,7 @@ defmodule KilnCMSWeb.Plugs.AdminAllowlist do
 
   alias KilnCMS.Security.AdminAllowlist
   alias KilnCMSWeb.AdminAllowlist, as: Gate
+  alias KilnCMSWeb.Plugs.ClientIp
 
   @csp "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; " <>
          "form-action 'none'; frame-ancestors 'none'"
@@ -67,7 +69,7 @@ defmodule KilnCMSWeb.Plugs.AdminAllowlist do
   @impl true
   def call(%Plug.Conn{assigns: %{current_org: %{id: org_id} = org}} = conn, {format, surface})
       when is_binary(org_id) do
-    case AdminAllowlist.check(org_id, conn.remote_ip, surface) do
+    case AdminAllowlist.check(org_id, ClientIp.access_ip(conn), surface) do
       :allowed -> Gate.stamp_conn(conn, org_id)
       reason -> refuse(conn, format, reason, org)
     end

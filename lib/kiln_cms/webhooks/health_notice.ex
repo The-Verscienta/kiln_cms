@@ -137,6 +137,13 @@ defmodule KilnCMS.Webhooks.HealthNotice do
   @spec recipients(Ash.UUID.t()) :: [Accounts.User.t()]
   def recipients(org_id), do: Registrations.recipients(org_id)
 
+  @doc """
+  `recipients/1`, and how many accounts could not be judged
+  (`KilnCMS.Notifications.Registrations.judged_recipients/1`).
+  """
+  @spec judged_recipients(Ash.UUID.t()) :: {[Accounts.User.t()], non_neg_integer()}
+  def judged_recipients(org_id), do: Registrations.judged_recipients(org_id)
+
   defp notify(admin, event, endpoint, org, url) do
     outcome =
       Notifications.record_in_app_result(%{

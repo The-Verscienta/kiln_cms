@@ -55,7 +55,8 @@ defmodule KilnCMSWeb.LiveNotifications do
   sites cannot be handed the other site's row by a broadcast — see
   `KilnCMS.Notifications.topic/1`.
   """
-  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
+  import KilnCMSWeb.AccessHold, only: [attach_hook: 4]
+  import Phoenix.LiveView, only: [connected?: 1]
 
   alias KilnCMS.Notifications
   alias KilnCMSWeb.NavBadge

@@ -27,7 +27,8 @@ defmodule KilnCMS.Jobs.OneAtATime do
       `keys:` to serialize on fewer of them: `RefireWorker` keeps
       pass-through and must-fire jobs for one document apart in its unique
       key, but both write that document's artifacts, so they take turns by
-      `[:org_id, :type, :id]`.
+      `[:org_id, :type, :id]`. `FireWorker` does the same for the
+      `"withdrawal"` in its key.
     * **Who goes first** is whoever started first: `attempted_at`, then the
       lower id. So two jobs that start together do not both snooze, and a
       retry of an older job waits for a newer one that is already running.

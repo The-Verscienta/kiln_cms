@@ -153,7 +153,10 @@ defmodule KilnCMS.CMS.Content do
   # value, as a phrase, occurs in the query's tsvector under the locale's
   # text-search config — OR-ed over every field `KilnCMS.CMS.NameFields`
   # says names this type's records on this site. Nothing flagged, nothing
-  # read. Newest first among the named, the way the title leg is longest
+  # read. On the shared entry tier the fields are those of the row's own
+  # type (`NameFields.row_names/2`): a name one dynamic type flags is not
+  # matched on another's rows, where a field of that name may be private.
+  # Newest first among the named, the way the title leg is longest
   # first: there is no length to prefer across fields.
   #
   # A field holding a list (a multiple `:string` of synonyms) names the record
@@ -166,8 +169,8 @@ defmodule KilnCMS.CMS.Content do
   # `黄连 (huáng lián)`, and not one holding `黄连解毒汤`, which the phrase
   # match would not name either but the keyword leg ranks alongside it.
   def alias_filter(query) do
-    case KilnCMS.CMS.NameFields.for_resource(query.resource, query.tenant) do
-      [] ->
+    case KilnCMS.CMS.NameFields.row_names(query.resource, query.tenant) do
+      nil ->
         Ash.Query.limit(query, 0)
 
       names ->
@@ -278,7 +281,8 @@ defmodule KilnCMS.CMS.Content do
   # line, and each per-field read of it fetched and decompressed the whole of it
   # again (#3760). `field.name = ANY(names)` is what keeps every other field
   # out: a value is expanded and compared only after its field's name has
-  # passed.
+  # passed. `names` is `NameFields.row_names/2`: a list, or for the shared
+  # entry tier an expression over the row, the names its own type flags.
   #
   # A stored map that is not an object has no fields, where `jsonb_each` alone
   # would raise and take the search down. A field that is a list is matched item
@@ -433,7 +437,7 @@ defmodule KilnCMS.CMS.Content do
       )
 
     query.resource
-    |> KilnCMS.CMS.NameFields.for_resource(query.tenant)
+    |> KilnCMS.CMS.NameFields.row_names(query.tenant)
     |> compound_names(locale, variants, spans)
     |> Enum.reduce(title, &Ash.Expr.expr(^&2 or ^&1))
     |> then(&Ash.Query.do_filter(query, &1))
@@ -444,7 +448,7 @@ defmodule KilnCMS.CMS.Content do
   # The compound leg's alias half: one match over every flagged field, unpacked
   # as `name_match/4` does, under the name-lexeme prefilter
   # (`names_span_guard/2`) — none when no field is flagged.
-  defp compound_names([], _locale, _variants, _spans), do: []
+  defp compound_names(nil, _locale, _variants, _spans), do: []
 
   defp compound_names(names, locale, variants, spans) do
     match =
@@ -595,7 +599,9 @@ defmodule KilnCMS.CMS.Content do
         |> Enum.map(& &1.name)
 
       resource
-      |> Ash.Query.for_read(action, Map.take(query.arguments, arg_names))
+      # The tenant goes to `for_read`: the alias leg's prepare reads the
+      # site's flagged names when the query is built.
+      |> Ash.Query.for_read(action, Map.take(query.arguments, arg_names), tenant: query.tenant)
       |> Ash.Query.select([:id])
       |> read_named_or_none(query.tenant)
       |> Enum.map(& &1.id)
@@ -1121,8 +1127,11 @@ defmodule KilnCMS.CMS.Content do
                 hide_inputs [:audiences, :unlocks]
               end
 
+              # Like every list below, priced by what it filters by as well as
+              # by its rows (`KilnCMSWeb.GraphqlLimits.query_complexity/3`).
               list :entry_translations, :published_translations do
                 hide_inputs [:audiences, :unlocks]
+                complexity {KilnCMSWeb.GraphqlLimits, :query_complexity}
               end
 
               # The published index (newest first), across all dynamic types —
@@ -1141,7 +1150,8 @@ defmodule KilnCMS.CMS.Content do
                 paginate_with: nil,
                 complexity: {KilnCMSWeb.GraphqlLimits, :custom_where_complexity}
 
-              list :autocomplete_entries, :autocomplete
+              list :autocomplete_entries, :autocomplete,
+                complexity: {KilnCMSWeb.GraphqlLimits, :query_complexity}
 
               # Published-only delivery twins (#297) — state pinned server-side.
               list :search_published_entries, :search_published,
@@ -1152,7 +1162,8 @@ defmodule KilnCMS.CMS.Content do
                 paginate_with: nil,
                 complexity: {KilnCMSWeb.GraphqlLimits, :custom_where_complexity}
 
-              list :autocomplete_published_entries, :autocomplete_published
+              list :autocomplete_published_entries, :autocomplete_published,
+                complexity: {KilnCMSWeb.GraphqlLimits, :query_complexity}
             end
 
             # Write surface (#330) — one generic set over the shared entry tier.
@@ -1280,8 +1291,11 @@ defmodule KilnCMS.CMS.Content do
                 hide_inputs [:audiences, :unlocks]
               end
 
+              # Like every list below, priced by what it filters by as well as
+              # by its rows (`KilnCMSWeb.GraphqlLimits.query_complexity/3`).
               list unquote(:"#{type}_translations"), :published_translations do
                 hide_inputs [:audiences, :unlocks]
+                complexity {KilnCMSWeb.GraphqlLimits, :query_complexity}
               end
 
               # The published index (newest first).
@@ -1299,7 +1313,8 @@ defmodule KilnCMS.CMS.Content do
                 paginate_with: nil,
                 complexity: {KilnCMSWeb.GraphqlLimits, :custom_where_complexity}
 
-              list unquote(:"autocomplete_#{type}s"), :autocomplete
+              list unquote(:"autocomplete_#{type}s"), :autocomplete,
+                complexity: {KilnCMSWeb.GraphqlLimits, :query_complexity}
 
               # Published-only delivery twins (#297) — state pinned server-side.
               list unquote(:"search_published_#{type}s"), :search_published,
@@ -1310,7 +1325,8 @@ defmodule KilnCMS.CMS.Content do
                 paginate_with: nil,
                 complexity: {KilnCMSWeb.GraphqlLimits, :custom_where_complexity}
 
-              list unquote(:"autocomplete_published_#{type}s"), :autocomplete_published
+              list unquote(:"autocomplete_published_#{type}s"), :autocomplete_published,
+                complexity: {KilnCMSWeb.GraphqlLimits, :query_complexity}
             end
 
             # Write surface (#330 — reverses D7). GraphQL mutations mirror the
@@ -4441,6 +4457,10 @@ defmodule KilnCMS.CMS.Content do
         # A private custom field (#2044) is for the site's editors and admins:
         # leave its value out for every other reader. Same skips as above.
         prepare KilnCMS.CMS.Preparations.MaskPrivateFields
+
+        # Formatted text is printed as HTML: what an API or a reader is given
+        # is what a save would store, also where a row is older than that rule.
+        prepare KilnCMS.CMS.Preparations.CleanFormattedText
       end
 
       # Invalidate the public delivery cache whenever published content changes

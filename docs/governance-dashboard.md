@@ -156,7 +156,7 @@ Phase 1 was a read model over what the cluster already produces. Phase 2
   Anchors verify against the key that signed them, so rotating the signing key
   doesn't turn the corpus `unverifiable` — provided you register the outgoing
   key's public half first, via `KILN_PROVENANCE_RETIRED_KEY_FILES` or
-  `retired_keys` (see docs/provenance.md#key-rotation).
+  `retired_keys` (see [Rotate a key you mounted](provenance.md#rotate-a-key-you-mounted)).
 
   Anchors chain to each other and carry a signed per-document position, so a
   `TAMPERED` verdict also covers a removed or rewritten middle anchor, a middle

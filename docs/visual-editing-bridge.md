@@ -473,7 +473,9 @@ editor is open, the page stays, unsaved edits included, as long as your own role
 may edit the document. Otherwise it closes and unsaved edits are lost. While
 either page shows *We can't check your access right now. Nothing is being saved
 until we can, so keep this page open.*, what you type is not taken in: wait
-until the notice has gone, make the edit again, then **Save**. See
+until the notice has gone, make the edit again, then **Save**. If the notice came
+because Kiln couldn't read your access in the middle of your work, text already
+on screen is kept, and the in-context editor saves it by itself. See
 [What happens to an open page when a temporary role ends](account-administration.md#what-happens-to-an-open-page-when-a-temporary-role-ends).
 
 ### Preview iframe sandbox (#1059)

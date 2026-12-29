@@ -29,7 +29,8 @@ signed, and a fresh install does that from its first publish:
 - **A new install** gets a signing key at `/setup`, generated and stored
   encrypted in the database (`KilnCMS.Provenance.Settings`, AES-256-GCM under
   `secret_key_base`, re-encrypted by `mix kiln.vault.reencrypt` like every
-  other stored key). Nothing to configure.
+  other stored key). Nothing to configure. Kiln checks that it put
+  the key there before using it ([If Kiln refuses the stored RSA key](#if-kiln-refuses-the-stored-rsa-key)).
 - **A mounted key wins.** `KILN_PROVENANCE_KEY_FILE`, or the
   `KILN_PROVENANCE_PRIVATE_KEY` variable the compiled config names, is used
   whenever it is set, generated key or not. A mounted file that cannot be read
@@ -134,6 +135,21 @@ GET /api/provenance/post/my-post?surface=json
 [Manifests with two signatures](#manifests-with-two-signatures). A manifest made
 before they existed has neither.
 
+This is the manifest that was stored when the artifact was fired. If there is none, the
+answer is `404` with the code `unsigned`, although the header above still names the URL:
+
+```json
+{
+  "errors": [
+    { "status": "404", "code": "unsigned", "detail": "This content has no signed manifest." }
+  ]
+}
+```
+
+Content fired before 1.7, while there was no signing key or while provenance was
+switched off, has none.
+[Fire it again](#content-with-no-manifest) to sign it.
+
 **The public key** — for offline verification (PEM + base64 SPKI DER + fingerprint):
 
 ```
@@ -208,7 +224,7 @@ fired**:
 |---|---|
 | `verified` | The body hashes to the manifest's hash, and its signatures are enough: see [the rules](#how-the-verdict-is-reached) |
 | `tampered` | Either check fails against a key this instance holds: the body was changed after it was signed, or the manifest was. Also a manifest whose signatures aren't the ones it says it was made with, or that can't be read as a manifest |
-| `unsigned` | No manifest was stored: fired before 1.7, or while no key resolved. Fire it again to sign it |
+| `unsigned` | No manifest was stored: fired before 1.7, while no key resolved or while provenance was switched off. Fire it again to sign it |
 | `unverifiable` | Signed with a key this instance no longer holds or has revoked, or without an ML-DSA-65 signature it can check while both are required; `reason` says which. This is never reported as tampering |
 
 `reason` says why an `unverifiable` artifact could not be checked, and is
@@ -255,8 +271,7 @@ changed, and the signatures alone don't settle anything. An answer in which a
 Anonymous, `Cache-Control: public, max-age=60`, and covered by the 1.0 API
 contract ([overlay-contract.md](overlay-contract.md)).
 
-**Server-side verify** — the older convenience verdict, which re-derives the
-manifest from the live body and so cannot report tampering:
+**Server-side verify** is the older, shorter form of the same verdict:
 
 ```
 GET /api/provenance/post/my-post/verify
@@ -267,9 +282,13 @@ GET /api/provenance/post/my-post/verify
   }
 ```
 
-**When no signing key resolves**, the endpoints that need one (the public
-key, a manifest that has to be signed on the spot, and the server-side verify)
-answer `503` with the standard error envelope and a fixed sentence:
+`verified` is `true` only where the `status` above is `verified`. Everything else is
+`false`, content with no manifest included; `unaltered`, `authentic`, `key_id` and
+`claim` are then `null` where there is nothing to say. Use the status endpoint to learn
+which case it is.
+
+**When no signing key resolves**, the public key endpoint answers `503` with the
+standard error envelope and a fixed sentence:
 
 ```json
 {
@@ -282,9 +301,30 @@ answer `503` with the standard error envelope and a fixed sentence:
 The `detail` is the same whatever the cause. The cause (an unreadable key
 file, an unset variable, a revoked key) goes to the server log, once per
 cause on each node: `Provenance endpoint answered 503, signing key
-unavailable: …`. The server-side verify also answers `503` while both signatures
-are required and there is no ML-DSA-65 key to make the second one with. The `…/verify/:type/:slug` status endpoint never answers
-`503`; it reports `unsigned` or `unverifiable` instead.
+unavailable: …`. The other endpoints never answer `503`: a stored manifest is served as
+it is, and the status endpoint reports `unsigned` or `unverifiable`.
+
+### Content with no manifest
+
+Kiln signs an artifact only while it fires it, from the document itself. It never signs
+what is already stored
+([ADR 0124](decisions/0124-the-manifest-endpoint-answers-not-found-for-content-with-no-stored-manifest-and-that-ships-without-a-major-release.md)).
+
+To sign content that has none, make sure that there is a signing key, then fire
+everything again:
+
+```bash
+/app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"   # mix kiln.refire_all
+```
+
+`mix kiln.provenance.coverage` says how much is still unsigned
+([How much is signed](#how-much-is-signed)).
+
+If content that was signed turns `unsigned`, it was probably fired again while there was
+no usable key, or while provenance was switched off. The console's Home page and the boot
+log say if there is a problem with the key. If neither applies, find out who can write to
+your database, and check the documents before you fire them again: that replaces each
+artifact with a new one made from its document.
 
 ## Manifests with two signatures
 
@@ -328,9 +368,8 @@ The second signature adds about 4.5 KB to the manifest of each surface. A
 published document has four surfaces.
 
 **Don't hash or compare manifests.** An ML-DSA-65 signature is randomised, so
-signing the same content twice gives two different, equally valid ones. The
-manifest of an artifact fired before 1.7 isn't stored and is signed on each
-request, so it differs every time.
+signing the same content twice gives two different, equally valid ones. Firing
+content again therefore changes its manifest even when the content is the same.
 
 ### Where the ML-DSA-65 key comes from
 
@@ -598,8 +637,9 @@ update them.
   hasn't been fired since there was an ML-DSA-65 key. Fire it again.
 - **Everything reads `unverifiable` with `"reason": "signature_not_checked"`.** That
   server can't check ML-DSA-65. It needs OTP 29.2 on OpenSSL 3.5.
-- **`GET /api/provenance/:type/:slug/verify` answers `503`.** That endpoint signs a
-  manifest on the spot, and there is no ML-DSA-65 key to do it with.
+- **`GET /api/provenance/:type/:slug/verify` answers `"verified": false`.** The stored
+  manifest has no ML-DSA-65 signature that counts. For the reason, ask
+  `GET /api/provenance/verify/:type/:slug`.
 
 ## Verifying independently
 
@@ -928,8 +968,84 @@ The RSA key `/setup` generated has no rotate action. History anchors, checkpoint
 version signatures rest on it as well as manifests, and those can't be signed again.
 Mount a key of your own instead. It signs from then on. The generated key stays in the
 database and `KeyRegistry` lists it as retired, so everything it signed keeps verifying
-with no further step. If you no longer trust the generated key, revoke it as well
+with no further step, unless Kiln refuses that key
+([below](#if-kiln-refuses-the-stored-rsa-key)): accept it first. If you no longer trust the generated key, revoke it as well
 ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)).
+
+### If Kiln refuses the stored RSA key
+
+Kiln encrypts the generated RSA key in a way that it uses for signing keys alone, and
+uses the key only if it is stored like that. A key that someone put in your database is
+refused. A refused key signs nothing, verifies nothing and isn't published. With no key
+mounted, new content is served `unsigned`, and the console's Home page says that the
+stored signing key is refused.
+
+**After an upgrade from 1.18.1 or earlier, accept your key once.** Those releases
+stored it like any other secret, and nothing in the database tells your key from one that
+was put there. A key you mounted isn't affected, but the generated key that signed your
+older content is refused as well until you accept it.
+
+A key is also refused if:
+
+- a node on 1.18.1 or older generated it
+- you restored a backup from such a release, or from before you accepted the key
+
+**Before the upgrade,** save the answer of `GET /api/provenance/public-key` somewhere
+outside the database. A manifest that someone else kept from earlier works too, and an
+older copy is better: it is less likely to be from after a change.
+
+To settle a refused key, once every node runs the new release (an older one can't read an
+accepted key, and signs nothing once it restarts):
+
+1. See its id. This changes nothing:
+
+   ```bash
+   /app/bin/kiln_cms rpc "KilnCMS.Release.trust_provenance_rsa_key()"
+   ```
+2. Compare the id with your copy. The id printed is the stored key's, whoever made it,
+   so it proves nothing by itself.
+3. If they are the same, accept the key:
+
+   ```bash
+   /app/bin/kiln_cms rpc 'KilnCMS.Release.trust_provenance_rsa_key("sha256:4f1c…")'
+   ```
+
+   Then fire everything again, with `mix kiln.refire_all` or:
+
+   ```bash
+   /app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"
+   ```
+
+   What was fired while the key was refused is unsigned. That is more than what you
+   published: about ten minutes after the upgrade Kiln also
+   [repairs formatted text](extending-content.md) that an earlier release stored
+   uncleaned, and fires each document it changes. History anchors and version rows
+   written meanwhile stay unsigned. The instance security log records the acceptance as
+   `provenance_key_trusted`.
+4. If they differ, or you have no copy, don't accept it. Find out who can write to your
+   database, [mount a key of your own](#move-off-the-generated-rsa-key) and fire
+   published content again.
+
+**If you roll back to 1.18.1 or earlier afterwards,** that release can't read an accepted
+key, or one that a newer release generated. It says that the key can't be decrypted, signs
+nothing with it, and can't verify what it signed. Upgrade again and the key works, with
+nothing to accept. While you are rolled back:
+
+- Change the image only. Rolling back the database migration would destroy the key, so Kiln
+  refuses to while one is stored.
+- Ignore the older release's advice to mount a new key and register `public_key_pem` from
+  the database. Your key isn't lost, and registering a public half that someone changed
+  makes Kiln trust theirs
+  ([how to check one](#register-a-public-half-from-the-database)).
+- Don't change `SECRET_KEY_BASE`, because the older release doesn't re-encrypt this key. If
+  you did, run `mix kiln.vault.reencrypt` again after the upgrade, with the old secret.
+
+Accept the key soon after the upgrade. If you suspect that someone else had access to your
+database or a backup of it, don't accept the key:
+[mount a new one](#move-off-the-generated-rsa-key).
+
+Accepting it doesn't change how Kiln stores the mail signing key. If you sign content with
+that key (`signing_key: :dkim`), mount it instead of storing it in Kiln.
 
 ### Rotate a key you mounted
 
@@ -1263,10 +1379,9 @@ Each surface's manifest is made as it is fired (`KilnCMS.Provenance.sign_fired/4
 and stored on the artifact row (`published_artifacts.manifest`). Signing costs
 one RSA and one ML-DSA-65 signature per surface. Both keys are resolved once per
 fire, before the first surface is written, so all of a document's surfaces are
-signed alike. The manifest endpoint serves the stored manifest. An artifact fired
-before 1.7 has none and gets one derived from its body on each request
-(`KilnCMS.Provenance.manifest_for/2`): the same claim every time, with a different
-ML-DSA-65 signature. `KilnCMS.Keys.Signing` makes both kinds.
+signed alike. The manifest endpoint serves the stored manifest, and
+[nothing is signed on request](#content-with-no-manifest). `KilnCMS.Keys.Signing` makes
+both kinds of signature.
 
 ## How much is signed
 

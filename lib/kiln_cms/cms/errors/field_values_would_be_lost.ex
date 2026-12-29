@@ -1,6 +1,6 @@
 defmodule KilnCMS.CMS.Errors.FieldValuesWouldBeLost do
   @moduledoc """
-  A change of a field's type refused because it would lose stored values that
+  A change of a field's type, or of plain text to formatted, refused because it would lose stored values that
   the caller has not agreed to lose (`KilnCMS.CMS.FieldRetype`, #3881).
 
   The whole change rolls back: the definition, every record's live and held
@@ -27,7 +27,7 @@ defmodule KilnCMS.CMS.Errors.FieldValuesWouldBeLost do
 
   @impl true
   def message(error) do
-    "changing the type of #{inspect(error.field)} would remove #{error.removed} stored value(s) " <>
+    "changing the type or text format of #{inspect(error.field)} would remove #{error.removed} stored value(s) " <>
       "and rewrite #{error.rewritten} that can't be converted back, on #{error.documents} " <>
       "record(s) (#{error.trashed} in the trash); nothing was changed. To go ahead, pass " <>
       "remove_at_most: #{error.removed}, rewrite_at_most: #{error.rewritten}"

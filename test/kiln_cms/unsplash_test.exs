@@ -154,7 +154,7 @@ defmodule KilnCMS.UnsplashTest do
       photo = %{download_location: "https://api.unsplash.com/photos/abc123/download"}
 
       assert {:error, message} = Unsplash.download(photo)
-      assert message =~ "blocked redirect from https://images.unsplash.com/file-abc123"
+      assert message =~ "blocked redirect from https://images.unsplash.com: "
     end
 
     test "a public CDN hop is still followed" do

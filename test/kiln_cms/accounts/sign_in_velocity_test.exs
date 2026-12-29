@@ -159,6 +159,11 @@ defmodule KilnCMS.Accounts.SignInVelocityTest do
 
       assert SignInVelocity.network(context("198.51.100.9")) == nil
       assert SignInVelocity.network(context("198.51.101.9")) == "198.51.101.0/24"
+
+      # `none` lists no address.
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+      assert SignInVelocity.network(context("198.51.100.9")) == "198.51.100.0/24"
+      assert SignInVelocity.network(context("10.1.2.3")) == nil
     end
 
     test "failures from private space are never pressure, but count for the installation" do

@@ -114,6 +114,10 @@ defmodule KilnCMSWeb.ContentSigningLiveTest do
       assert has_element?(view, "#content-signing-rsa-problem", "from the Home page")
 
       {:ok, :generated} = Provenance.ensure_key(user(:admin))
+      unseal_rsa_key!()
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#content-signing-rsa-problem", "outside the database")
+
       SecretKeyBaseRotation.rotate_to(SecretKeyBaseRotation.new_secret(), previous: [])
       Provenance.forget_stored_key()
       {:ok, view, _html} = live(log_in(build_conn(), user(:admin)), @path)

@@ -40,15 +40,27 @@ defmodule KilnCMSWeb.RoleExpiry do
   ## While nobody can say
 
   A waiting page stays as it is, text included, says that nothing is being
-  saved (`assets/js/connection_notice.js`), loads nothing and takes nothing in.
-  It is asked again every few seconds, and at every event. Messages are kept
-  and arrive, in order, once it is decided that the person may stay: an
-  autosave that came due, or another editor's save.
+  saved (`KilnCMSWeb.PageHold`), loads nothing and takes nothing in. It is asked
+  again every few seconds, and at every event. Messages are kept and arrive, in
+  order, once it is decided that the person may stay: an autosave that came
+  due, or another editor's save. An async result is not: the ended role may be
+  what it was read with.
+
+  A page whose session can't be judged (`KilnCMSWeb.IdleSession`), or whose
+  person's access can't be read (`KilnCMSWeb.AccessHold`), waits too, and is asked
+  nothing until it can: whatever this decided would draw the page over typing that
+  was dropped, or mount it afresh. One the remaining role can't open leaves all the
+  same.
 
   Events are dropped. For a page that would lose typing by that, `c:resend_event/1`
   names the event its browser sends everything on screen with. Once such a page
   has dropped one, only that event can decide: anything else would draw the
   page over the typing first.
+
+  An event a LiveComponent was refused is dropped too, and the page hears of it only
+  after that. By then it may have been judged and go on. A page with a
+  `c:resend_event/1` is held once more for it, just until its browser has sent
+  everything.
 
   Without an answer the page joins again in the end, which keeps what any
   reconnect keeps. A page with a `c:resend_event/1` does so after a minute, as
@@ -69,20 +81,34 @@ defmodule KilnCMSWeb.RoleExpiry do
   An upload's progress callback and a component's `update/2` have no such
   hook: one that is already waiting when the role ends, or comes while the page
   waits, still runs. A callback that writes asks `ended?/0` first. A page no
-  temporary role is behind gets no hook and no timer.
+  temporary role is behind has no timer.
+
+  ## A role that changed while the page was open
+
+  The ends noted at mount are those of the membership read then. Whenever a page is
+  judged and goes on, they are worked out again from the membership as it is
+  (`look_ahead/1`, `renew/2`), so a role granted, shortened or extended since is
+  timed too. They are read **before** the page is asked: a role that ends while it
+  answers is then still ahead, and it is judged again.
   """
   use Gettext, backend: KilnCMSWeb.Gettext
+
+  import Phoenix.Component, only: [assign: 3]
 
   require Logger
 
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.Scoping
   alias KilnCMSWeb.AccessDenied
+  alias KilnCMSWeb.AccessHold
   alias KilnCMSWeb.InlineEditing
   alias KilnCMSWeb.LiveUserAuth
+  alias KilnCMSWeb.PageHold
   alias Phoenix.LiveView
 
   @key :kiln_role_expiry
+  # The tier the page's route needs.
+  @needs :kiln_role_needs
 
   # The first moment to come, for `component_event?/0`: a component sees its
   # own socket, not the LiveView's private state.
@@ -207,18 +233,18 @@ defmodule KilnCMSWeb.RoleExpiry do
     ends = ends(socket, needs)
 
     if admits?(needs, LiveUserAuth.effective_tier(socket)),
-      do: {:cont, note(socket, ends)},
+      do: {:cont, socket |> LiveView.put_private(@needs, needs) |> note(ends)},
       else: {:halt, leave(socket, needs)}
   end
 
   @doc """
   Whether an event a LiveComponent is about to handle may run: `false` once a
-  role behind the page has ended, when the LiveView is told to act on it.
+  role behind the page has ended, when the LiveView is told that it was dropped.
   """
   @spec component_event?() :: boolean()
   def component_event? do
     if ended?() do
-      send(self(), :kiln_role_expiry)
+      send(self(), :kiln_role_expiry_component_dropped)
       false
     else
       true
@@ -266,10 +292,10 @@ defmodule KilnCMSWeb.RoleExpiry do
 
   # --- hooks -------------------------------------------------------------------
 
-  defp note(socket, []), do: socket
-
+  # Also without an end to note: one may come (`renew/2`), and these hooks go ahead of
+  # the page's own.
   defp note(%{private: %{@key => state}} = socket, ends) do
-    Process.cancel_timer(state.timer)
+    if state.timer, do: Process.cancel_timer(state.timer)
     # What the route needs is listed first, so it is what a page that lost both
     # at once names, as a new visit would.
     arm(socket, state.ends ++ ends)
@@ -279,7 +305,8 @@ defmodule KilnCMSWeb.RoleExpiry do
     if LiveView.connected?(socket) do
       socket
       |> arm(ends)
-      |> LiveView.attach_hook(:role_expiry_params, :handle_params, &handle_params/3)
+      |> PageHold.attach()
+      |> attach_params()
       |> LiveView.attach_hook(:role_expiry_event, :handle_event, &handle_event/3)
       |> LiveView.attach_hook(:role_expiry_info, :handle_info, &handle_info/2)
       |> LiveView.attach_hook(:role_expiry_async, :handle_async, &handle_async/3)
@@ -287,6 +314,12 @@ defmodule KilnCMSWeb.RoleExpiry do
       socket
     end
   end
+
+  # Only a page the router opened has any.
+  defp attach_params(%{router: nil} = socket), do: socket
+
+  defp attach_params(socket),
+    do: LiveView.attach_hook(socket, :role_expiry_params, :handle_params, &handle_params/3)
 
   defp arm(socket, []) do
     Process.delete(@ends_at)
@@ -303,11 +336,13 @@ defmodule KilnCMSWeb.RoleExpiry do
     LiveView.put_private(socket, @key, %{ends: ends, timer: timer, waiting: nil})
   end
 
-  defp handle_params(_params, _uri, socket),
-    do: if(waits_for_page?(socket), do: {:halt, socket}, else: check(socket))
+  defp handle_params(_params, uri, socket) do
+    judged = if waits_for_page?(socket), do: {:halt, socket}, else: check(socket)
+    with {:halt, socket} <- judged, do: {:halt, PageHold.keep_patch(socket, uri)}
+  end
 
-  defp handle_async(_name, _result, socket),
-    do: if(waiting(socket), do: {:halt, socket}, else: check(socket))
+  # A waiting page's never come here (`KilnCMSWeb.PageHold`).
+  defp handle_async(_name, _result, socket), do: check(socket)
 
   defp handle_event(event, _params, socket) do
     resend = resend_event(socket)
@@ -316,39 +351,65 @@ defmodule KilnCMSWeb.RoleExpiry do
       {:halt, %{taken: false}, socket}
     else
       case check(socket) do
-        {:halt, socket} when resend == nil -> {:halt, miss(socket)}
-        {:halt, socket} -> {:halt, %{taken: false}, miss(socket)}
-        decided -> decided
+        {:halt, socket} when resend == nil -> {:halt, PageHold.miss(socket)}
+        {:halt, socket} -> {:halt, %{taken: false}, PageHold.miss(socket)}
+        {:cont, socket} -> {:cont, sent_again(socket)}
       end
     end
+  end
+
+  # The browser's answer to `component_dropped/1`: the page itself was judged before.
+  defp sent_again(socket) do
+    if PageHold.held?(socket, :role),
+      do: socket |> rearm() |> PageHold.release(:role),
+      else: socket
   end
 
   # The time to ask again has come. A page that dropped an event is not judged
   # here but by what its browser sends now.
   defp handle_info(:kiln_role_expiry_again, socket) do
     cond do
-      waiting(socket) == nil -> {:halt, socket}
+      not PageHold.held?(socket, :role) -> {:halt, socket}
+      waits_for_other?(socket) -> {:halt, wait(socket)}
       waits_for_page?(socket) -> {:halt, ask_again(socket, true)}
       true -> judge(socket)
     end
   end
 
-  # The timer, or an event a component was sent (`component_event?/0`).
+  # The timer.
   defp handle_info(:kiln_role_expiry, socket),
-    do: if(waiting(socket), do: {:halt, miss(socket)}, else: judge(socket))
+    do: if(PageHold.held?(socket, :role), do: {:halt, socket}, else: judge(socket))
 
-  defp handle_info(message, socket) do
-    if waiting(socket) do
-      {:halt, keep(socket, message)}
-    else
-      with {:halt, socket} <- check(socket), do: {:halt, keep(socket, message)}
+  # Not the timer's message: an event was lost, whatever is decided, and whether or
+  # not another message had the page judged already.
+  defp handle_info(:kiln_role_expiry_component_dropped, socket) do
+    judged = if PageHold.held?(socket, :role), do: {:halt, socket}, else: check(socket)
+
+    case judged do
+      {:cont, socket} -> {:halt, component_dropped(socket)}
+      {:halt, socket} -> {:halt, PageHold.miss(socket)}
     end
   end
+
+  # A waiting page's never come here (`KilnCMSWeb.PageHold`).
+  defp handle_info(message, socket),
+    do: with({:halt, socket} <- check(socket), do: {:halt, PageHold.keep(socket, message)})
 
   defp judge(socket) do
     case check(socket) do
       {:cont, socket} -> {:halt, rearm(socket)}
       halt -> halt
+    end
+  end
+
+  # The page goes on, and its browser has something this process never got.
+  defp component_dropped(socket) do
+    cond do
+      # That rule asks for it.
+      PageHold.held?(socket) -> PageHold.miss(socket)
+      resend_event(socket) -> socket |> ask_again(true) |> PageHold.miss()
+      # Every form sends again by itself (`assets/js/held_typing.js`).
+      true -> LiveView.push_event(socket, "kiln:decided", %{})
     end
   end
 
@@ -364,39 +425,116 @@ defmodule KilnCMSWeb.RoleExpiry do
       {[], _ahead} ->
         {:cont, socket}
 
-      {ended, ahead} ->
-        case Enum.find_value(ended, &needed/1) do
-          nil -> judge_again(socket, ahead)
-          needs -> {:halt, leave(socket, needs)}
+      {ended, _ahead} ->
+        needs = Enum.find_value(ended, &needed/1)
+
+        cond do
+          needs != nil and not extended?(socket, needs) -> {:halt, leave(socket, needs)}
+          waits_for_other?(socket) -> {:halt, wait(socket)}
+          true -> judge_again(socket)
         end
     end
   end
+
+  # Whether the role was given for longer since. Not when that can't be read.
+  defp extended?(_socket, :platform), do: false
+  defp extended?(socket, _needs), do: match?({:ok, _ahead}, look_ahead_afresh(socket))
+
+  # Another rule goes first: to judge draws the page, over typing it has dropped.
+  # `AccessHold` settles the role with `renew/2`.
+  defp waits_for_other?(socket),
+    do: PageHold.held?(socket, :idle) or PageHold.held?(socket, :access)
+
+  @doc false
+  # The ends ahead of the page by the membership as it is, `{:leave, needs}` when it
+  # doesn't open the route. To be asked before `page_decision/1`, for `renew/2`.
+  @spec look_ahead(LiveView.Socket.t()) ::
+          {:ok, [{DateTime.t(), term()}]} | {:leave, :editor | :admin} | :undecided
+  def look_ahead(%{private: %{@needs => needs}} = socket) do
+    # In this order, as in `attach/2`.
+    ends = ends(socket, needs)
+
+    if admits?(needs, LiveUserAuth.effective_tier(socket)),
+      do: {:ok, ends},
+      else: {:leave, needs}
+  rescue
+    Scoping.LookupError -> :undecided
+  end
+
+  def look_ahead(_no_route), do: {:ok, []}
+
+  defp look_ahead_afresh(socket) do
+    Scoping.forget(socket.assigns.current_user, KilnCMSWeb.Tenant.current_org_id(socket))
+    look_ahead(socket)
+  end
+
+  @doc false
+  # The page was judged and goes on, with these ends ahead (`look_ahead/1`) in place of
+  # those it had: what had ended is behind that judgement. Judged a second time, and
+  # undecided then, the page would be drawn and its typing still dropped.
+  @spec renew(LiveView.Socket.t(), [{DateTime.t(), term()}]) :: LiveView.Socket.t()
+  def renew(%{private: %{@key => %{ends: ends}}} = socket, ahead) do
+    # `on_mount/4`'s, which is the account's own and no membership says.
+    platform = Enum.filter(ends, &match?({_at, {:leave, :platform}}, &1))
+    settle(socket, ahead ++ platform)
+  end
+
+  def renew(socket, _no_route), do: socket
 
   defp needed({_at, {:leave, needs}}), do: needs
   defp needed({_at, :judge_again}), do: nil
 
   # --- then --------------------------------------------------------------------
 
-  defp judge_again(%{view: view} = socket, ahead) do
-    if function_exported?(view, :role_ended, 1) do
-      case decision(view, Phoenix.Component.assign(socket, :current_user, standing(socket))) do
-        # What had ended is still noted, so every hook asks again too.
-        :undecided ->
-          Logger.warning("#{inspect(view)} could not be judged again after a role ended")
-          {:halt, ask_again(socket, false)}
-
-        {:ok, socket} ->
-          {:cont, settle(socket, ahead)}
-
-        {:leave, needs} ->
-          {:halt, leave(socket, needs)}
-
-        :rejoin ->
-          rejoin()
-      end
+  defp judge_again(%{view: view} = socket) do
+    with {:ok, ahead} <- look_ahead_afresh(socket),
+         {:ok, judged} <- decision_or_row(socket) do
+      {:cont, renew(judged, ahead)}
     else
-      rejoin()
+      # What had ended is still noted, so every hook asks again too.
+      :undecided ->
+        Logger.warning("#{inspect(view)} could not be judged again after a role ended")
+        {:halt, ask_again(socket, false)}
+
+      {:leave, needs} ->
+        {:halt, leave(socket, needs)}
+
+      :rejoin ->
+        rejoin()
     end
+  end
+
+  @doc false
+  # `page_decision/1`, except that a new document whose row is in the database goes on
+  # from it: another process would make a second one.
+  @spec decision_or_row(LiveView.Socket.t()) ::
+          {:ok, LiveView.Socket.t()}
+          | :rejoin
+          | :undecided
+          | {:leave, atom() | {:type, String.t()}}
+  def decision_or_row(socket) do
+    with :rejoin <- page_decision(socket),
+         true <- AccessHold.made_row?(socket) do
+      {:ok, as_standing(socket)}
+    else
+      false -> :rejoin
+      decided -> decided
+    end
+  end
+
+  @doc """
+  What `c:role_ended/1` says of the page now, `:rejoin` without one. For
+  `KilnCMSWeb.AccessHold`, which found the person's access changed.
+  """
+  @spec page_decision(LiveView.Socket.t()) ::
+          {:ok, LiveView.Socket.t()}
+          | :rejoin
+          | :undecided
+          | {:leave, :editor | :admin | :platform | {:type, String.t()}}
+  def page_decision(%{view: view} = socket) do
+    if function_exported?(view, :role_ended, 1),
+      do: decision(view, as_standing(socket)),
+      else: :rejoin
   end
 
   # A page that crashed here would lose the text it stayed open for, so a
@@ -404,45 +542,50 @@ defmodule KilnCMSWeb.RoleExpiry do
   defp decision(view, socket) do
     view.role_ended(socket)
   rescue
-    error in [DBConnection.ConnectionError, Postgrex.Error, Ash.Error.Unknown] ->
+    error in [
+      DBConnection.ConnectionError,
+      Postgrex.Error,
+      Ash.Error.Unknown,
+      Scoping.LookupError
+    ] ->
       Logger.error(Exception.format(:error, error, __STACKTRACE__))
       :undecided
   end
 
   # --- waiting -----------------------------------------------------------------
 
-  # `since` in milliseconds of monotonic time, whether an event was dropped
-  # (`missed?`), and the messages `kept`, the last one first.
-  defp waiting(%{private: %{@key => %{waiting: waiting}}}), do: waiting
-
   # Whether only what its browser sends again can decide the page.
-  defp waits_for_page?(socket),
-    do: match?(%{missed?: true}, waiting(socket)) and resend_event(socket) != nil
+  defp waits_for_page?(socket) do
+    PageHold.held?(socket, :role) and PageHold.missed?(socket) and resend_event(socket) != nil
+  end
 
-  defp miss(socket), do: update_waiting(socket, &%{&1 | missed?: true})
-  defp keep(socket, message), do: update_waiting(socket, &%{&1 | kept: [message | &1.kept]})
-
-  # Nothing for a page that is leaving instead.
-  defp update_waiting(%{private: %{@key => %{waiting: %{} = waiting} = state}} = socket, change),
-    do: LiveView.put_private(socket, @key, %{state | waiting: change.(waiting)})
-
-  defp update_waiting(socket, _change), do: socket
-
-  defp resend_event(%{view: view} = socket) do
+  @doc "What `c:resend_event/1` names for the page now, `nil` without one."
+  @spec resend_event(LiveView.Socket.t()) :: String.t() | nil
+  def resend_event(%{view: view} = socket) do
     if function_exported?(view, :resend_event, 1), do: view.resend_event(socket)
   end
 
-  defp ask_again(%{private: %{@key => state}} = socket, send_again?) do
-    now = System.monotonic_time(:millisecond)
-    waiting = state.waiting || %{since: now, missed?: false, kept: []}
-    if now - waiting.since >= give_up_ms(socket), do: rejoin()
-
+  # Look again in a moment.
+  defp wait(%{private: %{@key => state}} = socket) do
     if state.timer, do: Process.cancel_timer(state.timer)
     timer = Process.send_after(self(), :kiln_role_expiry_again, @undecided_ms)
 
+    socket
+    |> LiveView.put_private(@key, %{state | timer: timer})
+    |> PageHold.hold(:role)
+  end
+
+  # `since`, in milliseconds of monotonic time, is when nobody could say first.
+  # The time spent waiting for the session doesn't count.
+  defp ask_again(%{private: %{@key => state}} = socket, send_again?) do
+    now = System.monotonic_time(:millisecond)
+    waiting = state.waiting || %{since: now}
+    if now - waiting.since >= give_up_ms(socket), do: rejoin()
+
     # An event, not an assign: a patch would draw the page over the typing.
     socket
-    |> LiveView.put_private(@key, %{state | timer: timer, waiting: waiting})
+    |> LiveView.put_private(@key, %{state | waiting: waiting})
+    |> wait()
     |> LiveView.push_event("kiln:undecided", %{send_again: send_again?})
   end
 
@@ -450,25 +593,15 @@ defmodule KilnCMSWeb.RoleExpiry do
     do: if(resend_event(socket), do: @give_up_ms, else: @give_up_unsent_ms)
 
   defp settle(socket, ahead) do
-    waiting = waiting(socket)
     socket = rearm(LiveView.put_private(socket, @key, %{socket.private[@key] | ends: ahead}))
 
-    if waiting do
-      # Ahead of what came after them.
-      for message <- Enum.reverse(waiting.kept) ++ queued(), do: send(self(), message)
-      LiveView.push_event(socket, "kiln:decided", %{})
-    else
-      socket
-    end
+    if PageHold.held?(socket, :role),
+      do: socket |> PageHold.forget_async() |> PageHold.release(:role),
+      else: socket
   end
 
-  defp queued do
-    receive do
-      message -> [message | queued()]
-    after
-      0 -> []
-    end
-  end
+  # With the account as it is now.
+  defp as_standing(socket), do: assign(socket, :current_user, standing(socket))
 
   # The account as loaded, without the grant that ended. Any other change to it
   # drops the socket, so there is nothing else to read again. The mark tells it

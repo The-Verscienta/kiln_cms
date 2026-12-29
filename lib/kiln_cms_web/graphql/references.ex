@@ -30,6 +30,7 @@ defmodule KilnCMSWeb.Graphql.References do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.Preparations.CleanFormattedText
   alias KilnCMS.CMS.ReverseFields
 
   # The most rows one `references`/`referencedBy` field returns. Also the
@@ -142,6 +143,7 @@ defmodule KilnCMSWeb.Graphql.References do
     |> case do
       {:ok, edges} ->
         edges
+        |> CleanFormattedText.clean(tenant)
         |> Enum.group_by(&parent_id(direction, &1))
         |> Map.new(fn {parent_id, edges} ->
           {parent_id,
@@ -175,7 +177,7 @@ defmodule KilnCMSWeb.Graphql.References do
   defp parent_id(:references, edge), do: edge.source_id
   defp parent_id(:referenced_by, edge), do: edge.target_id
 
-  # The edge's own payload is passed through as stored: R3's link fields fill
+  # The edge's own payload is passed through as read: R3's link fields fill
   # `metadata` (and the snapshot's `"link"`), this module only carries it.
   defp row(:references, edge) do
     %{

@@ -1031,6 +1031,53 @@ defmodule KilnCMSWeb.BridgeSocketTest do
       assert :error = connect_from(post, plaintext, proxied)
     end
 
+    # The peer is inside the key's networks, so only the forwarding header (which
+    # reaches a socket as the endpoint's marker, `Forwarded:` included) tells it
+    # from the client (ADR 0123).
+    test "a proxy the settings do not account for is refused, though its address is inside",
+         %{} do
+      settings = [:trusted_proxies, :client_ip_header]
+      before = for key <- settings, do: {key, Application.fetch_env(:kiln_cms, key)}
+
+      on_exit(fn ->
+        for {key, value} <- before do
+          case value do
+            {:ok, value} -> Application.put_env(:kiln_cms, key, value)
+            :error -> Application.delete_env(:kiln_cms, key)
+          end
+        end
+      end)
+
+      admin = user(:admin)
+      post = draft(admin)
+      {_key, plaintext} = bound_key(admin)
+      connect = &connect_from(post, plaintext, %{peer({198, 51, 100, 4}) | x_headers: &1})
+
+      for {proxies, header} <- [
+            {["10.9.9.0/24"], nil},
+            {["10.9.9.0/24", "bad"], nil},
+            {["none", "10.9.9.0/24"], nil},
+            {[], {:refused, "fly-client-ip", "not Fly"}},
+            {["none"], {:refused, "fly-client-ip", "not Fly"}}
+          ] do
+        Application.put_env(:kiln_cms, :trusted_proxies, proxies)
+        Application.put_env(:kiln_cms, :client_ip_header, header)
+
+        assert :error = connect.([{"x-kiln-forwarded", "1"}])
+        # The endpoint never ran.
+        assert :error = connect.([])
+        assert {:ok, _state} = connect.([{"x-kiln-forwarded", "0"}])
+      end
+
+      # Neither setting, or `none`: the peer stands, whatever was sent.
+      Application.put_env(:kiln_cms, :client_ip_header, nil)
+
+      for proxies <- [[], ["none"]] do
+        Application.put_env(:kiln_cms, :trusted_proxies, proxies)
+        assert {:ok, _state} = connect.([{"x-kiln-forwarded", "1"}])
+      end
+    end
+
     test "a refused connect does not note the key as used", %{} do
       admin = user(:admin)
       post = draft(admin)

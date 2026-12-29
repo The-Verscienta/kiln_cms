@@ -8,7 +8,7 @@ defmodule KilnCMSWeb.AdminAllowlistController do
   It sits behind the `:admin_allowlist` pipeline, so the **active** list has
   already admitted it, and `:browser`, so it carries the CSRF token and the
   signed-in admin. `SiteAdminAllowlist`'s `:confirm_pending` then checks the
-  same address (`conn.remote_ip`, as `KilnCMSWeb.Plugs.ClientIp` resolved it)
+  same address (`KilnCMSWeb.Plugs.ClientIp.access_ip/1`)
   against the **pending** list (`KilnCMS.CMS.Changes.ConfirmPendingAdminAllowlist`),
   together with the address of the page's live connection, which the form
   carries in a signed token (`KilnCMSWeb.AdminAllowlistConfirmation`, #3941;
@@ -44,8 +44,8 @@ defmodule KilnCMSWeb.AdminAllowlistController do
     context =
       Recorder.context(conn)
       |> Map.merge(%{
-        client_ip: conn.remote_ip,
-        untrusted_forwarding?: ClientIp.untrusted_forwarding?(conn.req_headers)
+        client_ip: ClientIp.access_ip(conn),
+        untrusted_forwarding?: ClientIp.untrusted_forwarding?(conn)
       })
       |> Map.merge(live_address(params, user, org, shown))
 

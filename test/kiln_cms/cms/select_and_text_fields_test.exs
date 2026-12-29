@@ -499,7 +499,7 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       refute stored =~ "<script"
     end
 
-    test "leaves text with no markup, and JSON data, exactly as written" do
+    test "leaves text with no markup as written, and JSON data as the same data" do
       admin = admin()
       field = define!(%{label: "Uses", field_type: :text}, admin)
 
@@ -507,7 +507,12 @@ defmodule KilnCMS.CMS.SelectAndTextFieldsTest do
       assert page!(%{field.name => plain}, admin).custom_fields[field.name] == plain
 
       json = ~s([{"note":"<b>bold</b> & more"}])
-      assert page!(%{field.name => json}, admin).custom_fields[field.name] == json
+      stored = page!(%{field.name => json}, admin).custom_fields[field.name]
+      refute stored =~ "<"
+      assert Jason.decode!(stored) == Jason.decode!(json)
+
+      # Saved again, it stays as it is.
+      assert page!(%{field.name => stored}, admin).custom_fields[field.name] == stored
     end
 
     test "keeps safe markup byte for byte rather than as the sanitizer would rewrite it" do

@@ -128,7 +128,11 @@ defmodule KilnCMS.Security.Posture.RunnerTest do
       end)
 
     assert log =~ "test.raising"
-    assert log =~ "secret detail from the plugin"
+    # Its kind and where, not its message: a check may ask a service, and that
+    # can quote the request.
+    assert log =~ "RuntimeError\n"
+    assert log =~ "runner_test.exs:"
+    refute log =~ "secret detail from the plugin"
   end
 
   test "an answer that is not a result is an invalid-result row" do

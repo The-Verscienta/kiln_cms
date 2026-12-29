@@ -225,7 +225,7 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   defp private_pem(nil), do: {:error, :erased}
 
   defp private_pem(encrypted) do
-    with {:error, :decrypt_failed} <- Vault.decrypt(encrypted), do: {:error, :undecryptable}
+    with {:error, :decrypt_failed} <- Vault.unseal(encrypted), do: {:error, :undecryptable}
   end
 
   defp signing_key(private_key) do
@@ -297,7 +297,7 @@ defmodule KilnCMS.Provenance.MlDsaKey do
           String.t() | nil,
           :ok | :undecryptable | :mismatch | nil,
           [KeyRegistry.additional_entry()],
-          :available | {:revoked, String.t()} | :undecryptable | :missing
+          :available | {:revoked, String.t()} | :undecryptable | :unverified | :missing
         ) :: verifies() | nil
   def verifies(nil, _public_half, _additional, _rsa_status), do: nil
 
@@ -314,7 +314,9 @@ defmodule KilnCMS.Provenance.MlDsaKey do
 
   # A valid ML-DSA-65 signature is enough beside an RSA key that is revoked
   # (`KilnCMS.Provenance.Verdict`), and not beside one that isn't held.
-  defp verifies_beside(status) when status in [:missing, :undecryptable], do: :signatures_only
+  defp verifies_beside(status) when status in [:missing, :undecryptable, :unverified],
+    do: :signatures_only
+
   defp verifies_beside(_available_or_revoked), do: :yes
 
   @doc """
@@ -447,7 +449,7 @@ defmodule KilnCMS.Provenance.MlDsaKey do
   The actor of an operator at a shell on the server
   (`KilnCMS.Release.rotate_provenance_signing_key/1` and
   `forget_provenance_signing_key/1`), admitted to `SigningKey`'s `:rotate` and
-  `:forget` and to nothing else.
+  `:forget`, to `Settings`' `:trust`, and to nothing else.
   """
   @spec shell() :: KilnCMS.SystemActor.t()
   def shell, do: KilnCMS.SystemActor.new(:release_provenance_keys)

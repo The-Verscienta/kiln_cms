@@ -119,6 +119,7 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
   alias KilnCMS.CMS.Changes.LeaveOldTypeFields
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValueLock
+  alias KilnCMS.CMS.FormattedValues
   alias KilnCMS.CMS.FormerNames
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.RestoredValues
@@ -325,7 +326,13 @@ defmodule KilnCMS.CMS.Changes.RestoreVersion do
       type_id = Ash.Changeset.get_attribute(changeset, :type_definition_id)
       defs = ApplyCustomFields.declared(changeset.resource, type_id, changeset.to_tenant)
       judged = {current_type(changeset, history, read_opts), defs, context.actor}
-      convert = &convert(&1, &2, changeset, judged, history)
+
+      # A value saved while its field was plain text is not what a save of the
+      # formatted one would hold. The registry pass below only sees the live map.
+      convert = fn map, attribute ->
+        {map, left} = convert(map, attribute, changeset, judged, history)
+        {FormattedValues.sanitize(map, defs), left}
+      end
 
       live_before = Ash.Changeset.get_attribute(changeset, :custom_fields) || %{}
       {live_after, left} = convert.(live_before, "custom_fields")

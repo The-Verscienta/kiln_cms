@@ -633,9 +633,9 @@ defmodule KilnCMSWeb.GraphqlCustomWhereTest do
       assert filter_price(%{_or: [%{a: 1}, %{_not: %{b: 1}}]}) == 2 * 5
     end
 
-    test "_native is free and a malformed filter costs nothing extra" do
-      assert filter_price(%{"_native" => %{"title" => "x"}}) == 0
-      assert filter_price(%{"_or" => [%{"_native" => %{"title" => "x"}}, %{"a" => 1}]}) == 5
+    test "_native pays 1 per built-in predicate and a malformed filter costs nothing extra" do
+      assert filter_price(%{"_native" => %{"title" => "x"}}) == 1
+      assert filter_price(%{"_or" => [%{"_native" => %{"title" => "x"}}, %{"a" => 1}]}) == 5 + 1
       assert filter_price(nil) == 0
       assert filter_price(%{"_or" => "nope", "_not" => 1}) == 0
     end
@@ -674,6 +674,49 @@ defmodule KilnCMSWeb.GraphqlCustomWhereTest do
       wide = %{"_or" => List.duplicate(%{"count" => 1}, 50)}
       assert is_list(filter_ids!(wide))
       assert {:ok, %{errors: [_ | _] = errors} = result} = capped.(wide)
+      refute Map.has_key?(result, :data)
+      assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
+    end
+
+    # `JsonString` decodes one layer of JSON and the read's `:map` argument
+    # decodes the string that is left, so the filter applies either way.
+    test "a customFilter encoded twice costs what it costs encoded once" do
+      price = fn filter ->
+        KilnCMSWeb.GraphqlLimits.custom_where_complexity(%{custom_filter: filter}, 3, nil)
+      end
+
+      filter = %{"_or" => [%{"count" => 1}, %{"price" => 2}], "featured" => true}
+      once = price.(filter)
+
+      assert once - price.(%{}) == 3 * 5
+      assert price.(Jason.encode!(filter)) == once
+      assert price.(filter |> Jason.encode!() |> Jason.encode!()) == once
+      assert price.("not json") == price.(%{})
+
+      query = """
+      query ($f: JsonString) {
+        publishedPosts(limit: 2, customFilter: $f) { results { id } }
+      }
+      """
+
+      capped = fn variable ->
+        Absinthe.run(
+          query,
+          @schema,
+          [variables: %{"f" => variable}, context: %{actor: nil}] ++
+            KilnCMSWeb.GraphqlLimits.options()
+        )
+      end
+
+      twice = fn filter -> filter |> Jason.encode!() |> Jason.encode!() end
+
+      narrow = %{"_or" => [%{"count" => 1}, %{"count" => 10}]}
+
+      assert {:ok, %{data: %{"publishedPosts" => %{"results" => [_, _]}}}} =
+               capped.(twice.(narrow))
+
+      wide = %{"_or" => List.duplicate(%{"count" => 1}, 50)}
+      assert {:ok, %{errors: [_ | _] = errors} = result} = capped.(twice.(wide))
       refute Map.has_key?(result, :data)
       assert Enum.any?(errors, &(&1.message =~ "complexity")), inspect(errors)
     end

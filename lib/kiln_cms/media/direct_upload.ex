@@ -308,7 +308,10 @@ defmodule KilnCMS.Media.DirectUpload do
   defp copy_result(:ok, _staged), do: :ok
 
   defp copy_result({:error, {:temp_file, reason}}, _staged) do
-    Logger.error("Direct upload: the staged file could not be copied down: #{inspect(reason)}")
+    Logger.error(
+      "Direct upload: the staged file could not be copied down: #{inspect(Storage.strip_error(reason))}"
+    )
+
     {:error, :storage_failed}
   end
 

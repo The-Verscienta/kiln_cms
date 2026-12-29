@@ -540,6 +540,68 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert gated?(get(outside, "/sign-in"))
     end
 
+    # The proxy's own address is inside the list, which must not admit whoever
+    # it can't name (ADR 0123).
+    test "a listed proxy that names nobody is refused, though its address is on the list", %{
+      site: site
+    } do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["10.9.9.0/24"])
+      allow!(site, ["10.9.9.0/24", "203.0.113.0/24"], {203, 0, 113, 7})
+
+      for headers <- [
+            [],
+            [{"x-forwarded-for", "unknown"}],
+            [{"x-forwarded-for", "203.0.113.50, garbage"}],
+            [{"x-real-ip", "203.0.113.50"}]
+          ] do
+        conn = %{from(build_conn(), site, {10, 9, 9, 9}) | req_headers: headers}
+        assert gated?(get(conn, "/sign-in")), "admitted with #{inspect(headers)}"
+      end
+    end
+
+    test "a proxy the list does not name is refused, though its address is on the allowlist", %{
+      conn: conn,
+      site: site
+    } do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["10.9.9.0/24"])
+      allow!(site, ["10.0.0.0/8", "203.0.113.0/24"], {203, 0, 113, 7})
+
+      hop = conn |> from(site, {10, 1, 1, 1}) |> put_req_header("x-forwarded-for", "203.0.113.50")
+      assert gated?(get(hop, "/sign-in"))
+    end
+
+    test "a page opened while the client was unknown vouches for nothing once a list is on", %{
+      conn: conn,
+      site: site
+    } do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["10.9.9.0/24"])
+      conn = conn |> from(site, {10, 9, 9, 9}) |> get("/sign-in")
+      assert html_response(conn, 200)
+
+      assert %{kiln_admin_allowlist: %{ip: nil}} = Ash.PlugHelpers.get_context(conn)
+
+      allow!(site, ["10.9.9.0/24", "203.0.113.0/24"], {203, 0, 113, 7})
+      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+    end
+
+    test "with TRUSTED_PROXIES=none the peer is judged, both ways", %{site: site} do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+
+      outside = %{
+        from(build_conn(), site, an_outside_address())
+        | req_headers: [{"x-forwarded-for", "203.0.113.50"}, {"forwarded", "for=203.0.113.50"}]
+      }
+
+      inside = %{
+        from(build_conn(), site, {203, 0, 113, 50})
+        | req_headers: [{"x-forwarded-for", "198.51.100.50"}]
+      }
+
+      assert gated?(get(outside, "/sign-in"))
+      assert html_response(get(inside, "/sign-in"), 200)
+    end
+
     test "with no trusted proxy, a client's own X-Forwarded-For is ignored", %{
       conn: conn,
       site: site
@@ -696,7 +758,8 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
     # A machine on the platform's private network bypasses the proxy, so its
     # request carries no `fly-client-ip`; a copy it sends itself must not
-    # survive to the socket either.
+    # survive to the socket either. Since ADR 0123 the page itself is refused
+    # too: without the header the client is unknown, over HTTP as on a socket.
     test "a request without the platform header reaches no socket with a copy", %{
       conn: conn,
       site: site
@@ -707,7 +770,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
         |> Map.update!(:req_headers, &(&1 ++ [{"x-kiln-client-ip", "203.0.113.50"}]))
         |> get("/sign-in")
 
-      assert html_response(conn, 200)
+      assert conn.status == 403
       assert copies(conn) == []
     end
 
@@ -850,6 +913,120 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
       assert org_id == site.id
       assert_in_delta at, System.system_time(:second), 5
+    end
+  end
+
+  # The peer is on the site's list in every case (a private hop inside an
+  # allowed range), and the page's stamp is fresh and listed.
+  describe "a socket behind a proxy the settings do not account for (ADR 0123)" do
+    @hop {203, 0, 113, 99}
+
+    setup %{site: site} do
+      restore_env(:trusted_proxies)
+      restore_env(:trusted_proxy_header)
+      restore_env(:client_ip_header)
+      Application.put_env(:kiln_cms, :trusted_proxies, ["10.9.9.0/24"])
+      allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
+      :ok
+    end
+
+    # `{settings, x_headers}`: the peer is refused however fresh the stamp.
+    defp unaccounted do
+      sent = {"x-forwarded-for", "198.51.100.50"}
+      refused = [trusted_proxies: [], client_ip_header: {:refused, "fly-client-ip", "not Fly"}]
+
+      [
+        {[], [sent, {"x-kiln-forwarded", "1"}]},
+        # Only `Forwarded:` was sent, which a socket learns from the marker.
+        {[], [{"x-kiln-forwarded", "1"}]},
+        {[trusted_proxy_header: {:header, "forwarded"}], [{"x-kiln-forwarded", "1"}]},
+        {[trusted_proxies: ["10.9.9.0/24", "bad"]], [{"x-kiln-forwarded", "1"}]},
+        {[trusted_proxies: [","]], [{"x-kiln-forwarded", "1"}]},
+        {refused, [{"x-kiln-forwarded", "1"}]},
+        {Keyword.put(refused, :trusted_proxies, ["none"]), [{"x-kiln-forwarded", "1"}]},
+        # The endpoint never ran.
+        {[], []},
+        {refused, []}
+      ]
+    end
+
+    defp with_settings(settings, fun) do
+      before = for {key, _} <- settings, do: {key, Application.get_env(:kiln_cms, key)}
+      Application.put_all_env(kiln_cms: settings)
+      result = fun.()
+
+      for {key, value} <- before do
+        if is_nil(value),
+          do: Application.delete_env(:kiln_cms, key),
+          else: Application.put_env(:kiln_cms, key, value)
+      end
+
+      result
+    end
+
+    test "/live is refused, a fresh stamp notwithstanding", %{site: site} do
+      for {settings, x_headers} <- unaccounted() do
+        with_settings(settings, fn ->
+          assert_raise Gate.RefusedError, fn -> join(site, @hop, 5, x_headers) end
+        end)
+      end
+
+      # The same address that forwards for nobody is a visitor on the list.
+      assert {:cont, _} = join(site, @hop, 5, [{"x-kiln-forwarded", "0"}])
+    end
+
+    test "/ws/collab is refused, a fresh stamp notwithstanding", %{site: site} do
+      stamp = %{org_id: site.id, ip: {203, 0, 113, 50}, at: System.system_time(:second)}
+      info = &%{collab_info(site, @hop) | x_headers: &1}
+
+      for {settings, x_headers} <- unaccounted() do
+        with_settings(settings, fn ->
+          assert Gate.check_connect(:collab, info.(x_headers), stamp) == :error
+        end)
+      end
+
+      assert Gate.check_connect(:collab, info.([{"x-kiln-forwarded", "0"}]), stamp) ==
+               {:ok, @hop}
+    end
+
+    test "a listed proxy's header that names nobody is refused too; a missing one leaves it to the stamp",
+         %{site: site} do
+      proxy = {10, 9, 9, 9}
+      nobody = [{"x-forwarded-for", "10.9.9.7"}, {"x-kiln-forwarded", "1"}]
+      assert_raise Gate.RefusedError, fn -> join(site, proxy, 5, nobody) end
+
+      assert {:cont, _} = join(site, proxy, 5, [{"x-kiln-forwarded", "0"}])
+    end
+
+    test "with neither setting, or none, the peer is judged, whatever it sends", %{site: site} do
+      for proxies <- [[], ["none"]] do
+        Application.put_env(:kiln_cms, :trusted_proxies, proxies)
+
+        for x_headers <- [[], [{"x-kiln-forwarded", "1"}], [{"x-forwarded-for", "198.51.100.50"}]] do
+          assert {:cont, _} = join(site, @hop, 5, x_headers)
+        end
+      end
+
+      # A listed address in a header does not admit a peer that isn't.
+      assert_raise Gate.RefusedError, fn ->
+        join(site, {198, 51, 100, 50}, 5, [{"x-forwarded-for", "203.0.113.50"}])
+      end
+    end
+
+    test "the endpoint writes the marker, and replaces a client's own", %{conn: conn, site: site} do
+      Application.put_env(:kiln_cms, :trusted_proxies, [])
+
+      for {headers, marker} <- [{[], "0"}, {[{"forwarded", "for=198.51.100.50"}], "1"}] do
+        spoofed = [{"x-kiln-forwarded", "spoofed"}, {"x-kiln-forwarded", "0"} | headers]
+
+        conn =
+          conn
+          |> from(site, @hop)
+          |> Map.update!(:req_headers, &(&1 ++ spoofed))
+          |> get("/sign-in")
+
+        assert for({"x-kiln-forwarded", value} <- conn.req_headers, do: value) == [marker]
+      end
     end
   end
 

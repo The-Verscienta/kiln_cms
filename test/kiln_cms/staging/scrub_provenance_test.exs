@@ -116,10 +116,10 @@ defmodule KilnCMS.Staging.ScrubProvenanceTest do
     refute staging.key_id == production.key_id
 
     row = KilnCMS.Firing.get_provenance_settings!(authorize?: false)
-    assert {:ok, _pem} = KilnCMS.Keys.Vault.decrypt(row.private_key_encrypted, staging_base)
+    assert {:ok, _pem} = KilnCMS.Keys.Vault.unseal(row.sealed_private_key, staging_base)
 
     assert {:error, :decrypt_failed} =
-             KilnCMS.Keys.Vault.decrypt(row.private_key_encrypted, production_base)
+             KilnCMS.Keys.Vault.unseal(row.sealed_private_key, production_base)
 
     # The clone signs versions, as itself.
     staging_identity = identity()

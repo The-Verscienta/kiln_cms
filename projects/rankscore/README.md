@@ -110,10 +110,16 @@ key starts again from a first sync.
 
 ## Upgrading Kiln
 
-Re-sync `ash_domains` with the core's list, as for any overlay. Two things
-here aren't covered by the [overlay contract](../../docs/overlay-contract.md),
-so check them when you move the pin: `KilnCMS.Media.Ingest.store_url/2` (hero
-images) and the code interfaces on `KilnCMS.CMS` and `KilnCMS.Accounts`.
+Re-sync `ash_domains` with the core's list, as for any overlay. If you copied
+the plugin into an overlay of your own, copy its files again, and any new
+migration in `projects/rankscore/priv/`: one of them cuts request text, which
+could include the API key, out of errors stored by an earlier release.
+
+Three things here aren't covered by the
+[overlay contract](../../docs/overlay-contract.md), so check them when you move
+the pin: `KilnCMS.Media.Ingest.store_url/2` (hero images), the code interfaces
+on `KilnCMS.CMS` and `KilnCMS.Accounts`, and the error texts of
+`KilnCMS.FetchError` and `KilnCMS.ErrorSummary`.
 
 ## Run the tests
 

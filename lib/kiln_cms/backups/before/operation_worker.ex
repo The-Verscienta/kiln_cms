@@ -193,10 +193,15 @@ defmodule KilnCMS.Backups.Before.OperationWorker do
   end
 
   defp still_admin(user, org_id) do
-    cond do
-      RestoreHold.held?(user) -> {:refused, :held}
-      Scoping.effective_tier(user, org_id) != :admin -> {:refused, :not_an_admin}
-      true -> :ok
+    if RestoreHold.held?(user) do
+      {:refused, :held}
+    else
+      case Scoping.fetch_tier(user, org_id) do
+        {:ok, :admin} -> :ok
+        {:ok, _not_admin} -> {:refused, :not_an_admin}
+        # Not a refusal: the form it closed is left to the sweep to open.
+        {:error, error} -> {:error, {:read_actor, error_tag(error)}}
+      end
     end
   end
 

@@ -200,7 +200,9 @@ defmodule KilnCMSWeb.ReleaseLive do
     Enum.map(rows, &{&1.id, found[&1.content_id]})
   rescue
     # The content type was retired since the item was added.
-    _error -> Enum.map(rows, &{&1.id, nil})
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      Enum.map(rows, &{&1.id, nil})
   end
 
   # A draft this release puts up that already carries a takedown date (#2892).

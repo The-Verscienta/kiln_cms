@@ -381,7 +381,7 @@ the old site until you replace it. The reasons you are most likely to see:
 | `:host_unresponsive` | Not requested: the host had already timed out three times in a row. |
 | `{:http_status, 404}` (or another status) | The origin answered, but not with the file. |
 | `:too_large` | Over the 25 MB download cap, or over the cap for its kind once stored (10 MB for an image). |
-| `{:fetch_crashed, message}`, `{:exception, message}` or `{:exit, message}` | The fetch or the store raised or exited. That image is skipped; the run carries on. |
+| `{:fetch_crashed, kind}`, `{:exception, kind}` or `{:exit, kind}` | The fetch or the store raised or exited. `kind` names what it raised, not its message, which can quote the image's URL. That image is skipped; the run carries on. |
 | `:too_many_outbound_requests` | The node had too many background tasks running to start the fetch. |
 
 **Re-running does not retry them.** A re-run skips every post that already

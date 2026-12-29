@@ -135,7 +135,7 @@ defmodule KilnCMS.ReleaseProvenanceKeysTest do
       refute out =~ "What it signed can be verified"
 
       {:ok, :generated} = Provenance.ensure_key(user(:admin))
-      Repo.query!("UPDATE provenance_settings SET private_key_encrypted = 'whatever'")
+      Repo.query!("UPDATE provenance_settings SET sealed_private_key = 'whatever'")
       Provenance.forget_stored_key()
       assert Provenance.key_status() == :undecryptable
       assert_unsigned.(["the RSA key can't be decrypted", "signatures it made can still be"])

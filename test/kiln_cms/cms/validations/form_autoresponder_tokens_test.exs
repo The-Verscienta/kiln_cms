@@ -156,6 +156,88 @@ defmodule KilnCMS.CMS.Validations.FormAutoresponderTokensTest do
     assert error_message(error) =~ "can't be blank"
   end
 
+  describe "which fields a template may name" do
+    defp save(fields, template) do
+      actor = admin()
+      form = form_with_email_field!(actor)
+
+      for {attrs, position} <- Enum.with_index(fields, 1) do
+        CMS.create_form_field!(
+          Map.merge(%{form_id: form.id, label: attrs.name, position: position}, attrs),
+          actor: actor
+        )
+      end
+
+      CMS.update_form(
+        form,
+        %{
+          autoresponder_enabled: true,
+          autoresponder_subject: "Thanks",
+          autoresponder_body: template
+        },
+        actor: actor
+      )
+    end
+
+    test "every type is either accepted or refused, and only the listed ones are accepted" do
+      accepted = ~w(select radio checkboxes integer number rating boolean date time datetime)a
+      choices = [:select, :radio, :checkboxes]
+
+      # A page break is not an answer, so its token is unknown, not withheld.
+      for type <- KilnCMS.CMS.FormField.field_types() -- [:page_break] do
+        attrs = %{name: "answer", field_type: type}
+        attrs = if type in choices, do: Map.put(attrs, :options, ["a"]), else: attrs
+        result = save([attrs], "[field:answer]")
+
+        if type in accepted do
+          assert {:ok, _form} = result, "#{type} was refused"
+        else
+          assert {:error, error} = result, "#{type} was accepted"
+          message = error_message(error)
+          assert message =~ "[field:answer] can't be used"
+          assert message =~ "never repeats text a visitor typed"
+          assert message =~ "supported: [form-name], [field:email]"
+          refute message =~ "unknown token"
+        end
+      end
+    end
+
+    test "an unknown token and a withheld one are each reported" do
+      assert {:error, %Ash.Error.Invalid{errors: errors} = error} =
+               save(
+                 [%{name: "message", field_type: :text}],
+                 "[field:message] [field:message] [field:nope]"
+               )
+
+      assert Enum.map(errors, & &1.field) == [:autoresponder_body, :autoresponder_body]
+      message = error_message(error)
+      assert message =~ "[field:message] can't be used"
+      assert message =~ "unknown token(s) [field:nope] — supported"
+    end
+
+    test "a saved template with a withheld token blocks no other tab, only its own" do
+      actor = admin()
+      form = form_with_email_field!(actor)
+
+      CMS.create_form_field!(
+        %{form_id: form.id, name: "message", label: "Message", field_type: :text, position: 1},
+        actor: actor
+      )
+
+      form =
+        Ash.Seed.update!(form, %{
+          autoresponder_enabled: true,
+          autoresponder_subject: "Thanks",
+          autoresponder_body: "[field:message]"
+        })
+
+      assert {:ok, form} = CMS.update_form(form, %{name: "Contact Us"}, actor: actor)
+
+      assert {:error, _error} =
+               CMS.update_form(form, %{autoresponder_subject: "Hello"}, actor: actor)
+    end
+  end
+
   defp error_message(%Ash.Error.Invalid{errors: errors}) do
     Enum.map_join(errors, "; ", &Exception.message/1)
   end

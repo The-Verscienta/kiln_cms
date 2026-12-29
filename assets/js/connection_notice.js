@@ -16,11 +16,11 @@
 // Each notice carries a "Try again" button. A line that is down is built again
 // at once, rather than at the end of Phoenix's back-off; a page the server
 // could not open is reloaded, since a new connection would be refused the same
-// way.
+// way. Not one with unsaved text, which only a new connection keeps.
 
 // A third notice, #undecided-notice, is about a line that works: the server can't
 // tell whether the person may still be here and takes nothing in until it can
-// (`KilnCMSWeb.RoleExpiry`). Shown from here because a patch would draw the page
+// (`KilnCMSWeb.RoleExpiry`, `KilnCMSWeb.IdleSession`, `KilnCMSWeb.AccessHold`). Shown from here because a patch would draw the page
 // over what was typed. The page that comes after has it hidden. No upload starts
 // while it is up (`holdUploads`): LiveView draws the page for one, and that puts
 // every field but the focused one back to what the server has.
@@ -92,7 +92,7 @@ function holdUploads() {
   }, true)
 }
 
-export function watchConnectionNotices(liveSocket) {
+export function watchConnectionNotices(liveSocket, hasUnsaved = () => false) {
   const grace = (globalThis.window?.__lineTiming || {}).notice ?? GRACE_MS
   const main = () => document.querySelector("[data-phx-main]")
 
@@ -136,11 +136,11 @@ export function watchConnectionNotices(liveSocket) {
 
   function retry(button) {
     const kind = troubleOf(main())
-    if (kind === "server") {
+    if (kind === "server" && !hasUnsaved()) {
       window.location.reload()
       return
     }
-    if (kind !== "client" || !liveSocket) return
+    if (!kind || !liveSocket) return
     // Down and straight up again, the way the liveness watchdog rebuilds a
     // quiet line: `disconnect` cancels the back-off wait and `connect` tries
     // now. `disconnect` also marks the close as deliberate, which would stop

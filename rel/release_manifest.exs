@@ -29,4 +29,31 @@
 # This file is read as data: literal maps, lists, strings, atoms, numbers and
 # booleans only. Keep the entries of the current and the previous minor; older
 # ones can go.
-%{}
+%{
+  "1.19.0" => %{
+    # No rollback_to: 1.18.1 can't read a signing key accepted on 1.19.0, so
+    # it would publish unsigned. Going back is a person's decision.
+    operator_action: [
+      "Before upgrading, list every proxy in TRUSTED_PROXIES, private ones included, and set TRUSTED_PROXY_HEADER if the proxy writes another header than X-Forwarded-For",
+      "If visitors connect to Kiln directly and KILN_SCANNER_BLOCKING is on, set TRUSTED_PROXIES=none",
+      "If Kiln generated the RSA signing key, save GET /api/provenance/public-key outside the database before upgrading",
+      "Once every node is upgraded, compare the key id that KilnCMS.Release.trust_provenance_rsa_key/0 prints with that saved copy, and accept the key with trust_provenance_rsa_key/1 only if they match; if they differ or there is no copy, mount a key of your own instead",
+      "After the key is accepted, or a key of your own is mounted, run KilnCMS.Release.repair_formatted_values/0, fire all content again with KilnCMS.Firing.Sweep.run/0, and purge /api/provenance/* at the CDN",
+      "Replace any credential that failed deliveries may have stored in earlier error messages",
+      "Check public custom fields that copy a private field, and form confirmation emails that use [field:...] tokens",
+      "Search the logs for media files whose public copy could not be deleted, and delete them",
+      "Upgrade with the media volumes mounted, keep media on a volume that lasts, and let the S3 credentials read the public bucket",
+      "Under KILN_CRYPTO_PROFILE=pq_required, check who receives form notifications, and set KILN_PUSH_PAYLOAD=full or KILN_WORKFLOW_MAIL_CONTENTS=full to keep the earlier texts",
+      "Set CHALLENGE_FORMS=false if site admins may not add a human-verification provider of their own",
+      "Add media_maintenance to your own Oban queues list, if you keep one",
+      "Remove a TLS 1.2 override on the mailer from config/project.exs",
+      "Before anyone adds a File upload field, set up ClamAV, qpdf 11.10 or newer, private storage and human verification",
+      "Allow outbound HTTPS to the hosts of the sites' app icons",
+      "Check the log for 'erasure backfill canceled paid membership' and cancel those subscriptions at the payment provider",
+      "Export federation_deliveries first if you want to keep rows older than 30 days",
+      "Save an admin allowlist that waits for confirmation again, and pass socket_ip in scripts that confirm one",
+      "Commit an up-to-date config/project.lock if your overlay has its own dependencies",
+      "Coming from 1.10 or earlier, step through a release from 1.12.0 to 1.15.1 and drain the mail and default queues there"
+    ]
+  }
+}

@@ -82,7 +82,9 @@ defmodule KilnCMSWeb.AutomationLive.Preview do
     end
   rescue
     # A type archived between listing and loading raises in the registry.
-    _ -> nil
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      nil
   end
 
   def load(_value, _actor, _org), do: nil

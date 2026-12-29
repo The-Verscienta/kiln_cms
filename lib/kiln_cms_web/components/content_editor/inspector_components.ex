@@ -350,6 +350,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         id="parent-select"
         name="parent_id"
         phx-change="move_parent"
+        data-writes-at-once
         class="field-select py-1"
       >
         <option value="" selected={is_nil(@current_id)}>
@@ -2081,7 +2082,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     exception ->
       Logger.warning(
         "input_hook/1 for field #{inspect(definition.name)} raised: " <>
-          Exception.message(exception)
+          KilnCMS.FetchError.message(exception)
       )
 
       nil

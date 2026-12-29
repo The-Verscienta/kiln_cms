@@ -192,7 +192,15 @@ defmodule KilnCMS.Backups.Before.Operations do
       result -> result
     end
   rescue
-    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+    # `Ash.Error.Unknown`: a read or a policy check in `fun` that the database
+    # didn't answer raises (`Scoping.LookupError`, wrapped by Ash or not).
+    # The transaction is rolled back either way.
+    error in [
+      DBConnection.ConnectionError,
+      Postgrex.Error,
+      Ash.Error.Unknown,
+      Scoping.LookupError
+    ] ->
       Logger.warning("Form #{form_id}: its lock wasn't had (#{inspect(error.__struct__)})")
       {:error, @unreadable}
   end

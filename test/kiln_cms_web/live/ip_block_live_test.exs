@@ -244,7 +244,8 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
   describe "self-block confirmation" do
     setup do
       previous = Application.get_env(:kiln_cms, :trusted_proxies)
-      Application.put_env(:kiln_cms, :trusted_proxies, ["127.0.0.0/8"])
+      # The peer has to be on the list (ADR 0123); ConnCase's are in 10/8.
+      Application.put_env(:kiln_cms, :trusted_proxies, ["10.0.0.0/8"])
 
       on_exit(fn ->
         case previous do
@@ -290,6 +291,17 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
       assert [%{cidr: "198.51.100.0/24"}] = rules(ctx.org)
     end
 
+    # The peer is a listed proxy and named nobody, so any range might be the
+    # admin's own.
+    test "an address Kiln can't tell asks first", ctx do
+      {lv, _admin} = mount_as_admin(ctx, "unknown")
+
+      html = lv |> form("#ip-block-form", rule: %{cidr: "198.51.100.0/24"}) |> render_submit()
+
+      assert html =~ "may lock you out"
+      assert rules(ctx.org) == []
+    end
+
     test "a confirm with nothing pending is ignored", ctx do
       {lv, _admin} = mount_as_admin(ctx, "203.0.113.9")
 
@@ -317,6 +329,67 @@ defmodule KilnCMSWeb.IpBlockLiveTest do
       {_lv, html} = mount_html(ctx)
 
       refute html =~ "Visitor addresses may be your proxy"
+    end
+  end
+
+  describe "the notice that automatic blocking skips forwarded requests" do
+    @notice "#ip-block-guard-skips"
+
+    setup do
+      for key <- [:trusted_proxies, :client_ip_header, :scanner_blocking] do
+        previous = Application.fetch_env(:kiln_cms, key)
+        Application.delete_env(:kiln_cms, key)
+
+        on_exit(fn ->
+          case previous do
+            {:ok, value} -> Application.put_env(:kiln_cms, key, value)
+            :error -> Application.delete_env(:kiln_cms, key)
+          end
+        end)
+      end
+
+      Application.put_env(:kiln_cms, :scanner_blocking, enabled: true)
+    end
+
+    test "shows while TRUSTED_PROXIES is unset, though this request is not forwarded", ctx do
+      {lv, html} = mount_html(ctx)
+
+      assert has_element?(lv, @notice, "requests that carry one are not counted")
+      assert has_element?(lv, @notice, "DigitalOcean App Platform, set CLIENT_IP_HEADER.")
+      assert has_element?(lv, @notice, "Set it to none only if visitors connect to Kiln directly")
+      refute html =~ "Visitor addresses may be your proxy"
+    end
+
+    test "says what to change when a setting is there but can't be used", ctx do
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none", "10.0.0.0/8"])
+      {lv, _html} = mount_html(ctx)
+      assert has_element?(lv, @notice, "has an entry that Kiln can't read")
+
+      Application.put_env(:kiln_cms, :trusted_proxies, ["none"])
+      Application.put_env(:kiln_cms, :client_ip_header, {:refused, "fly-client-ip", "not Fly"})
+      {lv, _html} = mount_html(ctx)
+      assert has_element?(lv, @notice, "remove CLIENT_IP_HEADER")
+    end
+
+    test "is absent once the operator has said what is in front, or the guard is off", ctx do
+      for settings <- [
+            [trusted_proxies: ["none"]],
+            [trusted_proxies: ["10.0.0.0/8"]],
+            [client_ip_header: {:header, "fly-client-ip"}],
+            [scanner_blocking: [enabled: false]]
+          ] do
+        before = for {key, _} <- settings, do: {key, Application.fetch_env(:kiln_cms, key)}
+        Application.put_all_env(kiln_cms: settings)
+        {lv, _html} = mount_html(ctx)
+        refute has_element?(lv, @notice), inspect(settings)
+
+        for {key, value} <- before do
+          case value do
+            {:ok, value} -> Application.put_env(:kiln_cms, key, value)
+            :error -> Application.delete_env(:kiln_cms, key)
+          end
+        end
+      end
     end
   end
 

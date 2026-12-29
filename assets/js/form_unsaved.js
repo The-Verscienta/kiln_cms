@@ -128,7 +128,8 @@ function byName(form, read) {
   return values
 }
 
-function renderedValues(el) {
+// What the server last had in it, also where LiveView left the element alone.
+export function renderedValues(el) {
   if (isDate(el)) return valuesRendered(el)
   if (!rendered.has(el)) rendered.set(el, valuesRendered(el))
   return rendered.get(el)
@@ -173,6 +174,7 @@ export const FormUnsaved = {
     this.form.addEventListener("input", this.onChange)
     this.form.addEventListener("change", this.onChange)
     this.form.addEventListener("kiln:moved", this.onChange)
+    this.form.addEventListener("kiln:put-back", this.onChange)
     window.addEventListener("phx:update", this.onPatch)
     // From a rich-text block's editor that went with unsaved words in it. The
     // one in its place has them if the replay did.
@@ -200,6 +202,7 @@ export const FormUnsaved = {
     this.form.removeEventListener("input", this.onChange)
     this.form.removeEventListener("change", this.onChange)
     this.form.removeEventListener("kiln:moved", this.onChange)
+    this.form.removeEventListener("kiln:put-back", this.onChange)
     window.removeEventListener("phx:update", this.onPatch)
     window.removeEventListener("kiln:rich-text-lost", this.onLost)
   },

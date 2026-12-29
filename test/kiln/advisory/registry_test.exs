@@ -72,11 +72,17 @@ defmodule Kiln.Advisory.RegistryTest do
   end
 
   describe "failure containment" do
-    @tag :capture_log
     test "a raising check is dropped and the rest still run" do
       # These render on every keystroke in the content editor. Losing one
       # advisory is a far better outcome than losing the author's session.
-      outcomes = Registry.run(context(), [PassingCheck, RaisingCheck, FindingCheck])
+      {outcomes, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          Registry.run(context(), [PassingCheck, RaisingCheck, FindingCheck])
+        end)
+
+      # Its kind only: a plugin's message can quote a request.
+      assert log =~ "RaisingCheck raised: RuntimeError"
+      refute log =~ "bad day"
 
       assert [{PassingCheck, :ok}, {FindingCheck, %Finding{}}] = outcomes
     end

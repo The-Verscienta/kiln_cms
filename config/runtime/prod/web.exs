@@ -81,20 +81,51 @@ check_origin = ["https://" <> host, "//*." <> host] ++ console_origins ++ extra_
 config :kiln_cms, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
 # Trusted reverse-proxy CIDRs. When set (comma-separated, e.g.
-# "10.0.0.0/8,172.16.0.0/12"), KilnCMSWeb.Plugs.ClientIp rewrites remote_ip from
-# X-Forwarded-For so rate limiting keys on the real client. Leave unset when the
-# app is internet-facing directly (X-Forwarded-For would be spoofable).
+# "192.0.2.10,172.18.0.0/16"), KilnCMSWeb.Plugs.ClientIp rewrites remote_ip from
+# the header TRUSTED_PROXY_HEADER names (below) so rate limiting keys on the real
+# client. Only listed addresses are proxies, private ranges included (ADR 0123).
+# When clients connect to the app directly, set it to `none` (any case, the whole
+# value): stored as `["none"]`, no header is believed, and a forwarded request
+# counts as the address that connected. Unset believes no header either, but
+# can't tell such a client from a proxy nobody declared.
 # Entries are trimmed, matching CHECK_ORIGINS above: `split(trim: true)` drops
-# empty segments but not whitespace, so `10.0.0.0/8, 172.16.0.0/12` (a space
-# after the comma) or a trailing newline from a mounted secret file would reach
-# `RemoteIp.init/1` as a malformed CIDR — which raises.
+# empty segments but not whitespace, so `192.0.2.10, 172.18.0.0/16` (a space
+# after the comma) or a trailing newline from a mounted secret file is read as
+# meant. A value with no entry in it (",") is kept as it is, so it reads as a
+# list that does not parse (ADR 0123), not as unset; blank is unset, because
+# compose files pass an empty string for a variable nobody set. `none` with
+# anything beside it (`none,10.0.0.0/8`, `none,`) contradicts itself and does not
+# parse either.
+trusted_proxies = "TRUSTED_PROXIES" |> System.get_env("") |> String.trim()
+
+trusted_proxy_entries =
+  trusted_proxies
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+
 config :kiln_cms,
        :trusted_proxies,
-       "TRUSTED_PROXIES"
-       |> System.get_env("")
-       |> String.split(",", trim: true)
-       |> Enum.map(&String.trim/1)
-       |> Enum.reject(&(&1 == ""))
+       (cond do
+          String.downcase(trusted_proxies) == "none" ->
+            ["none"]
+
+          # `,` and `none,`: kept raw, so they read as a list that does not parse,
+          # not as unset or as the `["none"]` above.
+          trusted_proxies != "" and
+              Enum.map(trusted_proxy_entries, &String.downcase/1) in [[], ["none"]] ->
+            [trusted_proxies]
+
+          true ->
+            trusted_proxy_entries
+        end)
+
+# The one header those proxies are believed on: x-forwarded-for (the default),
+# x-real-ip, x-client-ip or forwarded. Any other value believes none and is
+# logged. See `KilnCMSWeb.Plugs.ClientIp.proxy_header_setting/1`.
+config :kiln_cms,
+       :trusted_proxy_header,
+       KilnCMSWeb.Plugs.ClientIp.proxy_header_setting(System.get_env())
 
 # The base host multi-tenant subdomains are carved from (epic #336): a request
 # to `<org>.<TENANT_BASE_HOST>` resolves to that org. Defaults to PHX_HOST — set

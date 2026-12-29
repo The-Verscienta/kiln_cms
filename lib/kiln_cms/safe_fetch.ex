@@ -51,10 +51,19 @@ defmodule KilnCMS.SafeFetch do
   whatever process is fetching — a LiveView, an Oban worker with a bounded
   queue. `:max_bytes` is enforced by streaming and aborting, not by trusting
   `content-length`, which the far end writes.
+
+  ## An error never quotes the request
+
+  The `{:error, reason}` text is stored, logged and shown by callers, and a
+  URL or a header value may be a credential (ADR 0028). So a client's error
+  goes through `KilnCMS.FetchError`, which keeps a transport error's text
+  and drops what any other error holds, and a refused redirect names the page
+  it came from by its origin only.
   """
 
   @behaviour Kiln.SafeFetch
 
+  alias KilnCMS.FetchError
   alias KilnCMS.SafeFetch.PinnedTCP
   alias KilnCMS.Webhooks.SafeUrl
 
@@ -192,6 +201,9 @@ defmodule KilnCMS.SafeFetch do
   @spec request(:get | :head | :post | :put | :patch | :delete, String.t(), [option()]) ::
           {:ok, response()} | {:error, String.t()}
   def request(method, url, opts) when is_binary(url) do
+    # As `SafeUrl` reads it: the URL requested is the URL checked. Untrimmed,
+    # the client raises on it, quoting it whole.
+    url = String.trim(url)
     hops = opts |> Keyword.get(:max_redirects, 0) |> clamp_hops()
     follow(method, url, opts, hops, [])
   end
@@ -230,13 +242,20 @@ defmodule KilnCMS.SafeFetch do
     end
   end
 
-  # A refusal on hop 2+ names the URL, because the one the caller passed was
-  # fine and "blocked URL: must not target private addresses" about a link that
-  # plainly is not private reads as a bug in the checker.
+  # A refusal on hop 2+ says where it came from, because the URL the caller
+  # passed was fine and "blocked URL: must not target private addresses" about
+  # a link that plainly is not private reads as a bug in the checker. The
+  # origin only: the rest of either URL may be a credential.
   defp blocked_message(reason, []), do: "blocked URL: #{reason}"
 
   defp blocked_message(reason, [previous | _rest]),
-    do: "blocked redirect from #{previous}: #{reason}"
+    do: "blocked redirect from #{origin(previous)}: #{reason}"
+
+  # `previous` was connected to, so it has a scheme and a host.
+  defp origin(url) do
+    uri = URI.parse(url)
+    URI.to_string(%URI{scheme: uri.scheme, host: uri.host, port: uri.port})
+  end
 
   defp maybe_follow({:ok, %{status: status} = response}, method, url, opts, hops_left, visited)
        when status in @redirect_statuses and hops_left > 0 do
@@ -361,12 +380,13 @@ defmodule KilnCMS.SafeFetch do
       {:ok, %{status: status, headers: headers, body: body}} when is_list(body) ->
         {:ok, %{status: status, headers: headers, body: IO.iodata_to_binary(body)}}
 
-      {:ok, %{body: body}} ->
-        {:error, "unexpected response body: #{inspect(body, limit: 5)}"}
+      {:ok, _response} ->
+        {:error, "unexpected response body"}
 
       {:error, reason} ->
         {:error,
-         "request failed: #{inspect(reason)}" <> KilnCMS.Crypto.TLS.refusal_hint(link, reason)}
+         "request failed: #{FetchError.describe(reason)}" <>
+           KilnCMS.Crypto.TLS.refusal_hint(link, reason)}
     end
   end
 

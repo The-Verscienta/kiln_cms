@@ -33,10 +33,9 @@ defmodule KilnCMSWeb.ApiKeyLive do
   forwarding header no trusted proxy vouches for
   (`KilnCMSWeb.Plugs.ClientIp.from_socket/1`), the form warns that the key
   would be judged on the proxy's address (#3942). It only warns: the header may
-  be the visitor's own, and the setting may be about to change. Two cases
-  are not noticed: a proxy that sends only the RFC 7239 `Forwarded:` header,
-  which a socket never sees, and a `TRUSTED_PROXIES` that does not parse, which
-  counts as set.
+  be the visitor's own, and the setting may be about to change. A proxy that
+  sends only the RFC 7239 `Forwarded:` header is noticed through the marker the
+  endpoint adds (`KilnCMSWeb.Plugs.ClientIp.mark_forwarding/1`).
 
   A key whose scope this release does not know (minted by a newer release,
   #2604) lists as "Unrecognized scope" and "Not accepted": it does not sign in
@@ -550,7 +549,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                   <p class="font-medium">{gettext("Kiln may not see the caller's real address.")}</p>
                   <p class="mt-1">
                     {gettext(
-                      "Your connection to this page arrived with a forwarding header, but neither TRUSTED_PROXIES nor CLIENT_IP_HEADER is in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
+                      "Your connection to this page arrived with a forwarding header, but not from a proxy that TRUSTED_PROXIES lists, and CLIENT_IP_HEADER is not in effect. If API calls come through the same proxy, Kiln checks this key against the proxy's address: the key is refused everywhere, or accepted from anywhere if its networks include the proxy."
                     )}
                   </p>
                   <p class="mt-1">

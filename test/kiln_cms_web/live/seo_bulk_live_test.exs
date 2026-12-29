@@ -195,6 +195,12 @@ defmodule KilnCMSWeb.SeoBulkLiveTest do
 
     assert length(second_ids) == 5
     assert MapSet.disjoint?(MapSet.new(first_ids), MapSet.new(second_ids))
+
+    # A new process would show the first page, so what is typed here goes with
+    # this one, and the browser says so (`assets/js/held_typing.js`).
+    refute has_element?(lv, "#seo-bulk-form[data-drafts=true]")
+    edit(lv, hd(second_ids), %{"seo_title" => @good_title})
+    assert has_element?(lv, "#seo-bulk-form[data-drafts=true]")
   end
 
   test "Previous back to the first page still offers Next", %{conn: conn} do

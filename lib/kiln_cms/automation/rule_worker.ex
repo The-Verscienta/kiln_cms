@@ -120,7 +120,7 @@ defmodule KilnCMS.Automation.RuleWorker do
       remaining bypasses grant the rule's author anything their own session
       couldn't do. Ash *validations* (e.g. `AssigneeIsEditor` on `Task`) run
       whatever the actor is, including under a bypass.
-    * The one tenant-less read (`Accounts.User` in `editor?/2`) is a
+    * The one tenant-less read (`Accounts.User` in `editor/3`) is a
       by-primary-key lookup of a global row; the candidate's tier is then
       resolved on the rule's own org (`Scoping.effective_tier/2`). Left as a
       bypass deliberately: `User`'s read policy is self-only, and admitting
@@ -371,30 +371,35 @@ defmodule KilnCMS.Automation.RuleWorker do
   defp run(%{action: :create_task, config: config, org_id: org_id}, event, payload) do
     with type when is_binary(type) <- event_type(event),
          id when is_binary(id) <- payload["id"],
-         [] <- open_lifecycle_tasks(type, id, org_id),
+         {:ok, []} <- open_lifecycle_tasks(type, id, org_id),
          {:ok, assignee_id} <- task_assignee(config, payload, org_id, type) do
       create_lifecycle_task(config, type, id, assignee_id, event, payload, org_id)
     else
       # An open task is already carrying this — the reminder has landed.
-      [_ | _] -> :ok
+      {:ok, [_ | _]} -> :ok
+      # Whether one is open, or whether a candidate may take the task, could not
+      # be read. Nothing was created, so a retry cannot duplicate anything.
+      {:error, error} -> {:error, error}
       _ -> :ok
     end
   end
 
   defp open_lifecycle_tasks(type, id, org_id) do
-    KilnCMS.CMS.list_open_tasks_of_kind!(type, id, :lifecycle_review,
-      # `CMS.Task` admits this worker's system actor for reads (#1402); the
-      # probe is what stops a duplicate reminder being created blind.
-      actor: system_actor(),
-      tenant: org_id
-    )
+    open =
+      KilnCMS.CMS.list_open_tasks_of_kind!(type, id, :lifecycle_review,
+        # `CMS.Task` admits this worker's system actor for reads (#1402); the
+        # probe is what stops a duplicate reminder being created blind.
+        actor: system_actor(),
+        tenant: org_id
+      )
+
+    {:ok, open}
   rescue
     error ->
       Logger.warning("Lifecycle task lookup failed for #{type}/#{id}: #{inspect(error)}")
-      # Treat a failed probe as "already handled" rather than creating blind:
-      # a missed reminder is recoverable on tomorrow's sweep, a storm of
-      # duplicates is not.
-      [:unknown]
+      # Never create blind after a failed probe: a storm of duplicates is worse
+      # than a late reminder. The job asks again.
+      {:error, {:open_tasks, inspect(error.__struct__)}}
   end
 
   # The content's author, when they are still an editor who can open this type
@@ -403,15 +408,20 @@ defmodule KilnCMS.Automation.RuleWorker do
   # that is still true. Otherwise the rule's configured assignee, which is what
   # makes the rule usable on imported content with no author, or content whose
   # author has since left or been scoped away from the type.
+  #
+  # `:error` when neither qualifies, and `{:error, error}` when one could not be
+  # read: passing over the author then would hand their task to someone else,
+  # and passing over both would drop it.
   defp task_assignee(config, payload, org_id, type) do
-    candidates =
-      [payload["author_id"], config["assignee_id"]]
-      |> Enum.filter(&is_binary/1)
-
-    case Enum.find(candidates, &editor?(&1, org_id, type)) do
-      nil -> :error
-      id -> {:ok, id}
-    end
+    [payload["author_id"], config["assignee_id"]]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.reduce_while(:error, fn id, :error ->
+      case editor(id, org_id, type) do
+        {:ok, true} -> {:halt, {:ok, id}}
+        {:ok, false} -> {:cont, :error}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
   end
 
   #
@@ -424,19 +434,25 @@ defmodule KilnCMS.Automation.RuleWorker do
   # keeps its tier, so `AssigneeIsEditor` would accept it, but it can't sign in
   # to work the task: it is passed over here, and the rule's next candidate
   # gets the task.
-  defp editor?(id, org_id, type) do
-    # authorize?: false — a tenant-less by-id lookup of one global `User` row,
-    # of which only a boolean leaves; `User` reads are self-only, and a system
-    # grant there would cover every account on the deployment.
-    case Ash.get(KilnCMS.Accounts.User, id, authorize?: false) do
-      {:ok, user} ->
-        not KilnCMS.Accounts.RestoreHold.held?(user) and
-          KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin] and
-          KilnCMS.CMS.EditorialReadScope.reader?(user, org_id, type)
-
-      _ ->
-        false
+  defp editor(id, org_id, type) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         # authorize?: false — a tenant-less by-id lookup of one global `User` row,
+         # of which only a boolean leaves; `User` reads are self-only, and a system
+         # grant there would cover every account on the deployment.
+         {:ok, %{} = user} <-
+           Ash.get(KilnCMS.Accounts.User, id, authorize?: false, not_found_error?: false) do
+      {:ok,
+       not KilnCMS.Accounts.RestoreHold.held?(user) and
+         KilnCMS.Accounts.Scoping.effective_tier(user, org_id) in [:editor, :admin] and
+         KilnCMS.CMS.EditorialReadScope.reader?(user, org_id, type)}
+    else
+      # Not an id at all (a mistake in the rule's config), or nobody's.
+      not_an_id when not_an_id in [:error, {:ok, nil}] -> {:ok, false}
+      {:error, error} -> {:error, error}
     end
+  rescue
+    # The candidate's memberships could not be read: not a "no".
+    error in KilnCMS.Accounts.Scoping.LookupError -> {:error, error}
   end
 
   defp create_lifecycle_task(config, type, id, assignee_id, event, payload, org_id) do
@@ -462,7 +478,7 @@ defmodule KilnCMS.Automation.RuleWorker do
     # reactions below it sets no `created_by_rule_id`, so nothing else would
     # carry the provenance. The assignee is the most meaningful stand-in for a
     # rule-generated lifecycle review: they are who acts on it, and they have
-    # already passed `editor?/2` — which is the same resolution
+    # already passed `editor/3` — which is the same resolution
     # `AssigneeIsEditor` then makes at the write.
     #
     # authorize?: false — the stand-in is a bare `%{id: _}` map, not an actor
@@ -476,9 +492,18 @@ defmodule KilnCMS.Automation.RuleWorker do
       {:ok, _task} ->
         :ok
 
-      {:error, error} ->
+      # Refused on what the task says (its assignee may not take it): the same
+      # answer next time.
+      {:error, %Ash.Error.Invalid{} = error} ->
         Logger.warning("Lifecycle task creation failed for #{type}/#{id}: #{inspect(error)}")
         :ok
+
+      # Something could not be read or written, so nothing was created and the
+      # job runs again. A retry looks for an open task first, so it cannot
+      # leave two.
+      {:error, error} ->
+        Logger.warning("Lifecycle task not created for #{type}/#{id}: #{inspect(error)}")
+        {:error, {:create_task, inspect(error.__struct__)}}
     end
   end
 
@@ -1254,7 +1279,7 @@ defmodule KilnCMS.Automation.RuleWorker do
   def preview(%{action: :create_task, config: config, org_id: org_id}, event, payload, _record) do
     # The same two guards `run/3` applies, in its order: an open review task
     # already carries this content, or nobody can hold one.
-    with [] <- open_lifecycle_tasks(event_type(event), payload["id"], org_id),
+    with {:ok, []} <- open_lifecycle_tasks(event_type(event), payload["id"], org_id),
          {:ok, assignee_id} <- task_assignee(config, payload, org_id, event_type(event)) do
       [
         {:task,
@@ -1265,8 +1290,11 @@ defmodule KilnCMS.Automation.RuleWorker do
          }}
       ]
     else
-      [_ | _] -> [{:skipped, :task_already_open}]
+      {:ok, [_ | _]} -> [{:skipped, :task_already_open}]
       :error -> [{:skipped, :no_assignee}]
+      # Not "nobody can hold one": the preview fails as any page does then.
+      {:error, %{__exception__: true} = error} -> raise error
+      {:error, reason} -> raise "the rule could not be previewed: #{inspect(reason)}"
     end
   end
 

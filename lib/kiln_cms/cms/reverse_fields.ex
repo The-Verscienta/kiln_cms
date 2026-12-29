@@ -26,6 +26,7 @@ defmodule KilnCMS.CMS.ReverseFields do
 
   import Ash.Expr, only: [expr: 1]
 
+  alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
@@ -330,7 +331,9 @@ defmodule KilnCMS.CMS.ReverseFields do
   def editable?(source, reverse, actor, opts) do
     ContentTypes.can_write?(reverse.source_type, source, actor, Keyword.take(opts, [:tenant]))
   rescue
-    _error -> false
+    error ->
+      Scoping.raise_unreadable(error)
+      false
   end
 
   @doc """

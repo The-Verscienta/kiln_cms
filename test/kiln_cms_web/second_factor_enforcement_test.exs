@@ -31,6 +31,7 @@ defmodule KilnCMSWeb.SecondFactorEnforcementTest do
   alias KilnCMS.Accounts.User
   alias KilnCMS.Repo
   alias KilnCMS.Security.Recorder
+  alias KilnCMS.Test.FailingReads
   alias KilnCMSWeb.AuthController
   alias KilnCMSWeb.Plugs.SecondFactorGate, as: GatePlug
   alias KilnCMSWeb.SecondFactorGate
@@ -94,6 +95,35 @@ defmodule KilnCMSWeb.SecondFactorEnforcementTest do
                e.actor_id == type(^user.id, :binary_id)),
         select: e.metadata
       )
+    )
+  end
+
+  defp sign_ins(user) do
+    Repo.all(
+      from(e in "security_events",
+        where:
+          e.type == "sign_in" and
+            (e.target_id == type(^user.id, :binary_id) or
+               e.actor_id == type(^user.id, :binary_id)),
+        select: e.type
+      )
+    )
+  end
+
+  # What a caller gets while `only` (or every) membership read fails: the
+  # answer, or the exception the endpoint would render.
+  defp while_unreadable(door, only \\ nil) do
+    FailingReads.error_reads(
+      :org_membership,
+      fn ->
+        try do
+          conn = door.()
+          {conn.status, conn.resp_body}
+        rescue
+          error -> {Plug.Exception.status(error), ""}
+        end
+      end,
+      only: only
     )
   end
 
@@ -657,6 +687,57 @@ defmodule KilnCMSWeb.SecondFactorEnforcementTest do
                conn |> api_sign_in(editor(site), site) |> json_response(201)
 
       assert {:ok, _, _} = DateTime.from_iso8601(deadline)
+    end
+
+    # Whether the requirement applies depends on the membership, so an account
+    # it can't be read for is not let past it, whichever read fails.
+    test "an account whose tier can't be read is given no token", %{conn: conn} do
+      site = held_site("sfe-api-unread")
+      user = editor(site)
+      door = fn -> api_sign_in(conn, user, site) end
+      reads = FailingReads.count_reads(:org_membership, door)
+
+      for only <- [nil | Enum.to_list(1..reads)] do
+        {status, body} = while_unreadable(door, only)
+        assert status in [401, 403, 500, 503], "read #{inspect(only)} answered #{status}"
+        refute body =~ ~s("token")
+      end
+
+      assert sign_ins(user) == []
+    end
+
+    test "a hold recorded while the tier can't be read leaves the tier out", %{conn: conn} do
+      site = held_site("sfe-event-unread")
+      user = editor(site)
+
+      context =
+        conn |> org_conn(site) |> get(~p"/up") |> KilnCMS.Security.AuthEvents.context()
+
+      context = Map.put(context, Recorder.tenant_key(), site.id)
+
+      record =
+        &KilnCMS.Security.AuthEvents.second_factor_required(context, user, &1, "not_enrolled")
+
+      FailingReads.error_reads(:org_membership, fn -> record.("api") end)
+      record.("browser")
+
+      assert Enum.sort_by(held_events(user), & &1["surface"]) == [
+               %{"surface" => "api", "reason" => "not_enrolled"},
+               %{"surface" => "browser", "reason" => "not_enrolled", "tier" => "editor"}
+             ]
+    end
+
+    test "a sign-in that can't be answered isn't recorded as one", %{conn: conn} do
+      site = org("sfe-api-unread-open")
+      user = editor(site)
+
+      {status, body} = while_unreadable(fn -> api_sign_in(conn, user, site) end)
+      assert status in [500, 503]
+      refute body =~ ~s("token")
+      assert sign_ins(user) == []
+
+      assert %{"token" => _} = conn |> api_sign_in(user, site) |> json_response(201)
+      assert [_] = sign_ins(user)
     end
 
     test "not required, the answer is as it always was", %{conn: conn} do

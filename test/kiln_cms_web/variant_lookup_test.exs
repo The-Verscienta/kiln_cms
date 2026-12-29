@@ -47,6 +47,31 @@ defmodule KilnCMSWeb.VariantLookupTest do
     answer
   end
 
+  # Which variants an editor may read depends on their membership.
+  test "a reader whose membership can't be read is not told there is no such page", ctx do
+    variant(ctx, "en")
+
+    editor =
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: "vl-#{System.unique_integer([:positive])}@example.com",
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :viewer
+      })
+
+    Ash.Seed.seed!(KilnCMS.Accounts.OrgMembership, %{
+      organization_id: KilnCMS.Accounts.default_org_id(),
+      user_id: editor.id,
+      role: :editor
+    })
+
+    ctx = put_in(ctx.opts[:actor], editor)
+    assert {:ok, _page} = fetch(ctx, "en")
+
+    assert KilnCMS.Test.FailingReads.error_reads(:org_membership, fn -> fetch(ctx, "en") end) ==
+             :unavailable
+  end
+
   test "one readable variant opens, whatever its locale", ctx do
     fr = variant(ctx, "fr")
 

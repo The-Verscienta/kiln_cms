@@ -141,7 +141,7 @@ defmodule KilnCMSWeb.Plugs.ApiKeyAuth do
   defp check_network(verified, conn, key_opts) do
     actor = Ash.PlugHelpers.get_actor(verified)
 
-    case KilnCMS.Security.ApiKeyNetwork.check(actor, conn.remote_ip) do
+    case KilnCMS.Security.ApiKeyNetwork.check(actor, KilnCMSWeb.Plugs.ClientIp.access_ip(conn)) do
       :ok ->
         verified
 

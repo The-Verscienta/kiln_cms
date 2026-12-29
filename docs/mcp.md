@@ -419,7 +419,10 @@ listed for a read + write key with [Live writes](#live-writes) whose owner is
 an editor or admin of the site, so a write key without Live writes, a
 viewer's write key and a `draft_write` key can't write links over `/mcp`. A key whose
 owner is an editor or admin reads every link on the site; any other key reads
-a link only when it may read both of its ends. `update_content_link` changes
+a link only when it may read both of its ends. For such a key a page holds, and
+counts, only links it may read. If too few of the first 2,000 matching links are
+readable to fill the page, the call is refused with "matches too many links to
+page through: narrow it, by source_id or target_id". `update_content_link` changes
 `position`, `label` and `metadata`: a link's ends and its `kind` are fixed,
 so to point somewhere else, create a new link.
 
@@ -896,6 +899,13 @@ curl -s https://your-kiln-host/mcp \
 
 ## Operational notes
 
+- `503` with `temporarily_unavailable`: the key owner's membership of the site
+  couldn't be read, so which tools they may use is not known. Nothing was
+  written. Try again after the `Retry-After` delay (5 seconds).
+- A tool call that ran and came back with `isError: true` and "This request could
+  not be authorized right now. Try again shortly." is different: the membership
+  became unreadable during the call, and a write may have been stored. Read the
+  record, or search for it, before you call a create tool again.
 - Requests ride the `:api` rate-limit bucket.
 - A `tools/call` naming one of the four [Live writes](#live-writes) tools
   from a key that is not offered it emits the `:telemetry` event

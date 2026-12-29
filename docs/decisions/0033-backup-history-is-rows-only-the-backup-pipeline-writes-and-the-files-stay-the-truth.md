@@ -204,6 +204,32 @@ unlocked `:mark_pruned` and never re-evaluates. Nothing in the schema
 changed, so a rolling deploy and a rollback are both safe; a row rewritten
 before a rollback stays as rewritten.
 
+## Amendment (2026-12-28, #4099): an empty checksum sidecar changes an imported row's verdict
+
+`scripts/restore.sh` refuses a dump, a single archive or a part set beside a
+0-byte `.sha256`, but the importer looked only at whether the sidecar was
+there. It now records such a stamp as failed, "empty checksum sidecar", and
+judges imported rows again on each pass, since most were recorded before this
+and a sidecar can be emptied or repaired later.
+
+`:reevaluate_interrupted` therefore takes two more moves, under the same lock
+and policy and on `origin: :imported` rows only: `succeeded` to `failed` with
+exactly that error, and back once the sidecar is repaired. Unlike the first,
+they may happen more than once, and they may write only the status and the
+error: a write that touches `components`, `finished_at` or `artifacts` is
+refused, so no `pruned` mark can be lost. An Interrupted row whose set
+finished beside an empty sidecar is re-evaluated as before, to `failed` with
+this error, and can then be repaired like the others. The action keeps its
+name, because a new one would need the same policy and the same guard.
+
+Until the row is `succeeded` again, retention lets none of its units stand in
+for an older good one, and keeps them beside it.
+
+A repair is judged by the sidecar's form and names. Its checksums are not
+compared with the data, which would mean reading a whole backup on an import, so
+retention never lets such a run take the place of an older good backup: it goes
+by the log line the repair leaves, and the next good backup takes the slot.
+
 ## Amendment (2026-12-24, #3448): a re-send's outcomes are merged into the row, under the same lock
 
 `:record_resend` (#2949) was the one write to a finished row that still sent

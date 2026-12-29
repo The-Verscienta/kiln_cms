@@ -757,7 +757,10 @@ It clears the importer's backoff for every stamp first, so a stamp that
 failed before is tried again now. A stamp that still fails exits `1` with
 the code `import_failed`; the server log says why. `reevaluated` counts
 backups History recorded as Interrupted that turned out to have finished
-([If the run finished after all](backups.md#if-the-run-finished-after-all)).
+([If the run finished after all](backups.md#if-the-run-finished-after-all)),
+and those whose status changed because their checksum sidecar is empty or was
+repaired
+([A backup with an empty checksum sidecar](backups.md#a-backup-with-an-empty-checksum-sidecar)).
 
 Without `--destinations`, `rescan` covers this host's backup directory only
 (`"scope": "local"` in its JSON). Every rescan is recorded in the
@@ -1109,7 +1112,7 @@ backup directory, the command exits `1`:
 | Key | Value |
 |---|---|
 | `scope` | `"local"`: this host's backup directory. `"destinations"`, with `--destinations`: that directory and the destinations. |
-| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed`, `deferred` (waiting out a backoff) and `reevaluated` (Interrupted rows rewritten because their backup finished after all). `null` when the rescan couldn't run. |
+| `summary` | The importer's counts: `imported`, `pending` (not settled yet), `skipped`, `failed`, `deferred` (waiting out a backoff) and `reevaluated` (Interrupted rows rewritten because their backup finished after all, and rows whose checksum sidecar was found empty or repaired). `null` when the rescan couldn't run. |
 | `destinations` | Only with `--destinations`, as are the keys below. Each destination: `key`, `name`, `kind`, `state` (`"listed"`, `"failed"`, or `"unsupported"` when its kind can't list files), `sets` (how many backups are there) and `error` (`null` unless it failed). |
 | `counts` | Of the backups on the destinations: `registered` (added), `known` (already in History), `pending` (too new, or still being imported from this host), `incomplete`, `conflicting` (copies that differ), `failed` (couldn't be written), `skipped` (an impossible or future date in the name) and `remaining` (left for the next rescan). |
 | `registered` | What was added: `stamp`, `components`, `bytes` and `destinations` (names). |

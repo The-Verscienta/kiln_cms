@@ -217,7 +217,9 @@ defmodule KilnCMSWeb.ExperimentsLive do
     )
     |> Enum.map(&{&1.name, &1.id})
   rescue
-    _ -> []
+    error ->
+      KilnCMSWeb.AccessHold.raise_unreadable(error)
+      []
   end
 
   defp actor_opts(socket),

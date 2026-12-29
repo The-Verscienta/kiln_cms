@@ -28,7 +28,6 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
 
     # The 503's server-log line is said once per distinct cause per node.
     :persistent_term.erase({KilnCMSWeb.ProvenanceController, :unavailable_logged})
-    :persistent_term.erase({KilnCMSWeb.ProvenanceController, :unverified_logged})
 
     on_exit(fn ->
       if prev, do: Application.put_env(:kiln_cms, KilnCMS.Provenance, prev)
@@ -134,24 +133,12 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       assert missing == %{"alg" => "ml-dsa-65", "key_id" => nil, "result" => "not_signed"}
     end
 
-    test "server-side verify is a 503 with no ML-DSA-65 key, logged once", ctx do
+    test "server-side verify doesn't verify it either", ctx do
       require_both!(true)
 
-      {_, log} =
-        with_log(fn ->
-          for _ <- 1..2 do
-            assert %{"errors" => [%{"code" => "provenance_unavailable", "detail" => detail}]} =
-                     ctx.conn
-                     |> get(~p"/api/provenance/page/#{ctx.slug}/verify")
-                     |> json_response(503)
-
-            assert detail == "Signing key unavailable."
-            # Which still answers, and must not make the next one news.
-            assert ctx.conn |> get(~p"/api/provenance/public-key") |> json_response(200)
-          end
-        end)
-
-      assert length(String.split(log, "KILN_PROVENANCE_REQUIRE_BOTH_SIGNATURES")) == 2
+      body = ctx.conn |> get(~p"/api/provenance/page/#{ctx.slug}/verify") |> json_response(200)
+      assert %{"verified" => false, "unaltered" => nil, "authentic" => nil} = body
+      assert Enum.map(body["signatures"], & &1["result"]) == ["valid", "not_signed"]
     end
 
     @tag :ml_dsa
@@ -326,23 +313,6 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
       Application.put_env(:kiln_cms, KilnCMS.Provenance, Keyword.put(cfg, :signing_key, source))
     end
 
-    # A published page whose stored manifest is gone, so the manifest endpoint
-    # has to sign one and meets the key error.
-    defp unsigned_page! do
-      slug = published_page()
-
-      KilnCMS.Repo.query!(
-        """
-        UPDATE published_artifacts a SET manifest = NULL
-        FROM pages p WHERE a.document_id = p.id AND p.slug = $1
-        """,
-        [slug]
-      )
-
-      KilnCMS.Firing.Cache.clear()
-      slug
-    end
-
     defp unavailable_detail(conn, path) do
       assert %{"errors" => [%{"code" => "provenance_unavailable", "detail" => detail}]} =
                conn |> get(path) |> json_response(503)
@@ -351,23 +321,30 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     end
 
     test "key material set as the source is never echoed into the 503", %{conn: conn} do
-      slug = unsigned_page!()
       pem = KilnCMS.Keys.generate_rsa_pem()
       set_signing_key!(pem)
 
       {_, log} =
         with_log(fn ->
-          for path <- ["/api/provenance/public-key", "/api/provenance/page/#{slug}"] do
-            detail = unavailable_detail(conn, path)
-            assert detail == "Signing key unavailable."
-            refute detail =~ "BEGIN"
-            refute detail =~ pem
-          end
+          detail = unavailable_detail(conn, "/api/provenance/public-key")
+          assert detail == "Signing key unavailable."
         end)
 
       # The server log names the shape of the mistake, never the value.
       assert log =~ "is a string"
       refute log =~ "BEGIN"
+    end
+
+    test "doesn't stop a manifest that was stored from being served", %{conn: conn} do
+      slug = published_page()
+      set_signing_key!({:env, %{"var" => "KILN_TEST_PROV_GONE"}})
+      KilnCMS.Provenance.forget_stored_key()
+
+      assert %{"signature" => _} =
+               conn |> get(~p"/api/provenance/page/#{slug}") |> json_response(200)
+
+      body = conn |> get(~p"/api/provenance/page/#{slug}/verify") |> json_response(200)
+      assert %{"verified" => false, "signatures" => [%{"result" => "unknown_key"}]} = body
     end
 
     test "an unreadable key file's path is not in the 503", %{conn: conn} do
@@ -608,6 +585,107 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
 
       assert %{"errors" => [%{"code" => "provenance_disabled"}]} =
                conn |> status(slug) |> json_response(404)
+    end
+  end
+
+  describe "only the manifest stored at fire time" do
+    setup do
+      %{slug: published_page()}
+    end
+
+    defp change!(slug, sql \\ "") do
+      artifact_sql!("body = jsonb_set(a.body, '{title}', '\"Changed\"')" <> sql, slug)
+    end
+
+    defp server_side(conn, slug) do
+      conn |> get("/api/provenance/page/#{slug}/verify") |> json_response(200)
+    end
+
+    @nothing %{
+      "verified" => false,
+      "unaltered" => nil,
+      "authentic" => nil,
+      "key_id" => nil,
+      "claim" => nil,
+      "signatures" => []
+    }
+
+    test "is served, and there is a 404 when there is none", %{conn: conn, slug: slug} do
+      change!(slug, ", manifest = NULL")
+
+      body = conn |> get(~p"/api/provenance/page/#{slug}") |> json_response(404)
+      assert %{"errors" => [%{"code" => "unsigned"}]} = body
+      assert Map.keys(body) == ["errors"]
+
+      # It is per surface: the others still have theirs.
+      assert %{"signature" => _} =
+               conn |> get(~p"/api/provenance/page/#{slug}?surface=web") |> json_response(200)
+    end
+
+    test "decides what server-side verify says", %{conn: conn, slug: slug} do
+      assert %{"verified" => true} = server_side(conn, slug)
+
+      change!(slug)
+      body = server_side(conn, slug)
+      assert %{"verified" => false, "unaltered" => false, "authentic" => true} = body
+      assert body["claim"]["signer"] == "Kiln Editorial"
+
+      artifact_sql!("manifest = NULL", slug)
+      assert server_side(conn, slug) == @nothing
+    end
+
+    test "is an answer, whatever its shape", %{conn: conn, slug: slug} do
+      for manifest <- [~s({}), ~s({"signature": 1}), ~s({"signature": {"additional": 1}})] do
+        artifact_sql!("manifest = '#{manifest}'::jsonb", slug)
+        assert server_side(conn, slug) == @nothing
+
+        assert conn |> get(~p"/api/provenance/page/#{slug}") |> json_response(200) ==
+                 Jason.decode!(manifest)
+      end
+    end
+
+    test "by a revoked key is not verified", %{conn: conn, slug: slug} do
+      {:ok, %{key_id: id}} = KilnCMS.Provenance.KeyRegistry.current()
+      revoke!(id)
+
+      assert %{
+               "verified" => false,
+               "key_id" => ^id,
+               "signatures" => [%{"result" => "revoked_key"}]
+             } =
+               server_side(conn, slug)
+    end
+
+    test "comes back, with the document's own content, by firing it again", ctx do
+      change!(ctx.slug, ", manifest = NULL")
+      page = KilnCMS.Repo.get_by!(KilnCMS.CMS.Page, slug: ctx.slug)
+
+      assert {:ok, 1} =
+               KilnCMS.Firing.refire("page", [page.id],
+                 actor: KilnCMS.SystemActor.new(:overlay),
+                 tenant: KilnCMS.Accounts.default_org_id()
+               )
+
+      assert_signed_afresh(ctx)
+    end
+
+    test "comes back the same way for an artifact in an older format", ctx do
+      change!(ctx.slug, ", manifest = NULL, format_version = 1")
+      assert ctx.conn |> get(~p"/api/provenance/page/#{ctx.slug}") |> json_response(404)
+      assert_signed_afresh(ctx)
+    end
+
+    defp assert_signed_afresh(%{conn: conn, slug: slug}) do
+      KilnCMS.DataCase.drain_oban()
+      KilnCMS.Firing.Cache.clear()
+
+      assert %{"signature" => _} =
+               conn |> get(~p"/api/provenance/page/#{slug}") |> json_response(200)
+
+      assert %{"verified" => true} = server_side(conn, slug)
+
+      assert %{"title" => "Trusted"} =
+               conn |> get(~p"/api/content/page/#{slug}") |> json_response(200)
     end
   end
 

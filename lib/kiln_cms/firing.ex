@@ -63,6 +63,7 @@ defmodule KilnCMS.Firing do
     resource KilnCMS.Provenance.Settings do
       define :generate_provenance_key, action: :generate
       define :get_provenance_settings, action: :read, get?: true
+      define :trust_provenance_rsa_key, action: :trust, args: [:key_id]
     end
 
     # Generated ML-DSA-65 keys (#3829). Read by

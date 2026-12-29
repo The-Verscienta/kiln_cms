@@ -47,7 +47,10 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
 
   An address in private or carrier-grade NAT space is usually a proxy's, so the
   page warns that listing it admits everyone behind it; and when a forwarding
-  header arrived that nothing trusts, it says so and refuses to save a list.
+  header arrived that nothing trusts, it says so and refuses to save a list. It
+  does the same when the proxy in front names nobody on the page's socket
+  (`KilnCMSWeb.Plugs.ClientIp.socket_access/2`, `:refused`): the console's live
+  pages would be refused under any list, so neither Save nor Confirm goes ahead.
   """
   use KilnCMSWeb, :live_view
 
@@ -64,7 +67,7 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
   def mount(_params, session, socket) do
     org_id = socket.assigns.current_org.id
     stamped = Gate.stamped_ip(session, org_id)
-    socket_ip = ClientIp.socket_client_from(socket)
+    seen = with {:ok, ip} <- ClientIp.socket_access_from(socket), do: ip
     {_resolved, untrusted?} = ClientIp.from_socket(socket)
 
     if connected?(socket),
@@ -74,10 +77,11 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
      socket
      |> assign(:page_title, gettext("Admin allowlist"))
      |> assign(:client_ip, stamped)
-     |> assign(:socket_ip, if(socket_ip != stamped, do: socket_ip))
+     |> assign(:socket_ip, if(is_tuple(seen) and seen != stamped, do: seen))
+     |> assign(:socket_refused?, seen == :refused)
      # What the confirm token vouches for, unfolded: `:socket_ip` is nil both
-     # when the two agree and when the socket can't see the client.
-     |> assign(:live_address, if(connected?(socket), do: {:seen, socket_ip}))
+     # when the two agree and when the socket can't tell the client.
+     |> assign(:live_address, if(connected?(socket), do: {:seen, seen}))
      |> assign(:untrusted_forwarding?, untrusted?)
      |> assign(:disabled?, AdminAllowlist.disabled?())
      |> load_list()}
@@ -165,7 +169,8 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
       context =
         Map.merge(socket.assigns.security_context, %{
           client_ip: socket.assigns.client_ip,
-          socket_ip: socket.assigns.socket_ip,
+          socket_ip:
+            if(socket.assigns.socket_refused?, do: :refused, else: socket.assigns.socket_ip),
           untrusted_forwarding?: socket.assigns.untrusted_forwarding?
         })
 
@@ -359,11 +364,14 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
 
   # `RefuseAdminLockout`'s refusals, or nil for a message that is not one.
   defp lockout_error(message, vars) do
-    [untrusted, unknown, excluded, excluded_both] = RefuseAdminLockout.messages()
+    [untrusted, unnamed, unknown, excluded, excluded_both] = RefuseAdminLockout.messages()
 
     case message do
       ^untrusted ->
         untrusted_message()
+
+      ^unnamed ->
+        unnamed_message()
 
       ^unknown ->
         gettext(
@@ -388,10 +396,24 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
     end
   end
 
-  defp untrusted_message,
+  defp untrusted_message do
+    Enum.join(
+      [
+        gettext(
+          "Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that before turning on the admin allowlist."
+        ),
+        gettext(
+          "If visitors connect to Kiln directly, with no proxy, load balancer or CDN in front of it, the fix is TRUSTED_PROXIES=none."
+        )
+      ],
+      " "
+    )
+  end
+
+  defp unnamed_message,
     do:
       gettext(
-        "Kiln is seeing a proxy's address, not yours: a forwarding header arrived that nothing is configured to trust. Either Kiln runs behind a proxy that TRUSTED_PROXIES (or CLIENT_IP_HEADER) does not name, or a proxy on your side added the header. Fix that before turning on the admin allowlist."
+        "The proxy in front of Kiln didn't say where this page's live connection comes from, so any list would lock you out of the console. Check that TRUSTED_PROXIES lists only your proxies' own addresses, and that TRUSTED_PROXY_HEADER names the header your proxy writes. Then reload the page."
       )
 
   defp ip_text(ip), do: ip |> :inet.ntoa() |> to_string()
@@ -517,7 +539,10 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
             <.button
               id="admin-allowlist-confirm"
               variant="primary"
-              disabled={@pending_excludes != [] or @addresses == [] or is_nil(@confirm_token)}
+              disabled={
+                @pending_excludes != [] or @addresses == [] or is_nil(@confirm_token) or
+                  @socket_refused?
+              }
             >
               {gettext("Confirm new list")}
             </.button>
@@ -544,12 +569,14 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
       </div>
 
       <div
-        :if={@untrusted_forwarding?}
+        :if={@untrusted_forwarding? or @socket_refused?}
         id="admin-allowlist-proxy-warning"
         class="mt-6 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm text-warning-ink"
       >
         <p class="font-medium">{gettext("Kiln can't see your real address.")}</p>
-        <p class="mt-1">{untrusted_message()}</p>
+        <p class="mt-1">
+          {if @untrusted_forwarding?, do: untrusted_message(), else: unnamed_message()}
+        </p>
       </div>
 
       <section id="admin-allowlist-you" class="mt-6 rounded-lg bg-base-200 p-4 text-sm">
@@ -607,7 +634,7 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
           <.button
             id="admin-allowlist-save"
             phx-disable-with={gettext("Saving…")}
-            disabled={@untrusted_forwarding?}
+            disabled={@untrusted_forwarding? or @socket_refused?}
           >
             {gettext("Save")}
           </.button>

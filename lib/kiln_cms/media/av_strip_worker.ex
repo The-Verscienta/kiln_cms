@@ -262,8 +262,11 @@ defmodule KilnCMS.Media.AVStripWorker do
       # Only a store that is there and says it doesn't have the file ends the
       # job (#3990): an unmounted volume and a missing bucket answer "not
       # found" too, and the upload is still behind them.
-      {:error, reason} = error ->
-        if Storage.missing(reason, item, :private) == :object do
+      {:error, reason} ->
+        gone? = Storage.missing(reason, item, :private) == :object
+        reason = Storage.strip_error(reason)
+
+        if gone? do
           Logger.error(
             "Deferred metadata strip for media #{item.id}: private blob unreadable (#{inspect(reason)})"
           )
@@ -278,7 +281,7 @@ defmodule KilnCMS.Media.AVStripWorker do
               "(#{inspect(reason)}); will retry."
           )
 
-          error
+          {:error, reason}
         end
     end
   end
@@ -338,6 +341,8 @@ defmodule KilnCMS.Media.AVStripWorker do
         error
 
       {:error, reason} ->
+        reason = Storage.strip_error(reason)
+
         Logger.error(
           "Deferred metadata strip for media #{item.id} could not promote: #{inspect(reason)}"
         )
@@ -434,6 +439,7 @@ defmodule KilnCMS.Media.AVStripWorker do
           error
 
         other ->
+          other = Storage.strip_error(other)
           Logger.error("Deferred A/V promotion for media #{item.id} failed: #{inspect(other)}")
           {:error, other}
       end
@@ -482,7 +488,7 @@ defmodule KilnCMS.Media.AVStripWorker do
       {:error, reason} ->
         Logger.error(
           "Purged media #{item.id} left its private blob #{key} behind in " <>
-            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
+            "#{Storage.describe(item, :private)}: #{inspect(Storage.strip_error(reason))}"
         )
     end
   end
@@ -574,7 +580,7 @@ defmodule KilnCMS.Media.AVStripWorker do
       {:error, reason} ->
         Logger.error(
           "Media #{item.id} was purged while its strip ran, and the copy at its public key " <>
-            "#{key} could not be deleted (#{inspect(reason)}). It stays public until it is " <>
+            "#{key} could not be deleted (#{inspect(Storage.strip_error(reason))}). It stays public until it is " <>
             "deleted by hand from #{Storage.describe(item, :public)}."
         )
     end
@@ -586,7 +592,7 @@ defmodule KilnCMS.Media.AVStripWorker do
       {:error, reason} ->
         Logger.error(
           "Purged media #{item.id} left its private blob #{key} behind in " <>
-            "#{Storage.describe(item, :private)}: #{inspect(reason)}"
+            "#{Storage.describe(item, :private)}: #{inspect(Storage.strip_error(reason))}"
         )
     end
 

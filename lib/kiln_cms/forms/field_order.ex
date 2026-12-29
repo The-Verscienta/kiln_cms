@@ -25,6 +25,11 @@ defmodule KilnCMS.Forms.FieldOrder do
   moves then carry `form_field_reorder: true`, which spares each one the
   per-row order check: the order between two moves means nothing.
 
+  The autoresponder's tokens are checked the same way: only the form's first
+  email field has one, so an order that would put another before it while an
+  enabled template uses its token is refused whole
+  (`KilnCMS.Forms.Autoresponder.lost_fields/3`).
+
   The same flag spares each move its own cache bust
   (`KilnCMS.CMS.Changes.BustFormCache`): a reorder of any number of fields
   busts the site's delivery payloads once, after the transaction commits
@@ -34,6 +39,7 @@ defmodule KilnCMS.Forms.FieldOrder do
   alias KilnCMS.AfterCommit
   alias KilnCMS.CMS
   alias KilnCMS.CMS.FormField
+  alias KilnCMS.Forms.Autoresponder
   alias KilnCMS.Forms.Logic
 
   @doc """
@@ -43,14 +49,17 @@ defmodule KilnCMS.Forms.FieldOrder do
 
   Returns `:ok`, `{:error, {:field, field, error}}` when `field`'s write was
   refused, `{:error, {:conditions, field, target}}` when the order would put
-  `field` before `target`, which its condition names (nothing was moved
-  either way), or `{:error, error}` when the transaction failed some other
-  way. `opts` are the usual `:actor` / `:tenant`.
+  `field` before `target`, which its condition names,
+  `{:error, {:autoresponder, field}}` when it would empty `field`'s
+  autoresponder token (nothing was moved in any of these), or
+  `{:error, error}` when the form could not be read or the transaction failed
+  some other way. `opts` are the usual `:actor` / `:tenant`.
   """
   @spec reorder([FormField.t()], [String.t()], keyword()) ::
           :ok
           | {:error, {:field, FormField.t(), term()}}
           | {:error, {:conditions, FormField.t(), FormField.t()}}
+          | {:error, {:autoresponder, FormField.t()}}
           | {:error, term()}
   def reorder(fields, order, opts) when is_list(fields) and is_list(order) do
     fields_by_id = Map.new(fields, &{&1.id, &1})
@@ -66,19 +75,33 @@ defmodule KilnCMS.Forms.FieldOrder do
       end)
 
     case new_violations(fields, moves) do
-      [] -> run(moves, opts)
+      [] -> with :ok <- keeps_tokens(fields, moves, opts), do: run(moves, opts)
       [{field, target} | _rest] -> {:error, {:conditions, field, target}}
     end
+  end
+
+  # Only a form with two email fields can lose a token to a new order.
+  defp keeps_tokens(fields, moves, opts) do
+    with true <- moves != [] and Enum.count(fields, &(&1.field_type == :email)) > 1,
+         {:ok, form} <- CMS.get_form(hd(fields).form_id, opts),
+         [field | _rest] <- Autoresponder.lost_fields(form, fields, moved(fields, moves)) do
+      {:error, {:autoresponder, field}}
+    else
+      {:error, error} -> {:error, error}
+      _one_email_field_or_nothing_lost -> :ok
+    end
+  end
+
+  defp moved(fields, moves) do
+    positions = Map.new(moves, fn {field, index} -> {field.id, index} end)
+    Enum.map(fields, &%{&1 | position: Map.get(positions, &1.id, &1.position)})
   end
 
   defp new_violations(_fields, []), do: []
 
   defp new_violations(fields, moves) do
-    moved = Map.new(moves, fn {field, index} -> {field.id, index} end)
     before = Logic.sort(fields)
-
-    after_moves =
-      fields |> Enum.map(&%{&1 | position: Map.get(moved, &1.id, &1.position)}) |> Logic.sort()
+    after_moves = fields |> moved(moves) |> Logic.sort()
 
     seen = before |> Logic.order_violations() |> MapSet.new(fn {f, t} -> {f.id, t.id} end)
 

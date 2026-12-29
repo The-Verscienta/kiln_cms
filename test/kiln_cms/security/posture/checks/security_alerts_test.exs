@@ -342,7 +342,7 @@ defmodule KilnCMS.Security.Posture.Checks.SecurityAlertsTest do
       settings!(site, admin, %{notify_admins: false})
       endpoint!(site, admin, ["security.lockout"])
 
-      result = KilnCMS.Webhooks.with_actor(%{id: "nobody"}, fn -> run(site) end)
+      result = KilnCMS.Webhooks.with_actor(%{id: Ash.UUID.generate()}, fn -> run(site) end)
 
       assert %{status: :unknown, summary: "The site's webhook endpoints could not be read."} =
                result
