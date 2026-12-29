@@ -140,13 +140,12 @@ defmodule KilnCMSWeb.ReferenceInlineGuardsTest do
   end
 
   # The cascade is a chain of messages (editor -> card -> editor).
-  defp settle(lv, tries \\ 50) do
-    if tries > 0 and assigns(lv).cascade != nil do
-      Process.sleep(10)
-      settle(lv, tries - 1)
-    else
-      render(lv)
-    end
+  defp settle(lv) do
+    KilnCMS.Test.Eventually.eventually(fn -> is_nil(assigns(lv).cascade) end,
+      message: "inline save cascade did not finish"
+    )
+
+    render(lv)
   end
 
   defp assigns(lv), do: :sys.get_state(lv.pid).socket.assigns

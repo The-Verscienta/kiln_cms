@@ -73,13 +73,6 @@ defmodule KilnCMSWeb.ReferenceInlineCascadeTest do
     )
   end
 
-  defp page_field!(admin, name, type, extra \\ %{}) do
-    CMS.create_field_definition!(
-      Map.merge(%{content_type: :page, name: name, label: name, field_type: type}, extra),
-      actor: admin
-    )
-  end
-
   defp post_with!(admin, field, pages) do
     value = Enum.map(pages, &%{"id" => &1.id, "type" => "page"})
 
@@ -115,23 +108,18 @@ defmodule KilnCMSWeb.ReferenceInlineCascadeTest do
 
   # The Save is a chain of messages (editor -> card -> editor), so wait for
   # the cascade to finish before looking at the page.
-  defp save_parent(lv, title \\ nil) do
-    form =
-      if title,
-        do: form(lv, "#post-editor", form: %{title: title}),
-        else: form(lv, "#post-editor")
-
-    render_submit(form)
+  defp save_parent(lv, title) do
+    lv |> form("#post-editor", form: %{title: title}) |> render_submit()
     settle(lv)
   end
 
-  defp settle(lv, tries \\ 50) do
-    if tries > 0 and :sys.get_state(lv.pid).socket.assigns.cascade != nil do
-      Process.sleep(10)
-      settle(lv, tries - 1)
-    else
-      render(lv)
-    end
+  defp settle(lv) do
+    KilnCMS.Test.Eventually.eventually(
+      fn -> is_nil(:sys.get_state(lv.pid).socket.assigns.cascade) end,
+      message: "inline save cascade did not finish"
+    )
+
+    render(lv)
   end
 
   defp title_of(page, admin), do: CMS.get_page!(page.id, actor: admin).title

@@ -1267,15 +1267,16 @@ defmodule KilnCMS.Accounts.Preparations.CheckBreachedPasswordAtSignInTest do
     } do
       enable!(
         fn conn ->
-          Process.sleep(300)
+          # Answer between the two deadlines. Using the ordinary lookup
+          # budget would return a breach instead of a timeout.
+          Process.sleep(3_000)
           ok(conn, breached_body(pw, 9))
         end,
+        deadline: 10_000,
         sign_in_deadline: 50
       )
 
-      started = System.monotonic_time(:millisecond)
       assert {:ok, user} = sign_in(admin, pw, org: a)
-      assert System.monotonic_time(:millisecond) - started < 300
 
       refute Map.has_key?(user.__metadata__, :password_breach)
       assert_received {:breach_check, _, %{result: :error, reason: :timeout}, _txn}
