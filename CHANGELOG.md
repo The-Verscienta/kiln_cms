@@ -491,6 +491,9 @@ Every summary line below that was shortened links to its own entry there.
 - **Old "Retraction not delivered" notices no longer hold the full webhook URL.**
   Upgrading masks the URL in notices stored before v1.10.0. Read the upgrade note first.
   ([#2795](https://github.com/The-Verscienta/kiln_cms/issues/2795) · [long form](docs/changelog/unreleased.md#old-retraction-notices-masked))
+- **Building the release image and `mix setup` can download the Tailwind binary again.**
+  GitHub's new certificate chain is one certificate longer than `tailwind` 0.5.2 accepted, so the download failed with `max_path_length_reached`. `tailwind` moves to 0.5.3.
+  ([#4106](https://github.com/The-Verscienta/kiln_cms/pull/4106))
 
 ### Security
 
