@@ -233,23 +233,26 @@ sidecar. Each of those must be a regular, non-empty file: a symlink, a
 directory or an empty file does not count. A `.partial` younger than an hour
 makes the unit in flight; an older one is ignored.
 
-**An empty checksum sidecar.** A dump or single archive needs no `.sha256`
-beside it, but an empty (0-byte) one makes `restore.sh` refuse the backup. The
+**An empty or malformed checksum sidecar.** A dump or single archive needs no
+`.sha256` beside it, but an empty (0-byte) one makes `restore.sh` refuse the
+backup, and so does one with a malformed line or the wrong files in it. The
 app therefore doesn't count such a unit as verified, complete or toward a
 schedule's keep count, so an older good backup is kept instead. That lasts
 until a newer good backup exists, also once History shows the repaired one as
 **Succeeded** again, because the import doesn't compare the new checksums with
 the data. It covers the database and media of that run alike. The refused one, a set of parts included,
 is kept too, for as long as it would have been with its sidecar intact, because
-its data can still be saved ([repair it](#a-backup-with-an-empty-checksum-sidecar)). `backup.sh prune`
-doesn't look at that sidecar, so the app gives both a
-[hold marker](#the-hold-markers).
+its data can still be saved ([repair it](#a-backup-with-an-empty-or-malformed-checksum-sidecar)). `backup.sh prune`
+doesn't look for this, so the app gives both a
+[hold marker](#the-hold-markers). Whether a sidecar is malformed is judged by
+the import of cron's backups, which every prune by the app runs first. For a
+backup the app made itself, only an empty one counts.
 
 **What this means for the disk.** When backups stop (cron not running, every
 run failing), the last good backup of each component stays past
 `BACKUP_KEEP_DAYS` instead of being pruned away. Budget for up to two units per
 component older than the window (the newest verified and the newest complete
-can be different stamps), up to four more while an empty checksum sidecar costs
+can be different stamps), up to four more while an empty or malformed checksum sidecar costs
 a newer backup its place, plus every recovery point and every backup held
 before an editor operation, plus for cron any unit a
 stale [last-good marker](#the-last-good-marker) still names, plus what the
@@ -7014,7 +7017,8 @@ imports as what is left of it:
 | Media parts with no sidecar | **Failed**, "incomplete media set: parts but no sidecar" |
 | A single media archive with no sidecar (the archive was finished; its sidecar wasn't) | **Succeeded** |
 | A finished dump and no media file | **Succeeded**, database only |
-| Any of these beside an empty (0-byte) checksum sidecar of that kind | **Failed**, "empty checksum sidecar" ([repair it](#a-backup-with-an-empty-checksum-sidecar)) |
+| Any of these beside an empty (0-byte) checksum sidecar of that kind | **Failed**, "empty checksum sidecar" ([repair it](#a-backup-with-an-empty-or-malformed-checksum-sidecar)) |
+| Any of these beside a sidecar of that kind with a malformed line or the wrong files in it | **Failed**, "malformed checksum sidecar" ([repair it](#a-backup-with-an-empty-or-malformed-checksum-sidecar)) |
 | Only `.partial` files | No row: prune removed everything the run wrote |
 
 **Run the same `backup.sh` on every host as the app.** The heartbeat loop is
@@ -7056,9 +7060,10 @@ The importer rewrites the row only when all of these hold for its stamp:
   says it succeeded, or each kind's set is complete with its checksum sidecar
   beside it: one dump, one media archive, or media parts 1 to N with no gap.
 
-If a checksum sidecar of those kinds is empty, the row changes to **Failed**,
-"empty checksum sidecar", instead, whatever `manifest.json` says
-([repair it](#a-backup-with-an-empty-checksum-sidecar)).
+If a checksum sidecar of those kinds is empty or malformed, the row changes to
+**Failed**, "empty checksum sidecar" or "malformed checksum sidecar", instead,
+whatever `manifest.json` says
+([repair it](#a-backup-with-an-empty-or-malformed-checksum-sidecar)).
 
 So a cron `backup.sh all` killed during the media archive, whose media
 `.partial` files `backup.sh prune` removed later, stays Interrupted: its row
@@ -7076,15 +7081,29 @@ The importer's summary counts each rewrite under `reevaluated`. A rewrite
 whose write fails is counted under `failed` and waits out the same backoff as
 a failed import ([When an import keeps failing](#when-an-import-keeps-failing)).
 
-### A backup with an empty checksum sidecar
+<a id="a-backup-with-an-empty-checksum-sidecar"></a>
 
-`restore.sh` refuses a backup beside an empty (0-byte) `.sha256`, so History
-shows a cron-made one as **Failed**, "empty checksum sidecar", and it doesn't
-count in the backup status. That holds for a dump, a single media archive and a
-set of parts, and also when `manifest.json` says the run succeeded. A backup
-imported as **Succeeded** is judged again: if its sidecar is empty and hasn't
-changed for 10 minutes, the next import changes the row to **Failed** and its
-log says why. Admins get the usual failure report when the backup ended less
+### A backup with an empty or malformed checksum sidecar
+
+`restore.sh` refuses a backup beside a `.sha256` it can't use, so History shows
+a cron-made one as **Failed**, and it doesn't count in the backup status:
+
+| Error | The sidecar |
+|---|---|
+| "empty checksum sidecar" | has 0 bytes |
+| "malformed checksum sidecar" | has a line that isn't `<64 hex digits>  <file name>` (a path before the name, a blank line), or doesn't list exactly the backup's files |
+
+That holds for a dump, a single media archive and a set of parts, and also when
+`manifest.json` says the run succeeded. A script that runs
+`sha256sum /backups/db/kiln-db-<stamp>.dump` writes the path into every
+sidecar: change into the directory first, as in step 2 below.
+
+A backup imported as **Succeeded** is judged again: if its sidecar is empty or
+malformed and hasn't changed for 10 minutes, the next import changes the row to
+**Failed** and its log says why. Each sidecar is read once after a restart of
+the app, then only when it or the files beside it change. One the app can't
+read, or over 4 MB, changes nothing. A backup not imported yet, and not named by
+`manifest.json`, waits until such a sidecar is 10 minutes old. Admins get the usual failure report when the backup ended less
 than 48 hours ago. The backups the app made itself, and those a rescan found on
 a destination, are never changed this way.
 
@@ -7094,8 +7113,13 @@ To repair one:
    succeed; for a media archive, `gzip -t <file>` on it, or on every part. An
    encrypted (`.age`) file must decrypt first. A new sidecar only records the
    files as they are now, so it can't show that they were damaged earlier.
-   If `manifest.json`, or an off-site copy of the sidecar, still has the
-   backup's checksums, compare with those instead.
+   If the old sidecar, `manifest.json` or an off-site copy of the sidecar still
+   has the backup's checksums, compare with those instead.
+
+   If the sidecar lists a media part that isn't there, the backup is
+   incomplete. Get the part back, from an off-site copy for example. Don't write
+   a new sidecar without it: the backup would then read **Succeeded** with files
+   missing.
 2. Write the sidecar anew, in the directory that holds the files:
 
    ```bash
@@ -7114,12 +7138,14 @@ the data again. Retention therefore keeps the older good backup, and this one,
 until a newer good backup exists. To be sure of a repaired backup, run
 `sha256sum -c kiln-db-<stamp>.sha256` beside it, or a restore drill.
 
-The row stays **Failed** while a `.partial` of the backup is there, a file of
-one of its components is gone, or the sidecar is malformed or doesn't list
-exactly the files present. Only its status, error and log change.
+The row stays **Failed** while a `.partial` of the backup is there, a file the
+row lists is gone, or the sidecar is malformed or doesn't list exactly the files
+present. Only its status, error and log change, unless you brought back a part
+the import hadn't found: the row then lists that one too, and its files are
+recorded as if imported now.
 
 A **missing** sidecar is not an error for a dump or a single archive:
-`restore.sh` warns and goes on. So deleting the empty one works for those too,
+`restore.sh` warns and goes on. So deleting the bad one works for those too,
 but leaves nothing to check the file against. A set of parts always needs its
 sidecar.
 
@@ -7397,8 +7423,8 @@ backoff before the next try
 because their stamp finished after all
 ([If the run finished after all](#if-the-run-finished-after-all)); a
 rewrite whose write failed is in `failed`, and one waiting out its backoff
-in `deferred`. It also counts rows whose checksum sidecar was found empty, or
-repaired ([A backup with an empty checksum sidecar](#a-backup-with-an-empty-checksum-sidecar)).
+in `deferred`. It also counts rows whose checksum sidecar was found empty or malformed, or
+repaired ([A backup with an empty or malformed checksum sidecar](#a-backup-with-an-empty-or-malformed-checksum-sidecar)).
 
 It scans `$BACKUP_DIR/db` and `$BACKUP_DIR/media` for `kiln-db-<stamp>` and
 `kiln-media-<stamp>` files and creates one row per stamp. The parts of one

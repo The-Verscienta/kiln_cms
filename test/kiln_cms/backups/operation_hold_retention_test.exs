@@ -65,15 +65,16 @@ defmodule KilnCMS.Backups.OperationHoldRetentionTest do
     %{dir: dir}
   end
 
-  defp put(dir, sub, name, days) do
+  defp put(dir, sub, name, days, content \\ "x") do
     path = Path.join([dir, sub, name])
-    File.write!(path, "x")
+    File.write!(path, content)
     File.touch!(path, System.os_time(:second) - round(days * @day))
   end
 
   defp set!(dir, stamp, days) do
     put(dir, "db", "kiln-db-#{stamp}.dump", days)
-    put(dir, "db", Artifact.sidecar_name(:db, stamp), days)
+    line = "#{String.duplicate("a", 64)}  kiln-db-#{stamp}.dump\n"
+    put(dir, "db", Artifact.sidecar_name(:db, stamp), days, line)
     put(dir, "media", "kiln-media-#{stamp}.tar.gz", days)
   end
 

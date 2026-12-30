@@ -55,14 +55,21 @@ defmodule KilnCMS.Backups.RetentionRunTest do
 
   defp dump(dir, stamp, days) do
     put(dir, "db", "kiln-db-#{stamp}.dump", days)
-    put(dir, "db", Artifact.sidecar_name(:db, stamp), days)
+    sidecar(dir, :db, stamp, ["kiln-db-#{stamp}.dump"], days)
+  end
+
+  # One `restore.sh` takes: an imported backup beside another is failed (#4099).
+  defp sidecar(dir, kind, stamp, names, days) do
+    lines = Enum.map_join(names, &"#{String.duplicate("a", 64)}  #{&1}\n")
+    put(dir, Artifact.subdir(kind), Artifact.sidecar_name(kind, stamp), days, lines)
   end
 
   defp media_set(dir, stamp, ages, sidecar_age \\ nil) do
     for {age, i} <- Enum.with_index(ages, 1),
         do: put(dir, "media", Artifact.part_name(stamp, i), age)
 
-    put(dir, "media", Artifact.sidecar_name(:media, stamp), sidecar_age || Enum.max(ages))
+    names = for {_age, i} <- Enum.with_index(ages, 1), do: Artifact.part_name(stamp, i)
+    sidecar(dir, :media, stamp, names, sidecar_age || Enum.max(ages))
   end
 
   # A complete, settled (imported, so verified) backup of both kinds, a day old.
@@ -181,6 +188,69 @@ defmodule KilnCMS.Backups.RetentionRunTest do
       assert "kiln-db-#{@new}.dump" in deleted
       assert goods(dir) == ["db/kiln-#{newer}.good"]
       assert holds(dir) == []
+    end
+
+    for shape <- [:db, :single, :parts] do
+      @shape shape
+
+      test "#{shape}: a malformed sidecar makes neither prune delete what it kept (#4099)",
+           %{dir: dir} do
+        names = fn stamp ->
+          case @shape do
+            :db -> ["kiln-db-#{stamp}.dump"]
+            :single -> ["kiln-media-#{stamp}.tar.gz"]
+            :parts -> for n <- 1..2, do: Artifact.part_name(stamp, n)
+          end
+        end
+
+        {sub, kind} = if @shape == :db, do: {"db", :db}, else: {"media", :media}
+        hex = String.duplicate("a", 64)
+
+        # Three old backups, all recorded as good, the way an earlier release
+        # did; then what both prunes leave when the newest one's sidecar has
+        # `prefix` before the file names.
+        pruned = fn prefix ->
+          for {stamp, days} <- [{@older, 60}, {@old, 40}, {@new, 20}] do
+            for name <- names.(stamp), do: put(dir, sub, name, days)
+            lines = Enum.map_join(names.(stamp), &"#{hex}  #{&1}\n")
+            put(dir, sub, Artifact.sidecar_name(kind, stamp), days, lines)
+          end
+
+          assert {:ok, %{imported: 3}} = Importer.run()
+          lines = Enum.map_join(names.(@new), &"#{hex}  #{prefix}#{&1}\n")
+          put(dir, sub, Artifact.sidecar_name(kind, @new), 20, lines)
+
+          assert {:ok, _} = Retention.run(dir)
+          app = left(dir)
+
+          assert {_out, 0} =
+                   System.cmd("bash", ["scripts/backup.sh", "prune"],
+                     env: [{"BACKUP_DIR", dir}, {"BACKUP_KEEP_DAYS", "14"}],
+                     stderr_to_stdout: true
+                   )
+
+          assert Enum.sort(left(dir)) == Enum.sort(app)
+          result = {MapSet.new(app), stored(@new), goods(dir)}
+
+          for sub <- ["db", "media"],
+              name <- File.ls!(Path.join(dir, sub)),
+              do: File.rm!(Path.join([dir, sub, name]))
+
+          KilnCMS.Repo.query!("DELETE FROM backup_runs")
+          result
+        end
+
+        {whole, %{status: :succeeded}, [good]} = pruned.("")
+        assert good == "#{sub}/kiln-#{@new}.good"
+        {kept, run, goods} = pruned.("./")
+
+        assert %{status: :failed, error: "malformed checksum sidecar"} = run
+        assert goods == ["#{sub}/kiln-#{@old}.good"]
+        assert MapSet.subset?(whole, kept)
+        # And the older good one, which went before.
+        for name <- names.(@old), do: assert("#{sub}/#{name}" in kept)
+        refute Enum.any?(names.(@old), &("#{sub}/#{&1}" in whole))
+      end
     end
 
     test "an Interrupted run that finished beside an empty sidecar keeps its other kind (#4099)",

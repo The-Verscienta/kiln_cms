@@ -96,6 +96,7 @@ defmodule KilnCMS.Backups do
   alias KilnCMS.Backups.{
     Artifact,
     Chain,
+    Checksum,
     Destination,
     DestinationConfig,
     DirId,
@@ -1342,7 +1343,8 @@ defmodule KilnCMS.Backups do
       source); `nil` when there is none. Its `bytes` is the size of that
       backup's files of the component (every part of a media set), what the
       Schedule tab's disk warning multiplies (#2984). The manifest doesn't
-      count for a component whose checksum sidecar is empty (#4099), nor
+      count for a component whose checksum sidecar is empty or malformed
+      (#4099), nor
       while the history still has that backup as failed over one:
       `scripts/restore.sh` refuses it.
     * `last_attempt`: the newest run that covered it and succeeded or failed,
@@ -2488,8 +2490,8 @@ defmodule KilnCMS.Backups do
   end
 
   # An ok manifest vouches for a component it covered with a verified file of
-  # that kind, unless that kind's checksum sidecar is empty now or the importer
-  # failed the backup over one and hasn't judged it repaired (#4099): that row
+  # that kind, unless `restore.sh` refuses that kind's checksum sidecar as it is
+  # now (empty or malformed) or the importer failed the backup over one and hasn't judged it repaired (#4099): that row
   # must not be answered with the manifest.
   defp manifest_good(%Manifest{ok: true, finished_at: %DateTime{} = at} = manifest, name) do
     covered? =
@@ -2503,23 +2505,27 @@ defmodule KilnCMS.Backups do
 
   defp manifest_good(_manifest, _name), do: nil
 
-  # Everything is read by the parsed stamp, never by the manifest's text.
+  # Everything is read by the parsed stamp, never by the manifest's text. The
+  # sidecar must list the files the manifest does.
   defp refused_over_sidecar?(%Manifest{artifacts: artifacts}, name) do
-    for(
-      %{kind: ^name, path: path} <- artifacts,
-      {:ok, %{kind: kind, stamp: stamp}} <- [Artifact.parse_file(Path.basename(path))],
-      uniq: true,
-      do: {kind, stamp}
-    )
-    |> Enum.any?(fn {kind, stamp} ->
-      empty_sidecar?(kind, stamp) or failed_over_sidecar?(stamp)
+    artifacts
+    |> Enum.filter(&(&1.kind == name))
+    |> Enum.map(&Path.basename(&1.path))
+    |> Enum.flat_map(fn file ->
+      case Artifact.parse_file(file) do
+        {:ok, %{kind: kind, stamp: stamp}} -> [{{kind, stamp}, file}]
+        _other -> []
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.any?(fn {{kind, stamp}, files} ->
+      refused_sidecar?(kind, stamp, files) or failed_over_sidecar?(stamp)
     end)
   end
 
-  # sobelow_skip ["Traversal.FileModule"]
-  defp empty_sidecar?(kind, stamp) do
+  defp refused_sidecar?(kind, stamp, files) do
     path = Path.join([dir(), Artifact.subdir(kind), Artifact.sidecar_name(kind, stamp)])
-    match?({:ok, %File.Stat{type: :regular, size: 0}}, File.lstat(path))
+    Checksum.judge_sidecar(path, kind, [files]) in [:empty, :malformed]
   end
 
   # A history that can't be read says nothing: the manifest answers alone, as
@@ -2527,7 +2533,7 @@ defmodule KilnCMS.Backups do
   defp failed_over_sidecar?(stamp) do
     case get_run_by_stamp(stamp, actor: system(), authorize_with: :error) do
       {:ok, %{origin: :imported, status: :failed, error: error}} ->
-        error == Run.empty_sidecar_error()
+        error in Run.refused_sidecar_errors()
 
       _other ->
         false

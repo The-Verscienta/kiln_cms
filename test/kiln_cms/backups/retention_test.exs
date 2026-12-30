@@ -556,8 +556,8 @@ defmodule KilnCMS.Backups.RetentionTest do
     @error KilnCMS.Backups.Run.empty_sidecar_error()
 
     # What the importer makes of a cron-made backup beside one.
-    defp refused_run(kinds),
-      do: :imported |> then(&ok_run(kinds, &1)) |> Map.merge(%{status: :failed, error: @error})
+    defp refused_run(kinds, error \\ @error),
+      do: :imported |> then(&ok_run(kinds, &1)) |> Map.merge(%{status: :failed, error: error})
 
     test "makes a dump and a single archive incomplete, as it does a part set" do
       refute Retention.complete?(db(@a, 0, @empty))
@@ -577,7 +577,7 @@ defmodule KilnCMS.Backups.RetentionTest do
 
         assert %{
                  delete: %{{@a, :db} => _},
-                 keep: %{{@b, :db} => :newest_verified, {@c, :db} => :empty_sidecar},
+                 keep: %{{@b, :db} => :newest_verified, {@c, :db} => :refused_sidecar},
                  last_good: %{db: @b},
                  holds: %{db: [@b, @c]}
                } = with_reasons(plan)
@@ -603,7 +603,11 @@ defmodule KilnCMS.Backups.RetentionTest do
           bad <- [[@d], [@c], [@c, @d], [@b, @d], stamps],
           bad_kind <- both,
           sidecar <- [[size: 0], [size: 1], [size: 90], :gone],
-          run <- [refused_run(both), ok_run(both, :imported)],
+          run <- [
+            refused_run(both),
+            refused_run(both, KilnCMS.Backups.Run.malformed_sidecar_error()),
+            ok_run(both, :imported)
+          ],
           # A row still good means nothing but an empty one was ever seen.
           run.status == :failed or sidecar == [size: 0] do
         opts = fn stamp, kind ->
@@ -638,6 +642,22 @@ defmodule KilnCMS.Backups.RetentionTest do
       end
     end
 
+    test "a run that failed over a malformed one, or was repaired, takes no good one's slot" do
+      malformed = KilnCMS.Backups.Run.malformed_sidecar_error()
+      line = %{message: KilnCMS.Backups.Run.repaired_sidecar_message(malformed)}
+      repaired = [:db] |> ok_run(:imported) |> Map.put(:log, [line])
+
+      for run <- [refused_run([:db], malformed), repaired] do
+        plan = plan([db(@a, 60), db(@b, 50)], %{@a => ok_run([:db], :imported), @b => run})
+
+        assert %{
+                 keep: %{{@a, :db} => :newest_verified, {@b, :db} => :refused_sidecar},
+                 last_good: %{db: @a},
+                 holds: %{db: [@a, @b]}
+               } = with_reasons(plan)
+      end
+    end
+
     test "a bad repair, or one not judged yet, takes no slot from the older good one" do
       # The older one with no run row too: only rule 4 keeps it.
       for size <- [1, 90], runs <- [%{@a => ok_run([:db], :imported)}, %{}] do
@@ -646,7 +666,7 @@ defmodule KilnCMS.Backups.RetentionTest do
         assert plan.delete == []
         assert plan.last_good.db != @b
         assert plan.holds.db == [@a, @b]
-        assert reasons(plan).keep[{@b, :db}] == :empty_sidecar
+        assert reasons(plan).keep[{@b, :db}] == :refused_sidecar
       end
     end
 
@@ -656,7 +676,7 @@ defmodule KilnCMS.Backups.RetentionTest do
       for run <- [refused_run([:media]), ok_run([:media])] do
         plan = plan(units, %{@a => ok_run([:media]), @b => run})
 
-        assert %{{@a, :media} => :newest_verified, {@b, :media} => :empty_sidecar} =
+        assert %{{@a, :media} => :newest_verified, {@b, :media} => :refused_sidecar} =
                  reasons(plan).keep
 
         # Cron calls neither the newer one complete nor needs to.
@@ -685,7 +705,7 @@ defmodule KilnCMS.Backups.RetentionTest do
       runs = %{@a => ok_run([:media], :imported), @b => refused_run([:db, :media])}
 
       # The row doesn't say which kind's sidecar it failed over.
-      assert %{keep: %{{@a, :media} => :newest_verified, {@b, :media} => :empty_sidecar}} =
+      assert %{keep: %{{@a, :media} => :newest_verified, {@b, :media} => :refused_sidecar}} =
                with_reasons(plan(units, runs))
 
       policy = %{
@@ -699,7 +719,7 @@ defmodule KilnCMS.Backups.RetentionTest do
 
     test "with nothing good beside it, it stays, and is not the last good" do
       plan = plan([db(@a, 60, @empty)], %{@a => refused_run([:db])})
-      assert %{keep: %{{@a, :db} => :empty_sidecar}, last_good: %{db: nil}} = with_reasons(plan)
+      assert %{keep: %{{@a, :db} => :refused_sidecar}, last_good: %{db: nil}} = with_reasons(plan)
       assert plan.delete == []
     end
   end

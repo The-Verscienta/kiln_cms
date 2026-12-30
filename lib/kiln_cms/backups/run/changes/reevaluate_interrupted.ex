@@ -17,20 +17,22 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
       and the importer's listing predates that deletion: rewriting would
       record deleted files as present.
 
-  ## An empty checksum sidecar (#4099)
+  ## An empty or malformed checksum sidecar (#4099)
 
   The action also takes two other moves of an `origin: :imported` row, and
   only these, judged on the row as locked like the first:
 
-    * `succeeded` to `failed` with the error
-      `KilnCMS.Backups.Run.empty_sidecar_error/0`: a sidecar of the backup is
-      0 bytes, so `scripts/restore.sh` refuses it;
-    * `failed` with exactly that error to `succeeded` with none: the sidecar
-      was repaired.
+    * `succeeded` to `failed` with one of
+      `KilnCMS.Backups.Run.refused_sidecar_errors/0`: a sidecar of the backup
+      is 0 bytes or malformed, so `scripts/restore.sh` refuses it;
+    * `failed` with exactly one of those errors to `succeeded` with none: the
+      sidecar was repaired.
 
   Neither may write `components`, `finished_at` or `artifacts`, so nothing the
   row records of its files, a `pruned` mark included, can be lost, and a mark
-  doesn't refuse them.
+  doesn't refuse them. One exception: the second may write `artifacts` that
+  hold every file of the row and at least one more, when a missing file was
+  brought back and nothing is marked `pruned`.
 
   Anything else is refused with `Ash.Error.Changes.StaleRecord` and nothing
   is written. On success the log gains one line saying why. `Normalize` runs
@@ -39,12 +41,11 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
   """
   use Ash.Resource.Change
 
-  alias KilnCMS.Backups.{Importer, Log, Run}
+  alias KilnCMS.Backups.{Artifact, Importer, Log, Run}
 
   @message "Re-evaluated: the stamp's .partial files are gone and its set is complete"
-  @finished_empty "Re-evaluated: the stamp's .partial files are gone, but a checksum sidecar is " <>
-                    "empty, so restore.sh refuses this backup"
-  @emptied "Judged again: a checksum sidecar of this backup is empty, so restore.sh refuses it"
+  @finished_refused "Re-evaluated: the stamp's .partial files are gone, but a checksum sidecar is "
+  @judged_refused "Judged again: a checksum sidecar of this backup is "
 
   @file_fields [:components, :finished_at, :artifacts]
 
@@ -71,34 +72,43 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
   defp verdict(run, changeset) do
     if interrupted?(run) do
       cond do
-        pruned?(run.artifacts) -> :stale
-        to_empty?(changeset) -> {:error, @finished_empty}
-        true -> {:info, @message}
+        pruned?(run.artifacts) ->
+          :stale
+
+        flaw = flaw(changeset) ->
+          {:error, @finished_refused <> flaw <> ", so restore.sh refuses this backup"}
+
+        true ->
+          {:info, @message}
       end
     else
       sidecar_verdict(run, changeset)
     end
   end
 
-  defp to_empty?(changeset),
-    do: Ash.Changeset.get_attribute(changeset, :error) == Run.empty_sidecar_error()
+  # What the write says is wrong with the sidecar, or `nil`.
+  defp flaw(changeset) do
+    empty = Run.empty_sidecar_error()
+    malformed = Run.malformed_sidecar_error()
+
+    case {Ash.Changeset.get_attribute(changeset, :status),
+          Ash.Changeset.get_attribute(changeset, :error)} do
+      {:failed, ^empty} -> "empty"
+      {:failed, ^malformed} -> "malformed"
+      _other -> nil
+    end
+  end
 
   defp sidecar_verdict(%{origin: :imported} = run, changeset) do
-    empty = Run.empty_sidecar_error()
-
-    to =
-      {Ash.Changeset.get_attribute(changeset, :status),
-       Ash.Changeset.get_attribute(changeset, :error)}
+    flaw = flaw(changeset)
 
     cond do
-      Enum.any?(@file_fields, &Ash.Changeset.changing_attribute?(changeset, &1)) ->
-        :stale
+      run.status == :succeeded and flaw != nil and not writes_files?(changeset) ->
+        {:error, @judged_refused <> flaw <> ", so restore.sh refuses it"}
 
-      run.status == :succeeded and to == {:failed, empty} ->
-        {:error, @emptied}
-
-      {run.status, run.error} == {:failed, empty} and to == {:succeeded, nil} ->
-        {:info, Run.repaired_sidecar_message()}
+      repair?(run, changeset) and
+          (not writes_files?(changeset) or only_adds_files?(run, changeset)) ->
+        {:info, Run.repaired_sidecar_message(run.error)}
 
       true ->
         :stale
@@ -106,6 +116,28 @@ defmodule KilnCMS.Backups.Run.Changes.ReevaluateInterrupted do
   end
 
   defp sidecar_verdict(_run, _changeset), do: :stale
+
+  defp repair?(run, changeset),
+    do:
+      run.status == :failed and run.error in Run.refused_sidecar_errors() and
+        to_succeeded?(changeset)
+
+  defp writes_files?(changeset),
+    do: Enum.any?(@file_fields, &Ash.Changeset.changing_attribute?(changeset, &1))
+
+  defp only_adds_files?(run, changeset) do
+    recorded = Artifact.file_names(run.artifacts)
+    written = Artifact.file_names(Ash.Changeset.get_attribute(changeset, :artifacts))
+
+    not Ash.Changeset.changing_attribute?(changeset, :components) and
+      not Ash.Changeset.changing_attribute?(changeset, :finished_at) and
+      not pruned?(run.artifacts) and recorded -- written == [] and written -- recorded != []
+  end
+
+  defp to_succeeded?(changeset),
+    do:
+      Ash.Changeset.get_attribute(changeset, :status) == :succeeded and
+        Ash.Changeset.get_attribute(changeset, :error) == nil
 
   defp interrupted?(run),
     do:

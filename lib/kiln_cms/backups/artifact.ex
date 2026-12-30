@@ -303,6 +303,10 @@ defmodule KilnCMS.Backups.Artifact do
       Enum.any?(names(artifact), &match?({:ok, %{encrypted?: true}}, parse_file(&1)))
   end
 
+  @doc "The names of every data file of `artifacts` (structs or maps, or `nil`)."
+  @spec file_names([t() | map()] | nil) :: [String.t()]
+  def file_names(artifacts), do: Enum.flat_map(artifacts || [], &names/1)
+
   # `files/1`, total: a map with neither parts nor a name has no names.
   defp names(%{parts: [_ | _]} = artifact), do: files(artifact)
   defp names(%{name: name}) when is_binary(name), do: [name]

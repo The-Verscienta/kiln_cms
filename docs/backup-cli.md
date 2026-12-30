@@ -758,9 +758,9 @@ failed before is tried again now. A stamp that still fails exits `1` with
 the code `import_failed`; the server log says why. `reevaluated` counts
 backups History recorded as Interrupted that turned out to have finished
 ([If the run finished after all](backups.md#if-the-run-finished-after-all)),
-and those whose status changed because their checksum sidecar is empty or was
-repaired
-([A backup with an empty checksum sidecar](backups.md#a-backup-with-an-empty-checksum-sidecar)).
+and those whose status changed because their checksum sidecar is empty or
+malformed, or was repaired
+([A backup with an empty or malformed checksum sidecar](backups.md#a-backup-with-an-empty-or-malformed-checksum-sidecar)).
 
 Without `--destinations`, `rescan` covers this host's backup directory only
 (`"scope": "local"` in its JSON). Every rescan is recorded in the

@@ -64,9 +64,10 @@ defmodule KilnCMS.Backups.Run do
   modified. The one exception is an imported row the importer recorded as
   "Interrupted" whose stamp later turned out complete (#2846): it is
   rewritten once, through `:reevaluate_interrupted`. The same action moves
-  an imported row between `succeeded` and `failed` ("empty checksum
-  sidecar", `empty_sidecar_error/0`) as the sidecar on disk is found empty
-  or repaired (#4099), and then writes nothing but the status and the error.
+  an imported row between `succeeded` and `failed`
+  (`refused_sidecar_errors/0`) as the sidecar on disk is found empty or
+  malformed, or repaired (#4099), and then writes nothing but the status and
+  the error.
 
   ## Rewrites of a finished row are locked (#2846)
 
@@ -188,17 +189,43 @@ defmodule KilnCMS.Backups.Run do
   @spec empty_sidecar_error() :: String.t()
   def empty_sidecar_error, do: @empty_sidecar_error
 
-  @repaired_sidecar_message "Judged again: the empty checksum sidecar was repaired. " <>
-                              "Its checksums were not compared with the files"
+  @malformed_sidecar_error "malformed checksum sidecar"
 
   @doc """
-  The log line of an imported run judged good again after its empty sidecar
-  was repaired (#4099). `KilnCMS.Backups.Retention` looks for it: nobody has
-  compared the new checksums with the data, so such a run never costs an older
-  backup its place.
+  What is wrong with an imported backup beside a `.sha256` that has content
+  `scripts/restore.sh` refuses: a line that is no checksum of a bare file name,
+  or not exactly the backup's files (`KilnCMS.Backups.Checksum.judge_sidecar/4`).
   """
-  @spec repaired_sidecar_message() :: String.t()
-  def repaired_sidecar_message, do: @repaired_sidecar_message
+  @spec malformed_sidecar_error() :: String.t()
+  def malformed_sidecar_error, do: @malformed_sidecar_error
+
+  @doc "Both errors of an imported run that failed over its checksum sidecar."
+  @spec refused_sidecar_errors() :: [String.t()]
+  def refused_sidecar_errors, do: [@empty_sidecar_error, @malformed_sidecar_error]
+
+  @repaired_sidecar_messages %{
+    @empty_sidecar_error =>
+      "Judged again: the empty checksum sidecar was repaired. " <>
+        "Its checksums were not compared with the files",
+    @malformed_sidecar_error =>
+      "Judged again: the malformed checksum sidecar was repaired. " <>
+        "Its checksums were not compared with the files"
+  }
+
+  @doc """
+  The log line of an imported run judged good again after the sidecar it
+  failed over, with `error`, was repaired (#4099).
+  """
+  @spec repaired_sidecar_message(String.t()) :: String.t()
+  def repaired_sidecar_message(error), do: Map.fetch!(@repaired_sidecar_messages, error)
+
+  @doc """
+  Every `repaired_sidecar_message/1`. `KilnCMS.Backups.Retention` looks for
+  them: nobody has compared the new checksums with the data, so such a run
+  never costs an older backup its place.
+  """
+  @spec repaired_sidecar_messages() :: [String.t()]
+  def repaired_sidecar_messages, do: Map.values(@repaired_sidecar_messages)
 
   actions do
     defaults [:read]
@@ -455,7 +482,7 @@ defmodule KilnCMS.Backups.Run do
     # origin, `started_at` or `keep_days`. The guard (still that Interrupted
     # row, no file of it marked pruned) and the log line are
     # `ReevaluateInterrupted`, on the row as locked. Also an imported row
-    # whose checksum sidecar was found empty, or repaired since (#4099): the
+    # whose checksum sidecar was found empty or malformed, or repaired since (#4099): the
     # guard then lets the status and the error change, and nothing else.
     update :reevaluate_interrupted do
       accept [:status, :error, :components, :finished_at, :artifacts]
@@ -667,7 +694,7 @@ defmodule KilnCMS.Backups.Run do
     # backup, it never writes the run itself. `note_resume_refused` (#2539) is
     # the worker saying on the row that a requested resume couldn't run.
     # `reevaluate_interrupted` (#2846) is the importer correcting its own
-    # Interrupted row, or one beside an empty checksum sidecar (#4099).
+    # Interrupted row, or one beside an empty or malformed checksum sidecar (#4099).
     policy action([
              :start,
              :skip,
