@@ -316,6 +316,67 @@ defmodule KilnCMS.Backups.Checksum do
     if parsed == [] or :error in parsed, do: {:error, :malformed}, else: {:ok, parsed}
   end
 
+  @max_judged_bytes 4 * 1024 * 1024
+
+  @doc """
+  What `scripts/restore.sh` makes of the sidecar at `path` beside a backup of
+  `kind`, where `sets` lists the file names of each data set it may belong to
+  (the plaintext one and an `.age` copy, say). Nothing is hashed.
+
+    * `:empty` - 0 bytes. Refused.
+    * `:malformed` - a line that isn't `<64 hex>  <file name>` (a path or a
+      blank line included), or not exactly the files of one of the sets.
+      Refused.
+    * `:sound` - it goes on to compare the checksums.
+    * `:unknown` - can't be told: gone, not a regular file, unreadable, over
+      4 MB, or changed while it was read. Never a reason to refuse.
+
+  The lines are judged as the script's `sidecar_well_formed` does. That is
+  stricter than `parse_sidecar/1` on blank lines and separators, and looser on
+  the digest's case. A file listed twice is refused for a dump only, as there.
+
+  With `seen` (`sidecar_signature/1`), a sidecar that changed since the caller
+  stat'ed it is `:unknown` too.
+  """
+  # sobelow_skip ["Traversal.FileModule"]
+  @spec judge_sidecar(Path.t(), :db | :media, [[String.t()]], tuple() | nil) ::
+          :empty | :malformed | :sound | :unknown
+  def judge_sidecar(path, kind, sets, seen \\ nil) do
+    with {:ok, %File.Stat{type: :regular, size: size} = stat} when size <= @max_judged_bytes <-
+           File.lstat(path, time: :posix),
+         true <- seen in [nil, sidecar_signature(stat)],
+         {:ok, contents} <- File.read(path),
+         {:ok, again} <- File.lstat(path, time: :posix),
+         true <- sidecar_signature(stat) == sidecar_signature(again) do
+      judge_contents(contents, kind, sets)
+    else
+      _untold -> :unknown
+    end
+  end
+
+  @doc "What changes in a file's `File.Stat` when the file is written or replaced."
+  @spec sidecar_signature(File.Stat.t()) :: tuple()
+  def sidecar_signature(%File.Stat{} = stat),
+    do: {stat.inode, stat.size, stat.mtime, stat.ctime}
+
+  defp judge_contents("", _kind, _sets), do: :empty
+
+  defp judge_contents(contents, kind, sets) do
+    lines = contents |> String.replace_suffix("\n", "") |> String.split("\n")
+    named = Enum.map(lines, &Regex.run(~r"\A[0-9a-fA-F]{64} [ *]([^/]+)\z", &1))
+
+    if nil not in named and
+         Enum.any?(
+           sets,
+           &(listed(kind, Enum.map(named, fn [_, name] -> name end)) == Enum.sort(&1))
+         ),
+       do: :sound,
+       else: :malformed
+  end
+
+  defp listed(:db, names), do: Enum.sort(names)
+  defp listed(:media, names), do: names |> Enum.uniq() |> Enum.sort()
+
   defp parse_line(line) do
     with [_, hex, name] <- Regex.run(~r/\A([0-9a-f]{64})  ?\*?(.+)\z/, line),
          true <- bare_name?(name) do

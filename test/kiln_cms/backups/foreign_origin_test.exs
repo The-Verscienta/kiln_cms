@@ -190,9 +190,9 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
   end
 
   describe "local retention" do
-    defp put_old!(dir, name, days) do
+    defp put_old!(dir, name, days, content \\ "x") do
       path = Path.join([dir, "db", name])
-      File.write!(path, "x")
+      File.write!(path, content)
       File.touch!(path, System.os_time(:second) - days * 86_400)
     end
 
@@ -208,7 +208,8 @@ defmodule KilnCMS.Backups.ForeignOriginTest do
 
       for stamp <- [older, found] do
         put_old!(dir, "kiln-db-#{stamp}.dump", 400)
-        put_old!(dir, Artifact.sidecar_name(:db, stamp), 400)
+        line = "#{String.duplicate("a", 64)}  kiln-db-#{stamp}.dump\n"
+        put_old!(dir, Artifact.sidecar_name(:db, stamp), 400, line)
       end
 
       foreign!(found)

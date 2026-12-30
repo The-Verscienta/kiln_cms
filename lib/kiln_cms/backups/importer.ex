@@ -22,7 +22,8 @@ defmodule KilnCMS.Backups.Importer do
   hashed or verified on import; a `sha256` is recorded only when the manifest
   or the stamp's checksum sidecar supplies one),
   `succeeded` unless a file is zero bytes (`failed`, "empty artifact") or a
-  checksum sidecar is (`failed`, "empty checksum sidecar", #4099, below).
+  checksum sidecar is empty or malformed (`failed`, "empty checksum sidecar"
+  or "malformed checksum sidecar", #4099, below).
   `started_at` is the stamp read as UTC; `finished_at` is the newest file's
   mtime. Components are inferred from the files. `keep_days` (#3113) is the
   `BACKUP_KEEP_DAYS` a covering manifest of cron's (`Manifest.cron?/1`)
@@ -49,9 +50,11 @@ defmodule KilnCMS.Backups.Importer do
     * **Bounded.** It lists two directories and stats the files of new stamps,
       and the checksum sidecars (at most two a stamp) of the imported ones
       still there (#4099); it never walks the tree or reads a backup's
-      contents, only a new or repaired stamp's checksum sidecar. A directory
+      contents, only its checksum sidecar: a new stamp's, and an imported
+      one's when it changed since this node last read it. A directory
       with thousands of backups costs one listing, those stats and one insert
-      per new stamp.
+      per new stamp, and on the first pass after a restart one small read per
+      sidecar.
     * **Total.** A missing directory is "nothing to import"; an unreadable one
       is `{:error, _}`. Nothing raises, so it is safe inside `start_async` and
       at the tail of the worker. A file named like an artifact that is a
@@ -131,33 +134,55 @@ defmodule KilnCMS.Backups.Importer do
   milliseconds between the two). Re-evaluations count as `reevaluated`,
   their failures as `failed`, and they share the #2417 backoff.
 
-  An Interrupted row whose set finished beside an empty sidecar is
-  re-evaluated like any other, to `failed`, "empty checksum sidecar", and
-  from then on is judged as below.
+  An Interrupted row whose set finished beside an empty or malformed sidecar
+  is re-evaluated like any other, to `failed` with that error, and from then
+  on is judged as below.
 
-  ## An empty checksum sidecar (#4099)
+  ## An empty or malformed checksum sidecar (#4099)
 
   `scripts/restore.sh` refuses a dump, a single media archive and a part set
   beside a 0-byte `.sha256`, so a stamp with one (of a kind it has a file of)
   is `failed`, "empty checksum sidecar", a covering manifest that says ok
-  included. A MISSING sidecar is another matter and unchanged: `restore.sh`
-  warns and goes on for a dump or a single archive, and refuses parts.
+  included. It refuses one with content too, when a line isn't
+  `<64 hex>  <file name>` (a path, a blank line) or the lines don't name
+  exactly the files there: `failed`, "malformed checksum sidecar"
+  (`Checksum.judge_sidecar/4`). A MISSING sidecar is another matter and
+  unchanged: `restore.sh` warns and goes on for a dump or a single archive,
+  and refuses parts. One that can't be judged (unreadable, not a regular file,
+  over 4 MB) changes nothing.
 
-  Rows recorded before this, and sidecars emptied or repaired later, are
-  judged again on each pass, from the sidecars' stats:
+  Rows recorded before this, and sidecars damaged or repaired later, are
+  judged again on each pass:
 
-    * a `succeeded` imported row whose sidecar is empty becomes `failed` with
-      that error. A sidecar emptied in the last 10 minutes is left for a
-      later pass: `sha256sum … > <sidecar>` leaves it empty while it hashes;
-    * a row `failed` with exactly that error becomes `succeeded` again once
-      its stamp has no `.partial`, a finished file for every component, would
-      import as good now, and each sidecar still there is 10 minutes old,
-      well formed, and lists exactly the files present, as `restore.sh`
-      requires. Until all of that holds it stays as it is.
+    * a `succeeded` imported row whose sidecar is empty or malformed becomes
+      `failed` with that error. A sidecar changed in the last 10 minutes is
+      left for a later pass: `sha256sum … > <sidecar>` leaves it empty, then
+      part-filled, while it hashes (a new stamp without a covering manifest
+      waits for the same reason);
+    * a row `failed` with exactly one of those errors becomes `succeeded`
+      again once its stamp has no `.partial`, a finished file for every
+      component, would import as good now, and each sidecar still there is 10
+      minutes old, well formed, and lists exactly the files present, as
+      `restore.sh` requires. Until all of that holds it stays as it is, its
+      error included.
+
+  Every such sidecar is stat'ed on each pass, but read only when its inode,
+  size, mtime or ctime, or the names of the files beside it, changed since
+  this node last read it. What was read is kept in `:persistent_term`, for the
+  sidecars of the last directory imported, and lost on a restart, after which
+  each is read once more. It is not stored on the row: that would take a write
+  to every imported row, and another node may see other files.
+
+  Parts with a gap are not judged by what the sidecar lists: that is what a
+  set being deleted looks like.
 
   Both go through `Backups.reevaluate_interrupted_run/3`, which locks the row
   and lets only its status and error change (and adds a log line), so its
-  artifacts keep what retention and a manifest recorded on them. Only
+  artifacts keep what retention and a manifest recorded on them. The one
+  exception is a repair that brought back a file the row never recorded (a
+  part the sidecar listed and the import didn't find): its artifacts are then
+  recorded anew, unless one is marked pruned. A repair without a file the row
+  does record is none. Only
   `origin: :imported` rows are looked at; the application's own, and the sets
   a rescan found, never are. They count as `reevaluated` and share the #2417
   backoff.
@@ -165,7 +190,7 @@ defmodule KilnCMS.Backups.Importer do
   `kiln-<kind>-<stamp>.sha256` sidecars are not artifacts and never make a run
   by themselves, but are accounted for by their stamp: a well-formed one
   (`Checksum.parse_sidecar/1`) supplies the per-file `sha256` of the imported
-  artifact; a malformed or oversized one is ignored with a warning.
+  artifact; from a malformed or oversized one none is taken, with a warning.
 
   Separate cron entries (`backup.sh db`, then `backup.sh media`) have different
   stamps, so they become two runs.
@@ -214,6 +239,10 @@ defmodule KilnCMS.Backups.Importer do
   # The import backoff (#2417): `%{{dir, stamp} => %{failures, retry_at,
   # first_error}}`, `retry_at` in Unix milliseconds.
   @failures {__MODULE__, :failures}
+
+  # What the last pass read in the sidecars of the imported rows (#4099):
+  # `{dir, %{name => {signature, verdict}}}`.
+  @sidecars {__MODULE__, :sidecars}
   @first_backoff_ms :timer.minutes(15)
   @max_backoff_ms :timer.hours(6)
   @max_failures 500
@@ -238,7 +267,7 @@ defmodule KilnCMS.Backups.Importer do
   errored, `deferred` stamps whose write failed before and whose backoff has
   not run out (not attempted, see the moduledoc), `reevaluated` Interrupted
   rows rewritten because their stamp finished after all (#2846), and imported rows
-  whose checksum sidecar was found empty or repaired (#4099) — or
+  whose checksum sidecar was found empty or malformed, or repaired (#4099) — or
   `{:error, reason}` when the directory cannot be listed or the runs cannot
   be read.
   """
@@ -283,11 +312,21 @@ defmodule KilnCMS.Backups.Importer do
   end
 
   @doc false
+  # Forgets what was read in the sidecars, as a restart does. For tests.
+  @spec reset_sidecars() :: :ok
+  def reset_sidecars do
+    if :persistent_term.get(@sidecars, nil), do: :persistent_term.erase(@sidecars)
+    :ok
+  end
+
+  @doc false
   # Test seams, each defaulting to the real thing: `:list` (`list/1`; a test
   # passes one that changes the directory between the listing and the stat),
   # `:import` (the write, `attrs -> {:ok, _} | {:error, _}`), `:now_ms`
-  # (the backoff's clock, Unix milliseconds) and `:reevaluate` (the
-  # re-evaluation's write, `(run, attrs) -> {:ok, _} | {:error, _}`).
+  # (the backoff's clock, Unix milliseconds), `:reevaluate` (the
+  # re-evaluation's write, `(run, attrs) -> {:ok, _} | {:error, _}`) and
+  # `:judge` (`Checksum.judge_sidecar/4`, the read of an imported row's
+  # sidecar).
   @spec run(Path.t(), keyword()) :: {:ok, summary()} | {:error, term()}
   def run(dir, opts \\ []) do
     reconcile_stale_runs()
@@ -333,7 +372,7 @@ defmodule KilnCMS.Backups.Importer do
     end
   end
 
-  # The imported rows an empty or a repaired sidecar can change (#4099), with
+  # The imported rows a refused or a repaired sidecar can change (#4099), with
   # their files still listed. Narrow: a history of thousands is read on every
   # pass, and the few that change are read again whole.
   defp sidecar_rows({files, _partials, _sidecars}) do
@@ -344,7 +383,7 @@ defmodule KilnCMS.Backups.Importer do
                stamp: [in: Map.keys(files)],
                or: [
                  [status: :succeeded],
-                 [status: :failed, error: Run.empty_sidecar_error()]
+                 [status: :failed, error: [in: Run.refused_sidecar_errors()]]
                ]
              ],
              select: [:id, :stamp, :status, :components],
@@ -411,6 +450,7 @@ defmodule KilnCMS.Backups.Importer do
       new
       |> Enum.map(&entry(dir, &1, Map.get(files, &1, []), Map.get(partials, &1, [])))
       |> Enum.reject(&(&1.files == [] and &1.partials == []))
+      |> Enum.map(&Map.put(&1, :sidecars, look(&1.stamp, &1.files, dir, sidecars)))
       |> Enum.map(&Map.put(&1, :state, settle(&1, covered, now)))
       |> Enum.split_with(&(&1.state != :pending))
 
@@ -443,15 +483,20 @@ defmodule KilnCMS.Backups.Importer do
           result != :skip,
           do: {run.stamp, result}
 
-    # #4099: the imported rows whose sidecar is empty, or was repaired.
+    # #4099: the imported rows whose sidecar is refused, or was repaired.
+    looks = look_again(rows.judged, files, context, opts)
+
     {side_deferred, side_due} =
       rows.judged
-      |> Enum.map(&{&1, sidecar_verdict(&1, files, partials, context)})
+      |> Enum.map(&{&1, sidecar_verdict(&1, looks[&1.stamp], files, partials, context)})
       |> Enum.reject(fn {_run, verdict} -> verdict == :keep end)
       |> Enum.split_with(fn {run, _verdict} -> deferred?(failures, dir, run.stamp, now_ms) end)
 
     side_results =
-      for {run, verdict} <- side_due, do: {run.stamp, rejudge(run, verdict, reevaluate)}
+      for {run, verdict} <- side_due,
+          result = rejudge(run, verdict, reevaluate),
+          result != :skip,
+          do: {run.stamp, result}
 
     re_results = re_results ++ side_results
     side_stamps = Enum.map(side_due ++ side_deferred, fn {run, _verdict} -> run.stamp end)
@@ -488,9 +533,11 @@ defmodule KilnCMS.Backups.Importer do
   defp reevaluate_one(run, names, context, reevaluate) do
     %{dir: dir, manifest: manifest, covered: covered, sidecars: sidecars, now: now} = context
     entry = dir |> entry(run.stamp, names, []) |> Map.put(:state, :ready)
+    entry = Map.put(entry, :sidecars, look(run.stamp, entry.files, dir, sidecars))
     manifest = if MapSet.member?(covered, run.stamp), do: manifest
 
     if length(entry.files) == length(names) and old_enough?(entry.files, now) and
+         (manifest != nil or not being_written?(entry.sidecars, now)) and
          complete?(entry, run.components, manifest, sidecars) do
       attrs =
         entry
@@ -503,92 +550,195 @@ defmodule KilnCMS.Backups.Importer do
     end
   end
 
-  # What an imported row should become (#4099): `:empty`, `:repaired`, or
-  # `:keep` for no change.
-  defp sidecar_verdict(%{status: :succeeded} = run, files, _partials, context) do
-    now = context.now
-    emptied = files |> Map.fetch!(run.stamp) |> kinds() |> empty_sidecars(run.stamp, context)
+  # What an imported row should become (#4099): `{:refused, error}`,
+  # `{:repaired, artifacts}` (those on disk now), or `:keep` for no change.
+  defp sidecar_verdict(%{status: :succeeded}, looks, _files, _partials, %{now: now}) do
+    # Written just now: perhaps still being written.
+    case sidecar_error(Enum.reject(looks, &fresh?(&1, now))) do
+      nil -> :keep
+      error -> {:refused, error}
+    end
+  end
 
-    # Emptied just now: perhaps still being written.
-    if Enum.any?(emptied, &(&1 <= now - div(@settle_ms, 1000) or &1 > now + @future_slack_s)),
-      do: :empty,
+  defp sidecar_verdict(%{status: :failed} = run, looks, files, partials, context) do
+    names = Map.fetch!(files, run.stamp)
+
+    if reevaluable?(run, files, partials) and repaired?(run, looks, names, context),
+      do: {:repaired, files_attrs(run, names, context)},
       else: :keep
   end
 
-  defp sidecar_verdict(%{status: :failed} = run, files, partials, context) do
-    names = Map.fetch!(files, run.stamp)
-
-    if reevaluable?(run, files, partials) and repaired?(run, names, context),
-      do: :repaired,
-      else: :keep
+  # The artifacts importing the stamp now would record, of the row's own kinds.
+  defp files_attrs(run, names, %{dir: dir, sidecars: sidecars, now: now} = context) do
+    entry = dir |> entry(run.stamp, names, []) |> Map.merge(%{sidecars: [], state: :ready})
+    attrs = run_attrs(entry, context.manifest, context.covered, dir, sidecars, now)
+    Enum.filter(attrs.artifacts, &(&1.kind in run.components))
   end
 
   # Importing the stamp now would record it as good, for every component of
   # the row, and `restore.sh` would take the sidecars there are.
-  defp repaired?(run, names, %{dir: dir, sidecars: sidecars, now: now} = context) do
-    entry = entry(dir, run.stamp, names, [])
+  defp repaired?(run, looks, names, %{dir: dir, sidecars: sidecars, now: now} = context) do
+    entry = dir |> entry(run.stamp, names, []) |> Map.put(:sidecars, looks)
     manifest = if MapSet.member?(context.covered, run.stamp), do: context.manifest
 
     length(entry.files) == length(names) and old_enough?(entry.files, now) and
       run.components -- kinds(names) == [] and
-      outcome(false, manifest, problem(entry, dir, sidecars)) == {:succeeded, nil} and
-      Enum.all?(beside(kinds(names), run.stamp, sidecars), &sound_sidecar?(&1, names, context))
+      outcome(false, manifest, problem(entry, sidecars)) == {:succeeded, nil} and
+      Enum.all?(looks, &(&1.verdict == :sound and old_enough?([&1], now)))
   end
 
-  # As `restore.sh` wants it: `sidecar_well_formed`, line for line (stricter
-  # than `Checksum.parse_sidecar/1` on blank lines and separators, looser on
-  # case), and listing exactly the kind's files.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp sound_sidecar?({kind, name}, names, %{dir: dir, now: now}) do
-    path = Path.join([dir, Artifact.subdir(kind), name])
+  # The sidecars of the kinds the stamp has a file of, each with what
+  # `restore.sh` makes of it (`Checksum.judge_sidecar/4`):
+  # `[%{mtime, verdict}]`. One listed but not a regular file, or that can't be
+  # stat'ed, is `:unknown`: no reason to refuse, and no repair either.
+  defp look(stamp, files, dir, sidecars) do
+    named = Enum.map(files, &{&1.kind, &1.name, &1.part})
+    for {seen, sets} <- seen(stamp, named, dir, sidecars), do: judge(seen, sets, &judge_file/4)
+  end
 
-    with {:ok, %File.Stat{type: :regular, size: size, mtime: mtime}}
-         when size <= @max_sidecar_bytes <- File.lstat(path, time: :posix),
-         true <- old_enough?([%{mtime: mtime}], now),
-         {:ok, contents} <- File.read(path),
-         [_ | _] = listed <- listed_files(contents) do
-      Enum.sort(listed) == Enum.sort(for {^kind, file, _part} <- names, do: file)
-    else
-      _not_yet -> false
+  # `look/4` for the imported rows, on every pass: `%{stamp => looks}`. A
+  # sidecar is stat'ed each time, and read only when it or the names beside it
+  # changed since this node last read it. The table holds this directory's
+  # sidecars only, and is written only when it changed.
+  defp look_again(runs, files, %{dir: dir, sidecars: sidecars, now: now}, opts) do
+    judge = Keyword.get(opts, :judge, &judge_file/4)
+    known = known_sidecars(dir)
+
+    looks =
+      Map.new(runs, fn %{stamp: stamp} ->
+        seen = seen(stamp, Map.fetch!(files, stamp), dir, sidecars)
+        {stamp, Enum.map(seen, &recall_or_judge(&1, known, judge))}
+      end)
+
+    # `:unknown` is asked again: a file that couldn't be read may be next time.
+    # So is a fresh one: times are in whole seconds, so a second write within
+    # the same one, of the same size, wouldn't show.
+    now_known =
+      for {_stamp, looks} <- looks,
+          %{verdict: verdict} = look when verdict != :unknown <- looks,
+          not fresh?(look, now),
+          into: %{},
+          do: {look.name, {look.signature, verdict}}
+
+    cond do
+      now_known == known -> :ok
+      now_known == %{} -> reset_sidecars()
+      true -> :persistent_term.put(@sidecars, {dir, now_known})
+    end
+
+    looks
+  end
+
+  defp known_sidecars(dir) do
+    case :persistent_term.get(@sidecars, nil) do
+      {^dir, known} -> known
+      _other -> %{}
     end
   end
 
-  # The names a well-formed sidecar lists, or `[]`.
-  defp listed_files(contents) do
-    lines = contents |> String.replace_suffix("\n", "") |> String.split("\n")
-    named = Enum.map(lines, &Regex.run(~r"\A[0-9a-fA-F]{64} [ *]([^/]+)\z", &1))
-
-    if nil in named, do: [], else: Enum.map(named, &List.last/1)
+  defp recall_or_judge({%{signature: signature} = seen, sets}, known, judge) do
+    case known[seen.name] do
+      {^signature, verdict} -> Map.put(seen, :verdict, verdict)
+      _unread -> judge(seen, sets, judge)
+    end
   end
 
-  # The whole row, read for this write; the action judges it again, locked.
-  defp rejudge(%{stamp: stamp}, verdict, reevaluate) do
-    attrs =
-      case verdict do
-        :empty -> %{status: :failed, error: Run.empty_sidecar_error()}
-        :repaired -> %{status: :succeeded, error: nil}
-      end
+  # `{%{name, kind, path, mtime, signature}, sets}` of those sidecars, unread.
+  # The signature takes in the names beside it, which the verdict depends on.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp seen(stamp, names, dir, sidecars) do
+    for {kind, name} <- beside(kinds(names), stamp, sidecars) do
+      path = Path.join([dir, Artifact.subdir(kind), name])
+      seen = %{name: name, kind: kind, path: path, mtime: 0, file: nil, signature: nil}
+      sets = data_sets(kind, names)
 
-    case Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error) do
-      {:ok, run} -> run |> reevaluate.(attrs) |> reevaluated()
+      case File.lstat(path, time: :posix) do
+        {:ok, %File.Stat{type: :regular} = stat} ->
+          file = Checksum.sidecar_signature(stat)
+          signature = {file, :crypto.hash(:sha256, :erlang.term_to_binary(sets))}
+          {%{seen | mtime: stat.mtime, file: file, signature: signature}, sets}
+
+        _other ->
+          {seen, sets}
+      end
+    end
+  end
+
+  defp judge(%{file: nil} = seen, _sets, _judge), do: Map.put(seen, :verdict, :unknown)
+
+  defp judge(seen, sets, judge),
+    do: Map.put(seen, :verdict, judge.(seen.path, seen.kind, sets, seen.file))
+
+  # Beside parts with a gap only an empty sidecar is refused: that is a set
+  # being deleted (parts go in order, the sidecar last) or one that says what
+  # is missing already.
+  defp judge_file(path, kind, sets, seen) do
+    case Checksum.judge_sidecar(path, kind, Enum.reject(sets, &(&1 == :gap)), seen) do
+      :malformed -> if :gap in sets, do: :unknown, else: :malformed
+      verdict -> verdict
+    end
+  end
+
+  # The names of each data set of `kind` the sidecar may belong to: the
+  # plaintext and the encrypted copy, a single archive and the parts. `:gap`
+  # for parts that don't run 1..N.
+  defp data_sets(kind, names) do
+    of_kind = for {^kind, name, part} <- names, do: %{kind: kind, name: name, part: part}
+
+    of_kind
+    |> Enum.group_by(&{Artifact.encrypted?(&1), is_integer(&1.part)})
+    |> Enum.map(fn {_set, files} ->
+      if set_problem(files, true), do: :gap, else: files |> Enum.map(& &1.name) |> Enum.sort()
+    end)
+  end
+
+  # The error of a stamp beside these sidecars, or `nil`.
+  defp sidecar_error(looks) do
+    verdicts = Enum.map(looks, & &1.verdict)
+
+    cond do
+      :empty in verdicts -> Run.empty_sidecar_error()
+      :malformed in verdicts -> Run.malformed_sidecar_error()
+      true -> nil
+    end
+  end
+
+  # Whether a sidecar `restore.sh` refuses changed in the last 10 minutes:
+  # `sha256sum ... > <sidecar>` leaves it empty, then part-filled, as it hashes.
+  defp being_written?(looks, now),
+    do: Enum.any?(looks, &(&1.verdict in [:empty, :malformed] and fresh?(&1, now)))
+
+  # One dated in the future is no newer for it.
+  defp fresh?(%{mtime: mtime} = look, now),
+    do: not old_enough?([look], now) and mtime <= now + @future_slack_s
+
+  # The whole row, read for this write; the action judges it again, locked.
+  # `:skip` for a repair without a file the row records: it would read as good
+  # with that file missing.
+  defp rejudge(%{stamp: stamp}, verdict, reevaluate) do
+    with {:ok, run} <-
+           Backups.get_run_by_stamp(stamp, actor: Backups.system(), authorize_with: :error),
+         {:ok, attrs} <- rejudged(verdict, run) do
+      run |> reevaluate.(attrs) |> reevaluated()
+    else
+      :skip -> :skip
       {:error, error} -> {:error, cause(error)}
     end
   end
 
-  # Whether a sidecar of a kind the stamp has a file of is 0 bytes.
-  # `restore.sh` refuses a dump, a single archive and a part set beside one.
-  defp empty_sidecar?(%{stamp: stamp, files: files}, dir, sidecars) do
-    kinds = files |> Enum.map(& &1.kind) |> Enum.uniq()
-    empty_sidecars(kinds, stamp, %{dir: dir, sidecars: sidecars}) != []
-  end
+  defp rejudged({:refused, error}, _run), do: {:ok, %{status: :failed, error: error}}
 
-  # The mtimes of those sidecars.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp empty_sidecars(kinds, stamp, %{dir: dir, sidecars: sidecars}) do
-    for {kind, name} <- beside(kinds, stamp, sidecars),
-        {:ok, %File.Stat{type: :regular, size: 0, mtime: mtime}} <-
-          [File.lstat(Path.join([dir, Artifact.subdir(kind), name]), time: :posix)],
-        do: mtime
+  defp rejudged({:repaired, artifacts}, run) do
+    recorded = Artifact.file_names(run.artifacts)
+    found = Artifact.file_names(artifacts)
+    good = %{status: :succeeded, error: nil}
+
+    cond do
+      recorded -- found != [] -> :skip
+      # A file that was missing is back: the row must know it.
+      found -- recorded != [] -> {:ok, Map.put(good, :artifacts, artifacts)}
+      true -> {:ok, good}
+    end
   end
 
   defp beside(kinds, stamp, sidecars),
@@ -736,12 +886,15 @@ defmodule KilnCMS.Backups.Importer do
     cond do
       MapSet.member?(covered, stamp) -> :ready
       entry.vanished? -> :pending
-      not entry.held? -> if old_enough?(entry.files, now), do: :ready, else: :pending
+      not entry.held? -> if settled?(entry, now), do: :ready, else: :pending
       future?(entry, now) -> :pending
       now - newest(entry) >= @interrupted_after_s -> :interrupted
       true -> :pending
     end
   end
+
+  defp settled?(entry, now),
+    do: old_enough?(entry.files, now) and not being_written?(entry.sidecars, now)
 
   defp old_enough?(files, now), do: (now - newest_of(files)) * 1000 >= @settle_ms
 
@@ -788,7 +941,7 @@ defmodule KilnCMS.Backups.Importer do
     manifest = if MapSet.member?(covered, stamp), do: manifest
     interrupted? = entry.state == :interrupted
 
-    {status, error} = outcome(interrupted?, manifest, problem(entry, dir, sidecars))
+    {status, error} = outcome(interrupted?, manifest, problem(entry, sidecars))
 
     digests = digests(dir, stamp, sidecars)
 
@@ -832,12 +985,11 @@ defmodule KilnCMS.Backups.Importer do
 
   # What is wrong with a stamp's files, or `nil`, in the order and the words
   # of a rescan of the destinations (`KilnCMS.Backups.Rescan`).
-  defp problem(%{stamp: stamp, files: files} = entry, dir, sidecars) do
+  defp problem(%{stamp: stamp, files: files} = entry, sidecars) do
     cond do
       problem = set_problem(files, media_sidecar?(sidecars, stamp)) -> problem
       Enum.any?(files, &(&1.bytes == 0)) -> "empty artifact"
-      empty_sidecar?(entry, dir, sidecars) -> Run.empty_sidecar_error()
-      true -> nil
+      true -> sidecar_error(entry.sidecars)
     end
   end
 
@@ -914,7 +1066,7 @@ defmodule KilnCMS.Backups.Importer do
 
   # Whether the stamp has a media sidecar on disk (well-formed or not: its
   # presence is what tells a finished set from an interrupted one; an empty
-  # one is a problem of its own, `problem/3`).
+  # or malformed one is a problem of its own, `problem/2`).
   defp media_sidecar?(sidecars, stamp),
     do: sidecars |> Map.get(stamp, []) |> Enum.any?(&match?({:media, _}, &1))
 

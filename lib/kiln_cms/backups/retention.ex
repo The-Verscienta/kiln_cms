@@ -56,11 +56,12 @@ defmodule KilnCMS.Backups.Retention do
        (`scripts/restore.sh` refuses it, #4099), so it never takes the slot
        of rule 3 or 4, nor a place in rule 5, from an older good one. Nor
        does any unit of a run that is, or was before a repair, `failed` over
-       such a sidecar: the importer checks a new sidecar's form, but hashing the
+       such a sidecar or a malformed one, whose contents only the importer
+       reads: the importer checks a new sidecar's form, but hashing the
        data is not its job, and a wrong checksum is refused by `restore.sh` as
        well. The next good backup takes the slot instead. All of these,
        part sets included, are kept beside the good ones instead
-       (`:empty_sidecar`, or the keep count) for as long as they would have
+       (`:refused_sidecar`, or the keep count) for as long as they would have
        held that slot with the sidecar intact: the data is there, and the
        sidecar can be repaired.
     5. **Keep count.** A schedule with a `keep_count` of N holds, per kind it
@@ -134,8 +135,8 @@ defmodule KilnCMS.Backups.Retention do
   `BACKUP_KEEP_DAYS`, whatever rules 1 to 4 say of it today (a recovery
   point included), every unit of a foreign set (rule 1, #2225), and every
   unit of a stamp a pre-operation hold keeps (rule 1, #2228). Also, while an
-  empty checksum sidecar costs a unit a newest slot (#4099), the units
-  `backup.sh prune`, which doesn't look at that sidecar, would not keep by
+  empty or malformed checksum sidecar costs a unit a newest slot (#4099), the
+  units `backup.sh prune`, which doesn't look for that, would not keep by
   itself: the newest complete one, and the one that lost the
   newest-verified slot. `backup.sh prune` keeps a unit with a `.hold` in its own
   directory, as it does one with a `.good`; it has no schedules to work them
@@ -1380,7 +1381,7 @@ defmodule KilnCMS.Backups.Retention do
 
   # `%{kind => %{verified: stamp | nil, complete: stamp | nil, refused:
   # [stamp]}}` (`refused`: the units that would hold either slot but for an
-  # empty sidecar, `tiers/0`, so one never makes retention delete more), for every
+  # empty or malformed sidecar, `tiers/0`, so one never makes retention delete more), for every
   # kind among `units`, chosen among `candidates` only: a unit in flight (the
   # worker's own run, a cron run still writing) must not take the slot from the
   # last finished backup, and neither may a stamp that is no real instant or
@@ -1468,7 +1469,7 @@ defmodule KilnCMS.Backups.Retention do
   # chosen from by itself, so what it adds takes no place from a stricter one,
   # and is kept beside it:
   #
-  #   1. complete, and not of a run failed over an empty sidecar, now or
+  #   1. complete, and not of a run failed over an empty or malformed sidecar, now or
   #      before a repair (whose checksums nobody compared with the data);
   #   2. an empty sidecar beside a dump or a single archive aside, which is
   #      what `backup.sh prune` calls complete;
@@ -1482,15 +1483,15 @@ defmodule KilnCMS.Backups.Retention do
     ]
   end
 
-  # The importer found a sidecar of this run empty and has not judged it
+  # The importer found a sidecar of this run empty or malformed and has not judged it
   # repaired since. The row doesn't say which kind's.
   defp refused?(%{status: :failed, origin: :imported} = run),
-    do: Map.get(run, :error) == Run.empty_sidecar_error()
+    do: Map.get(run, :error) in Run.refused_sidecar_errors()
 
   defp refused?(_run), do: false
 
   defp repaired?(%{status: :succeeded, origin: :imported} = run),
-    do: Enum.any?(Map.get(run, :log) || [], &(&1.message == Run.repaired_sidecar_message()))
+    do: Enum.any?(Map.get(run, :log) || [], &(&1.message in Run.repaired_sidecar_messages()))
 
   defp repaired?(_run), do: false
 
@@ -1539,7 +1540,7 @@ defmodule KilnCMS.Backups.Retention do
   # A succeeded run whose artifact of this kind is verified (the app's own) or
   # merely present (imported: its `verified` is copied from a covering
   # manifest, if any, so it is not consulted). The unit must be complete.
-  # An imported run that failed over an empty sidecar alone (#4099) counts here
+  # An imported run that failed over an empty or malformed sidecar alone (#4099) counts here
   # as it did before, but only the looser `tiers/0` let its units in.
   defp good?(_unit, nil), do: false
 
@@ -1581,7 +1582,7 @@ defmodule KilnCMS.Backups.Retention do
         {:keep, entry(unit, {:keep_count, Map.fetch!(counted, {stamp, kind})})}
 
       stamp in newest.refused ->
-        {:keep, entry(unit, :empty_sidecar)}
+        {:keep, entry(unit, :refused_sidecar)}
 
       true ->
         {rule, days, _held?} = age_rule(unit, run, policy)
@@ -1680,8 +1681,8 @@ defmodule KilnCMS.Backups.Retention do
   # newest N of its own and the cron-made ones together ("keep more"). Only
   # good units count (complete, from a succeeded run, verified or imported),
   # not in flight, of a plausible stamp, and not a recovery point or held
-  # before an operation. Counted once per `tiers/0`: a unit an empty sidecar
-  # refuses (#4099) takes no good unit's place, and keeps the place it had.
+  # before an operation. Counted once per `tiers/0`: a unit whose sidecar
+  # is refused (#4099) takes no good unit's place, and keeps the place it had.
   defp keep_count_holds(units, runs, inventory, policy, now) do
     eligible =
       units

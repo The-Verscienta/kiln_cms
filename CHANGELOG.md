@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Fixed
+
+- **A cron backup beside a malformed checksum file was shown as good, although `restore.sh` refuses it.**
+  History now shows it as Failed, "malformed checksum sidecar", including ones already imported, and retention keeps an older good backup. If your own script writes paths into the `.sha256` files, that is every backup.
+  ([#4099](https://github.com/The-Verscienta/kiln_cms/issues/4099) · [long form](docs/changelog/unreleased.md#backup-malformed-sidecar))
+
 ## [1.19.0] - 2026-12-29
 
 Long form: [docs/changelog/v1.19.0.md](docs/changelog/v1.19.0.md) —

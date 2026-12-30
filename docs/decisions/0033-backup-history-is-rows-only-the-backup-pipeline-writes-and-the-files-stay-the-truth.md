@@ -230,6 +230,46 @@ compared with the data, which would mean reading a whole backup on an import, so
 retention never lets such a run take the place of an older good backup: it goes
 by the log line the repair leaves, and the next good backup takes the slot.
 
+## Amendment (2026-12-29, #4099): so does a malformed one
+
+`restore.sh` also refuses a sidecar with content: one with a line that isn't
+`<64 hex>  <file name>` (a path, a blank line), or that doesn't list exactly the
+backup's files. The importer only warned about those. They now fail the row the
+same way, with an error of their own, "malformed checksum sidecar", and
+everything in the amendment above holds for them: the moves
+`:reevaluate_interrupted` allows, the repair, and what retention keeps.
+`Checksum.judge_sidecar/4` is the one place that says what the script refuses,
+and a test runs the script's own checks against it.
+
+**An imported row is judged again without reading every sidecar on every pass.**
+Emptiness shows in a `stat`; a malformed line doesn't. Each pass still stats the
+sidecars of the imported rows, and reads one only when its inode, size, mtime or
+ctime, or the names of the files beside it, changed since that node last read
+it. What it read is kept in memory, so a restart costs one small read per
+sidecar. A column on the row was the alternative. It would have needed a
+migration and a write to every imported row, for something another node may see
+differently.
+
+**What can't be judged changes nothing.** A sidecar that is unreadable, not a
+regular file or over 4 MB, or that changed while it was read, leaves the row as
+it is, as a missing one does. Parts with a gap aren't compared with the
+sidecar's list, because that is what a set looks like while it is being deleted.
+A refused sidecar changed in the last 10 minutes waits, on a new stamp without a
+covering manifest too: a checksum tool leaves it empty, then part-filled, while
+it hashes.
+
+**One repair writes the artifacts.** A sidecar can list a part the import
+didn't find. When that part comes back, the row must know it, or a download and
+a verification would go by an incomplete list. The repair may then record the
+files anew, but only when every file of the row is among them and none is marked
+`pruned`. A repair that lacks a file the row records is refused, so rewriting
+the sidecar around a lost part doesn't make the backup good.
+
+**Mixed versions.** 1.19.0 reads the new error as any failed run: it never
+restores the row to `succeeded`, and its retention keeps such a run out of the
+last good backup, but lets it be the newest complete one, as it did before.
+Nothing in the schema changed.
+
 ## Amendment (2026-12-24, #3448): a re-send's outcomes are merged into the row, under the same lock
 
 `:record_resend` (#2949) was the one write to a finished row that still sent
