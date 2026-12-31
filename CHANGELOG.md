@@ -77,6 +77,10 @@ Every summary line below that was shortened links to its own entry there.
   Each of a clinic's locations can have its own address and hours. A removed plugin's values stay in their rows.
   ([long form](docs/changelog/unreleased.md#composite-sub-fields))
 
+- **The content list has an Unpublished changes view: published content edited since and not yet republished.**
+  Also a checkbox under **More filters**, to combine with the others.
+  ([long form](docs/changelog/unreleased.md#unpublished-changes-filter))
+
 ### Changed
 
 - **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**

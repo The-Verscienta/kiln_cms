@@ -5,8 +5,8 @@ defmodule KilnCMSWeb.EditorLive do
   publish/unpublish inline. Editor/admin only.
 
   The list filters on status, type, title, author, category, tag, locale, an
-  update-date range and review health, and sorts by update, publish date or
-  title (#1593). All of it lives in the URL (`KilnCMSWeb.EditorLive.Filters`),
+  update-date range, review health and unpublished changes, and sorts by update,
+  publish date or title (#1593). All of it lives in the URL (`KilnCMSWeb.EditorLive.Filters`),
   so a link, a refresh and the back button keep it. A filter can be saved as a
   named view (`KilnCMS.CMS.SavedView`) next to a few built-in ones.
   """
@@ -2533,6 +2533,18 @@ defmodule KilnCMSWeb.EditorLive do
                   />
                   {gettext("Only scheduled to publish")}
                 </label>
+                <label class="flex items-center gap-2 self-end pb-2 text-sm">
+                  <input type="hidden" name="unpublished_changes" value="" />
+                  <input
+                    id="content-unpublished-changes-filter"
+                    type="checkbox"
+                    name="unpublished_changes"
+                    value="1"
+                    checked={@filters["unpublished_changes"] == "1"}
+                    class="field-checkbox size-4"
+                  />
+                  {gettext("Only published with unpublished changes")}
+                </label>
                 <div
                   :if={@ff}
                   id="field-filters"
@@ -3372,7 +3384,7 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   # The facets behind "More filters" — counted on its button.
-  @panel_keys ~w(author category tag locale health reviewed consent_missing from to scheduled cf)
+  @panel_keys ~w(author category tag locale health reviewed consent_missing from to scheduled unpublished_changes cf)
 
   # The view on screen, if any: the first built-in or saved view whose filter
   # is exactly the current one. A lossy saved view matched its own stored URL
@@ -3453,7 +3465,7 @@ defmodule KilnCMSWeb.EditorLive do
 
     flat =
       for key <-
-            ~w(q status type author category tag locale health reviewed consent_missing from to scheduled),
+            ~w(q status type author category tag locale health reviewed consent_missing from to scheduled unpublished_changes),
           value = params[key],
           not is_nil(value),
           do: %{
@@ -3665,6 +3677,9 @@ defmodule KilnCMSWeb.EditorLive do
   defp chip_label("from", date, _assigns), do: gettext("Updated from %{date}", date: date)
   defp chip_label("to", date, _assigns), do: gettext("Updated until %{date}", date: date)
   defp chip_label("scheduled", _value, _assigns), do: gettext("Scheduled to publish")
+
+  defp chip_label("unpublished_changes", _value, _assigns),
+    do: gettext("Published with unpublished changes")
 
   # Humanized, localized labels for the status-filter <select> (#155). Accepts a
   # filter value string, including the "all" pseudo-state, or a workflow-state
