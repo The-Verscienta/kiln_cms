@@ -91,7 +91,7 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
           <%!-- After saving a schedule, nothing else says it exists (U-M4). --%>
           <span
             :if={@record.scheduled_at && @record.state in [:draft, :in_review]}
-            class="inline-flex items-center gap-1 text-xs text-base-content/60"
+            class="inline-flex items-center gap-1 text-xs text-base-content/70"
           >
             <.icon name="hero-clock" class="size-3.5" />
             {gettext("Publishes")}
@@ -103,7 +103,7 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
           </span>
           <span
             :if={@record.unpublish_at && @record.state == :published}
-            class="inline-flex items-center gap-1 text-xs text-base-content/60"
+            class="inline-flex items-center gap-1 text-xs text-base-content/70"
           >
             <.icon name="hero-clock" class="size-3.5" />
             {expiry_verb(@record.expiry_action)}
@@ -121,7 +121,7 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
                 this adds no per-keystroke walk of its own. --%>
           <span
             :if={@word_count > 0}
-            class="inline-flex items-center gap-1 text-xs text-base-content/60"
+            class="inline-flex items-center gap-1 text-xs text-base-content/70"
             title={gettext("Reading time is an estimate at %{wpm} words per minute.", wpm: @wpm)}
           >
             <.icon name="hero-book-open" class="size-3.5" />
@@ -302,7 +302,7 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
           {initials(e.name)}
         </span>
       </div>
-      <span class="text-xs text-base-content/60">{gettext("%{count} editing", count: @count)}</span>
+      <span class="text-xs text-base-content/70">{gettext("%{count} editing", count: @count)}</span>
     </div>
     """
   end

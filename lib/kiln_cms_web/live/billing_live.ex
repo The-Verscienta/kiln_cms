@@ -469,15 +469,15 @@ defmodule KilnCMSWeb.BillingLive do
 
           <dl class="mt-4 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
             <div class="flex justify-between gap-4 sm:block">
-              <dt class="text-base-content/60">{gettext("Provider")}</dt>
+              <dt class="text-base-content/70">{gettext("Provider")}</dt>
               <dd class="font-medium">{Phoenix.Naming.humanize(@settings.provider)}</dd>
             </div>
             <div class="flex justify-between gap-4 sm:block">
-              <dt class="text-base-content/60">{gettext("Account")}</dt>
+              <dt class="text-base-content/70">{gettext("Account")}</dt>
               <dd class="font-medium">{@settings.provider_account_id || gettext("unknown")}</dd>
             </div>
             <div class="flex justify-between gap-4 sm:block">
-              <dt class="text-base-content/60">{gettext("Last checked")}</dt>
+              <dt class="text-base-content/70">{gettext("Last checked")}</dt>
               <dd class="font-medium">
                 {(@settings.last_verified_at &&
                     Calendar.strftime(@settings.last_verified_at, "%Y-%m-%d %H:%M UTC")) ||
@@ -486,7 +486,7 @@ defmodule KilnCMSWeb.BillingLive do
             </div>
             <%= if @settings.verification_error do %>
               <div class="flex justify-between gap-4 sm:block">
-                <dt class="text-base-content/60">{gettext("Last error")}</dt>
+                <dt class="text-base-content/70">{gettext("Last error")}</dt>
                 <dd class="font-medium text-error">{@settings.verification_error}</dd>
               </div>
             <% end %>
@@ -548,7 +548,7 @@ defmodule KilnCMSWeb.BillingLive do
             </button>
           </div>
 
-          <p class="mt-2 text-xs text-base-content/60">{provider_hint(@selected[key])}</p>
+          <p class="mt-2 text-xs text-base-content/70">{provider_hint(@selected[key])}</p>
 
           <%= if Keys.writable?(@selected[key]) do %>
             <form id={"secret-#{key}"} phx-submit="store_secret" class="mt-4 space-y-3">
@@ -680,7 +680,7 @@ defmodule KilnCMSWeb.BillingLive do
             <%= if @editing_tier do %>
               <p class="text-sm text-base-content/70">
                 {gettext("Audience")}: <span class="font-medium">{@editing_tier.audience}</span>
-                <span class="block text-xs text-base-content/60">
+                <span class="block text-xs text-base-content/70">
                   {gettext(
                     "A tier's audience can't change — existing members would keep an entitlement nothing would revoke. Retire this tier and create a new one instead."
                   )}

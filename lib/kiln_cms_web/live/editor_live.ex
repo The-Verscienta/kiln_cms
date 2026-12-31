@@ -2039,7 +2039,7 @@ defmodule KilnCMSWeb.EditorLive do
       <div class="space-y-6">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">{gettext("Content")}</h1>
-          <p class="mt-1 text-sm text-base-content/60">
+          <p class="mt-1 text-sm text-base-content/70">
             {gettext("Pages, posts and custom types across your site.")}
           </p>
         </div>
@@ -2175,7 +2175,7 @@ defmodule KilnCMSWeb.EditorLive do
             :if={@active_saved_view && MapSet.member?(@manageable_views, @active_saved_view.id)}
             class="flex flex-wrap items-center gap-2 text-sm"
           >
-            <span class="text-base-content/60">
+            <span class="text-base-content/70">
               {if @active_saved_view.shared,
                 do: gettext("Shared view, listed for every editor on this site."),
                 else: gettext("Your view. Only you can see it.")}
@@ -2620,7 +2620,7 @@ defmodule KilnCMSWeb.EditorLive do
                 <p
                   :if={@column_options == [] and is_nil(@column_type) and length(@content_types) > 1}
                   id="field-filters-hint"
-                  class="text-sm text-base-content/60 sm:col-span-2 lg:col-span-4"
+                  class="text-sm text-base-content/70 sm:col-span-2 lg:col-span-4"
                 >
                   {gettext("Choose a content type to filter by its fields.")}
                 </p>
@@ -2713,7 +2713,7 @@ defmodule KilnCMSWeb.EditorLive do
             >
               {gettext("%{count} selected", count: @selected_count)}
             </span>
-            <span class="text-sm text-base-content/60" role="status" id="content-count">
+            <span class="text-sm text-base-content/70" role="status" id="content-count">
               <%= if @total_capped? do %>
                 {gettext("%{count}+ items", count: @total)}
               <% else %>
@@ -2776,7 +2776,7 @@ defmodule KilnCMSWeb.EditorLive do
               <span
                 :if={@export? and @export_ids_too_many?}
                 id="bulk-export-limit"
-                class="self-center text-xs text-base-content/60"
+                class="self-center text-xs text-base-content/70"
               >
                 {gettext("Select at most %{max} rows to export.", max: ListScope.max_ids())}
               </span>
@@ -2828,7 +2828,7 @@ defmodule KilnCMSWeb.EditorLive do
                 >
                   <input type="hidden" name="type" value={type_value(@column_type)} />
                   <input type="hidden" name="columns[]" value="" />
-                  <p class="text-xs text-base-content/60">
+                  <p class="text-xs text-base-content/70">
                     {gettext("Show fields on each row. Pick up to %{count}; the first %{shown} show.",
                       count: ListFields.max_stored(),
                       shown: ListFields.max_shown()
@@ -2859,7 +2859,7 @@ defmodule KilnCMSWeb.EditorLive do
             <span
               :if={is_nil(@column_type)}
               id="content-columns-hint"
-              class={["text-xs text-base-content/60", @selected_count == 0 && "ml-auto"]}
+              class={["text-xs text-base-content/70", @selected_count == 0 && "ml-auto"]}
             >
               {gettext("Choose a content type to show its fields as columns.")}
             </span>
@@ -2916,7 +2916,7 @@ defmodule KilnCMSWeb.EditorLive do
                       {gettext("Export %{count} matching", count: count)}
                   <% end %>
                 </p>
-                <p class="text-xs text-base-content/60">
+                <p class="text-xs text-base-content/70">
                   {gettext("Exports the columns shown in the list.")}
                 </p>
                 <label
@@ -3060,13 +3060,13 @@ defmodule KilnCMSWeb.EditorLive do
                 published={record.state == :published}
                 translated={translated?(@translated, kind, record.slug)}
                 scheduled={scheduled?(record)}
-                class="text-base-content/50"
+                class="text-base-content/70"
               />
               <div class="min-w-0 flex-1">
                 <div class="flex min-w-0 items-center gap-2">
                   <.link
                     navigate={edit_path(kind, record.id)}
-                    class="truncate font-medium hover:text-primary-ink hover:underline"
+                    class="truncate font-medium hover:text-primary-ink hover:underline pointer-coarse:py-2.5"
                   >
                     {record.title}
                   </.link>
@@ -3074,7 +3074,7 @@ defmodule KilnCMSWeb.EditorLive do
                     {Map.get(@type_labels, to_string(kind), kind)}
                   </.badge>
                 </div>
-                <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/70">
                   <span class="max-w-full truncate font-mono text-[0.7rem]">/{record.slug}</span>
                   <span
                     :if={@author_names[record.author_id]}
@@ -3161,7 +3161,7 @@ defmodule KilnCMSWeb.EditorLive do
                   class="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs"
                 >
                   <div :for={column <- @columns} class="flex min-w-0 max-w-full gap-1">
-                    <dt class="shrink-0 text-base-content/60">{column.label || column.name}</dt>
+                    <dt class="shrink-0 text-base-content/70">{column.label || column.name}</dt>
                     <dd class="truncate">{FieldCells.cell(@column_labels, column, fields)}</dd>
                   </div>
                 </dl>

@@ -32,7 +32,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorHistoryComponent do
               <span class="font-mono text-xs font-semibold uppercase">{cov.locale}</span>
               <span
                 :if={cov.record && cov.record.id == @record.id}
-                class="text-xs text-base-content/50"
+                class="text-xs text-base-content/70"
               >
                 {gettext("(this one)")}
               </span>
@@ -75,11 +75,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorHistoryComponent do
       </.inspector_section>
 
       <.inspector_section title={gettext("Version history (%{count})", count: length(@versions))}>
-        <p :if={@versions == []} class="text-sm text-base-content/60">
+        <p :if={@versions == []} class="text-sm text-base-content/70">
           {gettext("No saved versions yet.")}
         </p>
         <div :if={@versions != []}>
-          <p class="mb-2 text-xs text-base-content/60">
+          <p class="mb-2 text-xs text-base-content/70">
             {gettext("Select two to see what changed between them.")}
           </p>
           <ul class="space-y-2">

@@ -656,7 +656,7 @@ defmodule KilnCMSWeb.AccountLive do
                     <p class="font-medium">
                       {(membership.tier && membership.tier.name) || gettext("Membership")}
                     </p>
-                    <p :if={period_line(membership)} class="text-sm text-base-content/60">
+                    <p :if={period_line(membership)} class="text-sm text-base-content/70">
                       {period_line(membership)}
                     </p>
                   </div>

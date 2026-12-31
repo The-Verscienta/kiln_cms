@@ -863,7 +863,7 @@ defmodule KilnCMSWeb.InContextEditLive do
               <span
                 data-drag-handle
                 aria-label={gettext("Drag to reorder")}
-                class="cursor-grab active:cursor-grabbing text-base-content/40 hover:text-base-content/70"
+                class="cursor-grab active:cursor-grabbing text-base-content/70 hover:text-base-content"
               >
                 <.icon name="hero-bars-3" class="size-5" />
               </span>
@@ -875,7 +875,7 @@ defmodule KilnCMSWeb.InContextEditLive do
                   phx-value-dir="up"
                   disabled={block.index == 0}
                   aria-label={gettext("Move block up")}
-                  class="text-base-content/40 hover:text-base-content/70 disabled:opacity-30"
+                  class="text-base-content/70 hover:text-base-content disabled:opacity-30"
                 >
                   <.icon name="hero-chevron-up" class="size-4" />
                 </button>
@@ -886,7 +886,7 @@ defmodule KilnCMSWeb.InContextEditLive do
                   phx-value-dir="down"
                   disabled={block.index == length(@blocks) - 1}
                   aria-label={gettext("Move block down")}
-                  class="text-base-content/40 hover:text-base-content/70 disabled:opacity-30"
+                  class="text-base-content/70 hover:text-base-content disabled:opacity-30"
                 >
                   <.icon name="hero-chevron-down" class="size-4" />
                 </button>
@@ -898,7 +898,7 @@ defmodule KilnCMSWeb.InContextEditLive do
                 phx-value-id={block.id}
                 aria-label={gettext("Remove this new block")}
                 title={gettext("Remove this new block")}
-                class="text-base-content/40 hover:text-error"
+                class="text-base-content/70 hover:text-error"
               >
                 <.icon name="hero-trash" class="size-4" />
               </button>
@@ -960,7 +960,7 @@ defmodule KilnCMSWeb.InContextEditLive do
         <span
           id="in-context-save-state"
           data-state={@save_state}
-          class="text-xs text-base-content/60"
+          class="text-xs text-base-content/70"
         >
           {save_label(@save_state)}
         </span>
@@ -1043,7 +1043,7 @@ defmodule KilnCMSWeb.InContextEditLive do
       phx-key="Escape"
       class="not-prose mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-base-content/15 bg-base-100 p-2 text-sm shadow-sm"
     >
-      <span class="px-1 text-base-content/60">{gettext("Add:")}</span>
+      <span class="px-1 text-base-content/70">{gettext("Add:")}</span>
       <button
         :for={{type, label, icon} <- add_choices()}
         type="button"
@@ -1064,7 +1064,7 @@ defmodule KilnCMSWeb.InContextEditLive do
         type="button"
         phx-click="close_add"
         aria-label={gettext("Close")}
-        class="ml-auto text-base-content/50 hover:text-base-content"
+        class="ml-auto text-base-content/70 hover:text-base-content"
       >
         <.icon name="hero-x-mark" class="size-4" />
       </button>
@@ -1096,7 +1096,7 @@ defmodule KilnCMSWeb.InContextEditLive do
           if(@prominent,
             do:
               "w-full justify-center border border-dashed border-base-content/25 px-3 py-2 text-base-content/70 hover:border-primary/60 hover:text-base-content",
-            else: "bg-base-100 px-1.5 py-0.5 text-base-content/50 shadow-sm hover:text-base-content"
+            else: "bg-base-100 px-1.5 py-0.5 text-base-content/70 shadow-sm hover:text-base-content"
           )
         ]}
       >
@@ -1131,7 +1131,7 @@ defmodule KilnCMSWeb.InContextEditLive do
         aria-label={gettext("Edit heading")}
         data-kiln-block-id={@block.id}
         data-placeholder={gettext("Type a heading")}
-        class="min-h-[1.5em] outline-none focus:ring-2 focus:ring-primary/40 focus:ring-offset-2 empty:before:text-base-content/40 empty:before:content-[attr(data-placeholder)]"
+        class="min-h-[1.5em] outline-none focus:ring-2 focus:ring-primary/40 focus:ring-offset-2 empty:before:text-base-content/70 empty:before:content-[attr(data-placeholder)]"
       >{@block.value}</.dynamic_tag>
     </div>
     """
@@ -1149,7 +1149,7 @@ defmodule KilnCMSWeb.InContextEditLive do
         aria-label={gettext("Edit quote")}
         data-kiln-block-id={@block.id}
         data-placeholder={gettext("Type a quote")}
-        class="min-h-[1.5em] border-l-4 border-base-300 pl-3 italic outline-none focus:ring-2 focus:ring-primary/40 empty:before:text-base-content/40 empty:before:content-[attr(data-placeholder)]"
+        class="min-h-[1.5em] border-l-4 border-base-300 pl-3 italic outline-none focus:ring-2 focus:ring-primary/40 empty:before:text-base-content/70 empty:before:content-[attr(data-placeholder)]"
       >{@block.value}</blockquote>
     </div>
     """

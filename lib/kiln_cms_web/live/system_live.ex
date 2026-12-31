@@ -460,15 +460,15 @@ defmodule KilnCMSWeb.SystemLive do
           <h2 class="text-lg font-semibold">{gettext("This instance")}</h2>
 
           <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-            <dt class="text-base-content/60">{gettext("Kiln version")}</dt>
+            <dt class="text-base-content/70">{gettext("Kiln version")}</dt>
             <dd class="font-mono">{@build.version}</dd>
 
-            <dt class="text-base-content/60">{gettext("Build")}</dt>
+            <dt class="text-base-content/70">{gettext("Build")}</dt>
             <dd class="font-mono">
               {if @build.git_sha, do: String.slice(@build.git_sha, 0, 7), else: gettext("unknown")}
             </dd>
 
-            <dt class="text-base-content/60">{gettext("Built")}</dt>
+            <dt class="text-base-content/70">{gettext("Built")}</dt>
             <dd>
               {if @build.built_at,
                 do: Calendar.strftime(@build.built_at, "%Y-%m-%d %H:%M UTC"),
@@ -476,7 +476,7 @@ defmodule KilnCMSWeb.SystemLive do
             </dd>
           </dl>
 
-          <p :if={is_nil(@build.git_sha)} class="mt-4 text-xs text-base-content/60">
+          <p :if={is_nil(@build.git_sha)} class="mt-4 text-xs text-base-content/70">
             {gettext(
               "No build stamp. Pass --build-arg GIT_SHA and --build-arg BUILD_DATE when building the image to record exactly which commit is deployed."
             )}
@@ -531,7 +531,7 @@ defmodule KilnCMSWeb.SystemLive do
             <.icon name="hero-arrow-right" class="size-3.5" />
           </.link>
 
-          <p class="mt-4 text-xs text-base-content/60">
+          <p class="mt-4 text-xs text-base-content/70">
             {gettext(
               "The same list is available on the server as %{list}, and %{doctor} verifies an install.",
               list: "mix kiln.plugins.list",
@@ -615,7 +615,7 @@ defmodule KilnCMSWeb.SystemLive do
             )}
           </p>
 
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/70">
             {gettext(
               "Every request re-reads the database until the cache warms again, so on a busy site this is a deliberate load spike. This clears the cache for every organization on this deployment, not just the one you are viewing. On a multi-node deployment it reaches every node; the count shown is from the node that served you."
             )}
@@ -636,7 +636,7 @@ defmodule KilnCMSWeb.SystemLive do
               {gettext("Flush delivery cache")}
             </button>
 
-            <span :if={@flushed} class="text-xs text-base-content/60">
+            <span :if={@flushed} class="text-xs text-base-content/70">
               {ngettext(
                 "Dropped %{count} published entry and %{artifacts} artifact entries.",
                 "Dropped %{count} published entries and %{artifacts} artifact entries.",
@@ -679,10 +679,10 @@ defmodule KilnCMSWeb.SystemLive do
     <li class="py-3 first:pt-0 last:pb-0">
       <div class="flex flex-wrap items-baseline gap-x-2">
         <span class="font-mono text-sm">{@plugin.name}</span>
-        <span :if={@plugin.version} class="font-mono text-xs text-base-content/60">
+        <span :if={@plugin.version} class="font-mono text-xs text-base-content/70">
           v{@plugin.version}
         </span>
-        <span class="text-xs text-base-content/50">{inspect(@plugin.module)}</span>
+        <span class="text-xs text-base-content/70">{inspect(@plugin.module)}</span>
         <span :if={@badge} class="plugin-health self-center" data-health={elem(@badge, 2)}>
           <.badge variant={elem(@badge, 0)}>{elem(@badge, 1)}</.badge>
         </span>
@@ -749,7 +749,7 @@ defmodule KilnCMSWeb.SystemLive do
 
       <p
         :if={is_nil(@plugin.summary) && !unread(@plugin, :unread)}
-        class="mt-1 text-sm italic text-base-content/50"
+        class="mt-1 text-sm italic text-base-content/70"
       >
         {gettext(
           "This plugin doesn't describe itself. Its author can add a one-line %{callback} — the list below says what it adds in the meantime.",
@@ -762,14 +762,14 @@ defmodule KilnCMSWeb.SystemLive do
         href={@homepage}
         target="_blank"
         rel="noopener noreferrer"
-        class="mt-1 inline-block text-xs text-base-content/60 hover:underline"
+        class="mt-1 inline-block text-xs text-base-content/70 hover:underline"
       >
         {gettext("Documentation")}
       </.link>
 
       <dl :if={@contributions != []} class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
         <div :for={{label, count} <- @contributions} class="flex items-baseline gap-1">
-          <dt class="text-base-content/60">{label}</dt>
+          <dt class="text-base-content/70">{label}</dt>
           <dd class="font-mono">{count}</dd>
         </div>
       </dl>
@@ -785,11 +785,11 @@ defmodule KilnCMSWeb.SystemLive do
 
         <div class="mt-2 space-y-3 border-l border-base-content/10 pl-3">
           <section :for={{kind, items} <- @features}>
-            <h3 class="text-xs font-medium text-base-content/60">{kind}</h3>
+            <h3 class="text-xs font-medium text-base-content/70">{kind}</h3>
             <ul class="mt-1 space-y-1">
               <li :for={{title, detail} <- items} class="text-sm">
                 <span>{title}</span>
-                <span :if={detail} class="text-base-content/60"> — {detail}</span>
+                <span :if={detail} class="text-base-content/70"> — {detail}</span>
               </li>
             </ul>
           </section>
@@ -798,7 +798,7 @@ defmodule KilnCMSWeb.SystemLive do
 
       <p
         :if={@contributions == [] && !unread(@plugin, :unread)}
-        class="mt-2 text-xs text-base-content/60"
+        class="mt-2 text-xs text-base-content/70"
       >
         {gettext("Catalog metadata only — contributes nothing to this instance.")}
       </p>
@@ -1257,7 +1257,7 @@ defmodule KilnCMSWeb.SystemLive do
         <.link href={@release.url} target="_blank" rel="noopener" class="link">
           {@release.tag}
         </.link>
-        <span :if={@release.published_at} class="text-base-content/60">
+        <span :if={@release.published_at} class="text-base-content/70">
           {gettext("released")} {Calendar.strftime(@release.published_at, "%Y-%m-%d")}
         </span>
         <%!-- What the release feed says, and only that (#1877): the feed is
@@ -1287,7 +1287,7 @@ defmodule KilnCMSWeb.SystemLive do
           role="group"
           aria-label={gettext("Update command")}
         ><code>{@update_command}</code></pre>
-        <p class="mt-2 text-xs text-base-content/60">
+        <p class="mt-2 text-xs text-base-content/70">
           {gettext(
             "The command reports new migrations and any required upgrade steps before it changes the pin. It does not deploy."
           )}

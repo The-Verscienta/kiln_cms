@@ -798,7 +798,7 @@ defmodule KilnCMSWeb.Layouts do
               </a>
               <.link
                 navigate={~p"/editor/search"}
-                class="hidden items-center gap-2 rounded-md border border-base-content/15 px-2.5 py-1.5 text-sm text-base-content/60 hover:bg-base-200 sm:flex"
+                class="hidden items-center gap-2 rounded-md border border-base-content/15 px-2.5 py-1.5 text-sm text-base-content/70 hover:bg-base-200 sm:flex"
               >
                 <.icon name="hero-magnifying-glass" class="size-4" />
                 <span>{gettext("Search")}</span>
@@ -902,13 +902,13 @@ defmodule KilnCMSWeb.Layouts do
         {gettext("On a Mac, use ⌘ (Command) where Windows and Linux use Ctrl.")}
       </p>
       <div :for={{heading, rows} <- @groups} class="mt-4">
-        <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
           {heading}
         </h3>
         <dl class="mt-1 divide-y divide-base-content/10">
           <div :for={{keys, action} <- rows} class="flex items-center justify-between gap-4 py-1.5">
             <dt class="text-base-content/85">{action}</dt>
-            <dd class="flex shrink-0 items-center gap-1 text-xs text-base-content/60">
+            <dd class="flex shrink-0 items-center gap-1 text-xs text-base-content/70">
               <%= for {key, i} <- Enum.with_index(keys) do %>
                 <span :if={i > 0}>{gettext("or")}</span>
                 <kbd class="kbd">{key}</kbd>
@@ -980,7 +980,7 @@ defmodule KilnCMSWeb.Layouts do
     <.link
       id="console-crumb"
       navigate={@parent.path}
-      class="text-sm text-base-content/60 hover:underline"
+      class="text-sm text-base-content/70 hover:underline"
     >
       &larr; {@parent.label}
     </.link>
@@ -1450,7 +1450,7 @@ defmodule KilnCMSWeb.Layouts do
         </span>
         <span class="side-text min-w-0 flex-1 leading-tight">
           <span :if={@name} class="block truncate text-sm font-semibold">{@name}</span>
-          <span class="block truncate text-xs text-base-content/65">{@current_user.email}</span>
+          <span class="block truncate text-xs text-base-content/70">{@current_user.email}</span>
         </span>
         <.icon
           name="hero-ellipsis-vertical"

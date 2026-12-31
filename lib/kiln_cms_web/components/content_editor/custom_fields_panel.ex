@@ -119,16 +119,16 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
               type="button"
               id="cf-sections-expand"
               phx-click={expand_all()}
-              class="rounded px-1.5 py-0.5 text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content"
+              class="rounded px-1.5 py-0.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content"
             >
               {gettext("Expand all")}
             </button>
-            <span class="text-base-content/30" aria-hidden="true">·</span>
+            <span class="text-base-content/70" aria-hidden="true">·</span>
             <button
               type="button"
               id="cf-sections-collapse"
               phx-click={collapse_all()}
-              class="rounded px-1.5 py-0.5 text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content"
+              class="rounded px-1.5 py-0.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content"
             >
               {gettext("Collapse all")}
             </button>
@@ -481,7 +481,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           />
           <span class="min-w-0 flex-1 truncate">{@title}</span>
           <.error_mark :if={@errors} />
-          <span class="shrink-0 text-xs font-normal tabular-nums text-base-content/50">
+          <span class="shrink-0 text-xs font-normal tabular-nums text-base-content/70">
             {gettext("%{filled} of %{count} filled",
               filled: @filled,
               count: length(@definitions)

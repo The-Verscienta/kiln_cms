@@ -1936,7 +1936,7 @@ defmodule KilnCMSWeb.BackupLive do
           :if={@manifest && @manifest.artifacts != []}
           class="rounded-lg border border-base-content/10 p-4"
         >
-          <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/50">
+          <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
             {gettext("Artifacts")}
           </h2>
           <ul class="mt-3 space-y-2">
@@ -1971,7 +1971,7 @@ defmodule KilnCMSWeb.BackupLive do
                 backups off the host themselves (#2890). The "?" sits beside the
                 heading, not inside it, so it doesn't join the heading's name. --%>
           <div class="flex items-center gap-1">
-            <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/50">
+            <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
               {gettext("Where backups go")}
             </h2>
             <.help_tip
@@ -1988,12 +1988,12 @@ defmodule KilnCMSWeb.BackupLive do
           <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
             <%!-- Paths on this server: left out while the console shares an
                   origin, as on the Settings tab (#3781). --%>
-            <dt class="text-base-content/60">{gettext("Directory")}</dt>
+            <dt class="text-base-content/70">{gettext("Directory")}</dt>
             <dd :if={is_nil(@origin_refusal)} class="font-mono text-xs">{backup_dir()}</dd>
             <dd :if={@origin_refusal} id="backup-dir-hidden" class="text-base-content/70">
               {gettext("Hidden while the console shares its address with several sites")}
             </dd>
-            <dt class="text-base-content/60">{gettext("Media")}</dt>
+            <dt class="text-base-content/70">{gettext("Media")}</dt>
             <dd :if={is_nil(@origin_refusal) or is_nil(media_dir())} class="font-mono text-xs">
               {(is_nil(@origin_refusal) && media_dir()) ||
                 gettext("not archived — object storage is backed up by the provider")}
@@ -2005,9 +2005,9 @@ defmodule KilnCMSWeb.BackupLive do
             >
               {gettext("Hidden while the console shares its address with several sites")}
             </dd>
-            <dt class="text-base-content/60">{gettext("Retention")}</dt>
+            <dt class="text-base-content/70">{gettext("Retention")}</dt>
             <dd>{ngettext("%{count} day", "%{count} days", keep_days(), count: keep_days())}</dd>
-            <dt :if={@manifest && @manifest.offsite} class="text-base-content/60">
+            <dt :if={@manifest && @manifest.offsite} class="text-base-content/70">
               {gettext("Off-site")}
             </dt>
             <dd :if={@manifest && @manifest.offsite} class="font-mono text-xs">

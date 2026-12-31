@@ -50,7 +50,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
           <h3 id={"#{@id}-builder-heading"} class="text-sm font-medium">{gettext("Formula")}</h3>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "Worked out from the document on every save and every publish. Editors see the result but can't type into it."
             )}
@@ -194,7 +194,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
       />
       <div
         :if={present?(@form[:compute].value)}
-        class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-base-content/60"
+        class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-base-content/70"
       >
         <span>{gettext("Formula it writes:")}</span>
         <code class="break-all rounded bg-base-100 px-1.5 py-0.5 font-mono text-base-content/80">
@@ -244,7 +244,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
             />
             {recipe.label}
           </span>
-          <span class="text-xs text-base-content/60">{recipe.summary}</span>
+          <span class="text-xs text-base-content/70">{recipe.summary}</span>
         </label>
       </div>
     </fieldset>
@@ -366,7 +366,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
         spellcheck="false"
         autocomplete="off"
         phx-debounce="250"
-        class="min-h-20 w-full rounded-lg border border-base-content/15 bg-base-100 px-3 py-2 font-mono text-sm text-base-content transition placeholder:text-base-content/60 focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
+        class="min-h-20 w-full rounded-lg border border-base-content/15 bg-base-100 px-3 py-2 font-mono text-sm text-base-content transition placeholder:text-base-content/70 focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20"
         hint={
           gettext(
             "Text outside {{ }} is shown as written. Inside, use a value or a function, like {{ upcase(title) }}. Text inside a function goes in quotes."
@@ -416,7 +416,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
                   class="flex w-full flex-col gap-0.5 px-3 py-1.5 text-left transition-colors hover:bg-base-200/70 focus-visible:bg-base-200/70 focus-visible:outline-none"
                 >
                   <code class="font-mono text-xs text-base-content">{function.signature}</code>
-                  <span class="text-xs text-base-content/60">{function.summary}</span>
+                  <span class="text-xs text-base-content/70">{function.summary}</span>
                 </button>
               </li>
             </ul>
@@ -507,7 +507,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
           />
         </div>
       </div>
-      <p :if={@samples == []} class="text-xs text-base-content/60">
+      <p :if={@samples == []} class="text-xs text-base-content/70">
         {gettext("No content of this type yet, so the preview uses sample text.")}
       </p>
       <div id={"#{@id}-preview"} aria-live="polite" class="text-sm">
@@ -516,7 +516,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
       <p
         :if={@time_dependent}
         id={"#{@id}-daily"}
-        class="flex items-start gap-1.5 text-xs text-base-content/60"
+        class="flex items-start gap-1.5 text-xs text-base-content/70"
       >
         <.icon name="hero-arrow-path" class="mt-px size-3.5 shrink-0" />
         <span>
@@ -545,7 +545,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
 
   defp preview_result(%{result: :blank} = assigns) do
     ~H"""
-    <p class="text-base-content/60">
+    <p class="text-base-content/70">
       {gettext("Empty for this document — the field is left blank.")}
     </p>
     """
@@ -577,7 +577,7 @@ defmodule KilnCMSWeb.ComputedBuilderComponents do
 
   defp preview_result(assigns) do
     ~H"""
-    <p class="text-base-content/60">{gettext("Build a formula to see what it works out to.")}</p>
+    <p class="text-base-content/70">{gettext("Build a formula to see what it works out to.")}</p>
     """
   end
 

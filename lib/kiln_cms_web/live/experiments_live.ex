@@ -424,7 +424,7 @@ defmodule KilnCMSWeb.ExperimentsLive do
                 class="min-w-0 flex-1 hover:underline"
               >
                 <span class="font-medium">{experiment.name}</span>
-                <span class="ml-2 text-xs text-base-content/60">
+                <span class="ml-2 text-xs text-base-content/70">
                   {document_title(@titles, experiment)} · {goal_label(experiment.goal)} · {ngettext(
                     "%{count} variant",
                     "%{count} variants",

@@ -306,7 +306,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
             active={:analytics}
           />
           <h1 class="mt-1 text-2xl font-semibold">{gettext("Analytics")}</h1>
-          <p class="text-sm text-base-content/60">
+          <p class="text-sm text-base-content/70">
             {gettext("Privacy-first content views — aggregate counts only, no visitor tracking.")}
           </p>
           <div class="mt-3 flex gap-2">
@@ -325,14 +325,14 @@ defmodule KilnCMSWeb.AnalyticsLive do
               {gettext("Total views")}
             </p>
             <p class="mt-1 text-3xl font-semibold tabular-nums">{@total}</p>
-            <p class="text-xs text-base-content/60">{gettext("All time")}</p>
+            <p class="text-xs text-base-content/70">{gettext("All time")}</p>
           </div>
           <div class="card card-pad">
             <p class="text-xs uppercase tracking-wide text-base-content/70">
               {gettext("Views in range")}
             </p>
             <p class="mt-1 text-3xl font-semibold tabular-nums">{@window_total}</p>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {ngettext("Last %{count} day", "Last %{count} days", @range, count: @range)}
             </p>
           </div>
@@ -354,10 +354,10 @@ defmodule KilnCMSWeb.AnalyticsLive do
             </div>
           </div>
 
-          <p :if={@total == 0} class="text-sm text-base-content/60">
+          <p :if={@total == 0} class="text-sm text-base-content/70">
             {gettext("No views recorded yet.")}
           </p>
-          <p :if={@total > 0 and @window_total == 0} class="text-sm text-base-content/60">
+          <p :if={@total > 0 and @window_total == 0} class="text-sm text-base-content/70">
             {ngettext(
               "No views in the last %{count} day.",
               "No views in the last %{count} days.",
@@ -379,7 +379,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
             }
           />
 
-          <p :if={@window_total > 0} class="mt-2 text-xs text-base-content/60">
+          <p :if={@window_total > 0} class="mt-2 text-xs text-base-content/70">
             {gettext(
               "Daily buckets use UTC calendar days; today's bar is still filling. History starts when this feature was deployed."
             )}
@@ -392,7 +392,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
               second empty message here would only repeat it. --%>
         <div :if={@referrers_enabled and @window_total > 0}>
           <h2 class="mb-1 text-lg font-medium">{gettext("Where readers came from")}</h2>
-          <p class="mb-3 text-xs text-base-content/60">
+          <p class="mb-3 text-xs text-base-content/70">
             {gettext(
               "\"Direct\" is a catch-all: it includes a referrer the visitor's browser or the referring site chose not to send, not just a typed-in URL."
             )}
@@ -403,7 +403,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
             label={gettext("Referrer sources for the selected range")}
           />
 
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/70">
             {gettext(
               "Referrer counts cover completed UTC days only, so today's arrivals appear tomorrow."
             )}
@@ -425,7 +425,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
         <div :if={@funnel_reports != []} class="space-y-6">
           <div>
             <h2 class="mb-1 text-lg font-medium">{gettext("Funnels")}</h2>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext(
                 "Steps are counted independently — this is not a per-visitor conversion rate. A later step's count includes traffic that never saw an earlier one, so a ratio can read above 100%."
               )}
@@ -448,7 +448,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
               <tbody>
                 <tr :for={{step, index} <- Enum.with_index(steps, 1)}>
                   <td>
-                    <span class="text-base-content/50">{index}.</span> {step.title}
+                    <span class="text-base-content/70">{index}.</span> {step.title}
                   </td>
                   <td class="text-right tabular-nums">{step.display}</td>
                   <td class="text-right tabular-nums">{ratio_label(step.ratio)}</td>
@@ -464,7 +464,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
               that no view counter can ever show. --%>
         <div :if={@content_gaps != []}>
           <h2 class="mb-1 text-lg font-medium">{gettext("Content gaps")}</h2>
-          <p class="mb-3 text-xs text-base-content/60">
+          <p class="mb-3 text-xs text-base-content/70">
             {gettext(
               "On-site searches that returned nothing. Each is a reader who looked for something this site doesn't cover."
             )}
@@ -491,7 +491,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
 
         <div>
           <h2 class="mb-3 text-lg font-medium">{gettext("Most viewed")}</h2>
-          <p :if={@rows == []} class="text-sm text-base-content/60">
+          <p :if={@rows == []} class="text-sm text-base-content/70">
             {gettext("No views recorded yet.")}
           </p>
 
@@ -534,7 +534,7 @@ defmodule KilnCMSWeb.AnalyticsLive do
                 <td :if={@referrers_enabled} class="w-32">
                   <.referrer_bar entries={row.referrer_entries} label={gettext("Referrer breakdown")} />
                 </td>
-                <td class="text-right text-base-content/60">
+                <td class="text-right text-base-content/70">
                   <time
                     :if={row.last}
                     id={"last-viewed-#{row.type}-#{row.id}"}

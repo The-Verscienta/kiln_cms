@@ -1782,7 +1782,7 @@ defmodule KilnCMSWeb.MediaLive do
           >
             <.icon name="hero-arrow-path" class="mr-1 size-4" />{gettext("Regenerate variants")}
           </button>
-          <span class="text-xs text-base-content/60">
+          <span class="text-xs text-base-content/70">
             {gettext("Variant formats: %{formats}. Run this after changing them.",
               formats: variant_format_summary()
             )}
@@ -1834,7 +1834,7 @@ defmodule KilnCMSWeb.MediaLive do
                 "Video: MP4, WebM up to 500 MB · Audio: MP3, M4A up to 100 MB · Captions: WebVTT"
               )}
             </p>
-            <p class="text-xs text-base-content/50">
+            <p class="text-xs text-base-content/70">
               {gettext("Video and audio are served as uploaded — export web-ready H.264/AAC.")}
             </p>
             <%!-- The batch limit is stated up front (#1802) rather than
@@ -2066,7 +2066,7 @@ defmodule KilnCMSWeb.MediaLive do
                 </select>
               </div>
               <div>
-                <label for="media-filter-from" class="block text-[10px] text-base-content/60">
+                <label for="media-filter-from" class="block text-[10px] text-base-content/70">
                   {gettext("Uploaded from")}
                 </label>
                 <input
@@ -2078,7 +2078,7 @@ defmodule KilnCMSWeb.MediaLive do
                 />
               </div>
               <div>
-                <label for="media-filter-to" class="block text-[10px] text-base-content/60">
+                <label for="media-filter-to" class="block text-[10px] text-base-content/70">
                   {gettext("Uploaded until")}
                 </label>
                 <input
@@ -2145,7 +2145,7 @@ defmodule KilnCMSWeb.MediaLive do
                 {gettext("Remove tag")}
               </button>
             </form>
-            <p :if={@tag_options == []} class="text-xs text-base-content/60">
+            <p :if={@tag_options == []} class="text-xs text-base-content/70">
               {gettext("Create tags under Taxonomy to tag media.")}
             </p>
             <button
@@ -2171,7 +2171,7 @@ defmodule KilnCMSWeb.MediaLive do
           >
             {gettext("Upload a file above to start building your library.")}
           </.empty_state>
-          <p :if={@media == [] and @filtering?} class="text-sm text-base-content/60">
+          <p :if={@media == [] and @filtering?} class="text-sm text-base-content/70">
             {if @filters.q not in [nil, ""],
               do: gettext("No media matches “%{query}”.", query: @filters.q),
               else: gettext("No media matches the current filters.")}
@@ -2234,7 +2234,7 @@ defmodule KilnCMSWeb.MediaLive do
                       a broken/blank <img>. --%>
                 <div
                   :if={!thumb_src(item)}
-                  class="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-base-200 text-base-content/60"
+                  class="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-base-200 text-base-content/70"
                 >
                   <.icon name={kind_icon(item)} class="size-8" />
                   <span class="text-[10px] font-medium uppercase">{file_ext(item.filename)}</span>
@@ -2351,17 +2351,17 @@ defmodule KilnCMSWeb.MediaLive do
         </.button>
       </form>
 
-      <p class="text-xs text-base-content/60">
+      <p class="text-xs text-base-content/70">
         {gettext("Photos from Unsplash — importing adds a copy to your library.")}
       </p>
 
-      <p :if={@searching? and @photos == []} class="text-sm text-base-content/60" role="status">
+      <p :if={@searching? and @photos == []} class="text-sm text-base-content/70" role="status">
         {gettext("Searching…")}
       </p>
 
       <p
         :if={!@searching? and @photos == [] and @query != ""}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
         role="status"
       >
         {gettext("No photos match “%{query}”.", query: @query)}
@@ -2429,7 +2429,7 @@ defmodule KilnCMSWeb.MediaLive do
     ~H"""
     <div>
       <h2 class="mb-3 text-lg font-medium">{gettext("Trash (%{count})", count: length(@items))}</h2>
-      <p :if={length(@items) >= @max_trashed} class="mb-3 text-xs text-base-content/60" role="status">
+      <p :if={length(@items) >= @max_trashed} class="mb-3 text-xs text-base-content/70" role="status">
         {gettext(
           "Showing the %{max} most recently deleted files — older trashed files exist but aren't listed here.",
           max: @max_trashed
@@ -2460,7 +2460,7 @@ defmodule KilnCMSWeb.MediaLive do
                broken image. --%>
           <div
             :if={!thumb_src(item)}
-            class="flex size-12 shrink-0 items-center justify-center rounded bg-base-200 text-base-content/60"
+            class="flex size-12 shrink-0 items-center justify-center rounded bg-base-200 text-base-content/70"
           >
             <.icon name={kind_icon(item)} class="size-5" />
           </div>
@@ -2667,7 +2667,7 @@ defmodule KilnCMSWeb.MediaLive do
           >
             <.icon name={icon} class="size-4" />
           </button>
-          <span class="ml-1 text-[10px] text-base-content/50">
+          <span class="ml-1 text-[10px] text-base-content/70">
             {gettext("Edits keep the previous file for already-published content.")}
           </span>
         </div>
@@ -2740,7 +2740,7 @@ defmodule KilnCMSWeb.MediaLive do
               {gettext("Copy")}
             </button>
           </div>
-          <p class="mt-1 text-[10px] text-base-content/50">
+          <p class="mt-1 text-[10px] text-base-content/70">
             {gettext(
               "Use this in content. Pasting it into the address bar downloads the file instead of displaying it."
             )}
@@ -2760,7 +2760,7 @@ defmodule KilnCMSWeb.MediaLive do
               placeholder={gettext("Describe the image for screen readers")}
               class="field-input mt-1"
             />
-            <p :if={!image?(@item)} class="mt-1 text-[11px] text-base-content/50">
+            <p :if={!image?(@item)} class="mt-1 text-[11px] text-base-content/70">
               {gettext(
                 "This isn't an image, so nothing reads this out. It's shown because a value was set — clear it if it doesn't belong."
               )}
@@ -2781,7 +2781,7 @@ defmodule KilnCMSWeb.MediaLive do
             />
             <span>
               {gettext("Decorative — no alt text needed")}
-              <span class="block text-[11px] text-base-content/50">
+              <span class="block text-[11px] text-base-content/70">
                 {gettext("For dividers, textures, and images that only repeat nearby text.")}
               </span>
             </span>
@@ -2801,7 +2801,7 @@ defmodule KilnCMSWeb.MediaLive do
         <%!-- Tags (#1316): the same taxonomy content uses, so tagging media
               here immediately feeds the library's tag filter chips. --%>
         <div class="mt-6 border-t border-base-content/10 pt-4">
-          <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
             {gettext("Tags")}
           </h3>
           <div :if={item_tags(@item) != []} class="mt-2 flex flex-wrap gap-1.5">
@@ -2816,13 +2816,13 @@ defmodule KilnCMSWeb.MediaLive do
                 phx-value-op="remove"
                 phx-value-tag_id={tag.id}
                 aria-label={gettext("Remove tag %{name}", name: tag.name)}
-                class="text-base-content/50 hover:text-error"
+                class="text-base-content/70 hover:text-error"
               >
                 <.icon name="hero-x-mark" class="size-3" />
               </button>
             </span>
           </div>
-          <p :if={item_tags(@item) == []} class="mt-2 text-sm text-base-content/60">
+          <p :if={item_tags(@item) == []} class="mt-2 text-sm text-base-content/70">
             {gettext("No tags yet.")}
           </p>
           <form
@@ -2849,10 +2849,10 @@ defmodule KilnCMSWeb.MediaLive do
               scan — and it is here because deleting or replacing an image
               without knowing what it appears on is how a page loses its hero. --%>
         <div class="mt-6 border-t border-base-content/10 pt-4">
-          <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
             {gettext("Used by")}
           </h3>
-          <p :if={@usages.total == 0} class="mt-2 text-sm text-base-content/60">
+          <p :if={@usages.total == 0} class="mt-2 text-sm text-base-content/70">
             {gettext("Not used by any published document.")}
           </p>
           <ul :if={@usages.items != []} class="mt-2 space-y-1">
@@ -2865,16 +2865,16 @@ defmodule KilnCMSWeb.MediaLive do
                 {usage.title}
               </.link>
               <span :if={!usage.kind} class="truncate">{usage.title}</span>
-              <span class="shrink-0 text-[11px] text-base-content/50">{usage.state}</span>
+              <span class="shrink-0 text-[11px] text-base-content/70">{usage.state}</span>
             </li>
           </ul>
           <p
             :if={@usages.total > length(@usages.items)}
-            class="mt-2 text-[11px] text-base-content/50"
+            class="mt-2 text-[11px] text-base-content/70"
           >
             {gettext("and %{count} more", count: @usages.total - length(@usages.items))}
           </p>
-          <p :if={@usages.total > 0} class="mt-2 text-[11px] text-base-content/50">
+          <p :if={@usages.total > 0} class="mt-2 text-[11px] text-base-content/70">
             {gettext("Drafts that have never been published are not listed.")}
           </p>
         </div>

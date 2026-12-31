@@ -5624,7 +5624,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           type="button"
           phx-click="cancel_body_image"
           phx-value-ref={@entry.ref}
-          class="ml-auto shrink-0 text-xs text-base-content/60 hover:text-base-content"
+          class="ml-auto shrink-0 text-xs text-base-content/70 hover:text-base-content"
         >
           {if @errors == [], do: gettext("Cancel"), else: gettext("Dismiss")}
         </button>
@@ -10340,7 +10340,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
       >
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div class="min-w-0">
-            <.link navigate={~p"/editor"} class="text-sm text-base-content/60 hover:underline">
+            <.link navigate={~p"/editor"} class="text-sm text-base-content/70 hover:underline">
               &larr; {gettext("All content")}
             </.link>
             <h1 class="mt-1 truncate text-2xl font-semibold">{@page_title}</h1>
@@ -10361,7 +10361,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           </button>
         </div>
 
-        <p id="new-draft-status" role="status" class="text-sm text-base-content/60">
+        <p id="new-draft-status" role="status" class="text-sm text-base-content/70">
           {gettext("Not saved yet. The draft is created as soon as you give it a title.")}
         </p>
 
@@ -10564,7 +10564,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               title rather than under the other actions (#1679). --%>
         <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between xl:gap-4">
           <div class="min-w-0">
-            <.link navigate={~p"/editor"} class="text-sm text-base-content/60 hover:underline">
+            <.link navigate={~p"/editor"} class="text-sm text-base-content/70 hover:underline">
               &larr; {gettext("All content")}
             </.link>
             <h1 class="mt-1 truncate text-2xl font-semibold">
@@ -10577,7 +10577,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
             <p
               :if={is_binary(@record.created_via_key_name)}
               id="draft-write-provenance"
-              class="mt-1 flex items-center gap-1.5 text-sm text-base-content/60"
+              class="mt-1 flex items-center gap-1.5 text-sm text-base-content/70"
             >
               <.icon name="hero-key" class="size-4" />
               <span>
@@ -10800,14 +10800,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
                   hint={
                     @content_type.title_template && gettext("Generated from the template on save")
                   }
-                  class="w-full rounded-lg border border-base-content/15 bg-base-100 px-3 py-2.5 text-xl font-semibold text-base-content transition placeholder:text-base-content/50 focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20 read-only:cursor-default"
+                  class="w-full rounded-lg border border-base-content/15 bg-base-100 px-3 py-2.5 text-xl font-semibold text-base-content transition placeholder:text-base-content/70 focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/20 read-only:cursor-default"
                   {field_attrs("title")}
                 />
                 <.field_cursors field="title" cursors={@cursors} />
               </div>
               <p
                 id="url-summary"
-                class="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-base-content/60"
+                class="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-base-content/70"
               >
                 <span class="sr-only">{gettext("URL:")}</span>
                 <span class="min-w-0 break-all font-mono">
@@ -10925,7 +10925,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
                       count: unresolved_block_count(@comments)
                     )}
                   </button>
-                  <span :if={@thread_filter == :unresolved} class="text-xs text-base-content/60">
+                  <span :if={@thread_filter == :unresolved} class="text-xs text-base-content/70">
                     {gettext("Showing only blocks that need attention.")}
                   </span>
                 </div>
@@ -11265,7 +11265,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
                             {field_attrs(bf[:label].name)}
                           />
                         </.lockable_field>
-                        <p class="text-xs text-base-content/60">
+                        <p class="text-xs text-base-content/70">
                           {gettext(
                             "The target's blocks are inlined where this block sits. Editing the target updates every page that embeds it; an unpublished or restricted target renders nothing."
                           )}
@@ -11433,7 +11433,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
                 >
                   <.icon name="hero-squares-plus" class="mx-auto size-8 text-base-content/30" />
                   <p class="mt-2 text-sm font-medium">{gettext("No blocks yet")}</p>
-                  <p class="mt-1 text-sm text-base-content/60">
+                  <p class="mt-1 text-sm text-base-content/70">
                     {gettext("Add your first block below to start building this page.")}
                   </p>
                 </div>

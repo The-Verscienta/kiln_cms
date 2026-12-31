@@ -290,11 +290,11 @@ defmodule KilnCMSWeb.SocialLive do
               <div>
                 <p class="font-medium">
                   {provider_label(account.provider)}
-                  <span :if={account.handle} class="text-base-content/60">
+                  <span :if={account.handle} class="text-base-content/70">
                     — {account.handle}
                   </span>
                 </p>
-                <p class="text-xs text-base-content/60">
+                <p class="text-xs text-base-content/70">
                   <span :if={account.last_posted_at}>
                     {gettext("Last posted %{when}",
                       when: Calendar.strftime(account.last_posted_at, "%Y-%m-%d %H:%M UTC")
@@ -377,7 +377,7 @@ defmodule KilnCMSWeb.SocialLive do
         <section class="space-y-4">
           <h2 class="text-lg font-medium">{gettext("Recent announcements")}</h2>
 
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "Kiln posts at most once per document per account per publish, and never retries an announcement whose outcome was unclear — a duplicate post cannot be taken back."
             )}
@@ -409,7 +409,7 @@ defmodule KilnCMSWeb.SocialLive do
               >
                 {gettext("View")}
               </a>
-              <span :if={post.error} class="text-xs text-base-content/60">{post.error}</span>
+              <span :if={post.error} class="text-xs text-base-content/70">{post.error}</span>
             </li>
           </ul>
         </section>

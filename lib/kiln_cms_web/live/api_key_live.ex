@@ -433,7 +433,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                   {owner_label(user, @actor)}
                 </option>
               </select>
-              <span id="new-api-key-owner-hint" class="mt-1 block text-xs text-base-content/60">
+              <span id="new-api-key-owner-hint" class="mt-1 block text-xs text-base-content/70">
                 {gettext(
                   "The key authenticates as this account and gets its role. It defaults to you; pick another user only to mint a key on their behalf."
                 )}
@@ -515,7 +515,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                   {label}
                 </option>
               </select>
-              <span id="new-api-key-rotation-hint" class="mt-1 block text-xs text-base-content/60">
+              <span id="new-api-key-rotation-hint" class="mt-1 block text-xs text-base-content/70">
                 {gettext(
                   "Drafts-only keys only. Until this date the service can swap the key for a fresh one itself; after it, mint a new key. Other scopes ignore it."
                 )}
@@ -591,7 +591,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
           <div :if={@keys != []} class="overflow-x-auto">
             <table class="w-full text-left text-sm">
               <thead>
-                <tr class="border-b border-base-content/15 text-xs uppercase tracking-wide text-base-content/60">
+                <tr class="border-b border-base-content/15 text-xs uppercase tracking-wide text-base-content/70">
                   <th class="py-2 pr-3">{gettext("Name")}</th>
                   <th class="py-2 pr-3">{gettext("User")}</th>
                   <th class="py-2 pr-3">{gettext("Access")}</th>
@@ -607,7 +607,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                     <span class="font-medium">{key.name}</span>
                     <span
                       :if={key.rotatable_until}
-                      class="block text-xs text-base-content/60"
+                      class="block text-xs text-base-content/70"
                     >
                       {gettext("Rotates itself until %{date}",
                         date: Calendar.strftime(key.rotatable_until, "%Y-%m-%d")
@@ -615,7 +615,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                     </span>
                     <span
                       :if={key.rotated_from_id}
-                      class="block text-xs text-base-content/60"
+                      class="block text-xs text-base-content/70"
                       title={key.rotated_from_id}
                     >
                       {gettext("Rotated from %{id}", id: String.slice(key.rotated_from_id, 0, 8))}
@@ -688,7 +688,7 @@ defmodule KilnCMSWeb.ApiKeyLive do
                       phx-click="revoke"
                       phx-value-id={key.id}
                       data-confirm={gettext("Revoke this key? Clients using it will stop working.")}
-                      class="rounded px-2 py-1 text-xs text-base-content/60 hover:bg-base-200 hover:text-error"
+                      class="rounded px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-error"
                     >
                       {gettext("Revoke")}
                     </button>

@@ -166,6 +166,30 @@ defmodule KilnCMSWeb.MutedTextContrastTest do
       end
     end
 
+    test "the kit's own css mutes text through the shared variable" do
+      css = File.read!(@css)
+      assert css =~ ~r/--muted-text:\s*#{@floor}%/
+
+      # Icons and glyphs drawn by the kit: 1.4.3 is about text.
+      glyphs =
+        ~w(.side-icon .side-section-mark .side-section-chevron) ++ [".side-group-op .side-icon"]
+
+      rule = ~r/([^{};\/]+)\{([^{}]*)\}/
+
+      low =
+        for [_, selector, body] <- Regex.scan(rule, css),
+            [_, n] <-
+              Regex.scan(
+                ~r/(?<![\w-])color:\s*color-mix\(in \w+, var\(--color-base-content\) (\d+)%, transparent/,
+                body
+              ),
+            String.to_integer(n) < @floor,
+            String.trim(selector) not in glyphs,
+            do: "#{String.trim(selector)}: #{n}%"
+
+      assert low == []
+    end
+
     test "the scan flags low-opacity text and honours the allowlist comment" do
       source = ~S'''
       <p class="text-base-content/50">a</p>

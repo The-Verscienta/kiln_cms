@@ -213,7 +213,7 @@ defmodule KilnCMSWeb.SearchSynonymLive do
               label={if one_way?(@form), do: gettext("When a search says"), else: gettext("Terms")}
               placeholder={gettext("reishi, ling zhi, ganoderma")}
             />
-            <p class="-mt-2 text-xs text-base-content/60">
+            <p class="-mt-2 text-xs text-base-content/70">
               {gettext("Separate terms with commas. A term can be several words.")}
             </p>
             <.input
@@ -252,11 +252,11 @@ defmodule KilnCMSWeb.SearchSynonymLive do
           <div class="mt-3 text-sm" aria-live="polite">
             <%= case trial_alternates(@trial, @mappings) do %>
               <% [] -> %>
-                <p :if={@trial != ""} class="text-base-content/60">
+                <p :if={@trial != ""} class="text-base-content/70">
                   {gettext("No rule applies — searched as typed.")}
                 </p>
               <% alternates -> %>
-                <p class="text-base-content/60">{gettext("Also searched as:")}</p>
+                <p class="text-base-content/70">{gettext("Also searched as:")}</p>
                 <ul id="synonym-try-results" class="mt-1 space-y-1">
                   <li :for={alternate <- alternates} class="font-medium">{alternate}</li>
                 </ul>
@@ -293,18 +293,18 @@ defmodule KilnCMSWeb.SearchSynonymLive do
               class={[
                 "transition-colors",
                 @editing && @editing.id == rule.id && "bg-base-200",
-                not rule.enabled && "text-base-content/50"
+                not rule.enabled && "text-base-content/70"
               ]}
             >
               <th scope="row" class="font-medium">
                 <%= if rule.kind == :one_way do %>
                   {Enum.join(rule.terms, ", ")}
-                  <span aria-hidden="true" class="mx-1 text-base-content/40">&rarr;</span>
+                  <span aria-hidden="true" class="mx-1 text-base-content/70">&rarr;</span>
                   <span class="sr-only">{gettext("also searches")}</span>
                   {Enum.join(rule.expands_to, ", ")}
                 <% else %>
                   <span :for={{term, i} <- Enum.with_index(rule.terms)}>
-                    <span :if={i > 0} aria-hidden="true" class="mx-1 text-base-content/40">
+                    <span :if={i > 0} aria-hidden="true" class="mx-1 text-base-content/70">
                       &harr;
                     </span>
                     {term}

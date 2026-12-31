@@ -322,7 +322,7 @@ defmodule KilnCMSWeb.StructureLive do
         <header class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 class="text-xl font-semibold">{gettext("Structure")}</h1>
-            <p class="text-sm text-base-content/60">
+            <p class="text-sm text-base-content/70">
               {gettext("Where each %{type} sits. Drag to reorder; indent to nest.", type: @ct.label)}
             </p>
           </div>
@@ -340,7 +340,7 @@ defmodule KilnCMSWeb.StructureLive do
           )}
         </p>
 
-        <p :if={@records == []} class="text-sm text-base-content/60" role="status">
+        <p :if={@records == []} class="text-sm text-base-content/70" role="status">
           {gettext("Nothing to arrange yet.")}
         </p>
 
@@ -387,7 +387,7 @@ defmodule KilnCMSWeb.StructureLive do
         <div class="card flex flex-wrap items-center gap-3 p-3">
           <span
             data-drag-handle
-            class="cursor-grab text-base-content/40 active:cursor-grabbing"
+            class="cursor-grab text-base-content/70 active:cursor-grabbing"
             aria-hidden="true"
           >
             <.icon name="hero-bars-2" class="size-4" />
@@ -419,7 +419,7 @@ defmodule KilnCMSWeb.StructureLive do
                 </span>
               </.badge>
             </p>
-            <p class="truncate font-mono text-xs text-base-content/60">
+            <p class="truncate font-mono text-xs text-base-content/70">
               {node.path_alias || "/#{node.slug}"}
             </p>
           </div>

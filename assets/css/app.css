@@ -192,6 +192,33 @@
     cursor: pointer;
   }
 
+  /* A press shows on a bare button too; the kit's own controls get a wash
+     instead (see "Pressed" in the component layer). */
+  :is(button, [role="button"], summary):not(:disabled, .btn, .tab, .pill, .chip):active {
+    opacity: 0.7;
+  }
+
+  /* The least a touch target may be: 1.75rem (28px). Kit controls ask for more
+     in the component layer. `.sr-only` and `.peer` boxes are drawn by
+     something else, so growing them would move it. */
+  @media (pointer: coarse) {
+    :is(button, summary, [role="button"]):not(.sr-only) {
+      min-width: 1.75rem;
+      min-height: 1.75rem;
+    }
+    :is(
+        select,
+        textarea,
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])
+      ):not(.sr-only) {
+      min-height: 2.75rem;
+    }
+    input:is([type="checkbox"], [type="radio"]):not(.sr-only, .peer) {
+      min-width: 1.75rem;
+      min-height: 1.75rem;
+    }
+  }
+
   :is(button, select, input):disabled,
   [aria-disabled="true"],
   label:has(> input:disabled) {
@@ -219,6 +246,12 @@
    automatically. These are the primitives the console shell and editor pages
    compose; see docs/design-language.md for the full spec and usage rules. */
 @layer components {
+  /* How strong the kit's secondary text is: the /70 floor for muted text (see
+     docs/design-language.md). `prefers-contrast: more` raises it to full. */
+  :root {
+    --muted-text: 70%;
+  }
+
   /* ---- Buttons ---------------------------------------------------------- */
   .btn {
     display: inline-flex;
@@ -406,7 +439,7 @@
   }
   .stat-label {
     font-size: 0.8rem;
-    color: color-mix(in oklch, var(--color-base-content) 65%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   @media (prefers-reduced-motion: reduce) {
     .stat:hover {
@@ -580,7 +613,7 @@
   }
   .auth-muted {
     font-size: 0.875rem;
-    color: color-mix(in oklch, var(--color-base-content) 72%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   /* The brand row over every auth page and the first-run wizard
      (`Layouts.auth_brand/1`). */
@@ -690,7 +723,7 @@
     font-size: 0.78rem;
     font-weight: 600;
     text-align: left;
-    color: color-mix(in oklch, var(--color-base-content) 66%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   .side-section:hover {
     color: var(--color-base-content);
@@ -779,7 +812,7 @@
     border-radius: var(--radius-sm);
     font-size: 0.85rem;
     font-weight: 500;
-    color: color-mix(in oklch, var(--color-base-content) 66%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
     transition: background-color 0.12s, color 0.12s;
   }
   .side-theme > button:hover {
@@ -946,7 +979,7 @@
     border-radius: var(--radius-sm);
     padding: 0.15rem 0.4rem;
     font-size: 0.75rem;
-    color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   .bell-action:hover {
     background: var(--color-base-200);
@@ -955,7 +988,7 @@
   .bell-empty {
     padding: 1rem 0.75rem;
     font-size: 0.8rem;
-    color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   /* Caps the panel rather than the item count: eight short rows fit, and a
      couple of long ones scroll instead of pushing the inbox link off-screen. */
@@ -988,14 +1021,14 @@
   .bell-item-time {
     flex-shrink: 0;
     font-size: 0.7rem;
-    color: color-mix(in oklch, var(--color-base-content) 50%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   .bell-item-sub {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 0.75rem;
-    color: color-mix(in oklch, var(--color-base-content) 65%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
   .bell-foot {
     padding: 0.5rem 0.75rem;
@@ -1135,7 +1168,7 @@
     font-family: var(--font-sans);
     font-size: 0.72rem;
     font-weight: 600;
-    color: color-mix(in oklch, var(--color-base-content) 65%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
   }
 
   /* ---- Help tips (#1822) -------------------------------------------------
@@ -1150,7 +1183,7 @@
     padding: 0.125rem;
     border-radius: 9999px;
     vertical-align: middle;
-    color: color-mix(in oklch, var(--color-base-content) 55%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
     transition: color 0.15s, background-color 0.15s;
   }
   .help-tip-button:hover {
@@ -1225,7 +1258,7 @@
     padding: 0.35rem 0.8rem;
     font-size: 0.85rem;
     font-weight: 500;
-    color: color-mix(in oklch, var(--color-base-content) 68%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
     cursor: pointer;
     transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
   }
@@ -1261,7 +1294,7 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     white-space: nowrap;
-    color: color-mix(in oklch, var(--color-base-content) 55%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
     border-bottom: 1px solid color-mix(in oklch, var(--color-base-content) 12%, transparent);
   }
   .table td {
@@ -1306,6 +1339,86 @@
   }
   .flex-settings:not([data-open="true"]):not([data-errors="true"]) > .flex-settings-body {
     display: none;
+  }
+
+  /* ---- Pressed ----------------------------------------------------------
+     Every kit control answers a press before the server does. One inset wash
+     of the text colour, laid over whatever fill the control has, so it reads
+     on a primary, a ghost and a selected tab alike: darker in light, lighter
+     in dark. No movement, so nothing to undo for reduced motion. Last in the
+     layer, so it wins over the shadow a selected control carries. Instant on
+     the way in; the control's own transition eases it out. */
+  :is(
+      .btn,
+      .pill,
+      .chip,
+      .stat,
+      .tab,
+      .row-menu-item,
+      .side-link,
+      .side-section,
+      .side-icon-btn,
+      .side-theme > button,
+      .side-account-row,
+      .side-menu > a,
+      .side-menu > button,
+      .bell-trigger,
+      .bell-action,
+      .bell-item,
+      .bell-foot,
+      .help-tip-button
+    ):active:not(:disabled, [aria-disabled="true"]) {
+    box-shadow: inset 0 0 0 100vmax
+      color-mix(in oklch, var(--color-base-content) 14%, transparent);
+    transition-duration: 0s;
+  }
+  :is(.btn-link, .link):active:not(:disabled) {
+    opacity: 0.7;
+  }
+
+  /* ---- Touch targets ----------------------------------------------------
+     On a touch screen a control is at least 2.75rem (44px) each way, the size
+     a fingertip hits reliably. The formatting toolbars hold fifteen buttons in
+     a row, so theirs are 2.25rem. Mouse layouts keep the compact sizes. The
+     floor for controls outside the kit is in `@layer base` above. */
+  @media (pointer: coarse) {
+    .btn,
+    .pill,
+    .chip,
+    .tab,
+    .row-menu-item,
+    .side-link,
+    .side-section,
+    .side-icon-btn,
+    .side-theme > button,
+    .side-menu > a,
+    .side-menu > button,
+    .bell-trigger,
+    .bell-action,
+    .bell-foot,
+    .field-input,
+    .field-select {
+      min-height: 2.75rem;
+    }
+    .btn,
+    .side-icon-btn,
+    .bell-trigger {
+      min-width: 2.75rem;
+    }
+    .bell-trigger {
+      justify-content: center;
+    }
+    /* The bell's box grew around the icon; the count stays on the icon. */
+    .bell-badge {
+      top: 0.4rem;
+      right: 0.4rem;
+    }
+    [data-toolbar] .btn,
+    .rt-inline-toolbar .btn,
+    .rt-field-toolbar .btn {
+      min-width: 2.25rem;
+      min-height: 2.25rem;
+    }
   }
 }
 
@@ -1722,7 +1835,7 @@ pre.highlight {
   --hl-number: color-mix(in oklch, var(--color-accent) 55%, black);
   --hl-name: color-mix(in oklch, var(--color-info) 55%, black);
   --hl-tag: color-mix(in oklch, var(--color-error) 65%, black);
-  --hl-comment: color-mix(in oklch, var(--color-base-content) 62%, transparent);
+  --hl-comment: color-mix(in oklch, var(--color-base-content) 70%, transparent);
   --hl-muted: color-mix(in oklch, var(--color-base-content) 80%, transparent);
 }
 [data-theme="dark"] pre.highlight {
@@ -1915,7 +2028,7 @@ pre.highlight .gs {
 }
 .rt-slash-hint {
   font-size: 0.75rem;
-  color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+  color: color-mix(in oklch, var(--color-base-content) var(--muted-text), transparent);
 }
 
 /* Floating link editor (⌘K, or the toolbar's "Link" button — #823). Same
@@ -2391,4 +2504,57 @@ pre.highlight .gs {
 [data-public-theme="monograph"] .public-index a:hover h2 {
   color: var(--color-primary-ink);
   text-decoration: none;
+}
+
+/* ---- Increase Contrast ---------------------------------------------------
+   macOS and iOS "Increase Contrast" (and its Windows and Android equivalents)
+   reach the page as `prefers-contrast: more`. Secondary text goes to full
+   strength, accents used as text move further from the surface, and hairlines
+   become lines. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted-text: 100%;
+    --color-primary-ink: color-mix(in oklch, var(--color-primary) 52%, black);
+    --color-info-ink: color-mix(in oklch, var(--color-info) 52%, black);
+    --color-success-ink: color-mix(in oklch, var(--color-success) 52%, black);
+    --color-warning-ink: color-mix(in oklch, var(--color-warning) 52%, black);
+    --color-error-ink: color-mix(in oklch, var(--color-error) 52%, black);
+    --color-sidebar-line: var(--contrast-line);
+    --contrast-line: color-mix(in oklch, var(--color-base-content) 60%, var(--color-base-100));
+  }
+  [data-theme="dark"] {
+    --color-primary-ink: color-mix(in oklch, var(--color-primary) 60%, white);
+    --color-info-ink: color-mix(in oklch, var(--color-info) 60%, white);
+    --color-success-ink: color-mix(in oklch, var(--color-success) 60%, white);
+    --color-warning-ink: color-mix(in oklch, var(--color-warning) 60%, white);
+    --color-error-ink: color-mix(in oklch, var(--color-error) 60%, white);
+    --color-sidebar-line: var(--contrast-line);
+  }
+  :is(.btn-default, .card, .stat, .pill, .kbd, .row-menu, .field-input,
+      .field-select, .bell-panel, .help-tip-panel, .shortcuts-panel, .rt-field,
+      .ProseMirror):not([aria-invalid="true"], [aria-current="page"], :focus,
+      .rt-field:focus-within, .field-input-error, .rt-field-invalid) {
+    border-color: var(--contrast-line);
+  }
+}
+
+/* The same for `text-base-content/70` and `border-base-content/15` utilities,
+   whose strength is in the class name. In the utilities layer and matched on
+   one attribute, so each beats the plain utility it stands in for and still
+   loses to a state such as `hover:text-error`. The leading space (or start of
+   the attribute) leaves prefixed classes like `hover:border-base-content/30`
+   alone. */
+@layer utilities {
+  @media (prefers-contrast: more) {
+    :is([class^="text-base-content/"], [class*=" text-base-content/"]) {
+      color: var(--color-base-content);
+    }
+    :is([class^="border-base-content/"], [class*=" border-base-content/"]) {
+      border-color: var(--contrast-line);
+    }
+    :is([class^="divide-base-content/"], [class*=" divide-base-content/"])
+      > :not(:last-child) {
+      border-color: var(--contrast-line);
+    }
+  }
 }

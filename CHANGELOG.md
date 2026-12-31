@@ -61,6 +61,22 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Changed
+
+- **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**
+  Kit controls and fields are at least 44px high, formatting buttons 36px, other buttons and checkboxes 28px. Mouse layouts are unchanged. If your own CSS sizes these controls, check a phone.
+  ([long form](docs/changelog/unreleased.md#touch-targets))
+- **Buttons, tabs, menu items and sidebar links show when they are pressed.**
+  ([long form](docs/changelog/unreleased.md#pressed-states))
+- **The system's Increase Contrast setting now strengthens secondary text, accents and borders.**
+  ([long form](docs/changelog/unreleased.md#increase-contrast))
+
+### Fixed
+
+- **Secondary text across the console was too faint in the light theme.**
+  It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
+  ([long form](docs/changelog/unreleased.md#console-muted-text))
+
 ## [1.19.1] - 2026-12-30
 
 Long form: [docs/changelog/v1.19.1.md](docs/changelog/v1.19.1.md) —

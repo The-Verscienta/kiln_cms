@@ -208,7 +208,7 @@ defmodule KilnCMSWeb.SlugRegenLive do
             {gettext("Regenerate hand-picked slugs too")}
           </label>
         </div>
-        <p class="text-xs text-base-content/60">
+        <p class="text-xs text-base-content/70">
           {gettext(
             "After changing slug conventions, every existing slug looks hand-picked — check the box to migrate them all."
           )}
@@ -221,7 +221,7 @@ defmodule KilnCMSWeb.SlugRegenLive do
       >
         <.icon name="hero-arrow-path" class="size-4 motion-safe:animate-spin" />
         {gettext("Applying renames…")}
-        <span :if={@progress} class="text-base-content/60">
+        <span :if={@progress} class="text-base-content/70">
           {gettext("%{scanned} scanned, %{changes} renamed so far.",
             scanned: @progress.scanned,
             changes: length(@progress.changes)
@@ -296,7 +296,7 @@ defmodule KilnCMSWeb.SlugRegenLive do
           </table>
           <p
             :if={length(@preview.changes) > preview_cap()}
-            class="mt-2 text-xs text-base-content/60"
+            class="mt-2 text-xs text-base-content/70"
           >
             {gettext("Showing the first %{cap} of %{total} renames — applying covers all of them.",
               cap: preview_cap(),
