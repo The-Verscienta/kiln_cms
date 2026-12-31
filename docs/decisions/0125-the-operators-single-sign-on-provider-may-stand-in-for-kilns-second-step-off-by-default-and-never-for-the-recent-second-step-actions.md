@@ -92,6 +92,10 @@ after all. `EnrolmentProof.decide/4` therefore asks such a session
 (`SignInMarker.enrolment_session/1`'s `provider_second_step?`) whether or not
 a site holds the account, and `accept/4` takes no "no working mail relay"
 skip from it: nobody is locked out, because the account has a factor.
+This holds whatever the setting says now, so turning it off doesn't open the
+add to the sessions it already let in. A session that never had the
+provider's step in its place carries no mark, so a deployment that never
+turned the setting on sees no change.
 
 **Other operator-SSO sessions are asked like a password session.**
 `EnrolmentProof` left identity providers unasked (owner decision 1b on #2247).
@@ -100,8 +104,8 @@ a second step (an account with no factor, which a site holds) is asked like a
 password session, grace period included. So is an `"sso"` session whose
 marker predates this record and names no provider, since it may have been the
 operator's. A site's own provider's sessions now say `provider: "site"` and
-stay unasked. While the setting is off, decision 1b stands unchanged, so
-turning it off changes nothing.
+stay unasked. These two follow the setting: while it is off, decision 1b
+stands unchanged for them.
 
 **A new sign-in starts clean.** The recovery-code waiver
 (`"totp_recovery_login"`, #786) now names the token it was earned with:

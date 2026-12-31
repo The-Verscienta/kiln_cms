@@ -445,8 +445,34 @@ defmodule KilnCMSWeb.OperatorSsoSecondStepTest do
       # No working relay is no way round it: the account has a factor already.
       assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, :no_relay)
 
+      # Turned off, say because the provider may be compromised: the session
+      # it already let in is still asked.
       accept_mfa(nil)
-      assert EnrolmentProof.decide(user, nil, session) == {:not_needed, "not_required"}
+      assert EnrolmentProof.decide(user, nil, session) == :required
+      assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, nil)
+      assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, :no_relay)
+    end
+
+    test "can't add a factor through the action, even after the setting is turned off",
+         %{conn: conn, key: key} do
+      {user, secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      session = conn |> sso(user, mfa(), key) |> get_session() |> SignInMarker.enrolment_session()
+      accept_mfa(nil)
+
+      {:ok, staged} = KilnCMS.Accounts.setup_totp(user, %{}, actor: user)
+
+      assert {:error, error} =
+               KilnCMS.Accounts.confirm_totp(
+                 staged,
+                 %{
+                   code: TwoFactorFixtures.current_code(staged.totp_pending_secret),
+                   current_code: TwoFactorFixtures.current_code(secret)
+                 },
+                 actor: staged,
+                 context: EnrolmentProof.context(nil, session, nil)
+               )
+
+      assert Exception.message(error) =~ "confirm the emailed code before adding a second factor"
     end
 
     test "does not inherit another sign-in's recovery-code waiver", %{key: key} do

@@ -217,9 +217,14 @@ the passkey again after such a sign-in.
 
 Unset `OIDC_MFA_MAX_AGE` and restart. Sign-ins ask for Kiln's code again. An
 open passkey-only session goes through the passkey on its next page, and its
-collaborative-editing connection is refused at its next check. An open
-session of someone with the authenticator app carries on until it ends; use
-**Sign out everyone** to end it sooner.
+collaborative-editing connection is refused at its next check. A session the
+provider's step let in still has to prove its email before it adds a factor.
+An open session of someone with the authenticator app carries on until it
+ends.
+
+**If you turn it off because the provider may be compromised**, also use
+**Sign out everyone** on each site. That ends every session the provider's
+step let in. Without it, those sessions stay open until they time out.
 
 Signing out at the provider doesn't end a Kiln session, with or without this:
 Kiln can't be told. Kiln's idle limit ends it.

@@ -31,7 +31,9 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   operator's OIDC) or with a passkey is not asked (`"not_required"`, decision
   1b).
 
-  Except the operator's provider while `OIDC_MFA_MAX_AGE` is set (ADR 0125).
+  Except the operator's provider while `OIDC_MFA_MAX_AGE` is set (ADR 0125),
+  and a session that provider's second step let in, which is asked before it
+  adds any factor, even after the setting is turned off.
   Kiln then takes that provider's second step in place of its own, so a
   session from it is asked like a password session: someone holding only the
   person's session at the provider must not add a factor of their own here.
@@ -160,12 +162,14 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   # (ADR 0125), proves the email before it adds any factor, held or not: its
   # account already has one (that is why Kiln would have prompted), and a
   # factor added on the provider's word alone would outlast the provider's
-  # session and be Kiln's own second step from then on.
+  # session and be Kiln's own second step from then on. Whatever the setting
+  # says now: it is how the session got in that asks, and turning the setting
+  # off (say, because the provider may be compromised) must not open the add
+  # to the sessions it already let in. Never on, no session carries the mark.
   def decide(user, org_id, session, opts \\ [])
 
-  def decide(_user, _org_id, %{provider: "operator", provider_second_step?: true}, _opts) do
-    if OperatorSso.accept_mfa?(), do: :required, else: {:not_needed, "not_required"}
-  end
+  def decide(_user, _org_id, %{provider: "operator", provider_second_step?: true}, _opts),
+    do: :required
 
   def decide(user, org_id, session, opts) do
     page =
