@@ -39,7 +39,14 @@ defmodule KilnCMSWeb.AuthController do
   def success(conn, {:magic_link, :request}, _user, _token), do: magic_link_requested(conn)
 
   def success(conn, activity, user, token) do
-    conn = carry_password_notice(conn, activity, user)
+    # A new sign-in starts without the previous one's recovery-code waiver
+    # (#786): it was earned by that account's recovery code, and the code
+    # prompt sets it again for this one if a recovery code answers it.
+    conn =
+      conn
+      |> delete_session("totp_recovery_login")
+      |> delete_session(:sign_in_provider)
+      |> carry_password_notice(activity, user)
 
     # If the account owes a second factor, the first factor alone must not grant
     # a session: stash a signed, expiring pending token (carrying the first-factor
@@ -76,6 +83,13 @@ defmodule KilnCMSWeb.AuthController do
         # How the first factor was passed, for the sign-in event the code
         # prompt completes (#2241).
         |> put_session(:sign_in_method, AuthEvents.method(activity))
+        # And which provider, so the session the prompt completes still says
+        # the operator's signed it in (ADR 0125).
+        |> then(
+          &if operator_sso?(activity),
+            do: put_session(&1, :sign_in_provider, "operator"),
+            else: &1
+        )
         |> redirect(to: ~p"/sign-in/verify")
 
       {:refuse, :restore_held} ->
@@ -293,12 +307,16 @@ defmodule KilnCMSWeb.AuthController do
   def establish_session(conn, user, message, method, opts \\ []) do
     return_to = sign_in_destination(conn, user)
     notice = notice_kind(get_session(conn, :password_breach_notice))
+    # Parked beside `:pending_2fa` when the operator's provider's sign-in
+    # stopped at the prompt; read before it is cleared.
+    provider = get_session(conn, :sign_in_provider)
 
     AuthEvents.signed_in(conn, user, method)
 
     conn =
       conn
       |> delete_session(:sign_in_method)
+      |> delete_session(:sign_in_provider)
       |> delete_session(:return_to)
       |> delete_session(:password_breach_notice)
       |> delete_session(:pending_2fa)
@@ -306,7 +324,9 @@ defmodule KilnCMSWeb.AuthController do
       # After the store: the marker is keyed to the token just stored.
       |> SignInMarker.put(
         method,
-        Keyword.take(opts, [:second_factor?, :operator_sso?, :sso_second_factor_at])
+        opts
+        |> Keyword.take([:second_factor?, :operator_sso?, :sso_second_factor_at])
+        |> Keyword.put_new(:operator_sso?, provider == "operator")
       )
       # Every factor is passed here, so this browser has now signed in to
       # this account; a first factor still waiting for its second never

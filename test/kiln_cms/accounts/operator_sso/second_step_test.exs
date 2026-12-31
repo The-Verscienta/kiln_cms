@@ -111,6 +111,23 @@ defmodule KilnCMS.Accounts.OperatorSso.SecondStepTest do
       assert step(%{"amr" => ["mfa"], "auth_time" => at(-61)}) == {:error, :future}
     end
 
+    test "a fraction of a second past the limit is past it" do
+      claims = %{"amr" => ["mfa"], "auth_time" => at(1)}
+      later = DateTime.add(@now, 500_000, :microsecond)
+
+      assert {:ok, _} =
+               OperatorSso.second_step(%{"id_token" => token(claims)}, @now,
+                 enabled: true,
+                 mfa_max_age: 1
+               )
+
+      assert OperatorSso.second_step(%{"id_token" => token(claims)}, later,
+               enabled: true,
+               mfa_max_age: 1
+             ) ==
+               {:error, :too_old}
+    end
+
     test "a shorter limit is the one applied" do
       claims = %{"amr" => ["mfa"], "auth_time" => at(3_601)}
       assert step(claims, enabled: true, mfa_max_age: 3_600) == {:error, :too_old}

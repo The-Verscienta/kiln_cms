@@ -32,8 +32,8 @@ operator turns it on.
 
 **A run-time setting, off by default.** `OIDC_MFA_MAX_AGE` is whole seconds
 from 1 to 86400. Unset or blank, Kiln asks for its code exactly as before.
-Anything else (`0`, `12h`, a day and a second) stops the boot with a message
-naming the variable (`KilnCMS.Accounts.OperatorSso.env_mfa_max_age!/1`,
+Anything else (`0`, `12h`, a day and a second) stops the boot, and
+`bin/kiln_cms eval` commands too, with a message naming the variable (`KilnCMS.Accounts.OperatorSso.env_mfa_max_age!/1`,
 `check_boot!/2`). It is read at start-up: a restart, never a rebuild, turns it
 on or off. A day is the ceiling because a step older than that says nothing
 about who is at the keyboard now.
@@ -41,7 +41,8 @@ about who is at the keyboard now.
 **What it accepts, from where.** `OperatorSso.second_step/3` accepts the
 provider's step only when the ID token's `amr` is a list of strings containing
 `"mfa"` and its `auth_time` is an integer no older than the setting and no
-more than 60 seconds ahead of the server's clock. Anything missing, malformed,
+more than 60 seconds ahead of the server's clock, both judged to the
+microsecond. Anything missing, malformed,
 in the future or old is refused, and Kiln prompts.
 
 It reads the ID token in the `oauth_tokens` argument of
@@ -71,23 +72,43 @@ Each reader was decided on purpose:
 
 | Reader | Asks | Counts the provider's step? |
 |---|---|---|
-| `SecondFactorGate.session_verified?/1`: the passkey step-up (`Plugs.PasskeyStepUp`), the collaborative editor's token | Did this sign-in pass a second step at all? | **Yes**, while the setting is on. Otherwise a passkey-only person, who has no code to type, would be sent through the passkey again. |
+| `SecondFactorGate.session_verified?/1`: the passkey step-up (`Plugs.PasskeyStepUp`); `session_second_step/1`, kept in the collaborative editor's token as `"sf": "sso"` and judged again on each connect and re-check (`CollabSocket.refused?/3`) | Did this sign-in pass a second step at all? | **Yes**, while the setting is on. Otherwise a passkey-only person, who has no code to type, would be sent through the passkey again. |
 | `AccountsLive` (reset a colleague's two-step sign-in), `TwoFactorPolicyLive` (change the site's requirement), `TotpEnrolment` (remove a passkey), so `CMS.Changes.SaverVerifiedSecondFactor` | Was a second step passed in the last 15 minutes? | **No**, however recent. They read `second_factor_at` only, so they ask for Kiln's own code. A passkey-only person signs in again with the passkey for these. |
-| `SettingsLive`, `TwoFactorSetupLive`, so `Accounts.EnrolmentProof` | May this session add a second factor without proving its email? | **No**: see below. |
+| `SettingsLive`, `TwoFactorSetupLive`, so `Accounts.EnrolmentProof` (on `User.:confirm_totp` and `Passkey.:register`) | May this session add a second factor without proving its email? | **No**: see below. |
 
 Turning the setting off withdraws the credit at once: `session_verified?/1`
-checks it on every call, so an open passkey-only session goes through the
-passkey on its next request. An open session of an authenticator-app holder
+and the collab socket check it on every call, so an open passkey-only session
+goes through the passkey on its next request, and its editor connection is
+refused at its next connect or re-check. An open session of an authenticator-app holder
 carries on until it ends (Kiln has no step-up for those); "Sign out everyone"
 ends it sooner.
 
-**An operator-SSO session proves its email before it adds a factor.**
+**A session the provider's step let in proves its email before it adds any
+factor.** Its account already has one (that is why Kiln would have prompted),
+so no site holds it and the hold-based proof would never ask. Without this,
+someone holding only the person's session at the provider could register a
+passkey of their own, sign in with it, and so reach the 15-minute actions
+after all. `EnrolmentProof.decide/4` therefore asks such a session
+(`SignInMarker.enrolment_session/1`'s `provider_second_step?`) whether or not
+a site holds the account, and `accept/4` takes no "no working mail relay"
+skip from it: nobody is locked out, because the account has a factor.
+
+**Other operator-SSO sessions are asked like a password session.**
 `EnrolmentProof` left identity providers unasked (owner decision 1b on #2247).
-While the setting is on, a session the operator's provider signed in is asked
-like a password session, grace period included: someone holding only the
-person's session at the provider must not add a factor of their own on the
-set-up page. A site's own provider stays unasked. While the setting is off,
-decision 1b stands unchanged, so turning it off changes nothing.
+While the setting is on, a session the operator's provider signed in without
+a second step (an account with no factor, which a site holds) is asked like a
+password session, grace period included. So is an `"sso"` session whose
+marker predates this record and names no provider, since it may have been the
+operator's. A site's own provider's sessions now say `provider: "site"` and
+stay unasked. While the setting is off, decision 1b stands unchanged, so
+turning it off changes nothing.
+
+**A new sign-in starts clean.** `AuthController.success/4` drops the
+previous sign-in's recovery-code waiver (`"totp_recovery_login"`, #786)
+before anything else, so a sign-in on the provider's word cannot inherit
+another sign-in's licence to replace the authenticator app without a code.
+And a sign-in through the operator's provider that does stop at Kiln's prompt
+keeps `provider: "operator"` on the session the prompt completes.
 
 **The security log says so.** The `sign_in` event's `second_factor` is
 `"sso"` and reads "Second step at the single sign-on provider".

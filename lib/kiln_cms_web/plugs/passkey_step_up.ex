@@ -50,6 +50,7 @@ defmodule KilnCMSWeb.Plugs.PasskeyStepUp do
 
   defp step_up(conn, user) do
     method = method(conn)
+    operator? = match?(%{provider: "operator"}, SignInMarker.read(conn))
     AuthController.revoke_first_factor(get_session(conn, "user_token"))
 
     conn =
@@ -59,11 +60,11 @@ defmodule KilnCMSWeb.Plugs.PasskeyStepUp do
       |> assign(:current_user, nil)
 
     if WebAuthn.ceremony_host?(conn.host),
-      do: prompt(conn, user, method),
+      do: prompt(conn, user, method, operator?),
       else: refuse(conn)
   end
 
-  defp prompt(conn, user, method) do
+  defp prompt(conn, user, method, operator?) do
     case AshAuthentication.Jwt.token_for_user(user) do
       {:ok, token, _claims} ->
         conn
@@ -72,6 +73,7 @@ defmodule KilnCMSWeb.Plugs.PasskeyStepUp do
           PendingSignIn.mint_and_hold(:session, conn, user, token: token)
         )
         |> put_session(:sign_in_method, method)
+        |> then(&if operator?, do: put_session(&1, :sign_in_provider, "operator"), else: &1)
         |> continue_or_redirect(["sign-in", "verify"], "/sign-in/verify")
 
       _error ->

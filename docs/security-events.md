@@ -85,7 +85,8 @@ those keys are not repeated in the list:
 
 - Under a sign-in or a refused one: which second factor it passed, or which
   one the refused attempt came through ("Authenticator app", "Passkey" or
-  "Recovery code"). See `second_factor` under
+  "Recovery code"; "Second step at the single sign-on provider" for a sign-in
+  the operator's provider's second step let in). See `second_factor` under
   [What is recorded](#what-is-recorded).
 - Under **Content exported**: the format, the content type (or "all types"),
   the rows written, "selection of N" for an **Export selected** download,
@@ -515,7 +516,9 @@ name, for example `site_mail_relay`; it names the setting and never its value.
 
 `second_factor` (#2826) records which second factor the second-factor prompt
 dealt with: `totp`, `passkey` or `recovery`. On `sign_in` it is the factor the
-sign-in actually passed, taken from the verified account, so it is exact:
+sign-in actually passed, taken from the verified account, so it is exact (and
+`sso` when the operator's provider's second step stood in for the prompt,
+[ADR 0125](decisions/0125-the-operators-single-sign-on-provider-may-stand-in-for-kilns-second-step-off-by-default-and-never-for-the-recent-second-step-actions.md)):
 `recovery` is a spent recovery code (which also writes `recovery_code_used`),
 `totp` an authenticator code, `passkey` a passkey step-up. On `sign_in_failed`
 it names the channel the refused step came through, not the factor the person

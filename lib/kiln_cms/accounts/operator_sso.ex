@@ -145,11 +145,13 @@ defmodule KilnCMS.Accounts.OperatorSso do
          {:ok, claims} <- payload(token),
          :ok <- mfa(claims["amr"]),
          {:ok, at} <- auth_time(claims["auth_time"]) do
-      age = DateTime.diff(now, at, :second)
+      # In microseconds: whole seconds would truncate, and accept a step up
+      # to a second older than the limit.
+      age = DateTime.diff(now, at, :microsecond)
 
       cond do
-        age < -@clock_skew -> {:error, :future}
-        age > max_age -> {:error, :too_old}
+        age < -@clock_skew * 1_000_000 -> {:error, :future}
+        age > max_age * 1_000_000 -> {:error, :too_old}
         true -> {:ok, at}
       end
     else
@@ -195,7 +197,9 @@ defmodule KilnCMS.Accounts.OperatorSso do
   86400.
 
   Checked when the application starts and not in `sso.exs`, so a release's
-  `eval` commands (migrations, a restore) still run on such a node.
+  `eval` commands (migrations, a restore) still run on such a node. A bad
+  `OIDC_MFA_MAX_AGE` is refused earlier, in `sso.exs` itself
+  (`env_mfa_max_age!/1`), and so stops those commands too.
   """
   @spec check_boot!(Capabilities.t(), keyword()) :: :ok
   def check_boot!(

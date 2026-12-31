@@ -234,14 +234,34 @@ defmodule KilnCMSWeb.SecondFactorGate do
   (`KilnCMSWeb.SignInMarker`'s `second_factor_at`) and never this.
   """
   @spec session_verified?(Plug.Conn.t() | map()) :: boolean()
-  def session_verified?(session) do
+  def session_verified?(session), do: session |> session_second_step() |> second_step_counts?()
+
+  @doc """
+  Which second step the session's current token passed at sign-in: `:kiln`
+  (a code, a passkey step-up, or a passkey sign-in), `:provider` (the
+  operator's provider's, ADR 0125), or `nil`. For a holder that keeps the
+  answer, such as the collab token, so that `second_step_counts?/1` can judge
+  it again later.
+  """
+  @spec session_second_step(Plug.Conn.t() | map()) :: :kiln | :provider | nil
+  def session_second_step(session) do
     case KilnCMSWeb.SignInMarker.read(session) do
-      %{second_factor_at: %DateTime{}} -> true
-      %{method: "passkey"} -> true
-      %{provider: "operator", sso_second_factor_at: %DateTime{}} -> OperatorSso.accept_mfa?()
-      _password_only -> false
+      %{second_factor_at: %DateTime{}} -> :kiln
+      %{method: "passkey"} -> :kiln
+      %{provider: "operator", sso_second_factor_at: %DateTime{}} -> :provider
+      _password_only -> nil
     end
   end
+
+  @doc """
+  Whether a second step `session_second_step/1` returned counts now: the
+  provider's only while `OIDC_MFA_MAX_AGE` is set. `true` and `false` are
+  taken for `:kiln` and `nil`.
+  """
+  @spec second_step_counts?(:kiln | :provider | boolean() | nil) :: boolean()
+  def second_step_counts?(step) when step in [:kiln, true], do: true
+  def second_step_counts?(:provider), do: OperatorSso.accept_mfa?()
+  def second_step_counts?(_none), do: false
 
   defp confirmed_held?(user, org_id, opts) do
     if Keyword.get(opts, :fresh?, false) do

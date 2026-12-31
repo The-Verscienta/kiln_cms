@@ -115,7 +115,8 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
           required(:jti) => String.t() | nil,
           required(:method) => String.t() | nil,
           required(:signed_in_at) => DateTime.t() | nil,
-          optional(:provider) => String.t() | nil
+          optional(:provider) => String.t() | nil,
+          optional(:provider_second_step?) => boolean()
         }
 
   @typedoc "What `send_code/4` hands the caller to keep: never the code."
@@ -154,7 +155,19 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   # account OR any site does (`TwoFactorRequirement.enforced_deadlines/2`, the
   # strictest-site rule the action applies without a page), and "signed in
   # before the deadline" is judged against the earliest of those deadlines.
-  def decide(user, org_id, session, opts \\ []) do
+  #
+  # A session whose second step was the operator's provider's, not Kiln's
+  # (ADR 0125), proves the email before it adds any factor, held or not: its
+  # account already has one (that is why Kiln would have prompted), and a
+  # factor added on the provider's word alone would outlast the provider's
+  # session and be Kiln's own second step from then on.
+  def decide(user, org_id, session, opts \\ [])
+
+  def decide(_user, _org_id, %{provider: "operator", provider_second_step?: true}, _opts) do
+    if OperatorSso.accept_mfa?(), do: :required, else: {:not_needed, "not_required"}
+  end
+
+  def decide(user, org_id, session, opts) do
     page =
       case TwoFactorRequirement.status(user, org_id, opts) do
         {:enforced, deadline} -> [deadline]
@@ -175,6 +188,16 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   defp by_session(%{method: "sso", provider: "operator"} = session, deadline) do
     if OperatorSso.accept_mfa?(),
       do: by_session(%{session | method: "password"}, deadline),
+      else: {:not_needed, "not_required"}
+  end
+
+  # An "sso" session from before ADR 0125 names no provider, so it may have
+  # been the operator's: while that provider's step can stand in, asked like
+  # a password session too. A site's says so, and stays unasked.
+  defp by_session(%{method: "sso"} = session, deadline)
+       when not is_map_key(session, :provider) or :erlang.map_get(:provider, session) == nil do
+    if OperatorSso.accept_mfa?(),
+      do: by_session(Map.put(session, :method, "password"), deadline),
       else: {:not_needed, "not_required"}
   end
 
@@ -356,9 +379,17 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
 
   defp proven(user, org_id, session, proof) do
     cond do
-      is_binary(proof) and valid_proof?(user, session, proof) -> {:ok, "email"}
-      proof == :no_relay and no_relay_anywhere?(user, org_id) -> {:ok, "email_skipped_no_relay"}
-      true -> {:error, :proof_required}
+      is_binary(proof) and valid_proof?(user, session, proof) ->
+        {:ok, "email"}
+
+      # Not for a session the provider's second step let in (ADR 0125): its
+      # account has a factor already, so refusing locks nobody out.
+      proof == :no_relay and not provider_second_step?(session) and
+          no_relay_anywhere?(user, org_id) ->
+        {:ok, "email_skipped_no_relay"}
+
+      true ->
+        {:error, :proof_required}
     end
   end
 
@@ -367,6 +398,9 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   # keeps the proof.
   defp no_relay_anywhere?(user, org_id),
     do: not Enum.any?(relay_orgs(user, org_id), &Mail.relay_available?/1)
+
+  defp provider_second_step?(%{provider: "operator", provider_second_step?: true}), do: true
+  defp provider_second_step?(_session), do: false
 
   defp sign_proof(user, jti),
     do: Phoenix.Token.sign(KilnCMSWeb.Endpoint, @proof_salt, %{"u" => user.id, "j" => jti})

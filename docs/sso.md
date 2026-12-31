@@ -193,9 +193,14 @@ sign-in stores, and nothing the browser sends.
   recent: Kiln asks for its own code. A passkey-only person signs in again with
   the passkey for them.
 - **Adding a factor needs the emailed code.** While this is on, a session the
-  operator's provider signed in proves it can read the account's email before
-  it adds a second factor, as a password session does
+  provider's second step let in proves it can read the account's email before
+  it adds another authenticator app or passkey, even though the account has a
+  factor already, and even when no working mail relay is left (the account can
+  still sign in with the factor it has). Any other session the operator's
+  provider signed in is asked as a password session is
   ([When the emailed code is asked for](two-factor-auth.md#when-the-emailed-code-is-asked-for)).
+  So is an SSO session opened before the upgrade, which can't say which
+  provider made it.
 - **A site's own provider never gets it.** Only the operator's provider
   (`OIDC_*`) can stand in for Kiln's code.
 - **Don't remove people's authenticator apps or passkeys.** Kiln still needs a
@@ -211,7 +216,8 @@ the passkey again after such a sign-in.
 ### Turning it off
 
 Unset `OIDC_MFA_MAX_AGE` and restart. Sign-ins ask for Kiln's code again. An
-open passkey-only session goes through the passkey on its next page. An open
+open passkey-only session goes through the passkey on its next page, and its
+collaborative-editing connection is refused at its next check. An open
 session of someone with the authenticator app carries on until it ends; use
 **Sign out everyone** to end it sooner.
 

@@ -355,13 +355,29 @@ defmodule KilnCMSWeb.OperatorSsoSecondStepTest do
     end
 
     test "a site's own provider is not asked either way", %{site: site, user: user} do
-      accept_mfa(@age)
+      session = %{jti: "j", method: "sso", provider: "site", signed_in_at: DateTime.utc_now()}
+
+      for age <- [@age, nil] do
+        accept_mfa(age)
+        assert EnrolmentProof.decide(user, site.id, session) == {:not_needed, "not_required"}
+      end
+    end
+
+    test "a site's own provider's sign-in says so on its marker", %{site: site, user: user} do
+      conn = succeed({:site_sso, :callback}, user, site)
+      assert %{method: "sso", provider: "site"} = SignInMarker.read(conn)
+    end
+
+    test "an SSO session from before, naming no provider, is asked while on",
+         %{site: site, user: user} do
       session = %{jti: "j", method: "sso", provider: nil, signed_in_at: DateTime.utc_now()}
 
-      assert EnrolmentProof.decide(user, site.id, session) == {:not_needed, "not_required"}
+      accept_mfa(@age)
+      assert EnrolmentProof.decide(user, site.id, session) == :required
+      assert EnrolmentProof.decide(user, site.id, Map.delete(session, :provider)) == :required
 
-      assert EnrolmentProof.decide(user, site.id, Map.delete(session, :provider)) ==
-               {:not_needed, "not_required"}
+      accept_mfa(nil)
+      assert EnrolmentProof.decide(user, site.id, session) == {:not_needed, "not_required"}
     end
   end
 
@@ -407,6 +423,83 @@ defmodule KilnCMSWeb.OperatorSsoSecondStepTest do
         |> get(~p"/auth/site-sso/callback", %{"code" => "c0de", "state" => query["state"]})
 
       assert prompted?(finished)
+    end
+  end
+
+  # --- what the review found (ADR 0125) --------------------------------------------
+
+  describe "a session the provider's step let in" do
+    setup do
+      accept_mfa(@age)
+      :ok
+    end
+
+    test "proves its email before adding another factor, though its account has one",
+         %{conn: conn, key: key} do
+      user = app_holder()
+      session = conn |> sso(user, mfa(), key) |> get_session() |> SignInMarker.enrolment_session()
+
+      assert %{provider: "operator", provider_second_step?: true} = session
+      assert EnrolmentProof.decide(user, nil, session) == :required
+      assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, nil)
+      # No working relay is no way round it: the account has a factor already.
+      assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, :no_relay)
+
+      accept_mfa(nil)
+      assert EnrolmentProof.decide(user, nil, session) == {:not_needed, "not_required"}
+    end
+
+    test "does not inherit another account's recovery-code waiver", %{key: key} do
+      user = app_holder()
+
+      conn =
+        build_conn()
+        |> init_test_session(%{"totp_recovery_login" => true})
+        |> sso(user, mfa(), key)
+
+      assert is_binary(get_session(conn, "user_token"))
+      assert get_session(conn, "totp_recovery_login") == nil
+    end
+
+    test "is judged again by the collab socket, so turning it off withdraws it" do
+      site = org("k2-collab")
+      policy_row!(site, :editors)
+      user = passkey_editor(site)
+
+      refute KilnCMSWeb.CollabSocket.refused?(user, site.id, :provider)
+      accept_mfa(nil)
+      assert KilnCMSWeb.CollabSocket.refused?(user, site.id, :provider)
+      refute KilnCMSWeb.CollabSocket.refused?(user, site.id, :kiln)
+    end
+  end
+
+  describe "Kiln's own prompt after the operator's provider" do
+    test "keeps the provider on the session it completes", %{conn: conn, key: key} do
+      accept_mfa(nil)
+      {user, secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      prompted = sso(conn, user, %{}, key)
+      assert prompted?(prompted)
+
+      verified =
+        post(prompted, ~p"/sign-in/verify", %{"code" => TwoFactorFixtures.current_code(secret)})
+
+      assert is_binary(get_session(verified, "user_token"))
+      assert get_session(verified, :sign_in_provider) == nil
+
+      assert %{method: "sso", provider: "operator", sso_second_factor_at: nil} =
+               marker = SignInMarker.read(verified)
+
+      assert %DateTime{} = marker.second_factor_at
+      assert SignInMarker.enrolment_session(get_session(verified)).provider_second_step? == false
+    end
+
+    test "a site's own provider's leaves none" do
+      site = org("k2-site-prompt")
+      user = app_holder() |> member!(site, :editor)
+      conn = succeed({:site_sso, :callback}, user, site)
+
+      assert prompted?(conn)
+      assert get_session(conn, :sign_in_provider) == nil
     end
   end
 end

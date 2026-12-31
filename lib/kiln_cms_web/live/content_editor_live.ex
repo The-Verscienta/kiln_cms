@@ -242,13 +242,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
   defp version_count(count) when is_integer(count) and count in 0..1_000_000, do: count
   defp version_count(_other), do: 0
 
-  # Whether this session passed a second factor at sign-in, for the collab
-  # token (#2247): a passkey-only account past its site's deadline needs it.
+  # Which second step this session passed at sign-in, for the collab token
+  # (#2247): a passkey-only account past its site's deadline needs one. Kept
+  # as where it came from, not a yes, so the socket judges the provider's
+  # again on every connect (ADR 0125).
   # And the page's admin allowlist stamp, for the same token (#3941).
   defp assign_second_factor_verified(socket, session),
     do:
       socket
-      |> assign(:second_factor_verified?, KilnCMSWeb.SecondFactorGate.session_verified?(session))
+      |> assign(
+        :second_factor_verified?,
+        KilnCMSWeb.SecondFactorGate.session_second_step(session)
+      )
       |> assign(:allowlist_stamp, KilnCMSWeb.AdminAllowlist.page_stamp(session))
 
   # Where a writer refused a type lands (#2371): the access-denied page, which
@@ -2454,7 +2459,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # for a socket that cannot see the client itself.
   defp collab_token(actor, second_factor_verified?, session_jti, stamp) do
     if KilnCMS.Collab.Crdt.enabled?() and is_binary(session_jti) do
-      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified? == true, session_jti, stamp)
+      KilnCMSWeb.CollabSocket.token(actor, second_factor_verified?, session_jti, stamp)
     end
   end
 

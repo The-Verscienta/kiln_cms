@@ -14,9 +14,10 @@ defmodule KilnCMSWeb.SignInMarker do
     * `"second_factor_at"` — Unix seconds when **Kiln** verified a second
       factor for this sign-in (the code prompt, the passkey step-up, or a
       passkey sign-in, which is both factors at once); absent otherwise;
-    * `"provider"` — `"operator"` when the first factor was the operator's own
-      provider (`OIDC_*`); absent for a site's own provider and every other
-      method, which share or have no `"method"` of their own;
+    * `"provider"` — for an `"sso"` sign-in, `"operator"` when the operator's
+      own provider (`OIDC_*`) made it and `"site"` when a site's own did;
+      absent for every other method, and on an `"sso"` marker written before
+      ADR 0125, which is not known to be either;
     * `"sso_second_factor_at"` — the provider's `auth_time` (Unix seconds),
       when the operator's provider vouched for a second step there and Kiln
       took it in place of its own prompt (ADR 0125); absent otherwise.
@@ -88,6 +89,7 @@ defmodule KilnCMSWeb.SignInMarker do
             Keyword.get(opts, :operator_sso?, false),
             Keyword.get(opts, :sso_second_factor_at)
           )
+          |> put_site_sso(method)
 
         put_session(conn, @key, marker)
 
@@ -110,6 +112,14 @@ defmodule KilnCMSWeb.SignInMarker do
 
   defp put_operator_sso(marker, true, nil), do: Map.put(marker, "provider", "operator")
   defp put_operator_sso(marker, false, _at), do: marker
+
+  # An "sso" sign-in the operator's provider did not make is a site's own:
+  # said so, so that a marker written before ADR 0125, which has no provider,
+  # is told apart from it.
+  defp put_site_sso(%{"method" => "sso"} = marker, "sso"),
+    do: Map.put_new(marker, "provider", "site")
+
+  defp put_site_sso(marker, _method), do: marker
 
   @doc """
   The marker of the session `source` carries — a conn, or a session map as a
@@ -145,7 +155,9 @@ defmodule KilnCMSWeb.SignInMarker do
   marker is stale or absent, which the proof reads as the weakest case.
   """
   #
-  # `provider` says whether the operator's provider signed it in (ADR 0125).
+  # `provider` says whether the operator's provider signed it in, and
+  # `provider_second_step?` whether that provider's second step stood in for
+  # Kiln's own prompt (ADR 0125).
   @spec enrolment_session(map()) :: KilnCMS.Accounts.EnrolmentProof.session()
   def enrolment_session(%{} = session) do
     jti =
@@ -155,13 +167,24 @@ defmodule KilnCMSWeb.SignInMarker do
       end
 
     case read(session) do
-      %{method: method, provider: provider, signed_in_at: at} ->
-        %{jti: jti, method: method, provider: provider, signed_in_at: at}
+      %{method: method, provider: provider, signed_in_at: at} = marker ->
+        %{
+          jti: jti,
+          method: method,
+          provider: provider,
+          signed_in_at: at,
+          provider_second_step?: provider_second_step?(marker)
+        }
 
       nil ->
-        %{jti: jti, method: nil, provider: nil, signed_in_at: nil}
+        %{jti: jti, method: nil, provider: nil, signed_in_at: nil, provider_second_step?: false}
     end
   end
+
+  defp provider_second_step?(%{sso_second_factor_at: %DateTime{}, second_factor_at: nil}),
+    do: true
+
+  defp provider_second_step?(_marker), do: false
 
   # The session's own token, so peeking it is safe: the session cookie is
   # signed and the token was put there by the server. `Jwt.peek/1` raises on a
@@ -178,7 +201,7 @@ defmodule KilnCMSWeb.SignInMarker do
 
   defp claims(_token), do: nil
 
-  defp provider("operator"), do: "operator"
+  defp provider(provider) when provider in ["operator", "site"], do: provider
   defp provider(_none), do: nil
 
   defp from_unix(seconds) when is_integer(seconds) do

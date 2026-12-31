@@ -823,7 +823,8 @@ It is **not** asked for when:
   a new account (each already proved the mailbox), with single sign-on (the
   site's own or the operator's OIDC), or with a passkey. The operator's OIDC is
   asked like a password while `OIDC_MFA_MAX_AGE` is set, because its second
-  step then stands in for Kiln's
+  step then stands in for Kiln's; a session that step let in is asked before
+  it adds any factor, even with one already and no relay left
   ([A second step at the provider](sso.md#a-second-step-at-the-provider));
 - no site holds the account (it is in its grace period everywhere, or not
   covered);
