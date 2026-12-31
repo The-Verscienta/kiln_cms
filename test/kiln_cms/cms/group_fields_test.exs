@@ -150,9 +150,9 @@ defmodule KilnCMS.CMS.GroupFieldsTest do
              end) =~ "cannot be both a link field and a group's sub-field"
     end
 
-    test "only the plain types — no nesting; record-level options are cleared",
+    test "no nesting and no record-level type; record-level options are cleared",
          %{admin: admin, group: group} do
-      for type <- [:group, :reference, :media, :computed, :geolocation] do
+      for type <- [:group, :reference, :media, :computed, :recurrence] do
         assert error_message!(fn ->
                  sub!(admin, group, %{name: "x_#{type}", label: "X", field_type: type})
                end) =~ "can't be used inside a group"

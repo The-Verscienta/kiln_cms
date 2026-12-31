@@ -129,6 +129,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   by, so a write that names the group sends all of it. Leaving the group's
   key out keeps it, as with any field.
 
+  A sub-field may be a `Kiln.FieldType` (`FieldDefinition.row_field_types/0`),
+  whose own `cast/2` takes the value as it does for a top-level field: a
+  composite one (an address, a plugin's opening hours) is an object inside the
+  row, and one whose parts are all blank is no value.
+
   Every problem names its path — `Unit (dosages[2].unit) must be one of the
   allowed options`, rows counted from 0 as the stored list indexes them — and
   a write reports every bad key at once rather than the first.
@@ -156,6 +161,10 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   back as stored. Under `:strict`, a supplied value must equal the stored one
   (a whole-map round-trip); under `:drop`, a supplied value is carried
   verbatim. `definitions/3` still answers the registered definitions only.
+
+  A **sub-field** of such a type is held inside its row or item
+  (`KilnCMS.CMS.HeldSubFields`): kept while the row that holds it is kept, and
+  a write that would lose it is refused.
 
   ## A list its type no longer takes
 
@@ -185,6 +194,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.FieldValueLock
+  alias KilnCMS.CMS.HeldSubFields
   alias KilnCMS.CMS.HiddenReferences
   alias KilnCMS.CMS.PrivateFields
   alias KilnCMS.CMS.ReferenceSelection
@@ -455,7 +465,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     def = Enum.find(definitions_for(changeset), &(&1.name == name))
     read_opts = context |> Ash.Context.to_opts() |> Keyword.put(:tenant, changeset.to_tenant)
 
-    case accumulate(def, %{name => rows}, held, {read_opts, :strict, true}, {%{}, []}) do
+    env = %{
+      read_opts: read_opts,
+      refs: :resolve,
+      held_subs: HeldSubFields.find([def], [held, %{name => rows}], changeset.to_tenant)
+    }
+
+    case accumulate(def, %{name => rows}, held, {env, :strict, true}, {%{}, []}) do
       {cleaned, []} ->
         converted =
           case Map.fetch(cleaned, name) do
@@ -688,9 +704,17 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       |> defer_required(changeset)
       |> defer_private(blind?)
 
+    # The same for a held sub-field's values inside a row or an item, and
+    # another site's are not carried either.
+    env = %{
+      read_opts: read_opts,
+      refs: refs,
+      held_subs: held_sub_fields(changeset, editable, [existing, supplied])
+    }
+
     {changeset, cleaned, errors} =
-      settle_editable(changeset, editable, supplied, blind?, read_opts, fn def, acc ->
-        accumulate(def, supplied, existing, {read_opts, mode, check?}, acc, refs)
+      settle_editable(changeset, editable, supplied, blind?, env, fn def, acc ->
+        accumulate(def, supplied, existing, {env, mode, check?}, acc)
       end)
 
     {cleaned, errors} =
@@ -716,10 +740,16 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     |> register_unique(defs, blind?)
   end
 
+  defp held_sub_fields(changeset, definitions, values) do
+    if changeset.context[:custom_fields_held] == :drop,
+      do: %{},
+      else: HeldSubFields.find(definitions, values, changeset.to_tenant)
+  end
+
   # The editable values: a restore keeps what it can, any other write is refused.
-  defp settle_editable(changeset, editable, supplied, blind?, read_opts, accumulate) do
+  defp settle_editable(changeset, editable, supplied, blind?, env, accumulate) do
     if leave_out_refused?(changeset) do
-      bring_back(changeset, editable, supplied, read_opts, blind?)
+      bring_back(changeset, editable, supplied, env, blind?)
     else
       {cleaned, errors} = Enum.reduce(editable, {%{}, []}, accumulate)
       {changeset, cleaned, errors}
@@ -739,11 +769,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # A version restore's editable values (`RestoredValues`): what the fields can
   # hold, less what another record has claimed since. The formulas run after
   # this, so none of them derives a value from one that was left out.
-  defp bring_back(changeset, editable, supplied, read_opts, blind?) do
+  defp bring_back(changeset, editable, supplied, env, blind?) do
     env = %{
       blank?: &blank_for?/2,
-      attempt: &attempt(&1, &2, read_opts),
-      read_opts: read_opts
+      attempt: &attempt(&1, &2, env.read_opts),
+      read_opts: env.read_opts,
+      held_subs: env.held_subs
     }
 
     {cleaned, left} =
@@ -775,7 +806,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   # One value as a write that skips the constraints coerces it.
   defp attempt(def, raw, read_opts) do
-    env = %{read_opts: read_opts, refs: :resolve, stored: nil}
+    env = %{read_opts: read_opts, refs: :resolve, stored: nil, held_subs: %{}}
 
     def
     |> resolve_field(raw, env, {:drop, :skip})
@@ -1288,17 +1319,11 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # Three-way per key: a field the caller *supplied* is coerced/cleared; a field
   # they omitted keeps its `existing` stored value (the merge); a field with
   # neither falls to its default (fresh field / create).
-  defp accumulate(
-         def,
-         supplied,
-         existing,
-         {read_opts, mode, check?},
-         {cleaned, errors},
-         refs \\ :resolve
-       ) do
-    ctx = {read_opts, mode, check?}
-    # `stored`: what a list of people (#2681) already holds, kept as it is.
-    env = %{read_opts: read_opts, refs: refs, stored: Map.get(existing, def.name)}
+  defp accumulate(def, supplied, existing, {env, mode, check?}, {cleaned, errors}) do
+    ctx = {env.read_opts, mode, check?}
+    # `stored`: what a list of people (#2681) already holds, kept as it is, and
+    # the rows a held sub-field's values are carried from.
+    env = Map.put(env, :stored, Map.get(existing, def.name))
 
     cond do
       Map.has_key?(supplied, def.name) ->
@@ -1620,7 +1645,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # with: the write's `read_opts` (the caller and the writing tenant, #1659 —
   # never a system actor, never empty) and `refs`. It is threaded to every sub-field, however deep.
   defp resolve_field(%{field_type: :group} = def, raw, env, {mode, held}),
-    do: resolve_group(def, raw, mode, held, env)
+    do: def |> resolve_group(raw, mode, held, env) |> carry_held(def, mode, env)
 
   defp resolve_field(%{field_type: :flexible} = def, raw, env, {mode, held}),
     do: resolve_flexible(def, raw, def.name, mode, held, env)
@@ -1639,10 +1664,54 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   defp resolve_field(def, raw, env, _mode), do: resolve(def, raw, env.read_opts)
 
+  # The stored rows' held values (`HeldSubFields`) back on a group's coerced
+  # ones. A write that is no writer's payload (`:drop`, `:import`) carries what
+  # its rows hold instead (`coerce_row`).
+  defp carry_held(result, %{id: id} = def, :strict, %{held_subs: held} = env)
+       when is_map_key(held, id) do
+    with {:ok, rows} <- coerced_rows(result) do
+      case HeldSubFields.carry_rows(rows, List.wrap(env.stored), def, held) do
+        {:ok, []} -> result
+        {:ok, rows} when def.multiple -> {:ok, rows}
+        {:ok, [row | _]} -> {:ok, row}
+        :error -> {:error, held_sub_error(held[id])}
+      end
+    end
+  end
+
+  defp carry_held(result, _def, _mode, _env), do: result
+
+  defp coerced_rows(:skip), do: {:ok, []}
+  defp coerced_rows({:ok, rows}), do: {:ok, List.wrap(rows)}
+  defp coerced_rows(errors), do: errors
+
+  defp held_sub_error(names) do
+    dgettext(
+      "errors",
+      "can't be changed this way: it would lose stored values of %{names}, whose field type " <>
+        "is not one this release knows. Upgrade Kiln or reinstall the plugin that provides it, " <>
+        "or delete the sub-field",
+      names: Enum.map_join(Enum.sort(names), ", ", &inspect/1)
+    )
+  end
+
   # Whether a coerced group row still has to meet its sub-fields' constraints:
   # not when constraints are off, nor when the field already stores that row.
   defp row_unchecked?(:skip, _row), do: true
   defp row_unchecked?({:rows, stored}, row), do: row in stored
+
+  # The stored rows as the writer sees them, without what they hold for a type
+  # this release does not know.
+  defp without_held({:rows, stored}, %{id: id} = def, %{held_subs: held})
+       when is_map_key(held, id) do
+    {:rows,
+     Enum.map(stored, fn
+       %{} = row when not is_struct(row) -> row |> HeldSubFields.split(def, held) |> elem(1)
+       other -> other
+     end)}
+  end
+
+  defp without_held(held, _def, _env), do: held
 
   # A group's value from what the caller sent: `:skip` when there are no rows
   # and none are required, else one coerced object (or a list of them), or
@@ -1652,7 +1721,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
       raw
       |> group_rows()
       |> Enum.with_index()
-      |> Enum.reject(fn {row, _index} -> blank_row?(row) end)
+      |> Enum.reject(fn {row, _index} -> blank_row?(row, def) end)
 
     cond do
       rows == [] and def.required ->
@@ -1675,10 +1744,26 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp group_rows(nil), do: []
   defp group_rows(row), do: [row]
 
-  defp blank_row?(%{} = row) when not is_struct(row),
-    do: row |> Map.values() |> Enum.all?(&blank?/1)
+  # A composite cell's untouched inputs post a map of blanks, which only its
+  # definition tells from a value.
+  defp blank_row?(%{} = row, def) when not is_struct(row) do
+    subs = Map.new(FieldDefinition.group_fields(def), &{&1.name, &1})
 
-  defp blank_row?(row), do: blank?(row)
+    Enum.all?(row, fn {key, value} ->
+      case subs[to_string(key)] do
+        %{} = sub when is_map(value) or is_list(value) ->
+          blank?(value) or (registry_type?(sub) and blank_for?(sub, value))
+
+        _scalar_or_undeclared ->
+          blank?(value)
+      end
+    end)
+  end
+
+  defp blank_row?(row, _def), do: blank?(row)
+
+  # Whether a `Kiln.FieldType` module coerces the sub-field, not the host.
+  defp registry_type?(%{field_type: type}), do: KilnCMS.CMS.FieldTypes.get(type) != nil
 
   defp coerce_rows(rows, def, mode, held, env) do
     {kept, problems} =
@@ -1701,7 +1786,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # One object: each sub-field coerced from its key (or its default when the
   # key is absent), and every key no sub-field declares refused.
   defp coerce_row(%{} = row, def, path, mode, held, env) when not is_struct(row) do
-    given = stringify_keys(row)
+    {carried, given} = row |> stringify_keys() |> HeldSubFields.split(def, env.held_subs)
 
     subs =
       Conditions.apply_to(FieldDefinition.group_fields(def), given,
@@ -1720,13 +1805,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
     # Constraints (#2276) on the coerced values, under this row's index. A row
     # the field already stores is left alone.
     constraints =
-      if row_unchecked?(held, cleaned),
+      if held |> without_held(def, env) |> row_unchecked?(cleaned),
         do: [],
         else: FieldConstraints.check_row(def, cleaned, path)
 
     case Enum.reverse(problems) ++
            undefined_sub_fields(given, subs, def, path, mode) ++ constraints do
-      [] -> {:ok, cleaned}
+      [] -> {:ok, Map.merge(cleaned, carried)}
       problems -> {:errors, problems}
     end
   end
@@ -1742,10 +1827,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   # (`env.read_opts`, #1659), so a target the writer cannot read is refused
   # like a missing one. Never `[]`, never a system actor.
   #
-  # Every other sub-field is scalar (`FieldDefinition.link_field_types/0`), so
-  # a nested object or list is refused before it reaches a coercion that would
-  # stringify it; a list is refused for a media or reference one too — a
-  # sub-field is never a gallery (`ClearMultiple`).
+  # A `Kiln.FieldType`'s value may be an object or a list (an address, a JSON
+  # value), which its own `cast/2` judges as it does for a top-level field.
+  # Every other sub-field is scalar, so a nested object or list is refused
+  # before it reaches a coercion that would stringify it. A list is refused for
+  # a type that takes lists too, a media or reference one included: a sub-field
+  # is never a list or a gallery (`ClearMultiple`).
   defp sub_value(%{field_type: type}, value, _env)
        when type in [:media, :reference] and is_list(value),
        do: {:error, FieldValue.not_single()}
@@ -1753,8 +1840,15 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp sub_value(%{field_type: type} = sub, value, env) when type in [:media, :reference],
     do: resolve(Map.put(sub, :multiple, false), value, env.read_opts)
 
-  defp sub_value(_sub, value, _env) when is_map(value) or is_list(value),
-    do: {:error, FieldValue.not_single()}
+  defp sub_value(%{field_type: type}, value, _env)
+       when type in @scalar_list_types and (is_map(value) or is_list(value)),
+       do: {:error, FieldValue.not_single()}
+
+  defp sub_value(sub, value, _env) when is_map(value) or is_list(value) do
+    if registry_type?(sub),
+      do: resolve(sub, value, []),
+      else: {:error, FieldValue.not_single()}
+  end
 
   defp sub_value(sub, value, _env), do: resolve(sub, value, [])
 
@@ -1786,18 +1880,60 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   defp resolve_flexible(def, raw, path, mode, held, env) do
     case flexible_input(raw) do
       {:ok, items} ->
-        items = Enum.reject(Enum.with_index(items), fn {item, _index} -> blank_item?(item) end)
+        holding = holding_items(def, mode, env)
+
+        # An item whose only value is a held one shows as a blank card.
+        items =
+          Enum.reject(Enum.with_index(items), fn {item, _index} ->
+            blank_item?(item) and not is_map_key(holding, given_id(item))
+          end)
+
+        lost = lost_names(def, holding, items, env)
 
         cond do
-          items == [] and def.required -> {:error, dgettext("errors", "is required")}
-          items == [] -> :skip
-          true -> coerce_items(items, def, path, mode, held, env)
+          lost != [] ->
+            {:error, held_sub_error(lost)}
+
+          items == [] and def.required ->
+            {:error, dgettext("errors", "is required")}
+
+          items == [] ->
+            :skip
+
+          true ->
+            coerce_items(items, def, path, mode, held, env)
         end
 
       :error ->
         {:error, dgettext("errors", "must be a list of items")}
     end
   end
+
+  # The stored items with a held value (`HeldSubFields`) in them, by `_id`:
+  # each must still be there after a writer's save.
+  defp holding_items(def, :strict, %{held_subs: held} = env) when held != %{} do
+    for %{"_id" => id} = item <- List.wrap(env.stored),
+        HeldSubFields.item_names(def, item, held) != [],
+        into: %{},
+        do: {id, item}
+  end
+
+  defp holding_items(_def, _mode, _env), do: %{}
+
+  defp lost_names(_def, holding, _items, _env) when holding == %{}, do: []
+
+  defp lost_names(def, holding, items, env) do
+    sent = MapSet.new(items, fn {item, _index} -> given_id(item) end)
+
+    for {id, item} <- holding,
+        not MapSet.member?(sent, id),
+        name <- HeldSubFields.item_names(def, item, env.held_subs),
+        uniq: true,
+        do: name
+  end
+
+  defp given_id(%{} = item) when not is_struct(item), do: item["_id"] || item[:_id]
+  defp given_id(_other), do: nil
 
   defp flexible_input(blank) when blank in [nil, ""], do: {:ok, []}
   defp flexible_input(items) when is_list(items), do: {:ok, items}
@@ -1833,6 +1969,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
           types: types,
           mode: mode,
           stored: stored_by_id,
+          carried_from: holding_items(def, mode, env),
           unchanged: unchanged,
           env: env
         }
@@ -1937,8 +2074,26 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
     case item_settings(given["_settings"]) do
       {:ok, settings_given} ->
-        content_given = Map.drop(given, @item_meta)
+        held_subs = ctx.env.held_subs
+
+        {sent, content_given} =
+          given |> Map.drop(@item_meta) |> HeldSubFields.split(type, held_subs)
+
+        {sent_settings, settings_given} = HeldSubFields.split(settings_given, type, held_subs)
         stored_item = Map.get(ctx.stored, id, %{})
+        holding = Map.get(ctx.carried_from, id, %{})
+        ctx = put_in(ctx.env[:stored_item], holding)
+
+        {carried, problems_c} = carried_values(sent, holding, type, path, ctx)
+
+        {carried_settings, problems_cs} =
+          carried_values(
+            sent_settings,
+            Map.get(holding, "_settings") || %{},
+            type,
+            path <> "._settings",
+            ctx
+          )
 
         # An item's conditions see its own fields, content and settings together.
         subs =
@@ -1964,6 +2119,9 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         problems =
           Enum.reverse(problems) ++
             Enum.reverse(problems_s) ++
+            problems_c ++
+            problems_cs ++
+            retyped_item(holding, type, path, ctx) ++
             undefined_item_keys(content_given, content_subs, path, type, ctx.mode) ++
             undefined_item_keys(
               settings_given,
@@ -1973,7 +2131,13 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
               ctx.mode
             )
 
-        item = assemble_item(content, settings, id, type)
+        item =
+          assemble_item(
+            Map.merge(content, carried),
+            Map.merge(settings, carried_settings),
+            id,
+            type
+          )
 
         constraints =
           if problems == [] and not unchanged?(ctx.unchanged, item),
@@ -1989,6 +2153,30 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         {:errors, [{path <> "._settings", type.label, dgettext("errors", "must be an object")}]}
     end
   end
+
+  # An item given another type keeps none of the values its old type held.
+  defp retyped_item(%{"_type" => stored} = holding, %{name: name} = type, path, ctx)
+       when stored != name do
+    names = HeldSubFields.item_names(ctx.def, holding, ctx.env.held_subs)
+    [{path, type.label, held_sub_error(names)}]
+  end
+
+  defp retyped_item(_holding, _type, _path, _ctx), do: []
+
+  # An item's held values (`HeldSubFields`): the stored ones, which one the
+  # writer sends must equal. A write that is no writer's payload carries what
+  # the item holds.
+  defp carried_values(sent, stored, type, path, %{mode: :strict, env: env}) do
+    {held, _rest} = HeldSubFields.split(stored, type, env.held_subs)
+
+    if Enum.all?(sent, fn {name, value} -> Map.get(held, name) == value end) do
+      {held, []}
+    else
+      {held, [{path, type.label, held_sub_error(Map.keys(sent))}]}
+    end
+  end
+
+  defp carried_values(sent, _stored, _type, _path, _ctx), do: {sent, []}
 
   defp item_settings(nil), do: {:ok, %{}}
 
@@ -2026,11 +2214,18 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
         do: :skip,
         else: {:rows, List.wrap(Map.get(stored, sub.name))}
 
-    resolve_flexible(sub, Map.get(given, sub.name), sub_path, ctx.mode, held, ctx.env)
+    env = Map.put(ctx.env, :stored, nested_stored(ctx.env, sub))
+    resolve_flexible(sub, Map.get(given, sub.name), sub_path, ctx.mode, held, env)
   end
 
   defp item_value(sub, given, _stored, _sub_path, ctx),
     do: sub_value(sub, Map.get(given, sub.name), ctx.env)
+
+  # The nested list of the stored item this one is, for its held values.
+  defp nested_stored(%{stored_item: item}, %{item_setting: true, name: name}),
+    do: item |> Map.get("_settings") |> Kernel.||(%{}) |> Map.get(name)
+
+  defp nested_stored(%{stored_item: item}, %{name: name}), do: Map.get(item, name)
 
   # A blank key no sub-field declares asks for nothing, as at the top level.
   defp undefined_item_keys(_given, _subs, _path, _type, mode) when mode in [:drop, :import],

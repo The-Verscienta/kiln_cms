@@ -2296,11 +2296,17 @@ downstream project's own domains are not checked.
 One widening needs the same two-release treatment although it adds no
 atom:
 
-- **`FieldDefinition.link_field_types/0`.** Link fields and group sub-fields
-  may only have these types. A sub-field row of a type the older release
-  filters out is missing from its parent's definition there, so a save of
-  the parent's value from the editor drops that key from each row: the
-  value-keeping write covers top-level fields only.
+- **`FieldDefinition.link_field_types/0`.** Link fields may only have these
+  types. A link field of a type the older release filters out is missing from
+  its parent's definition there, so a save of the parent's value from the
+  editor drops that key from each connection.
+
+  A group's or an item type's sub-fields (`row_field_types/0`) needed the same
+  up to v1.19. A later release **holds** the value of a sub-field of a type it
+  does not know (`KilnCMS.CMS.HeldSubFields`): it stays in its row, and a write
+  that would lose it is refused. Rolling back to v1.19 or earlier is still
+  unsafe for a `:business_hours` sub-field, which those releases drop from each
+  row they save.
 
 **The types that may be `multiple`** (`KilnCMS.CMS.ScalarLists.types/0`,
 `Changes.ClearMultiple.list_types/0`, which since v1.12.0

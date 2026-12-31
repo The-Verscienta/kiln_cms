@@ -61,7 +61,19 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **After adding a business hours field to a repeating group or a flexible field, do not edit those records on v1.19 or earlier: the save drops the hours.**
+  `business_hours` is also a reserved field type name now; an overlay type of that name must be renamed.
+  ([long form](docs/changelog/unreleased.md#business-hours-rollback))
+
 ### Added
+
+- **A Business hours field type: a row per day, a break, a note and "by appointment only".**
+  ([long form](docs/changelog/unreleased.md#business-hours))
+- **Repeating groups and flexible items take addresses, business hours, links and plugin field types.**
+  Each of a clinic's locations can have its own address and hours. A removed plugin's values stay in their rows.
+  ([long form](docs/changelog/unreleased.md#composite-sub-fields))
 
 - **The content list has an Unpublished changes view: published content edited since and not yet republished.**
   Also a checkbox under **More filters**, to combine with the others.
@@ -79,6 +91,8 @@ Every summary line below that was shortened links to its own entry there.
 
 ### Fixed
 
+- **An address or another field of several inputs is no longer refused because some of its inputs were not touched.**
+  ([long form](docs/changelog/unreleased.md#unused-part-markers))
 - **Secondary text across the console was too faint in the light theme.**
   It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
   ([long form](docs/changelog/unreleased.md#console-muted-text))

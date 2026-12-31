@@ -530,7 +530,71 @@ public data class FlexPostSectionsHeroCols2(
     @SerialName("_id") public val id: String,
     @SerialName("_type") public val type: String,
     public val count: Long? = null,
-) : FlexPostSections
+    /** Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day. */
+    public val opening: Opening? = null,
+) : FlexPostSections {
+    @Serializable
+    public data class Opening(
+        @SerialName("by_appointment") public val byAppointment: Boolean? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("fri_break_from") public val friBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("fri_break_to") public val friBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("fri_closes") public val friCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("fri_opens") public val friOpens: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("mon_break_from") public val monBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("mon_break_to") public val monBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("mon_closes") public val monCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("mon_opens") public val monOpens: String? = null,
+        public val note: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sat_break_from") public val satBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sat_break_to") public val satBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sat_closes") public val satCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sat_opens") public val satOpens: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sun_break_from") public val sunBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sun_break_to") public val sunBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sun_closes") public val sunCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("sun_opens") public val sunOpens: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("thu_break_from") public val thuBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("thu_break_to") public val thuBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("thu_closes") public val thuCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("thu_opens") public val thuOpens: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("tue_break_from") public val tueBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("tue_break_to") public val tueBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("tue_closes") public val tueCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("tue_opens") public val tueOpens: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("wed_break_from") public val wedBreakFrom: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("wed_break_to") public val wedBreakTo: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("wed_closes") public val wedCloses: String? = null,
+        /** Local time, HH:MM on a 24-hour clock. */
+        @SerialName("wed_opens") public val wedOpens: String? = null,
+    )
+}
 
 /** An item of the `text` type. */
 @Serializable
@@ -695,7 +759,11 @@ public data class PostDocument(
         /** Snapshot of the picked media item. */
         public val hero: MediaSnapshot? = null,
         public val homepage: String? = null,
+        /** Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day. */
+        public val hours: Hours? = null,
         @SerialName("launch_date") public val launchDate: String? = null,
+        /** Rows of this group, in the order the editor arranged them. */
+        public val locations: List<LocationsItem>? = null,
         public val office: Office? = null,
         @SerialName("opens_at") public val opensAt: String? = null,
         /**
@@ -737,6 +805,158 @@ public data class PostDocument(
             public val form: String? = null,
             public val unit: String? = null,
         )
+
+        @Serializable
+        public data class Hours(
+            @SerialName("by_appointment") public val byAppointment: Boolean? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("fri_break_from") public val friBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("fri_break_to") public val friBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("fri_closes") public val friCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("fri_opens") public val friOpens: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("mon_break_from") public val monBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("mon_break_to") public val monBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("mon_closes") public val monCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("mon_opens") public val monOpens: String? = null,
+            public val note: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sat_break_from") public val satBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sat_break_to") public val satBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sat_closes") public val satCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sat_opens") public val satOpens: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sun_break_from") public val sunBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sun_break_to") public val sunBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sun_closes") public val sunCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("sun_opens") public val sunOpens: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("thu_break_from") public val thuBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("thu_break_to") public val thuBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("thu_closes") public val thuCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("thu_opens") public val thuOpens: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("tue_break_from") public val tueBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("tue_break_to") public val tueBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("tue_closes") public val tueCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("tue_opens") public val tueOpens: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("wed_break_from") public val wedBreakFrom: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("wed_break_to") public val wedBreakTo: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("wed_closes") public val wedCloses: String? = null,
+            /** Local time, HH:MM on a 24-hour clock. */
+            @SerialName("wed_opens") public val wedOpens: String? = null,
+        )
+
+        @Serializable
+        public data class LocationsItem(
+            public val address: Address? = null,
+            /** Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day. */
+            public val hours: HoursValue? = null,
+            public val rating: Long? = null,
+            public val where: Where? = null,
+        ) {
+            @Serializable
+            public data class Address(
+                @SerialName("address_line1") public val addressLine1: String? = null,
+                @SerialName("address_line2") public val addressLine2: String? = null,
+                @SerialName("administrative_area") public val administrativeArea: String? = null,
+                /** ISO 3166-1 alpha-2 country code. */
+                public val country: String,
+                public val locality: String? = null,
+                @SerialName("postal_code") public val postalCode: String? = null,
+            )
+
+            @Serializable
+            public data class HoursValue(
+                @SerialName("by_appointment") public val byAppointment: Boolean? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("fri_break_from") public val friBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("fri_break_to") public val friBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("fri_closes") public val friCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("fri_opens") public val friOpens: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("mon_break_from") public val monBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("mon_break_to") public val monBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("mon_closes") public val monCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("mon_opens") public val monOpens: String? = null,
+                public val note: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sat_break_from") public val satBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sat_break_to") public val satBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sat_closes") public val satCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sat_opens") public val satOpens: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sun_break_from") public val sunBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sun_break_to") public val sunBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sun_closes") public val sunCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("sun_opens") public val sunOpens: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("thu_break_from") public val thuBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("thu_break_to") public val thuBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("thu_closes") public val thuCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("thu_opens") public val thuOpens: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("tue_break_from") public val tueBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("tue_break_to") public val tueBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("tue_closes") public val tueCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("tue_opens") public val tueOpens: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("wed_break_from") public val wedBreakFrom: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("wed_break_to") public val wedBreakTo: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("wed_closes") public val wedCloses: String? = null,
+                /** Local time, HH:MM on a 24-hour clock. */
+                @SerialName("wed_opens") public val wedOpens: String? = null,
+            )
+
+            @Serializable
+            public data class Where(
+                public val label: String? = null,
+                public val lat: Double? = null,
+                public val lng: Double? = null,
+                public val zoom: Double? = null,
+            )
+        }
 
         @Serializable
         public data class Office(

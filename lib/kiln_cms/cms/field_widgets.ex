@@ -30,11 +30,11 @@ defmodule KilnCMS.CMS.FieldWidgets do
   | `:text`, `format: :plain`               | `textarea`, `single_line`             |
   | `:integer` / `:float`                   | `number`, plus `slider` while `validation` has both a `min` and a `max` |
   | `:reference` (an item type's only)      | `autocomplete`, `dropdown`            |
+  | a `Kiln.FieldType` with `c:Kiln.FieldType.widgets/1` | what it declares     |
   | anything else, a `multiple` one included | none                                 |
 
   A sub-field is never `multiple` (`KilnCMS.CMS.Changes.ClearMultiple`), so
-  tags and checkboxes do not arise. Plugin types cannot be sub-fields
-  (`FieldDefinition.link_field_types/0`, `item_field_types/0`).
+  tags and checkboxes do not arise.
 
   A **link field** (`link_of_id`, #3944) is a small input on a connection's row:
 
@@ -158,18 +158,13 @@ defmodule KilnCMS.CMS.FieldWidgets do
     end
   end
 
-  # A row cell (`InspectorComponents.group_cell_input/1`) draws a select, a
-  # plain text and a number through the top-level inputs, and an item's
-  # reference is the top-level picker, so they keep their choice. A sub-field
-  # is never `multiple` (`ClearMultiple`); a map saying so gets no choice
-  # rather than a list input's. Every other type (a media cell, a boolean) has
-  # none.
-  defp row_entries(type, definition)
-       when type in [:select, :text, :reference] or type in @number_types do
-    if Map.get(definition, :multiple) == true, do: [], else: entries(type, definition)
-  end
-
-  defp row_entries(_type, _definition), do: []
+  # A row cell (`InspectorComponents.group_cell_input/1`) is drawn through the
+  # top-level inputs, a plugin type's included, and an item's reference is the
+  # top-level picker, so each keeps its choice. A sub-field is never `multiple`
+  # (`ClearMultiple`); a map saying so gets no choice rather than a list
+  # input's.
+  defp row_entries(type, definition),
+    do: if(Map.get(definition, :multiple) == true, do: [], else: entries(type, definition))
 
   # A connection's row (`ReferencePicker.link_inputs/1`). Its plain text is one
   # line unless the admin says otherwise, as it was before it had a choice.

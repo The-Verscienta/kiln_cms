@@ -601,7 +601,7 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleComponents do
       |> assign(:errors, Map.get(entry.cells, sub.name, []))
       |> assign(
         :wide?,
-        sub.field_type in [:flexible, :text]
+        sub.field_type in [:flexible, :text] or InspectorComponents.composite_cell?(sub)
       )
 
     ~H"""

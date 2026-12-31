@@ -31,6 +31,7 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
   """
 
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMSWeb.ContentEditor.CompositeParams
   alias KilnCMSWeb.ContentEditor.GroupRows
   alias KilnCMSWeb.ContentEditor.ReferenceValues
 
@@ -117,6 +118,7 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
       end
 
     subs = FieldDefinition.group_fields(type)
+    item = clean_composites(item, subs)
 
     item =
       subs
@@ -140,6 +142,16 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
     end)
   end
 
+  # Each composite value without its own markers.
+  defp clean_composites(item, subs) do
+    Enum.reduce(subs, item, fn sub, item ->
+      case fetch_sub(item, sub) do
+        {:ok, %{} = value} -> put_sub(item, sub, CompositeParams.clean(value, sub))
+        _no_map -> item
+      end
+    end)
+  end
+
   defp marker?(key), do: String.starts_with?(to_string(key), "_") and to_string(key) not in @meta
 
   # An item's value for a sub-field: content sits on the item, a setting
@@ -152,6 +164,13 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
       end
     else
       Map.fetch(item, name)
+    end
+  end
+
+  defp sub_value(item, sub) do
+    case fetch_sub(item, sub) do
+      {:ok, value} -> value
+      :error -> nil
     end
   end
 
@@ -311,33 +330,69 @@ defmodule KilnCMSWeb.ContentEditor.FlexibleItems do
   def put_value(items, definition, id, sub_name, field_type, value)
       when field_type in [:media, :reference] do
     update_value(items, definition, id, sub_name, fn
-      %{field_type: :reference} = sub when field_type == :reference ->
+      %{field_type: :reference} = sub, _now when field_type == :reference ->
         if ReferenceValues.polymorphic?(sub),
           do: {:ok, ReferenceValues.untokenize(value)},
           else: {:ok, value}
 
-      %{field_type: ^field_type} ->
+      %{field_type: ^field_type}, _now ->
         {:ok, value}
 
-      _another_type ->
+      _another_type, _now ->
         :error
     end)
   end
 
   @doc """
+  The single-valued sub-field `sub_name` of the item at `segments` (the address
+  after the field's name, ending in the item's id), or `:error` when no such item
+  or sub-field is on the page.
+  """
+  @spec cell([map()], map(), [String.t()], String.t()) :: {:ok, map()} | :error
+  def cell(items, definition, [id], sub_name) do
+    with {item, _index} <- find(items, id),
+         %{} = item_type <- type(definition, item),
+         %{} = sub <- Enum.find(FieldDefinition.group_fields(item_type), &(&1.name == sub_name)),
+         true <- Map.get(sub, :multiple) != true do
+      {:ok, sub}
+    else
+      _no_such_sub_field -> :error
+    end
+  end
+
+  def cell(items, definition, [id, list_name | rest], sub_name) do
+    with {item, _index} <- find(items, id),
+         %{} = item_type <- type(definition, item),
+         %{field_type: :flexible} = sub <-
+           Enum.find(FieldDefinition.group_fields(item_type), &(&1.name == list_name)) do
+      cell(sub_items(item, sub), sub, rest, sub_name)
+    else
+      _no_such_list -> :error
+    end
+  end
+
+  def cell(_items, _definition, _segments, _sub_name), do: :error
+
+  @doc """
   What `fun` answers set on the single-valued sub-field `sub_name` of the item
   `id`, in its content or its `_settings`. `fun` gets the sub-field's
-  definition and returns `{:ok, value}` or `:error`. `:error` too for an item
+  definition and its value now, and returns `{:ok, value}` or `:error`. `:error` too for an item
   that is gone, a sub-field the item's type does not have and a `multiple` one.
   """
-  @spec update_value([map()], map(), String.t(), String.t(), (map() -> {:ok, term()} | :error)) ::
+  @spec update_value(
+          [map()],
+          map(),
+          String.t(),
+          String.t(),
+          (map(), term() -> {:ok, term()} | :error)
+        ) ::
           {:ok, [map()]} | :error
   def update_value(items, definition, id, sub_name, fun) do
     with {item, index} <- find(items, id),
          %{} = item_type <- type(definition, item),
          %{} = sub <- Enum.find(FieldDefinition.group_fields(item_type), &(&1.name == sub_name)),
          true <- Map.get(sub, :multiple) != true,
-         {:ok, value} <- fun.(sub) do
+         {:ok, value} <- fun.(sub, sub_value(item, sub)) do
       {:ok, List.replace_at(items, index, put_sub(item, sub, value))}
     else
       _no_such_sub_field -> :error
