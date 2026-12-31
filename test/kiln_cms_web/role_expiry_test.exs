@@ -4,9 +4,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
   ends (`KilnCMSWeb.RoleExpiry`), for the site it is on: it leaves when its
   reader may no longer open it, and is mounted afresh when they may.
 
-  Each test opens every page it needs under one short grant and waits for it
-  once. A page's own timer closes it at the expiry, so the tests that show the
-  other hooks refuse on their own stop that timer first.
+  Account, membership and platform timer tests wait for a real grant to end.
+  The page-specific cases move the fixture's deadline into the past. Tests
+  that exercise a hook ahead of the timer stop that timer first.
   """
   # async: false — `PrivateFields.all/1` is cached per org in a global cache, and
   # one test defines a private field on the shared default org.
@@ -105,9 +105,43 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 0) + 50)
   end
 
-  # Until just before the end, for what must still be unsaved when it comes.
-  defp wait_until_just_before(expires_at) do
-    Process.sleep(max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond) - 700, 0))
+  # Give the test time to finish mounting and editing before it ends the grant.
+  defp page_grant!(record) do
+    Ash.Seed.update!(record, %{
+      granted_role: :admin,
+      granted_role_expires_at: DateTime.add(DateTime.utc_now(), 1, :hour)
+    })
+  end
+
+  # Backdate the same grant both where a fresh read will see it and where
+  # RoleExpiry noted it at mount. Leave the role and the decisions about
+  # what happens next to the real hooks. No clock changes for other processes.
+  defp expire!(grant, views) do
+    deadline = grant.granted_role_expires_at
+    past = DateTime.add(DateTime.utc_now(), -1, :second)
+    Ash.Seed.update!(grant, %{granted_role_expires_at: past})
+
+    Enum.each(List.wrap(views), &expire_view!(&1, deadline, past))
+  end
+
+  defp expire_view!({lv, _monitor}, deadline, past), do: expire_view!(lv, deadline, past)
+
+  defp expire_view!(lv, deadline, past) do
+    :sys.replace_state(lv.pid, fn state ->
+      %{ends: ends, timer: timer} = expiry = state.socket.private.kiln_role_expiry
+      ^deadline = Process.put({RoleExpiry, :ends_at}, past)
+      ends = Enum.map(ends, fn {^deadline, decision} -> {past, decision} end)
+
+      # A stopped timer stays stopped. The next event must do the work.
+      if Process.cancel_timer(timer), do: send(self(), :kiln_role_expiry)
+
+      state = put_in(state.socket.private.kiln_role_expiry, %{expiry | ends: ends})
+
+      update_in(state.socket.assigns.current_user, fn
+        %{granted_role_expires_at: ^deadline} = user -> %{user | granted_role_expires_at: past}
+        user -> user
+      end)
+    end)
   end
 
   defp posts! do
@@ -250,11 +284,11 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       conn = log_in(conn, user)
       path = ~p"/editor/preview/page/#{draft.id}"
-      expires_at = grant!(membership, :admin)
+      grant = page_grant!(membership)
 
       pushed = conn |> open!(path) |> stop_timer!() |> watch()
       idle = conn |> open!(path) |> watch()
-      wait_past(expires_at)
+      expire!(grant, [pushed, idle])
 
       Phoenix.PubSub.broadcast(
         KilnCMS.PubSub,
@@ -273,14 +307,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       user = user!(:editor)
       member!(user, :admin)
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
 
       alerts = open!(conn, ~p"/editor/security-alerts")
       assert has_element?(alerts, "#security-alerts-platform")
       home = conn |> open!(~p"/editor/overview") |> watch()
       trail = conn |> open!(~p"/editor/governance") |> watch()
       alerts = watch(alerts)
-      wait_past(expires_at)
+      expire!(grant, [alerts, home, trail])
 
       for view <- [alerts, home, trail], do: assert_judged_again(view)
 
@@ -304,7 +338,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
           actor: user!(:admin)
         )
 
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       in_context = open!(conn, ~p"/editor/site/page/#{slug}")
       presentation = open!(conn, ~p"/editor/presentation/page/#{slug}")
       [%{id: block_id} | _] = :sys.get_state(in_context.pid).socket.assigns.blocks
@@ -312,7 +346,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       for lv <- [in_context, presentation],
           do: render_hook(lv, "update_block", %{"id" => block_id, "value" => "Typed words"})
 
-      wait_past(expires_at)
+      expire!(grant, [in_context, presentation])
 
       for lv <- [in_context, presentation] do
         render(lv)
@@ -333,7 +367,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       slug = unique_slug()
       page = CMS.create_page!(%{title: "Not theirs", slug: slug}, actor: user!(:admin))
       conn = log_in(conn, user)
-      expires_at = grant!(membership, :admin)
+      grant = page_grant!(membership)
 
       views =
         for path <- [
@@ -344,7 +378,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
             ],
             do: open!(conn, path)
 
-      wait_past(expires_at)
+      expire!(grant, views)
 
       for lv <- views,
           do: assert_redirect(lv, "/access-denied?needs=type&type=page", @leaves_within)
@@ -374,14 +408,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       user = Ash.Seed.update!(user!(:editor), %{field_read_grants: %{"page" => []}})
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
 
       lv = open!(conn, ~p"/editor/content/page/#{page.id}")
       assert render(lv) =~ secret
       assert has_element?(lv, "[phx-click=move_to_trash]")
       lv |> form("#page-editor", form: %{title: "Typed title"}) |> render_change()
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       html = render(lv)
 
       assert html =~ "Typed title"
@@ -399,11 +433,11 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       page = CMS.create_page!(%{title: "Theirs", slug: unique_slug()}, actor: admin)
       user = user!(:editor)
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
 
       lv = open!(conn, ~p"/editor/content/page/#{page.id}")
       lv |> form("#page-editor", form: %{title: "Typed title"}) |> render_change()
-      wait_past(expires_at)
+      expire!(grant, lv)
       send(lv.pid, :autosave)
       render(lv)
 
@@ -448,7 +482,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       membership = member!(user, :editor)
       Ash.Seed.update!(membership, %{readable_types: ["post"], editable_types: ["post"]})
       conn = log_in(conn, user)
-      expires_at = grant!(membership, :admin)
+      grant = page_grant!(membership)
 
       lv = open!(conn, ~p"/editor/content/post/#{post.id}")
       card = "#cf-ref-linked-#{linked.id}-inline"
@@ -463,7 +497,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       for title <- ["Quiet renamed", other.title, source.title], do: assert(html =~ title)
       assert has_element?(lv, "#{card}-card")
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       render(lv)
       html = render(lv)
 
@@ -509,7 +543,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       user = Ash.Seed.update!(user!(:editor), %{field_read_grants: %{"page" => []}})
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = open!(conn, ~p"/editor/content/post/#{post.id}")
       card = &"#cf-ref-linked-#{&1.id}-inline"
 
@@ -525,7 +559,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       CMS.update_page!(moved, %{title: "Changed elsewhere"}, actor: admin)
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       render(lv)
       html = render(lv)
 
@@ -562,14 +596,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       user = Ash.Seed.update!(user!(:editor), %{field_read_grants: %{"page" => []}})
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
 
       lv = open!(conn, ~p"/editor/content/page/#{page.id}")
       lv |> form("#page-editor", form: %{title: "Typed title"}) |> render_change()
       # Saved by someone else meanwhile, so the page keeps the record it holds.
       CMS.update_page!(page, %{title: "Changed elsewhere"}, actor: admin)
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       render(lv)
       assigns = :sys.get_state(lv.pid).socket.assigns
       assert assigns.record.lock_version == page.lock_version
@@ -598,10 +632,8 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       user = Ash.Seed.update!(user!(:editor), %{field_read_grants: %{"page" => []}})
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = open!(conn, ~p"/editor/content/page/#{page.id}")
-
-      wait_until_just_before(expires_at)
 
       lv
       |> form("#page-editor",
@@ -609,7 +641,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       )
       |> render_change()
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       send(lv.pid, :autosave)
       render(lv)
 
@@ -645,7 +677,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
       user = Ash.Seed.update!(user!(:editor), %{field_grants: %{"page" => ["seo_title"]}})
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = open!(conn, ~p"/editor/seo?type=page&state=draft")
       clean = conn |> open!(~p"/editor/seo?type=page") |> watch()
 
@@ -659,7 +691,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       |> render_change()
 
       CMS.update_page!(moved, %{title: "Changed elsewhere"}, actor: admin)
-      wait_past(expires_at)
+      expire!(grant, [lv, clean])
       html = render(lv)
 
       # One that holds nothing typed starts afresh.
@@ -681,23 +713,23 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       membership = member!(user, :editor)
       Ash.Seed.update!(membership, %{editable_types: ["post"]})
       conn = log_in(conn, user)
-      expires_at = grant!(membership, :admin)
+      grant = page_grant!(membership)
       lv = open!(conn, ~p"/editor/seo?type=page")
 
       lv
       |> form("#seo-bulk-form", %{"rows" => %{page.id => %{"seo_title" => "Typed title"}}})
       |> render_change()
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       assert_redirect(lv, "/access-denied?needs=type&type=page", @leaves_within)
     end
 
     test "an unsaved new document joins again", %{conn: conn} do
       user = user!(:editor)
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       new = conn |> open!(~p"/editor/content/page/new") |> watch()
-      wait_past(expires_at)
+      expire!(grant, new)
       assert_judged_again(new)
     end
 
@@ -706,10 +738,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       user = user!(:editor)
       member!(user, :editor)
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = conn |> open!(~p"/editor/content/page/new") |> stop_timer!()
       {_lv, ref} = watched = watch(lv)
-      wait_past(expires_at)
+      expire!(grant, lv)
 
       KilnCMS.Test.FailingReads.error_reads(:org_membership, fn ->
         send(lv.pid, :kiln_role_expiry)
@@ -730,9 +762,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       member!(user, :admin)
       form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: user!(:admin))
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = open!(conn, ~p"/editor/forms/#{form.id}")
-      wait_past(expires_at)
+      expire!(grant, lv)
 
       assert render(lv) =~ "Contact"
       assigns = :sys.get_state(lv.pid).socket.assigns
@@ -775,9 +807,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     test "the result of a task started before the expiry is not taken", %{conn: conn} do
       user = user!(:editor)
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = conn |> open!(~p"/editor/compliance") |> stop_timer!()
-      wait_past(expires_at)
+      expire!(grant, lv)
 
       socket = :sys.get_state(lv.pid).socket
 
@@ -914,9 +946,9 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       member!(user, :admin)
       form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: user!(:admin))
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = conn |> open!(~p"/editor/forms/#{form.id}") |> stop_timer!()
-      wait_past(expires_at)
+      expire!(grant, lv)
 
       held = :sys.get_state(lv.pid).socket
       broken = Phoenix.Component.assign(held, :form, %{held.assigns.form | id: "not an id"})
@@ -939,14 +971,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       member!(user, :admin)
       form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: user!(:admin))
       conn = log_in(conn, user)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = open!(conn, ~p"/editor/forms/#{form.id}")
 
       :sys.replace_state(lv.pid, fn state ->
         update_in(state.socket.assigns.form, &%{&1 | id: "not an id"})
       end)
 
-      wait_past(expires_at)
+      expire!(grant, lv)
       assert_push_event(lv, "kiln:undecided", %{send_again: false}, 2_000)
       {_lv, ref} = watched = watch(lv)
 
@@ -991,14 +1023,14 @@ defmodule KilnCMSWeb.RoleExpiryTest do
 
     # Open under a temporary role that has ended, on a database that is away.
     defp undecided!(ctx, before_end \\ fn _lv -> :ok end) do
-      expires_at = grant!(ctx.user, :admin)
+      grant = page_grant!(ctx.user)
       lv = open!(ctx.conn, ~p"/editor/content/page/#{ctx.page.id}")
       before_end.(lv)
       # Only when a test sends it.
       %{assigns: %{autosave_timer: autosave}} = :sys.get_state(lv.pid).socket
       if autosave, do: Process.cancel_timer(autosave)
       database(lv, "not an id")
-      wait_past(expires_at)
+      expire!(grant, lv)
       assert_push_event(lv, "kiln:undecided", %{send_again: false}, 2_000)
       lv
     end
@@ -1347,11 +1379,11 @@ defmodule KilnCMSWeb.RoleExpiryTest do
         )
 
       user = user!(:editor)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       lv = conn |> log_in(user) |> open!(~p"/editor/content/post/#{post.id}") |> stop_timer!()
       card = "#cf-ref-linked-#{linked.id}-inline"
       lv |> element("#{card}-toggle") |> render_click()
-      wait_past(expires_at)
+      expire!(grant, lv)
       %{lv: lv, card: card, linked: linked, post: post, admin: admin}
     end
 
@@ -1439,10 +1471,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
       form = CMS.create_form!(%{name: "Contact", slug: unique_slug()}, actor: ctx.admin)
       user = user!(:editor)
       member!(user, :admin)
-      expires_at = grant!(user, :admin)
+      grant = page_grant!(user)
       conn = log_in(Phoenix.ConnTest.build_conn(), user)
       lv = conn |> open!(~p"/editor/forms/#{form.id}") |> stop_timer!()
-      wait_past(expires_at)
+      expire!(grant, lv)
 
       :sys.replace_state(lv.pid, fn state ->
         send(self(), :kiln_role_expiry)

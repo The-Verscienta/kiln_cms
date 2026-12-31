@@ -135,3 +135,26 @@ defmodule KilnCMS.Accounts.ApiKeyUseTest do
     end
   end
 end
+
+defmodule KilnCMS.Accounts.ApiKeyUseSweepTest do
+  # The sweep reads the node's entire gate table.
+  use ExUnit.Case, async: false
+
+  alias KilnCMS.Accounts.ApiKeyUse
+
+  test "the ten-minute sweep drops only entries older than the write interval" do
+    table = :kiln_cms_api_key_last_used
+    stale = Ecto.UUID.generate()
+    recent = Ecto.UUID.generate()
+    on_exit(fn -> Enum.each([stale, recent], &ApiKeyUse.forget/1) end)
+
+    now = System.monotonic_time(:millisecond)
+    :ets.insert(table, [{stale, now - ApiKeyUse.interval_seconds() * 1000 - 1}, {recent, now}])
+
+    # Run the callback here so its next timer dies with this test and the
+    # application's regular sweep schedule stays untouched.
+    assert {:noreply, nil} = ApiKeyUse.handle_info(:sweep, nil)
+    refute :ets.member(table, stale)
+    assert [{^recent, ^now}] = :ets.lookup(table, recent)
+  end
+end

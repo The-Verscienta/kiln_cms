@@ -7,8 +7,8 @@ defmodule KilnCMSWeb.MediaLiveTest do
   @moduletag :capture_log
 
   import Phoenix.LiveViewTest
+  import KilnCMS.SessionFixtures
 
-  alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.Test.HookedStorage
 
@@ -16,36 +16,6 @@ defmodule KilnCMSWeb.MediaLiveTest do
   @png <<137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8,
          6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 250, 207, 0, 0,
          0, 7, 0, 1, 2, 254, 165, 53, 230, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130>>
-
-  @password "password123456"
-
-  # Seed a user and sign in so the returned struct carries the token metadata
-  # that `store_in_session/2` needs (token presence is required).
-  defp authed_user(role) do
-    email = "media-#{System.unique_integer([:positive])}@example.com"
-
-    Ash.Seed.seed!(User, %{
-      email: email,
-      hashed_password: Bcrypt.hash_pwd_salt(@password),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
-
-    strategy = AshAuthentication.Info.strategy!(User, :password)
-
-    {:ok, user} =
-      AshAuthentication.Strategy.action(
-        strategy,
-        :sign_in,
-        %{
-          "email" => email,
-          "password" => @password
-        },
-        []
-      )
-
-    user
-  end
 
   # Uploads are ingested in a `start_async` task (#1803): submit, then wait for
   # the batch to finish and return the page as it is afterwards.

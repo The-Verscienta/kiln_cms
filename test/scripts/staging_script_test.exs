@@ -15,10 +15,9 @@ defmodule KilnCMS.Scripts.StagingScriptTest do
   that log their argv and whether `PGPASSWORD` reached them. Skipped where
   bash is missing.
 
-  `async: false`: it spawns processes and rewrites `PATH` for the child only,
-  but shares the tmp namespace with the other script tests.
+  Each test uses a private working directory and child environment.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   # CI's `backup_scripts_portability` job runs this file under bash 3.2 and
   # under bsdtar (`--only shell_portability`).
@@ -29,7 +28,12 @@ defmodule KilnCMS.Scripts.StagingScriptTest do
   unless System.find_executable("bash"), do: @moduletag(skip: "needs bash on PATH")
 
   setup do
-    tmp = Path.join(System.tmp_dir!(), "kiln_staging_#{System.unique_integer([:positive])}")
+    tmp =
+      Path.join(
+        System.tmp_dir!(),
+        "kiln_staging_#{System.pid()}_#{System.unique_integer([:positive])}"
+      )
+
     bin = Path.join(tmp, "bin")
     log = Path.join(tmp, "calls.log")
     File.mkdir_p!(bin)
