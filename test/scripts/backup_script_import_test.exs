@@ -29,6 +29,8 @@ defmodule KilnCMS.Scripts.BackupScriptImportTest do
   """
   use KilnCMS.DataCase, async: false
 
+  import KilnCMS.Test.BackupClock
+
   alias KilnCMS.Backups
   alias KilnCMS.Backups.{Artifact, Chain, Checksum, Importer, Manifest}
   alias KilnCMS.Test.ShellTools
@@ -123,7 +125,7 @@ defmodule KilnCMS.Scripts.BackupScriptImportTest do
     assert manifest_parts == sidecar
 
     # A second run, a different stamp (stamps have one-second resolution).
-    Process.sleep(1100)
+    next_stamp!(ctx, stamp)
     assert {_, 0} = backup(ctx)
     second = ctx |> stamps() |> Enum.reject(&(&1 == stamp)) |> hd()
     File.rm!(Path.join(ctx.backups, "media/kiln-media-#{second}.part02.tar.gz"))
@@ -140,13 +142,7 @@ defmodule KilnCMS.Scripts.BackupScriptImportTest do
   # it as another backup's.
   test "a cron run with no free stamp is recorded as a failed run", ctx do
     epoch = System.os_time(:second)
-    real = System.find_executable("date")
-
-    stub!(ctx.bin, "date", """
-    #!/bin/sh
-    case "$2" in -d | -r) exec #{real} "$@" ;; esac
-    #{real} -u -r #{epoch} "$2" 2>/dev/null || exec #{real} -u -d @#{epoch} "$2"
-    """)
+    fixed_clock!(ctx, epoch)
 
     at = &Artifact.stamp(DateTime.from_unix!(epoch + &1))
     for n <- 0..59, do: File.mkdir_p!(Path.join([ctx.backups, ".claims", at.(n)]))
@@ -238,7 +234,7 @@ defmodule KilnCMS.Scripts.BackupScriptImportTest do
       age!(ctx, killed, 13 * 60)
       File.rm!(Path.join(ctx.bin, "tar"))
       # A new stamp (stamps have one-second resolution).
-      Process.sleep(1100)
+      next_stamp!(ctx, killed)
       assert {out, 0} = backup(ctx)
       assert out =~ marker(ctx, killed)
       refute File.exists?(marker(ctx, killed))
@@ -299,7 +295,7 @@ defmodule KilnCMS.Scripts.BackupScriptImportTest do
 
       # The same kill, but nothing reads the stamp before prune: the archive
       # passed `tar -tzf` before its rename, so it imports as the backup it is.
-      Process.sleep(1100)
+      next_stamp!(ctx, first)
       assert {_, status} = backup(ctx)
       assert status != 0
       heartbeat_gone!(ctx)

@@ -153,7 +153,9 @@ defmodule KilnCMS.SecurityTxtTest do
       result = save(valid(%{expires_on: Date.add(Date.utc_today(), -1)}), ctx)
       assert error_text(result) =~ "must not be in the past"
 
-      assert {:ok, _} = save(valid(%{expires_on: Date.utc_today()}), ctx)
+      KilnCMS.Test.StableDay.stable_day(fn today ->
+        assert {:ok, _} = save(valid(%{expires_on: today}), ctx)
+      end)
     end
   end
 

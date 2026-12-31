@@ -1091,17 +1091,148 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
     public let id: String
     public let type: String
     public let count: Int?
+    /// Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day.
+    public let opening: Opening?
 
-    public init(id: String, type: String, count: Int? = nil) {
+    public init(id: String, type: String, count: Int? = nil, opening: Opening? = nil) {
         self.id = id
         self.type = type
         self.count = count
+        self.opening = opening
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "_id"
         case type = "_type"
         case count
+        case opening
+    }
+
+    public struct Opening: Codable, Hashable, Sendable {
+        public let byAppointment: Bool?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monOpens: String?
+        public let note: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreakFrom: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreakTo: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedCloses: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedOpens: String?
+
+        public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+            self.byAppointment = byAppointment
+            self.friBreakFrom = friBreakFrom
+            self.friBreakTo = friBreakTo
+            self.friCloses = friCloses
+            self.friOpens = friOpens
+            self.monBreakFrom = monBreakFrom
+            self.monBreakTo = monBreakTo
+            self.monCloses = monCloses
+            self.monOpens = monOpens
+            self.note = note
+            self.satBreakFrom = satBreakFrom
+            self.satBreakTo = satBreakTo
+            self.satCloses = satCloses
+            self.satOpens = satOpens
+            self.sunBreakFrom = sunBreakFrom
+            self.sunBreakTo = sunBreakTo
+            self.sunCloses = sunCloses
+            self.sunOpens = sunOpens
+            self.thuBreakFrom = thuBreakFrom
+            self.thuBreakTo = thuBreakTo
+            self.thuCloses = thuCloses
+            self.thuOpens = thuOpens
+            self.tueBreakFrom = tueBreakFrom
+            self.tueBreakTo = tueBreakTo
+            self.tueCloses = tueCloses
+            self.tueOpens = tueOpens
+            self.wedBreakFrom = wedBreakFrom
+            self.wedBreakTo = wedBreakTo
+            self.wedCloses = wedCloses
+            self.wedOpens = wedOpens
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case byAppointment = "by_appointment"
+            case friBreakFrom = "fri_break_from"
+            case friBreakTo = "fri_break_to"
+            case friCloses = "fri_closes"
+            case friOpens = "fri_opens"
+            case monBreakFrom = "mon_break_from"
+            case monBreakTo = "mon_break_to"
+            case monCloses = "mon_closes"
+            case monOpens = "mon_opens"
+            case note
+            case satBreakFrom = "sat_break_from"
+            case satBreakTo = "sat_break_to"
+            case satCloses = "sat_closes"
+            case satOpens = "sat_opens"
+            case sunBreakFrom = "sun_break_from"
+            case sunBreakTo = "sun_break_to"
+            case sunCloses = "sun_closes"
+            case sunOpens = "sun_opens"
+            case thuBreakFrom = "thu_break_from"
+            case thuBreakTo = "thu_break_to"
+            case thuCloses = "thu_closes"
+            case thuOpens = "thu_opens"
+            case tueBreakFrom = "tue_break_from"
+            case tueBreakTo = "tue_break_to"
+            case tueCloses = "tue_closes"
+            case tueOpens = "tue_opens"
+            case wedBreakFrom = "wed_break_from"
+            case wedBreakTo = "wed_break_to"
+            case wedCloses = "wed_closes"
+            case wedOpens = "wed_opens"
+        }
     }
 }
 
@@ -1370,7 +1501,11 @@ public struct PostDocument: Codable, Hashable, Sendable {
         /// Snapshot of the picked media item.
         public let hero: MediaSnapshot?
         public let homepage: String?
+        /// Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day.
+        public let hours: Hours?
         public let launchDate: String?
+        /// Rows of this group, in the order the editor arranged them.
+        public let locations: [LocationsItem]?
         public let office: Office?
         public let opensAt: String?
         /// Write-time snapshot of a referenced record.
@@ -1402,7 +1537,7 @@ public struct PostDocument: Codable, Hashable, Sendable {
         public let tier: String?
         public let `where`: Where?
 
-        public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, contacts: [String]? = nil, dosages: [DosagesItem]? = nil, eventDates: [String]? = nil, extra: JSONValue? = nil, featured: Bool? = nil, gallery: [MediaSnapshot]? = nil, handle: String? = nil, hero: MediaSnapshot? = nil, homepage: String? = nil, launchDate: String? = nil, office: Office? = nil, opensAt: String? = nil, parent: [String: JSONValue]? = nil, phone: String? = nil, priceBand: PriceBand? = nil, properties: [String]? = nil, publishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, related: [RelatedItem]? = nil, scores: [Int]? = nil, sections: [FlexPostSections]? = nil, seo: Seo? = nil, source: Source? = nil, specs: [SpecsItem]? = nil, subtitle: String? = nil, summary: String? = nil, synonyms: [String]? = nil, tier: String? = nil, `where`: Where? = nil) {
+        public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, contacts: [String]? = nil, dosages: [DosagesItem]? = nil, eventDates: [String]? = nil, extra: JSONValue? = nil, featured: Bool? = nil, gallery: [MediaSnapshot]? = nil, handle: String? = nil, hero: MediaSnapshot? = nil, homepage: String? = nil, hours: Hours? = nil, launchDate: String? = nil, locations: [LocationsItem]? = nil, office: Office? = nil, opensAt: String? = nil, parent: [String: JSONValue]? = nil, phone: String? = nil, priceBand: PriceBand? = nil, properties: [String]? = nil, publishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, related: [RelatedItem]? = nil, scores: [Int]? = nil, sections: [FlexPostSections]? = nil, seo: Seo? = nil, source: Source? = nil, specs: [SpecsItem]? = nil, subtitle: String? = nil, summary: String? = nil, synonyms: [String]? = nil, tier: String? = nil, `where`: Where? = nil) {
             self.accent = accent
             self.codeSample = codeSample
             self.contactEmail = contactEmail
@@ -1415,7 +1550,9 @@ public struct PostDocument: Codable, Hashable, Sendable {
             self.handle = handle
             self.hero = hero
             self.homepage = homepage
+            self.hours = hours
             self.launchDate = launchDate
+            self.locations = locations
             self.office = office
             self.opensAt = opensAt
             self.parent = parent
@@ -1451,7 +1588,9 @@ public struct PostDocument: Codable, Hashable, Sendable {
             case handle
             case hero
             case homepage
+            case hours
             case launchDate = "launch_date"
+            case locations
             case office
             case opensAt = "opens_at"
             case parent
@@ -1483,6 +1622,317 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 self.amount = amount
                 self.form = form
                 self.unit = unit
+            }
+        }
+
+        public struct Hours: Codable, Hashable, Sendable {
+            public let byAppointment: Bool?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monOpens: String?
+            public let note: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreakTo: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedCloses: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedOpens: String?
+
+            public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+                self.byAppointment = byAppointment
+                self.friBreakFrom = friBreakFrom
+                self.friBreakTo = friBreakTo
+                self.friCloses = friCloses
+                self.friOpens = friOpens
+                self.monBreakFrom = monBreakFrom
+                self.monBreakTo = monBreakTo
+                self.monCloses = monCloses
+                self.monOpens = monOpens
+                self.note = note
+                self.satBreakFrom = satBreakFrom
+                self.satBreakTo = satBreakTo
+                self.satCloses = satCloses
+                self.satOpens = satOpens
+                self.sunBreakFrom = sunBreakFrom
+                self.sunBreakTo = sunBreakTo
+                self.sunCloses = sunCloses
+                self.sunOpens = sunOpens
+                self.thuBreakFrom = thuBreakFrom
+                self.thuBreakTo = thuBreakTo
+                self.thuCloses = thuCloses
+                self.thuOpens = thuOpens
+                self.tueBreakFrom = tueBreakFrom
+                self.tueBreakTo = tueBreakTo
+                self.tueCloses = tueCloses
+                self.tueOpens = tueOpens
+                self.wedBreakFrom = wedBreakFrom
+                self.wedBreakTo = wedBreakTo
+                self.wedCloses = wedCloses
+                self.wedOpens = wedOpens
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case byAppointment = "by_appointment"
+                case friBreakFrom = "fri_break_from"
+                case friBreakTo = "fri_break_to"
+                case friCloses = "fri_closes"
+                case friOpens = "fri_opens"
+                case monBreakFrom = "mon_break_from"
+                case monBreakTo = "mon_break_to"
+                case monCloses = "mon_closes"
+                case monOpens = "mon_opens"
+                case note
+                case satBreakFrom = "sat_break_from"
+                case satBreakTo = "sat_break_to"
+                case satCloses = "sat_closes"
+                case satOpens = "sat_opens"
+                case sunBreakFrom = "sun_break_from"
+                case sunBreakTo = "sun_break_to"
+                case sunCloses = "sun_closes"
+                case sunOpens = "sun_opens"
+                case thuBreakFrom = "thu_break_from"
+                case thuBreakTo = "thu_break_to"
+                case thuCloses = "thu_closes"
+                case thuOpens = "thu_opens"
+                case tueBreakFrom = "tue_break_from"
+                case tueBreakTo = "tue_break_to"
+                case tueCloses = "tue_closes"
+                case tueOpens = "tue_opens"
+                case wedBreakFrom = "wed_break_from"
+                case wedBreakTo = "wed_break_to"
+                case wedCloses = "wed_closes"
+                case wedOpens = "wed_opens"
+            }
+        }
+
+        public struct LocationsItem: Codable, Hashable, Sendable {
+            public let address: Address?
+            /// Weekly opening hours. A day with no times is closed; a closing time not after the opening time is on the next day.
+            public let hours: HoursValue?
+            public let rating: Int?
+            public let `where`: Where?
+
+            public init(address: Address? = nil, hours: HoursValue? = nil, rating: Int? = nil, `where`: Where? = nil) {
+                self.address = address
+                self.hours = hours
+                self.rating = rating
+                self.`where` = `where`
+            }
+
+            public struct Address: Codable, Hashable, Sendable {
+                public let addressLine1: String?
+                public let addressLine2: String?
+                public let administrativeArea: String?
+                /// ISO 3166-1 alpha-2 country code.
+                public let country: String
+                public let locality: String?
+                public let postalCode: String?
+
+                public init(addressLine1: String? = nil, addressLine2: String? = nil, administrativeArea: String? = nil, country: String, locality: String? = nil, postalCode: String? = nil) {
+                    self.addressLine1 = addressLine1
+                    self.addressLine2 = addressLine2
+                    self.administrativeArea = administrativeArea
+                    self.country = country
+                    self.locality = locality
+                    self.postalCode = postalCode
+                }
+
+                enum CodingKeys: String, CodingKey {
+                    case addressLine1 = "address_line1"
+                    case addressLine2 = "address_line2"
+                    case administrativeArea = "administrative_area"
+                    case country
+                    case locality
+                    case postalCode = "postal_code"
+                }
+            }
+
+            public struct HoursValue: Codable, Hashable, Sendable {
+                public let byAppointment: Bool?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monOpens: String?
+                public let note: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreakTo: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedCloses: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedOpens: String?
+
+                public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+                    self.byAppointment = byAppointment
+                    self.friBreakFrom = friBreakFrom
+                    self.friBreakTo = friBreakTo
+                    self.friCloses = friCloses
+                    self.friOpens = friOpens
+                    self.monBreakFrom = monBreakFrom
+                    self.monBreakTo = monBreakTo
+                    self.monCloses = monCloses
+                    self.monOpens = monOpens
+                    self.note = note
+                    self.satBreakFrom = satBreakFrom
+                    self.satBreakTo = satBreakTo
+                    self.satCloses = satCloses
+                    self.satOpens = satOpens
+                    self.sunBreakFrom = sunBreakFrom
+                    self.sunBreakTo = sunBreakTo
+                    self.sunCloses = sunCloses
+                    self.sunOpens = sunOpens
+                    self.thuBreakFrom = thuBreakFrom
+                    self.thuBreakTo = thuBreakTo
+                    self.thuCloses = thuCloses
+                    self.thuOpens = thuOpens
+                    self.tueBreakFrom = tueBreakFrom
+                    self.tueBreakTo = tueBreakTo
+                    self.tueCloses = tueCloses
+                    self.tueOpens = tueOpens
+                    self.wedBreakFrom = wedBreakFrom
+                    self.wedBreakTo = wedBreakTo
+                    self.wedCloses = wedCloses
+                    self.wedOpens = wedOpens
+                }
+
+                enum CodingKeys: String, CodingKey {
+                    case byAppointment = "by_appointment"
+                    case friBreakFrom = "fri_break_from"
+                    case friBreakTo = "fri_break_to"
+                    case friCloses = "fri_closes"
+                    case friOpens = "fri_opens"
+                    case monBreakFrom = "mon_break_from"
+                    case monBreakTo = "mon_break_to"
+                    case monCloses = "mon_closes"
+                    case monOpens = "mon_opens"
+                    case note
+                    case satBreakFrom = "sat_break_from"
+                    case satBreakTo = "sat_break_to"
+                    case satCloses = "sat_closes"
+                    case satOpens = "sat_opens"
+                    case sunBreakFrom = "sun_break_from"
+                    case sunBreakTo = "sun_break_to"
+                    case sunCloses = "sun_closes"
+                    case sunOpens = "sun_opens"
+                    case thuBreakFrom = "thu_break_from"
+                    case thuBreakTo = "thu_break_to"
+                    case thuCloses = "thu_closes"
+                    case thuOpens = "thu_opens"
+                    case tueBreakFrom = "tue_break_from"
+                    case tueBreakTo = "tue_break_to"
+                    case tueCloses = "tue_closes"
+                    case tueOpens = "tue_opens"
+                    case wedBreakFrom = "wed_break_from"
+                    case wedBreakTo = "wed_break_to"
+                    case wedCloses = "wed_closes"
+                    case wedOpens = "wed_opens"
+                }
+            }
+
+            public struct Where: Codable, Hashable, Sendable {
+                public let label: String?
+                public let lat: Double?
+                public let lng: Double?
+                public let zoom: Double?
+
+                public init(label: String? = nil, lat: Double? = nil, lng: Double? = nil, zoom: Double? = nil) {
+                    self.label = label
+                    self.lat = lat
+                    self.lng = lng
+                    self.zoom = zoom
+                }
             }
         }
 
@@ -2072,6 +2522,8 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
     public let eventDates: [KilnCustomFieldValue]?
     public let extra: [KilnCustomFieldValue]?
     public let gallery: [KilnCustomFieldValue]?
+    public let hours: [KilnCustomFieldValue]?
+    public let locations: [KilnCustomFieldValue]?
     public let office: [KilnCustomFieldValue]?
     public let parent: [KilnCustomFieldValue]?
     public let priceBand: [KilnCustomFieldValue]?
@@ -2085,7 +2537,7 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
     public let synonyms: [KilnCustomFieldValue]?
     public let `where`: [KilnCustomFieldValue]?
 
-    public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, featured: Bool? = nil, handle: String? = nil, homepage: String? = nil, launchDate: String? = nil, opensAt: String? = nil, phone: String? = nil, customPublishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, subtitle: String? = nil, summary: String? = nil, tier: String? = nil, contacts: [KilnCustomFieldValue]? = nil, dosages: [KilnCustomFieldValue]? = nil, eventDates: [KilnCustomFieldValue]? = nil, extra: [KilnCustomFieldValue]? = nil, gallery: [KilnCustomFieldValue]? = nil, office: [KilnCustomFieldValue]? = nil, parent: [KilnCustomFieldValue]? = nil, priceBand: [KilnCustomFieldValue]? = nil, properties: [KilnCustomFieldValue]? = nil, related: [KilnCustomFieldValue]? = nil, scores: [KilnCustomFieldValue]? = nil, sections: [KilnCustomFieldValue]? = nil, seo: [KilnCustomFieldValue]? = nil, source: [KilnCustomFieldValue]? = nil, specs: [KilnCustomFieldValue]? = nil, synonyms: [KilnCustomFieldValue]? = nil, `where`: [KilnCustomFieldValue]? = nil) {
+    public init(accent: String? = nil, codeSample: String? = nil, contactEmail: String? = nil, featured: Bool? = nil, handle: String? = nil, homepage: String? = nil, launchDate: String? = nil, opensAt: String? = nil, phone: String? = nil, customPublishedAt: String? = nil, rating: Double? = nil, readTime: Int? = nil, subtitle: String? = nil, summary: String? = nil, tier: String? = nil, contacts: [KilnCustomFieldValue]? = nil, dosages: [KilnCustomFieldValue]? = nil, eventDates: [KilnCustomFieldValue]? = nil, extra: [KilnCustomFieldValue]? = nil, gallery: [KilnCustomFieldValue]? = nil, hours: [KilnCustomFieldValue]? = nil, locations: [KilnCustomFieldValue]? = nil, office: [KilnCustomFieldValue]? = nil, parent: [KilnCustomFieldValue]? = nil, priceBand: [KilnCustomFieldValue]? = nil, properties: [KilnCustomFieldValue]? = nil, related: [KilnCustomFieldValue]? = nil, scores: [KilnCustomFieldValue]? = nil, sections: [KilnCustomFieldValue]? = nil, seo: [KilnCustomFieldValue]? = nil, source: [KilnCustomFieldValue]? = nil, specs: [KilnCustomFieldValue]? = nil, synonyms: [KilnCustomFieldValue]? = nil, `where`: [KilnCustomFieldValue]? = nil) {
         self.accent = accent
         self.codeSample = codeSample
         self.contactEmail = contactEmail
@@ -2106,6 +2558,8 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
         self.eventDates = eventDates
         self.extra = extra
         self.gallery = gallery
+        self.hours = hours
+        self.locations = locations
         self.office = office
         self.parent = parent
         self.priceBand = priceBand
@@ -2143,13 +2597,15 @@ public struct PostCustomFields: Codable, Hashable, Sendable {
           eventDates: fields(names: ["event_dates"]) { __typename name ... on ListValue { items { __typename name ... on DateValue { asDate: value } } } }
           extra: fields(names: ["extra"]) { __typename name ... on JsonValue { asJson: value } }
           gallery: fields(names: ["gallery"]) { __typename name ... on ListValue { items { __typename name ... on MediaValue { id url alt width height mimeType focal { x y } variants { label width height format url bytes cropped } } } } }
+          hours: fields(names: ["hours"]) { __typename name ... on JsonValue { asJson: value } }
+          locations: fields(names: ["locations"]) { __typename name ... on ListValue { items { __typename name ... on GroupValue { fields { __typename name ... on GeolocationValue { lat lng label zoom } ... on JsonValue { asJson: value } } } } } }
           office: fields(names: ["office"]) { __typename name ... on JsonValue { asJson: value } }
           parent: fields(names: ["parent"]) { __typename name ... on ReferenceValue { ids } }
           priceBand: fields(names: ["price_band"]) { __typename name ... on JsonValue { asJson: value } }
           properties: fields(names: ["properties"]) { __typename name ... on ListValue { items { __typename name ... on StringValue { asString: value } } } }
           related: fields(names: ["related"]) { __typename name ... on ListValue { items { __typename name ... on ReferenceValue { ids } } } }
           scores: fields(names: ["scores"]) { __typename name ... on ListValue { items { __typename name ... on IntValue { asInt: value } } } }
-          sections: fields(names: ["sections"]) { __typename name ... on ListValue { items { __typename name ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } } } } } }
+          sections: fields(names: ["sections"]) { __typename name ... on ListValue { items { __typename name ... on FlexibleItemValue { id type settings { __typename name ... on StringValue { asString: value } } fields { __typename name ... on StringValue { asString: value } ... on IntValue { asInt: value } ... on JsonValue { asJson: value } } } } } }
           seo: fields(names: ["seo"]) { __typename name ... on GroupValue { fields { __typename name ... on StringValue { asString: value } ... on BooleanValue { asBoolean: value } } } }
           source: fields(names: ["source"]) { __typename name ... on JsonValue { asJson: value } }
           specs: fields(names: ["specs"]) { __typename name ... on JsonValue { asJson: value } }

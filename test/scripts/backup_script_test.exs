@@ -23,6 +23,8 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
   """
   use ExUnit.Case, async: false
 
+  import KilnCMS.Test.BackupClock
+
   alias KilnCMS.Backups.{Artifact, Checksum, MediaArchive, Preflight, PruneStatus, Retention}
   alias KilnCMS.Backups.Retention.Policy
   alias KilnCMS.Test.AgeStub
@@ -1506,7 +1508,7 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
       first_stamp = first_tmp |> File.read!() |> Jason.decode!() |> Map.fetch!("stamp")
 
       # A different stamp: stamps have one-second resolution.
-      Process.sleep(1100)
+      next_stamp!(ctx, first_stamp)
       assert {_, 0} = backup(ctx, "all")
       refute manifest!(ctx)["stamp"] == first_stamp
       assert File.exists?(first_tmp)
@@ -3921,19 +3923,6 @@ defmodule KilnCMS.Scripts.BackupScriptTest do
         Process.sleep(25)
         wait_until(fun, tries - 1)
     end
-  end
-
-  # `date` reads a fixed instant: `date -u +FMT` formats `epoch` (BSD `-r N`,
-  # else GNU `-d @N`); a call that formats a given time (`-d`/`-r`) is the
-  # real one.
-  defp fixed_clock!(ctx, epoch) do
-    real = System.find_executable("date")
-
-    stub!(ctx.bin, "date", """
-    #!/bin/sh
-    case "$2" in -d | -r) exec #{real} "$@" ;; esac
-    #{real} -u -r #{epoch} "$2" 2>/dev/null || exec #{real} -u -d @#{epoch} "$2"
-    """)
   end
 
   defp stub!(bin, name, body) do

@@ -123,7 +123,9 @@ defmodule KilnCMS.CMS.FieldTypes do
     KilnCMS.CMS.FieldTypes.KeyValue,
     KilnCMS.CMS.FieldTypes.Link,
     # A structured postal address (#2279): one object, validated and normalized.
-    KilnCMS.CMS.FieldTypes.Address
+    KilnCMS.CMS.FieldTypes.Address,
+    # A place's weekly opening hours: one flat object, a day's times by key.
+    KilnCMS.CMS.FieldTypes.BusinessHours
   ]
 
   # name → module, baked at compile time (plugins are compile-time code, D4).

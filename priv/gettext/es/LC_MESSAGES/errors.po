@@ -21,6 +21,36 @@ msgstr "\"%{key}\" no es un campo personalizado definido (%{defined})"
 msgid "\"%{key}\" is not a detail of this connection (details: %{names})"
 msgstr "\"%{key}\" no es un detalle de esta conexión (detalles: %{names})"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: a break needs an opening and a closing time"
+msgstr "%{day}: una pausa necesita una hora de apertura y una de cierre"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: a break needs both a start and an end"
+msgstr "%{day}: una pausa necesita un inicio y un final"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: needs both an opening and a closing time"
+msgstr "%{day}: necesita una hora de apertura y una de cierre"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: opening and closing time must not be the same"
+msgstr "%{day}: la hora de apertura y la de cierre no deben ser iguales"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: the break must be between opening and closing time"
+msgstr "%{day}: la pausa debe estar entre la hora de apertura y la de cierre"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: times must be a time of day such as 09:30"
+msgstr "%{day}: las horas deben ser horas del día como 09:30"
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "%{field} %{message}"
@@ -439,6 +469,11 @@ msgstr "se pueden activar como máximo %{max} destinos"
 msgid "bounds must both be numbers or both be dates (YYYY-MM-DD)"
 msgstr "los límites deben ser dos números o dos fechas (AAAA-MM-DD)"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "by appointment must be true or false"
+msgstr "con cita previa debe ser true o false"
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "can have at most %{count} %{type} item (has %{has})"
@@ -455,6 +490,11 @@ msgstr[1] "puede tener como máximo %{count} elementos (tiene %{has})"
 
 msgid "can't be blank"
 msgstr "no puede estar en blanco"
+
+#: lib/kiln_cms/cms/changes/apply_custom_fields.ex
+#, elixir-autogen, elixir-format
+msgid "can't be changed this way: it would lose stored values of %{names}, whose field type is not one this release knows. Upgrade Kiln or reinstall the plugin that provides it, or delete the sub-field"
+msgstr "no se puede cambiar así: se perderían valores guardados de %{names}, cuyo tipo de campo no conoce esta versión. Actualice Kiln o reinstale el plugin que lo proporciona, o elimine el subcampo"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
@@ -804,6 +844,11 @@ msgstr "solo puede tener \"min\" y \"max\""
 msgid "may only have country, address_line1, address_line2, locality, administrative_area and postal_code"
 msgstr "solo puede tener country, address_line1, address_line2, locality, administrative_area y postal_code"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "may only have opens, closes, break_from and break_to for each day (mon_opens to sun_break_to), by_appointment and note"
+msgstr "solo puede tener opens, closes, break_from y break_to para cada día (de mon_opens a sun_break_to), by_appointment y note"
+
 #: lib/kiln_cms/cms/field_types/link.ex
 #, elixir-autogen, elixir-format
 msgid "may only have url, label, target and rel"
@@ -1002,6 +1047,11 @@ msgstr "debe ser menor o igual que %{number}"
 msgid "must be one value: the field type returned %{value}"
 msgstr "debe ser un solo valor: el tipo de campo devolvió %{value}"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "must be opening hours by day, such as mon_opens"
+msgstr "debe ser un horario por día, como mon_opens"
+
 #: lib/kiln_cms/cms/field_types/json.ex
 #, elixir-autogen, elixir-format
 msgid "must be valid JSON"
@@ -1161,6 +1211,11 @@ msgstr[1] "necesita al menos %{count} elementos (tiene %{has})"
 msgid "needs at least one key=value pair"
 msgstr "necesita al menos un par clave=valor"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "needs the hours of a day"
+msgstr "necesita el horario de algún día"
+
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "no installed backup destination has this kind (was its plugin removed?)"
@@ -1170,6 +1225,21 @@ msgstr "ningún destino de copias de seguridad instalado es de este tipo (¿se e
 #, elixir-autogen, elixir-format
 msgid "no more than %{max} skipped dates"
 msgstr "no más de %{max} fechas omitidas"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "note is too long (at most %{max})"
+msgstr "la nota es demasiado larga (máximo %{max})"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "note must be a single line"
+msgstr "la nota debe ocupar una sola línea"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "note must be text"
+msgstr "la nota debe ser texto"
 
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format

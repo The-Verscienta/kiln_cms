@@ -1,0 +1,499 @@
+defmodule KilnCMS.CMS.BusinessHoursFieldTest do
+  @moduledoc """
+  The built-in `:business_hours` field type: cast and its errors, what a day's
+  times amount to, and the round trip at the top level, in a repeating group's
+  rows and in a flexible field's items.
+  """
+  use KilnCMS.DataCase, async: true
+
+  alias KilnCMS.CMS
+  alias KilnCMS.CMS.{FieldKind, FieldTypes, SearchableFields}
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
+  alias KilnCMS.JsonSchemaValidator
+  alias KilnCMS.NewerReleaseRows
+
+  defp admin do
+    Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+      email: "bhf-#{System.unique_integer([:positive])}@example.com",
+      hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+      confirmed_at: DateTime.utc_now(),
+      role: :admin
+    })
+  end
+
+  defp define!(actor, attrs) do
+    CMS.create_field_definition!(
+      Map.merge(
+        %{
+          content_type: :page,
+          name: "bhf_#{System.unique_integer([:positive])}",
+          label: "Field"
+        },
+        attrs
+      ),
+      actor: actor
+    )
+  end
+
+  defp sub!(actor, parent, attrs),
+    do:
+      CMS.create_field_definition!(Map.merge(%{group_of_id: parent.id, label: "Sub"}, attrs),
+        actor: actor
+      )
+
+  defp page(actor, fields),
+    do:
+      CMS.create_page(
+        %{title: "Bhf", slug: "bhf-#{System.unique_integer([:positive])}", custom_fields: fields},
+        actor: actor
+      )
+
+  defp page!(actor, fields) do
+    {:ok, page} = page(actor, fields)
+    page
+  end
+
+  defp save(page, actor, fields),
+    do: CMS.update_page(page, %{custom_fields: fields}, actor: actor)
+
+  defp cast(value), do: BusinessHours.cast(value, %{})
+  defp mon(times), do: Map.new(times, fn {part, time} -> {"mon_#{part}", time} end)
+
+  test "is built in, reserved, described and served as generic JSON" do
+    assert FieldTypes.get(:business_hours) == BusinessHours
+    assert :business_hours in FieldTypes.reserved()
+    assert is_binary(BusinessHours.description())
+    assert FieldKind.kind_for(%{field_type: :business_hours}) == :json
+  end
+
+  describe "cast/2" do
+    test "keeps what is set, zero-padded, and drops blanks" do
+      assert cast(%{
+               "mon_opens" => "9:00",
+               "mon_closes" => "17:00:00",
+               "mon_break_from" => "12:00",
+               "mon_break_to" => "13:00",
+               "tue_opens" => "",
+               "by_appointment" => "true",
+               "note" => " By the park "
+             }) ==
+               {:ok,
+                %{
+                  "mon_opens" => "09:00",
+                  "mon_closes" => "17:00",
+                  "mon_break_from" => "12:00",
+                  "mon_break_to" => "13:00",
+                  "by_appointment" => true,
+                  "note" => "By the park"
+                }}
+
+      assert cast(%{wed_opens: "08:30", wed_closes: "24:00"}) ==
+               {:ok, %{"wed_opens" => "08:30", "wed_closes" => "00:00"}}
+    end
+
+    test "a closing time past midnight, midnight itself, and all day" do
+      for times <- [
+            [opens: "18:00", closes: "02:00"],
+            [opens: "18:00", closes: "00:00"],
+            [opens: "00:00", closes: "00:00"],
+            [opens: "18:00", closes: "02:00", break_from: "23:30", break_to: "00:15"]
+          ] do
+        assert cast(mon(times)) == {:ok, mon(times)}
+      end
+    end
+
+    test "names the day of what is wrong" do
+      for {times, message} <- [
+            {[opens: "09:00"], "Monday: needs both an opening and a closing time"},
+            {[break_from: "12:00", break_to: "13:00"],
+             "Monday: a break needs an opening and a closing time"},
+            {[opens: "09:00", closes: "09:00"],
+             "Monday: opening and closing time must not be the same"},
+            {[opens: "09:00", closes: "17:00", break_from: "12:00"],
+             "Monday: a break needs both a start and an end"},
+            {[opens: "09:00", closes: "17:00", break_from: "13:00", break_to: "12:00"],
+             "Monday: the break must be between opening and closing time"},
+            {[opens: "18:00", closes: "02:00", break_from: "12:00", break_to: "13:00"],
+             "Monday: the break must be between opening and closing time"},
+            {[opens: "25:00", closes: "26:00"],
+             "Monday: times must be a time of day such as 09:30"},
+            {[opens: 9, closes: 17], "Monday: times must be a time of day such as 09:30"}
+          ] do
+        assert cast(mon(times)) == {:error, message}
+      end
+    end
+
+    test "refuses an unknown key, a wrong shape and a bad note" do
+      assert {:error, "may only have opens" <> _} = cast(%{"mon_open" => "09:00"})
+      assert {:error, _} = cast("9-5")
+      assert {:error, _} = cast(["mon"])
+      assert {:error, _} = cast(~D[2026-01-01])
+      assert {:error, _} = cast(%{"by_appointment" => "maybe"})
+      assert {:error, _} = cast(%{"by_appointment" => "false"})
+      assert {:error, "note is too long" <> _} = cast(%{"note" => String.duplicate("é", 201)})
+      assert {:error, "note must be a single line"} = cast(%{"note" => "a\nb"})
+      assert {:ok, _} = cast(%{"note" => String.duplicate("é", 200)})
+    end
+
+    test "every stored value meets the schema and casts to itself" do
+      {:ok, stored} =
+        cast(%{"fri_opens" => "18:00", "fri_closes" => "02:00", "by_appointment" => true})
+
+      assert JsonSchemaValidator.validate(stored, BusinessHours.json_schema(%{})) == :ok
+      assert cast(stored) == {:ok, stored}
+    end
+  end
+
+  test "day_state/2, copy_day/3 and clear_day/2" do
+    assert BusinessHours.day_state(nil, "mon") == :closed
+    assert BusinessHours.day_state(mon(opens: "", closes: ""), "mon") == :closed
+    assert BusinessHours.day_state(mon(opens: "09:00", closes: "17:00"), "mon") == :open
+    assert BusinessHours.day_state(mon(opens: "09:00", closes: "00:00"), "mon") == :open
+    assert BusinessHours.day_state(mon(opens: "18:00", closes: "02:00"), "mon") == :overnight
+    assert BusinessHours.day_state(mon(opens: "00:00", closes: "00:00"), "mon") == :all_day
+    assert BusinessHours.day_state(mon(opens: "09:00"), "mon") == :incomplete
+    assert BusinessHours.day_state(mon(opens: "x", closes: "y"), "mon") == :incomplete
+
+    copied = BusinessHours.copy_day(mon(opens: "09:00", closes: "17:00"), "mon", ["tue"])
+    assert %{"tue_opens" => "09:00", "tue_closes" => "17:00", "tue_break_from" => ""} = copied
+    assert %{"tue_opens" => ""} = BusinessHours.clear_day(copied, "tue")
+  end
+
+  test "round trips at the top level; a blank widget is no value; the note is searchable" do
+    admin = admin()
+    field = define!(admin, %{field_type: :business_hours, searchable: true})
+    hours = %{"mon_opens" => "09:00", "mon_closes" => "17:00", "note" => "Ring twice"}
+
+    assert page!(admin, %{field.name => hours}).custom_fields[field.name] == hours
+
+    blank = Map.new(BusinessHours.input_parts(field), &{&1.key, ""})
+    refute Map.has_key?(page!(admin, %{field.name => blank}).custom_fields, field.name)
+
+    assert SearchableFields.texts(%{field.name => hours}, [field]) == ["Ring twice"]
+  end
+
+  describe "in a repeating group" do
+    setup do
+      admin = admin()
+      group = define!(admin, %{field_type: :group, multiple: true, label: "Locations"})
+      sub!(admin, group, %{name: "city", label: "City", field_type: :string, position: 0})
+
+      sub!(admin, group, %{
+        name: "hours",
+        label: "Hours",
+        field_type: :business_hours,
+        position: 1
+      })
+
+      sub!(admin, group, %{name: "addr", label: "Address", field_type: :address, position: 2})
+      %{admin: admin, group: group}
+    end
+
+    test "each row keeps its own hours and address", %{admin: admin, group: group} do
+      rows = [
+        %{
+          "city" => "Leeds",
+          "hours" => %{"mon_opens" => "09:00", "mon_closes" => "17:00"},
+          "addr" => %{"country" => "GB", "locality" => "Leeds"}
+        },
+        %{"city" => "York", "hours" => %{"sat_opens" => "10:00", "sat_closes" => "14:00"}}
+      ]
+
+      assert page!(admin, %{group.name => rows}).custom_fields[group.name] == rows
+    end
+
+    test "an untouched composite is no value, and a row of them is dropped",
+         %{admin: admin, group: group} do
+      blank = %{"mon_opens" => "", "mon_closes" => "", "note" => ""}
+
+      page =
+        page!(admin, %{
+          group.name => [
+            %{"city" => "Leeds", "hours" => blank},
+            %{"city" => "", "hours" => blank, "addr" => %{"country" => "", "locality" => ""}}
+          ]
+        })
+
+      assert page.custom_fields[group.name] == [%{"city" => "Leeds"}]
+    end
+
+    test "an error names the row and the sub-field", %{admin: admin, group: group} do
+      assert {:error, error} =
+               page(admin, %{
+                 group.name => [%{"city" => "A"}, %{"hours" => %{"mon_opens" => "09:00"}}]
+               })
+
+      assert Exception.message(error) =~
+               "Hours (#{group.name}[1].hours) Monday: needs both an opening and a closing time"
+    end
+
+    test "a scalar sub-field still refuses a map or a list", %{admin: admin, group: group} do
+      sub!(admin, group, %{name: "mail", label: "Mail", field_type: :email})
+
+      for bad <- [%{"a" => "b"}, ["a@example.com"]] do
+        assert {:error, _} = page(admin, %{group.name => [%{"mail" => bad}]})
+        assert {:error, _} = page(admin, %{group.name => [%{"city" => bad}]})
+      end
+    end
+  end
+
+  test "a flexible field's item takes hours" do
+    admin = admin()
+    flexible = define!(admin, %{field_type: :flexible})
+
+    type =
+      CMS.create_field_definition!(
+        %{flex_of_id: flexible.id, name: "place", label: "Place", field_type: :group},
+        actor: admin
+      )
+
+    sub!(admin, type, %{name: "hours", label: "Hours", field_type: :business_hours})
+    hours = %{"mon_opens" => "09:00", "mon_closes" => "17:00"}
+
+    assert [%{"_type" => "place", "hours" => ^hours}] =
+             page!(admin, %{flexible.name => [%{"_type" => "place", "hours" => hours}]}).custom_fields[
+               flexible.name
+             ]
+  end
+
+  describe "a sub-field whose type is gone" do
+    setup do
+      admin = admin()
+      group = define!(admin, %{field_type: :group, multiple: true})
+      sub!(admin, group, %{name: "city", label: "City", field_type: :string})
+
+      page =
+        page!(admin, %{
+          group.name => [%{"city" => "Leeds"}, %{"city" => "York"}, %{"city" => "Hull"}]
+        })
+
+      rows = [
+        %{"city" => "Leeds", "gone" => %{"mon" => "9-5"}},
+        %{"city" => "York", "gone" => %{"mon" => "10-4"}},
+        %{"city" => "Hull"}
+      ]
+
+      NewerReleaseRows.field_definition!(%{
+        content_type: nil,
+        group_of_id: group.id,
+        name: "gone"
+      })
+
+      KilnCMS.Repo.query!("UPDATE pages SET custom_fields = $1 WHERE id = $2", [
+        %{group.name => rows},
+        Ecto.UUID.dump!(page.id)
+      ])
+
+      %{admin: admin, group: group, rows: rows, page: CMS.get_page!(page.id, actor: admin)}
+    end
+
+    defp visible(rows), do: Enum.map(rows, &Map.delete(&1, "gone"))
+
+    test "keeps its value when the rows are saved, moved or added to", ctx do
+      %{admin: admin, group: group, rows: [leeds, york, hull] = rows} = ctx
+
+      {:ok, page} = save(ctx.page, admin, %{group.name => visible(rows)})
+      assert page.custom_fields[group.name] == rows
+
+      {:ok, page} = save(page, admin, %{group.name => visible([york, leeds, hull])})
+      assert page.custom_fields[group.name] == [york, leeds, hull]
+
+      # What an API client read, it can write back.
+      {:ok, page} = save(page, admin, %{group.name => rows ++ [%{"city" => "Bath"}]})
+      assert page.custom_fields[group.name] == rows ++ [%{"city" => "Bath"}]
+
+      # A row that holds no such value goes freely.
+      {:ok, page} = save(page, admin, %{group.name => visible([leeds, york])})
+      assert page.custom_fields[group.name] == [leeds, york]
+    end
+
+    test "a save that would lose or forge it is refused, and changes nothing", ctx do
+      %{admin: admin, group: group, rows: [leeds, york, hull] = rows} = ctx
+
+      for bad <- [
+            visible([leeds, hull]),
+            [],
+            [%{"city" => "Leeds 2"} | visible([york, hull])],
+            [%{leeds | "gone" => "forged"}, york, hull]
+          ] do
+        assert {:error, error} = save(ctx.page, admin, %{group.name => bad})
+        assert Exception.message(error) =~ ~s(stored values of "gone")
+      end
+
+      assert CMS.get_page!(ctx.page.id, actor: admin).custom_fields[group.name] == rows
+    end
+
+    test "a row that names its value may change the rest", ctx do
+      %{admin: admin, group: group, rows: [leeds, york, hull]} = ctx
+      changed = [%{leeds | "city" => "Leeds 2"}, york, hull]
+
+      {:ok, page} = save(ctx.page, admin, %{group.name => changed})
+      assert page.custom_fields[group.name] == changed
+    end
+
+    test "a sub-field added since is no change to the rows", ctx do
+      %{admin: admin, group: group, rows: [leeds, york, hull]} = ctx
+      sub!(admin, group, %{name: "open", label: "Open", field_type: :boolean})
+      sub!(admin, group, %{name: "zone", label: "Zone", field_type: :string, default: "UK"})
+      new = %{"open" => false, "zone" => "UK"}
+      sent = Enum.map(visible([york, leeds, hull]), &Map.put(&1, "open", "false"))
+
+      {:ok, page} = save(ctx.page, admin, %{group.name => sent})
+      assert page.custom_fields[group.name] == Enum.map([york, leeds, hull], &Map.merge(&1, new))
+    end
+
+    test "a row with nothing else in it stays", ctx do
+      %{admin: admin, group: group, rows: [leeds, york, _hull]} = ctx
+      alone = Map.delete(leeds, "city")
+      store!(ctx.page, %{group.name => [alone, york]})
+      page = CMS.get_page!(ctx.page.id, actor: admin)
+      blank = %{"city" => ""}
+
+      {:ok, page} = save(page, admin, %{group.name => [blank | visible([york])]})
+      assert page.custom_fields[group.name] == [alone, york]
+
+      {:ok, page} =
+        save(page, admin, %{group.name => [blank | visible([york])] ++ [%{"city" => "Bath"}]})
+
+      assert page.custom_fields[group.name] == [alone, york, %{"city" => "Bath"}]
+    end
+
+    test "an unchanged row is not held to a limit set since", ctx do
+      %{admin: admin, group: group, rows: rows} = ctx
+
+      [city] =
+        CMS.list_field_definitions!(
+          actor: admin,
+          query: [filter: [group_of_id: group.id, name: "city"]]
+        )
+
+      CMS.update_field_definition!(city, %{validation: %{"max_length" => 4}}, actor: admin)
+
+      {:ok, page} = save(ctx.page, admin, %{group.name => visible(rows)})
+      assert page.custom_fields[group.name] == rows
+    end
+
+    test "restoring a version brings it back as it was saved", ctx do
+      %{admin: admin, group: group, rows: [_leeds, york, _hull] = rows} = ctx
+      {:ok, page} = save(ctx.page, admin, %{group.name => rows ++ [%{"city" => "Bath"}]})
+
+      [version | _] =
+        CMS.list_page_versions!(
+          actor: admin,
+          query: [
+            filter: [version_source_id: page.id],
+            sort: [version_inserted_at: :desc],
+            limit: 1
+          ]
+        )
+
+      {:ok, page} =
+        save(page, admin, %{group.name => [%{york | "city" => "Selby"} | rows -- [york]]})
+
+      {:ok, restored} = CMS.restore_page_version(page, %{version_id: version.id}, actor: admin)
+      assert restored.custom_fields[group.name] == rows ++ [%{"city" => "Bath"}]
+    end
+  end
+
+  test "a group that is one object keeps the value whatever else changes" do
+    admin = admin()
+    group = define!(admin, %{field_type: :group})
+    sub!(admin, group, %{name: "city", label: "City", field_type: :string})
+    page = page!(admin, %{group.name => %{"city" => "Leeds"}})
+    NewerReleaseRows.field_definition!(%{content_type: nil, group_of_id: group.id, name: "gone"})
+    store!(page, %{group.name => %{"city" => "Leeds", "gone" => "9-5"}})
+    page = CMS.get_page!(page.id, actor: admin)
+
+    {:ok, page} = save(page, admin, %{group.name => %{"city" => "York"}})
+    assert page.custom_fields[group.name] == %{"city" => "York", "gone" => "9-5"}
+
+    {:ok, page} = save(page, admin, %{group.name => %{"city" => ""}})
+    assert page.custom_fields[group.name] == %{"gone" => "9-5"}
+
+    assert {:error, _} = save(page, admin, %{group.name => %{"gone" => "forged"}})
+  end
+
+  defp store!(page, fields) do
+    KilnCMS.Repo.query!("UPDATE pages SET custom_fields = $1 WHERE id = $2", [
+      fields,
+      Ecto.UUID.dump!(page.id)
+    ])
+  end
+
+  test "a flexible item keeps the value of a sub-field whose type is gone" do
+    admin = admin()
+    flexible = define!(admin, %{field_type: :flexible})
+
+    type =
+      CMS.create_field_definition!(
+        %{flex_of_id: flexible.id, name: "place", label: "Place", field_type: :group},
+        actor: admin
+      )
+
+    sub!(admin, type, %{name: "city", label: "City", field_type: :string})
+
+    quote_type =
+      CMS.create_field_definition!(
+        %{flex_of_id: flexible.id, name: "quote", label: "Quote", field_type: :group},
+        actor: admin
+      )
+
+    sub!(admin, quote_type, %{name: "text", label: "Text", field_type: :string})
+
+    page = page!(admin, %{flexible.name => [%{"_type" => "place", "city" => "Leeds"}]})
+    [item] = page.custom_fields[flexible.name]
+    held = Map.put(item, "gone", %{"mon" => "9-5"})
+
+    NewerReleaseRows.field_definition!(%{content_type: nil, group_of_id: type.id, name: "gone"})
+
+    KilnCMS.Repo.query!("UPDATE pages SET custom_fields = $1 WHERE id = $2", [
+      %{flexible.name => [held]},
+      Ecto.UUID.dump!(page.id)
+    ])
+
+    page = CMS.get_page!(page.id, actor: admin)
+
+    {:ok, page} = save(page, admin, %{flexible.name => [%{item | "city" => "York"}]})
+    assert page.custom_fields[flexible.name] == [%{held | "city" => "York"}]
+
+    # Emptied otherwise, the item stays for the value it still holds.
+    {:ok, page} = save(page, admin, %{flexible.name => [%{item | "city" => ""}]})
+    assert page.custom_fields[flexible.name] == [Map.delete(held, "city")]
+
+    assert {:error, error} = save(page, admin, %{flexible.name => []})
+    assert Exception.message(error) =~ ~s(stored values of "gone")
+
+    assert {:error, _} = save(page, admin, %{flexible.name => [%{held | "gone" => "forged"}]})
+
+    # Given another type, the item would keep nothing the old one held.
+    retyped = %{"_id" => item["_id"], "_type" => "quote", "text" => "Hi"}
+    assert {:error, error} = save(page, admin, %{flexible.name => [retyped]})
+    assert Exception.message(error) =~ ~s(stored values of "gone")
+  end
+
+  test "a searchable group indexes its rows by each sub-field's own rule" do
+    sub = fn name, type, position ->
+      %{name: name, field_type: type, position: position, searchable: false}
+    end
+
+    group = %{
+      name: "places",
+      position: 0,
+      field_type: :group,
+      group_fields: [
+        sub.("city", :string, 0),
+        sub.("hours", :business_hours, 1),
+        sub.("site", :link, 2)
+      ]
+    }
+
+    row = %{
+      "city" => "Leeds",
+      "hours" => %{"mon_opens" => "09:00", "mon_closes" => "17:00", "note" => "Ring first"},
+      "site" => %{"url" => "https://example.com", "label" => "Our site"}
+    }
+
+    assert SearchableFields.texts(%{"places" => [row]}, [Map.put(group, :searchable, true)]) ==
+             ["Leeds", "Ring first", "Our site"]
+  end
+end

@@ -733,6 +733,7 @@ defmodule KilnCMS.MixProject do
     [
       preferred_envs: [
         precommit: :test,
+        "kiln.test.fast": :test,
         # Every reporter excoveralls ships, not just the two CI uses: the dep is
         # `only: :test`, so any one of them started in :dev fails on a missing
         # module rather than on anything a reader could act on.

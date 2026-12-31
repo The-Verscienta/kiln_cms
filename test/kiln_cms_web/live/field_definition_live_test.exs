@@ -6,38 +6,10 @@ defmodule KilnCMSWeb.FieldDefinitionLiveTest do
   use KilnCMSWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
+  import KilnCMS.SessionFixtures
 
-  alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.CMS.FieldDefinition
-
-  @password "password123456"
-
-  defp authed_user(role) do
-    email = "fd-#{System.unique_integer([:positive])}@example.com"
-
-    Ash.Seed.seed!(User, %{
-      email: email,
-      hashed_password: Bcrypt.hash_pwd_salt(@password),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
-
-    strategy = AshAuthentication.Info.strategy!(User, :password)
-
-    {:ok, user} =
-      AshAuthentication.Strategy.action(
-        strategy,
-        :sign_in,
-        %{
-          "email" => email,
-          "password" => @password
-        },
-        []
-      )
-
-    user
-  end
 
   defp log_in(conn, user) do
     conn

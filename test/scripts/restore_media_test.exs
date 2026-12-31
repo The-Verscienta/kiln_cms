@@ -10,11 +10,9 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
 
   Skipped, with the reason, where bash, tar or a sha256 tool is missing.
 
-  `async: false`: it spawns processes and shares the tmp dir namespace with the
-  other backup tests, and the part-size cases are timing-heavy enough that
-  running alongside the suite adds nothing.
+  Each process works on its own archive set and staging directory.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias KilnCMS.Backups.{Artifact, Checksum, MediaArchive}
   alias KilnCMS.Test.AgeStub
@@ -43,7 +41,12 @@ defmodule KilnCMS.Scripts.RestoreMediaTest do
   end
 
   setup do
-    tmp = Path.join(System.tmp_dir!(), "kiln_restore_media_#{System.unique_integer([:positive])}")
+    tmp =
+      Path.join(
+        System.tmp_dir!(),
+        "kiln_restore_media_#{System.pid()}_#{System.unique_integer([:positive])}"
+      )
+
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf!(tmp) end)
 

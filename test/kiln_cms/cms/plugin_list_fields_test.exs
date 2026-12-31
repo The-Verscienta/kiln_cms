@@ -121,22 +121,33 @@ defmodule KilnCMS.CMS.PluginListFieldsTest do
     # A plugin type cannot be a group sub-field or a link field at all
     # (`Validations.GroupField`, `Validations.LinkField`), so a list of one is
     # only ever a record-level field.
-    test "an opting type is still refused as a group sub-field or a link field" do
+    test "an opting type holds one value in a group's row, and is refused as a link field" do
       admin = admin()
       group = define!(%{field_type: :group, multiple: true, label: "Rows"}, admin)
 
       parent =
         define!(%{field_type: :reference, target_type: "page", multiple: true}, admin)
 
-      for parent_key <- [group_of_id: group.id, link_of_id: parent.id] do
-        {key, id} = parent_key
+      tag = %{name: "tags", label: "T", field_type: :tag, multiple: true}
 
-        assert {:error, %Ash.Error.Invalid{}} =
-                 CMS.create_field_definition(
-                   %{key => id, name: "tags", label: "T", field_type: :tag, multiple: true},
-                   actor: admin
-                 )
-      end
+      assert {:ok, %{field_type: :tag, multiple: false}} =
+               CMS.create_field_definition(Map.put(tag, :group_of_id, group.id), actor: admin)
+
+      page = page!(%{group.name => [%{"tags" => " Blue "}]}, admin)
+      assert page.custom_fields[group.name] == [%{"tags" => "blue"}]
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.create_page(
+                 %{
+                   title: "T",
+                   slug: "plf-#{System.unique_integer([:positive])}",
+                   custom_fields: %{group.name => [%{"tags" => ["a", "b"]}]}
+                 },
+                 actor: admin
+               )
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               CMS.create_field_definition(Map.put(tag, :link_of_id, parent.id), actor: admin)
     end
   end
 

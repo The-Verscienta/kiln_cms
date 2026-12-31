@@ -30,7 +30,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
   A `:group` field carries its **sub-fields** the same way, as "Fields in
   each row": the amount and the unit of each dosage. The same small forms add,
-  edit, order and delete them, with the same plain types; only the parent
+  edit, order and delete them, and offer more types
+  (`FieldDefinition.row_field_types/0`); the parent
   column differs (`group_of_id` rather than `link_of_id`), because a
   sub-field's value lives inside the group's own value.
 
@@ -1681,7 +1682,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     Enum.map(types, &{type_label(&1), &1})
   end
 
-  defp sub_field_type_options(_assigns, _kind, _parent, _link), do: link_type_options()
+  defp sub_field_type_options(_assigns, :group, _parent, _link),
+    do: Enum.map(FieldDefinition.row_field_types(), &{type_label(&1), &1})
+
+  defp sub_field_type_options(_assigns, _link, _parent, _detail), do: link_type_options()
 
   # The same option/default clean-up as a field's own form. A new link field
   # (or group sub-field) is pinned to the parent it was opened under and goes
@@ -2047,7 +2051,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
 
     # A link field or sub-field of an unknown type (#2605) is listed with the
     # other unknown-type fields, under its parent's name: its parent's editor
-    # offers only the plain types.
+    # offers only the types this release has.
     {unknown_links, links} = Enum.split_with(links, &FieldDefinition.unknown_type?/1)
 
     # A definition whose content type no longer exists (#1770) is listed on

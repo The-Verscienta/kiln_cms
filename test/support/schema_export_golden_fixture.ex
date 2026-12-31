@@ -78,6 +78,7 @@ defmodule KilnCMS.SchemaExport.GoldenFixture do
     {"specs", :key_value, %{}},
     {"source", :link, %{}},
     {"office", :address, %{}},
+    {"hours", :business_hours, %{}},
     {"event_dates", :date, %{multiple: true, max_items: 10}},
     {"scores", :integer, %{multiple: true, min_items: 1}},
     {"contacts", :email, %{multiple: true}}
@@ -138,6 +139,24 @@ defmodule KilnCMS.SchemaExport.GoldenFixture do
 
     for {name, type} <- [{"title", :string}, {"no_index", :boolean}],
         do: define.(%{name: name, label: name, field_type: type, group_of_id: seo.id})
+
+    # Rows whose sub-fields are objects themselves.
+    offices =
+      define.(%{
+        content_type: :post,
+        name: "locations",
+        label: "Locations",
+        field_type: :group,
+        multiple: true
+      })
+
+    for {name, type} <- [
+          {"address", :address},
+          {"hours", :business_hours},
+          {"rating", :stars},
+          {"where", :geolocation}
+        ],
+        do: define.(%{name: name, label: name, field_type: type, group_of_id: offices.id})
 
     define_sections!(define)
 
@@ -226,6 +245,7 @@ defmodule KilnCMS.SchemaExport.GoldenFixture do
     sub.(text, "body", :string, %{})
 
     sub.(hero_cols, "count", :integer, %{})
+    sub.(hero_cols, "opening", :business_hours, %{})
 
     sub.(quote_type, "text", :text, %{position: 0, format: :plain})
     sub.(quote_type, "cite", :string, %{position: 1})

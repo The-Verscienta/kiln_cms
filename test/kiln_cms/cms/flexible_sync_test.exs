@@ -136,6 +136,37 @@ defmodule KilnCMS.CMS.FlexibleSyncTest do
   defp cells_of(fields), do: fields |> row_of() |> Map.fetch!("cells")
 
   describe "renaming a sub-field of an item type" do
+    test "a failed held rewrite names the item operation and rolls back the live rename", ctx do
+      CMS.publish_post!(ctx.post, %{}, actor: ctx.admin)
+      KilnCMS.DataCase.drain_oban()
+      post = CMS.get_post!(ctx.post.id, actor: ctx.admin)
+      before = raw(post)
+      draft = put_in(before, ["fs2_sections", Access.at(0), "headline"], "Held")
+
+      assert {:ok, _} =
+               CMS.save_post_working_copy(post, %{fields: %{"custom_fields" => draft}},
+                 actor: ctx.admin,
+                 tenant: ctx.post.org_id
+               )
+
+      # A corrupt working base prevents the held rewrite from completing.
+      KilnCMS.Repo.query!(~s(UPDATE posts SET working_base = '"x"'::jsonb WHERE id = $1), [
+        Ecto.UUID.dump!(ctx.post.id)
+      ])
+
+      {result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          CMS.update_field_definition(ctx.headline, %{name: "title"}, actor: ctx.admin)
+        end)
+
+      assert {:error,
+              %Ash.Error.Invalid{errors: [%KilnCMS.CMS.Errors.FieldValuesNotSynced{} = error]}} =
+               result
+
+      assert Exception.message(error) =~ "rewrote the :rename_field items"
+      assert raw(ctx.post) == before
+    end
+
     test "at depth 1, inside the right type of the right flexible field only", ctx do
       CMS.update_field_definition!(ctx.headline, %{name: "title"}, actor: ctx.admin)
 

@@ -9,14 +9,15 @@ defmodule KilnCMS.CMS.Validations.GroupField do
       link field: nesting stops at one level — except that the parent may be
       an **item type** of a flexible field (`flex_of_id`, #2282), the one
       group that is not a field of a type;
-    * it is one of the plain types (`FieldDefinition.link_field_types/0`), so
+    * it is a type a row can hold (`FieldDefinition.row_field_types/0`: the
+      plain types and the `Kiln.FieldType`s that hold a value of their own), so
       a group never holds a group, a media snapshot or a reference; under an
       item type it may also be a `:flexible` field, a single `:media` or a
       single `:reference` (`FieldDefinition.item_field_types/0`), so an item can
       hold a list of its own, as deep as `FieldDefinition.max_flexible_depth/0`
       allows;
-    * it is a *setting* (`item_setting`) only under an item type, and then a
-      plain type — never a nested flexible field;
+    * it is a *setting* (`item_setting`) only under an item type, and then
+      never a nested flexible field;
     * it stays with the group it was created under — moving a sub-field to
       another group would strand its values under the old one.
 
@@ -95,7 +96,7 @@ defmodule KilnCMS.CMS.Validations.GroupField do
       type == :flexible ->
         error(:field_type, "a flexible field can only be added to an item type", type)
 
-      type in FieldDefinition.link_field_types() ->
+      type in FieldDefinition.row_field_types() ->
         :ok
 
       true ->
@@ -118,7 +119,7 @@ defmodule KilnCMS.CMS.Validations.GroupField do
          )
   end
 
-  # Settings are the item type's own, and plain.
+  # Settings are the item type's own, and never a list of items.
   defp setting(changeset, type, item_type?) do
     cond do
       Ash.Changeset.get_attribute(changeset, :item_setting) != true -> :ok

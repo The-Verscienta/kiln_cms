@@ -30,7 +30,8 @@ UI" workflow, scoped to fields.
   `:email`, `:telephone`, `:color`, `:slug`, `:time` and `:json` (see
   "Built-in format types" below) and the composite `:range`, `:key_value` and
   `:link` (see "Range and key-value and link fields") and the structured
-  `:address` (see "Address fields") — plus
+  `:address` (see "Address fields") and `:business_hours` (see "Business hours
+  fields") — plus
   anything a plugin registers (see
   [plugin-extensibility.md](plugin-extensibility.md)).
 - **Required fields (`required: true`)**: every create or save that sends
@@ -319,9 +320,25 @@ UI" workflow, scoped to fields.
   group (`group_of_id`) instead of a content type. With `multiple: true` it
   holds a list of those objects (repeating rows: the dosages of an herb, each
   with an amount and a unit), bounded by `min_items` / `max_items` like a
-  gallery; without it, one object. Sub-fields take the plain types only (the
-  link-field set, `FieldDefinition.link_field_types/0`), so a group never
-  holds a group, a media item or a reference.
+  gallery; without it, one object. Sub-fields take the plain types and every
+  `Kiln.FieldType`, built in or a plugin's
+  (`FieldDefinition.row_field_types/0`): an address, a link, business hours, a
+  plugin's own editor. `:computed` and `:recurrence` are left out, because they
+  speak about the whole record, and a group never holds a group, a media item
+  or a reference. So each of a clinic's "other locations" can have its own
+  address and its own hours.
+
+  A sub-field of several inputs is an object inside its row, checked by its
+  type as at the top level (`Hours (locations[1].hours) Monday: needs both an
+  opening and a closing time`). One whose inputs are all blank is no value. A
+  sub-field holds one value, never a list.
+
+  If the plugin behind a sub-field is removed, its values stay in their rows:
+  saving, moving or adding rows keeps them, and a row with nothing else in it
+  stays. A save that would lose one, by removing or changing a row of a list
+  that holds it, is refused with *can't be changed
+  this way: it would lose stored values of "hours"*. Bring the plugin back, or
+  delete the sub-field in the fields admin, which removes its values.
 
   ```elixir
   %{"dosages" => [
@@ -996,8 +1013,8 @@ plugin field type whose `graphql_kind/1` is `:int`, `:float`, `:boolean`,
 offered too (#2679): a list of phrases, numbers, dates, links and the other
 scalar lists, a select holding several terms, and a user field holding
 several people. Groups, flexible content, geolocation, JSON, ranges,
-key/value pairs, links, addresses, date ranges, recurrence, computed fields,
-galleries and lists of references are not offered. Private fields are
+key/value pairs, links, addresses, business hours, date ranges, recurrence,
+computed fields, galleries and lists of references are not offered. Private fields are
 offered, as editors already see them in the content editor, except one a read
 grant hides from you.
 
@@ -1050,9 +1067,9 @@ In the API, `:email`, `:telephone`, `:color`, `:slug` and `:time` are strings;
 **The refusal is in the editor's language.** In the console, what a built-in
 type says about a value it refuses follows the console language (English,
 Spanish or French): *must be a hex colour such as #ff8800* reads *doit être une
-couleur hexadécimale comme #ff8800* in French. That covers all 14 built-in
+couleur hexadécimale comme #ff8800* in French. That covers all 15 built-in
 `Kiln.FieldType`s: the six above, geolocation, computed, date range,
-recurrence, range, key/value, link and address. This guide quotes the English.
+recurrence, range, key/value, link, address and business hours. This guide quotes the English.
 The APIs answer in the request's language, which is English by default
 ([json-api.md](json-api.md#language-of-a-refusal)). A plugin type's message is
 shown as its `cast/2` returned it.
@@ -1069,7 +1086,7 @@ indexed (not the keys), so flag only a field whose contents are prose worth
 finding.
 
 **Names are reserved.** `email`, `telephone`, `color`, `slug`, `time`,
-`json`, `range`, `key_value`, `link` and `address` can no longer be used for a type an overlay or plugin registers; rename
+`json`, `range`, `key_value`, `link`, `address` and `business_hours` can no longer be used for a type an overlay or plugin registers; rename
 it (`mix kiln.plugins.doctor` fails otherwise). A stored field definition
 that already used one of these names as its `field_type` is now cast by the
 built-in type: values that do not pass its check are refused on the next save.
@@ -1226,6 +1243,55 @@ not a valid United States postal code* (the country is named); *address line1
 must be a single line* (a part is named by its key); *locality is too long (at
 most 100)*; *may only have country, address_line1, address_line2, locality,
 administrative_area and postal_code* (an unknown key).
+
+### Business hours fields
+
+A `:business_hours` field holds a place's opening hours for the week. Pick
+**Business hours** as the field type in `/editor/fields` (an admin task). For
+one set of hours per location, add it to a repeating group instead: create a
+**Group** field that is a list (*Other locations*), then under **Fields in each
+row** add **Business hours** beside the location's name and **Address**.
+
+The editor shows a row per day with **Opens**, **Closes**, **Break starts** and
+**Break ends**, and beside the day what its times come to: *Closed*, *Open*,
+*Open all day*, *Closes the next day* or *Check the times*. **Copy Monday to
+Tuesday–Friday** and **Copy Monday to every day** fill in the rest of the week,
+replacing the times there, and the × beside a day clears it. Below them are
+**By appointment only** and a **Note**.
+
+```json
+{
+  "mon_opens": "09:00", "mon_closes": "17:00",
+  "mon_break_from": "12:00", "mon_break_to": "13:00",
+  "fri_opens": "18:00", "fri_closes": "02:00",
+  "by_appointment": true,
+  "note": "Closed on public holidays"
+}
+```
+
+- **One flat object.** The keys are `mon` to `sun`, each with `_opens`,
+  `_closes`, `_break_from` and `_break_to`, plus `by_appointment` and `note`.
+  Only what is set is stored: a day with no times is **closed**, and
+  `by_appointment` is there only when true. Any other key is refused.
+- **Times** are `HH:MM` on a 24-hour clock, in the place's own local time. The
+  value has no time zone; keep that in a field of its own if a page has to say
+  "open now".
+- **Past midnight.** A closing time earlier than the opening time is on the next
+  day (`18:00` to `02:00`). `00:00` closes at midnight, `00:00` to `00:00` is
+  open all day, and `24:00` is stored as `00:00`.
+- **One break a day**, between opening and closing.
+- **Delivery and queries.** Served as JSON by every API (GraphQL's generic JSON
+  value). `custom_filter` answers only "Empty or not" (`null`), and the field
+  cannot be sorted. A `searchable` flag indexes the note.
+
+**Not yet:** more than one break a day, hours for a single date (a public
+holiday), and schema.org `openingHoursSpecification` in the JSON-LD output.
+
+**What can go wrong.** *Monday: needs both an opening and a closing time*;
+*Monday: a break needs both a start and an end*; *Monday: the break must be
+between opening and closing time*; *Monday: opening and closing time must not be
+the same*; *note is too long (at most 200)*; *may only have opens, closes,
+break_from and break_to for each day …* (an unknown key).
 
 ### Make a field hold a list of values
 
@@ -1579,7 +1645,7 @@ saved in the field, so a list sorted by a media field may not look
 alphabetical.
 Fields the Columns picker does not offer
 (groups, flexible content, geolocation, JSON, ranges, key/value pairs, links,
-addresses, date ranges, recurrence, computed fields, galleries and lists of
+addresses, business hours, date ranges, recurrence, computed fields, galleries and lists of
 references) cannot be filtered either. A value typed into a condition on an email,
 telephone, color, slug or time field is cleaned the way the field cleans what
 an editor saves (a colour's case, a time's padding), so `#FF8800` finds
@@ -2969,9 +3035,7 @@ chosen input. A sub-field offers only what a row can draw:
   formatted text, which has no cards. Choose **Plain text** under **Editing** in
   its form and the **Several lines** and **One line** cards appear. Changing it
   back later [converts the stored values](#change-the-type-of-a-field).
-- **Plugin inputs don't arise.** A sub-field is one of the plain types (or,
-  in an item type, a flexible field, a media field or a relationship); a
-  plugin field type can't be one.
+- **A plugin type offers its own inputs**, as it does for a field of the record.
 - **The schema export reports it on the row.** A chosen input is the
   `x-kiln-widget` of the sub-field's property inside the group's row (or the
   item type's member) object.
@@ -3644,7 +3708,8 @@ fills it in. The design is in
    type**. Renaming an item type later keeps the items editors already added:
    they move to the new name.
 5. Each item type shows its own **Fields in each item** panel. Click **Add a
-   field**, pick the kind of value (the plain types, **Media** for one picture
+   field**, pick the kind of value (plain values, **Address**, **Business hours** and the
+   other built-in or plugin types, **Media** for one picture
    from the media library, **Reference** for a link to one record, or
    **Flexible content** for a list of its own, up to 3 levels deep), and save.
    A reference asks which types of record it **Links to** and nothing else: no
@@ -3737,7 +3802,7 @@ What is indexed is the prose of each item, read through the definitions of its
 item type, in the order of the items and, within an item, of its fields:
 
 - the same text each sub-field would contribute at the top of a record (a
-  link's label, an address's lines, the values of a key-value field, and the
+  link's label, an address's lines, the note of business hours, the values of a key-value field, and the
   strings and numbers of a plain field);
 - a nested flexible field's items too, down to the depth cap;
 - never an item's `_id`, `_type` or `_settings`, so a setting such as a
@@ -3886,7 +3951,7 @@ What the definition rows are:
 - the item type's **sub-fields**: rows with `group_of_id` set to the item type.
   A sub-field with `item_setting: true` is a **setting** (a background, a
   width): its value is stored under the item's `_settings`, not beside the
-  content. Sub-fields take the plain types, and also `:flexible`, so an item
+  content. Sub-fields take the types a group's do, and also `:flexible`, so an item
   can hold its own list, **3 levels deep at most**
   (`KilnCMS.CMS.FieldDefinition.max_flexible_depth/0`). They may also be a
   single `:media` or `:reference` (never a list: `multiple` is cleared). A
@@ -3895,8 +3960,7 @@ What the definition rows are:
   reference behaves as `on_target_delete: :keep`). The value is the same
   snapshot a top-level field stores, rebuilt from the record on every write and
   masked when the reader cannot read it. Its reference edge is keyed by the
-  definition path, `sections.hero.cta`. A plain `:group` still takes only the
-  plain types.
+  definition path, `sections.hero.cta`.
 
 1. As an admin, create the field, an item type, and its sub-fields:
 

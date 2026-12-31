@@ -104,6 +104,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms/cms/hidden_references.ex
       lib/kiln_cms/cms/unique_values.ex
       lib/kiln_cms/cms/changes/apply_custom_fields.ex
+      lib/kiln_cms/cms/held_sub_fields.ex
       lib/kiln_cms/cms/changes/clear_reference_target.ex
       lib/kiln_cms/cms/changes/derive_title.ex
       lib/kiln_cms/cms/changes/enforce_custom_field_grants.ex
@@ -179,6 +180,7 @@ defmodule KilnCMS.CMS.CustomFieldSerializersTest do
       lib/kiln_cms_web/components/content_editor/reference_inline.ex
       lib/kiln_cms_web/components/content_editor/reference_picker.ex
       lib/kiln_cms_web/live/content_editor/card_notice.ex
+      lib/kiln_cms_web/live/content_editor/composite_params.ex
       lib/kiln_cms_web/live/content_editor/flexible_items.ex
       lib/kiln_cms_web/live/content_editor/group_rows.ex
       lib/kiln_cms_web/live/content_editor/localization.ex

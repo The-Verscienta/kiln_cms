@@ -36,8 +36,8 @@ defmodule KilnCMSWeb.SecurityLogLiveTest do
     end
 
     test "shows an admin their site's events, newest first", %{conn: conn, org: org} do
-      record!(org, %{actor_label: "older@example.com", ip: "203.0.113.1"})
-      Process.sleep(5)
+      older = DateTime.add(DateTime.utc_now(), -60, :second)
+      record!(org, %{actor_label: "older@example.com", ip: "203.0.113.1"}, older)
 
       record!(org, %{
         type: :sign_in_failed,

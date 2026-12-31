@@ -1,0 +1,109 @@
+// @ts-check
+//
+// Business hours and an address inside a repeating group's rows, the "other
+// locations" of a place, in a real browser. The ExUnit tests prove the markup,
+// the copy and clear events and the write; only a browser posts LiveView's
+// `_unused_` markers for the inputs nobody touched, which a type refusing
+// unknown keys must never see, and only a browser lays the days out.
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+
+test.describe("business hours in a repeating group", () => {
+  /** @type {string} */
+  let stamp;
+  /** @type {string} */
+  let name;
+  /** @type {string} */
+  let field;
+
+  test.beforeEach(async ({ page }) => {
+    stamp = String(Date.now());
+    name = `e2e_hours_${stamp}`;
+    field = `${name}_places`;
+    await signInAsAdmin(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await page.goto("/editor");
+    const rows = page.locator(`li[id^="${name}-"]`).filter({ hasText: stamp });
+    if (await rows.count()) {
+      for (const row of await rows.all()) await row.getByRole("checkbox").check();
+      await page.locator('button[phx-click="bulk"][phx-value-action="delete"]').click();
+      await page.locator('button[phx-click="confirm_bulk"]').click();
+      await expect(rows).toHaveCount(0);
+    }
+
+    await page.goto("/editor/types");
+    const type = page.locator("li[id^='type-']").filter({ hasText: name });
+    if (await type.count()) {
+      page.once("dialog", dialog => dialog.accept());
+      await type.getByRole("button", { name: "Archive content type" }).click();
+      await expect(type).toHaveCount(0);
+    }
+  });
+
+  test("each location keeps its own hours and address", async ({ page }) => {
+    await page.goto("/editor/types");
+    await page.fill('#new-type-form input[name="type_definition[label]"]', `E2E Hours ${stamp}`);
+    await page.fill('#new-type-form input[name="type_definition[plural_label]"]', `E2E Hours ${stamp}s`);
+    await page.fill('#new-type-form input[name="type_definition[name]"]', name);
+    await page.locator("#new-type-form").getByRole("button", { name: "Create content type" }).click();
+    await expect(page).toHaveURL(/\/editor\/fields\?type=def/);
+
+    await page.fill('#new-field-form input[name="field_definition[label]"]', "Other locations");
+    await page.fill('#new-field-form input[name="field_definition[name]"]', field);
+    await page.selectOption('#new-field-form select[name="field_definition[field_type]"]', "group");
+    await page.locator("#new-field-multiple-true").check();
+    await page.locator("#new-field-form button[type=submit]").click();
+
+    const group = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${field}")`) });
+    await expect(group).toBeVisible();
+
+    for (const [label, type] of [["City", "string"], ["Address", "address"], ["Hours", "business_hours"]]) {
+      await group.getByRole("button", { name: "Add a field" }).first().click();
+      const form = group.locator('form[id^="link-field-form-new-"]').first();
+      await form.locator('input[name="link_field[label]"]').fill(label);
+      await form.locator('select[name="link_field[field_type]"]').selectOption(type);
+      await form.getByRole("button", { name: "Save field" }).click();
+      await expect(group.locator(`code:text-is("${label.toLowerCase()}")`).first()).toBeVisible();
+    }
+
+    await newDraftContent(page, name);
+    const rows = page.locator(`#custom-field-${field}-rows > li`);
+    for (const count of [1, 2]) {
+      await page.locator(`#custom-field-${field}-add`).click();
+      await expect(rows).toHaveCount(count);
+    }
+
+    const id = (/** @type {number} */ row, /** @type {string} */ rest) => page.locator(`#custom-field-${field}-${row}-${rest}`);
+
+    // Only some inputs are touched: the rest post `_unused_` markers.
+    await id(0, "city").fill("Leeds");
+    await id(0, "address-country").selectOption("GB");
+    await id(0, "address-locality").fill("Leeds");
+    await expect(id(0, "hours-copy-weekdays")).toBeDisabled();
+    await id(0, "hours-mon_opens").fill("09:00");
+    await id(0, "hours-mon_closes").fill("17:00");
+    await expect(id(0, "hours-mon")).toContainText("Open");
+    await id(0, "hours-copy-weekdays").click();
+    await expect(id(0, "hours-fri_closes")).toHaveValue("17:00");
+    await id(0, "hours-wed-clear").click();
+    await expect(id(0, "hours-wed_opens")).toHaveValue("");
+
+    await id(1, "city").fill("York");
+    await id(1, "hours-fri_opens").fill("18:00");
+    await id(1, "hours-fri_closes").fill("02:00");
+    await expect(id(1, "hours-fri")).toContainText("Closes the next day");
+
+    await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
+    await page.reload();
+
+    await expect(id(0, "address-country")).toHaveValue("GB");
+    await expect(id(0, "address-locality")).toHaveValue("Leeds");
+    await expect(id(0, "hours-tue_opens")).toHaveValue("09:00");
+    await expect(id(0, "hours-wed")).toContainText("Closed");
+    await expect(id(0, "hours-sat")).toContainText("Closed");
+    await expect(id(1, "hours-fri_opens")).toHaveValue("18:00");
+    await expect(id(1, "hours-fri_closes")).toHaveValue("02:00");
+    await expect(id(1, "hours-mon")).toContainText("Closed");
+  });
+});

@@ -51,6 +51,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldDisplay
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.Mentions
@@ -72,6 +73,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.Unsplash
   alias KilnCMSWeb.AccessHold
   alias KilnCMSWeb.ContentEditor.CardNotice
+  alias KilnCMSWeb.ContentEditor.CompositeParams
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
@@ -3867,6 +3869,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("number_field_clear", params, socket),
     do: {:noreply, put_slider(socket, slider_target(params), :clear)}
 
+  # The buttons beside a business hours field's days, each naming its field or
+  # cell as a slider's do. They write only what the field already holds:
+  # Monday's times on other days, or no times on one.
+  def handle_event("hours_copy", %{"to" => to} = params, socket) when to in ["weekdays", "week"],
+    do: {:noreply, put_hours(socket, slider_target(params), {:copy, to})}
+
+  def handle_event("hours_clear", %{"day" => day} = params, socket) when is_binary(day),
+    do: {:noreply, put_hours(socket, slider_target(params), {:clear, day})}
+
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
   # the shared `Sortable` hook): server-side edits of the form params, as a
@@ -5826,38 +5837,70 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # same gate as any other edit of the field (`custom_field_editable?/3`, asked
   # of the top-level field that holds the cell). One that is not there, or is
   # no slider, changes nothing.
-  defp put_slider(socket, {:field, name}, op) do
+  defp put_slider(socket, target, op) do
+    top_level? = match?({:field, _name}, target)
+
+    put_cell(socket, target, fn definition, _now ->
+      if top_level? and op == :clear and definition.required,
+        do: :error,
+        else: slider_value(definition, op)
+    end)
+  end
+
+  defp put_hours(socket, target, op) do
+    put_cell(socket, target, fn
+      %{field_type: :business_hours}, now -> hours_value(now, op)
+      _definition, _now -> :error
+    end)
+  end
+
+  # A Monday with no times is not copied: that would only clear the other days.
+  defp hours_value(now, {:copy, to}) do
+    days = if to == "weekdays", do: ~w(tue wed thu fri), else: BusinessHours.days() -- ["mon"]
+
+    if BusinessHours.day_state(now, "mon") == :closed,
+      do: :error,
+      else: {:ok, BusinessHours.copy_day(now, "mon", days)}
+  end
+
+  defp hours_value(now, {:clear, day}) do
+    if day in BusinessHours.days(),
+      do: {:ok, BusinessHours.clear_day(now, day)},
+      else: :error
+  end
+
+  # What `fun` answers for the field or cell `target` names, given its
+  # definition and its value in the form now.
+  defp put_cell(socket, {:field, name}, fun) do
     definition = Enum.find(socket.assigns.field_definitions, &(&1.name == name))
 
     with %{} <- definition,
          true <- custom_field_editable?(socket, name, &(&1 == definition)),
-         false <- op == :clear and definition.required,
-         {:ok, value} <- slider_value(definition, op) do
+         {:ok, value} <- fun.(definition, GroupRows.posted(socket.assigns.form, name)) do
       put_custom_field_param(socket, name, value)
     else
       _unchanged -> socket
     end
   end
 
-  defp put_slider(socket, {:cell, name, index, sub}, op) do
+  defp put_cell(socket, {:cell, name, index, sub}, fun) do
     with true <- custom_field_editable?(socket, name, &(&1.field_type == :group)),
          %{} = definition <- Enum.find(socket.assigns.field_definitions, &(&1.name == name)),
          posted = GroupRows.posted(socket.assigns.form, name),
-         {:ok, updated} <-
-           GroupRows.update_cell(posted, definition, index, sub, &slider_value(&1, op)) do
+         {:ok, updated} <- GroupRows.update_cell(posted, definition, index, sub, fun) do
       put_custom_field_param(socket, name, updated)
     else
       _unchanged -> socket
     end
   end
 
-  defp put_slider(socket, {:item, address, sub}, op) do
+  defp put_cell(socket, {:item, address, sub}, fun) do
     update_flexible_item(socket, address, fn items, definition, id ->
-      FlexibleItems.update_value(items, definition, id, sub, &slider_value(&1, op))
+      FlexibleItems.update_value(items, definition, id, sub, fun)
     end)
   end
 
-  defp put_slider(socket, :error, _op), do: socket
+  defp put_cell(socket, :error, _fun), do: socket
 
   # What a slider's button stores: the field's minimum, or nothing. A cell is
   # cleared even when its sub-field is required, as its number box could be:
@@ -8590,6 +8633,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> merge_tag_params(socket)
     |> drop_blank_related(socket)
     |> ReferenceValues.normalize(socket.assigns.field_definitions)
+    |> CompositeParams.normalize(socket.assigns.field_definitions)
     |> GroupRows.normalize(socket.assigns.field_definitions)
     |> FlexibleItems.normalize(socket.assigns.field_definitions)
   end

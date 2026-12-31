@@ -13,44 +13,10 @@ defmodule KilnCMSWeb.ContentEditorSuggestTest do
   @moduletag :capture_log
 
   import Phoenix.LiveViewTest
+  import KilnCMS.SessionFixtures
 
-  alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMSWeb.Presence
-
-  @password "password123456"
-
-  defp authed_user(role, grants \\ %{}) do
-    email = "seo-suggest-#{System.unique_integer([:positive])}@example.com"
-
-    Ash.Seed.seed!(
-      User,
-      Map.merge(
-        %{
-          email: email,
-          hashed_password: Bcrypt.hash_pwd_salt(@password),
-          confirmed_at: DateTime.utc_now(),
-          role: role
-        },
-        grants
-      )
-    )
-
-    strategy = AshAuthentication.Info.strategy!(User, :password)
-
-    {:ok, user} =
-      AshAuthentication.Strategy.action(
-        strategy,
-        :sign_in,
-        %{
-          "email" => email,
-          "password" => @password
-        },
-        []
-      )
-
-    user
-  end
 
   defp log_in(conn, user) do
     conn

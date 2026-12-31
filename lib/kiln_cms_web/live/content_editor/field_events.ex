@@ -13,12 +13,24 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
   Only fields attached to the record being edited are reachable: a client can
   name any field it likes, but one the editor didn't load answers an error
   without calling anything.
+
+  A field inside a repeating group or a flexible field is named by the address
+  its hook's element carries in `data-field`, resolved against the form as it is
+  now, and echoed back unchanged in the reply:
+
+    * `<group>/<row>/<sub-field>`, or `<group>/<sub-field>` for a single group;
+    * `<field>/<item id>/<sub-field>` for a flexible item, a nested one adding
+      its own list and item id before the sub-field.
+
+  The callback's context holds the sub-field's own definition.
   """
 
   import Phoenix.LiveView, only: [cancel_async: 2, push_event: 3, start_async: 3]
 
   alias KilnCMS.ErrorSummary
   alias KilnCMS.FetchError
+  alias KilnCMSWeb.ContentEditor.FlexibleItems
+  alias KilnCMSWeb.ContentEditor.GroupRows
 
   require Logger
 
@@ -102,8 +114,7 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
   defp async_key(field), do: {__MODULE__, field}
 
   defp handler(socket, field) do
-    with %{} = definition <-
-           Enum.find(Map.get(socket.assigns, :field_definitions, []), &(&1.name == field)),
+    with {:ok, definition} <- definition(socket, String.split(field, "/")),
          module when not is_nil(module) <- KilnCMS.CMS.FieldTypes.get(definition.field_type),
          true <- Code.ensure_loaded?(module),
          true <- function_exported?(module, :handle_input_event, 3) do
@@ -112,6 +123,37 @@ defmodule KilnCMSWeb.ContentEditor.FieldEvents do
       _unhandled -> :error
     end
   end
+
+  defp definition(socket, [name | segments]) do
+    case Enum.find(Map.get(socket.assigns, :field_definitions, []), &(&1.name == name)) do
+      nil -> :error
+      definition when segments == [] -> {:ok, definition}
+      definition -> cell(definition, segments, socket)
+    end
+  end
+
+  defp cell(%{field_type: :group} = group, [sub], socket),
+    do: socket.assigns.form |> GroupRows.posted(group.name) |> GroupRows.cell(group, nil, sub)
+
+  defp cell(%{field_type: :group} = group, [index, sub], socket) do
+    case Integer.parse(index) do
+      {index, ""} ->
+        socket.assigns.form |> GroupRows.posted(group.name) |> GroupRows.cell(group, index, sub)
+
+      _no_position ->
+        :error
+    end
+  end
+
+  defp cell(%{field_type: :flexible} = field, segments, socket) do
+    {item, [sub]} = Enum.split(segments, -1)
+
+    socket.assigns.form
+    |> FlexibleItems.posted(field.name)
+    |> FlexibleItems.cell(field, item, sub)
+  end
+
+  defp cell(_definition, _segments, _socket), do: :error
 
   # Echoed back verbatim so the hook can match a reply to its request; only
   # scalars, so a client can't make the server hold or re-send a big payload.
