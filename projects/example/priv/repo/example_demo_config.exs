@@ -86,7 +86,10 @@ end
 
 webhook_url = "https://example.com/acme-webhook"
 
-unless Enum.any?(CMS.list_webhook_endpoints!(%{}, opts), &(&1.url == webhook_url)) do
+unless Enum.any?(
+         CMS.list_webhook_endpoints!(%{}, opts),
+         &(CMS.WebhookEndpoint.url(&1) == webhook_url)
+       ) do
   CMS.create_webhook_endpoint!(%{url: webhook_url}, opts)
   IO.puts("webhook endpoint: created #{webhook_url}")
 else

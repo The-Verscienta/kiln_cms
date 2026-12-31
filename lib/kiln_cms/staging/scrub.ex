@@ -56,6 +56,7 @@ defmodule KilnCMS.Staging.Scrub do
 
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.User
+  alias KilnCMS.Keys.Vault
   alias KilnCMS.Repo
   alias KilnCMS.Staging.PluginScrub
 
@@ -78,6 +79,7 @@ defmodule KilnCMS.Staging.Scrub do
           api_keys_purged: non_neg_integer(),
           tokens_purged: non_neg_integer(),
           webhooks_deactivated: non_neg_integer(),
+          webhook_urls_replaced: non_neg_integer(),
           readback_targets_deactivated: non_neg_integer(),
           mail_settings_purged: non_neg_integer(),
           search_queries_purged: non_neg_integer(),
@@ -285,6 +287,9 @@ defmodule KilnCMS.Staging.Scrub do
   # a person switched off or cleared. Each key has a `rewrite/1` clause below.
   @rewrites [
     {:webhooks_deactivated, :deactivated, KilnCMS.CMS.WebhookEndpoint},
+    # The same table again, so `dispositions/1` names this one: its URLs and
+    # signing secrets are production's (#2794).
+    {:webhook_urls_replaced, :scrubbed, KilnCMS.CMS.WebhookEndpoint},
     {:readback_targets_deactivated, :deactivated, KilnCMS.CMS.ReadbackTarget},
     {:backup_schedules_disabled, :paused, KilnCMS.Backups.Schedule},
     {:memberships_scrubbed, :scrubbed, KilnCMS.Billing.Membership},
@@ -340,6 +345,10 @@ defmodule KilnCMS.Staging.Scrub do
     # Every declaration is checked before the first row changes: a refusal
     # half-way would leave a clone neither production's nor scrubbed.
     plugin_steps = PluginScrub.plan!(Keyword.take(opts, [:plugins, :ash_domains]))
+
+    # A release's `eval` starts no applications, and the vault's derived-key
+    # cache is an ETS table `:plug_crypto` owns.
+    {:ok, _} = Application.ensure_all_started(:plug_crypto)
 
     # The plugin tables go next, all or nothing. The checks above cannot see
     # every constraint (a CHECK, an expression index, a trigger), and one that
@@ -436,6 +445,22 @@ defmodule KilnCMS.Staging.Scrub do
      end)}
   end
 
+  @doc """
+  Every count `run/1` returns, by its summary key: the key of each
+  `dispositions/1` entry, and those of a table the scrub rewrites in more than
+  one way, of which `dispositions/1` names one. Takes the same options.
+  """
+  @spec summary_keys(keyword()) :: MapSet.t(atom() | PluginScrub.key())
+  def summary_keys(opts \\ []) do
+    rewrites = MapSet.new(@identities_next ++ @rewrites, fn {key, _kind, _resource} -> key end)
+
+    opts
+    |> dispositions()
+    |> Map.values()
+    |> MapSet.new(fn {_kind, key} -> key end)
+    |> MapSet.union(rewrites)
+  end
+
   @doc "The core's own tables, as `dispositions/1` maps them."
   @spec core_dispositions() :: %{String.t() => {disposition(), atom()}}
   def core_dispositions do
@@ -457,6 +482,30 @@ defmodule KilnCMS.Staging.Scrub do
     |> Map.merge(anonymized)
     |> Map.put(table(User), {:anonymized, :users_anonymized})
     |> Map.put(Oban.Job.__schema__(:source), {:purged, :oban_jobs_purged})
+  end
+
+  # Whether the row was replaced: false when an earlier run did it.
+  defp replace_webhook_url(%{id: id, url: legacy, encrypted: encrypted}) do
+    address = "https://webhook-#{Ecto.UUID.load!(id)}.invalid/"
+
+    if is_nil(legacy) and is_binary(encrypted) and Vault.decrypt(encrypted) == {:ok, address} do
+      false
+    else
+      {1, _} =
+        Repo.update_all(
+          from(e in "webhook_endpoints", where: e.id == ^id),
+          [
+            set: [
+              url: nil,
+              url_encrypted: Vault.encrypt(address),
+              secret_encrypted: KilnCMS.CMS.WebhookEndpoint.generate_encrypted_secret()
+            ]
+          ],
+          log: false
+        )
+
+      true
+    end
   end
 
   defp table(resource), do: AshPostgres.DataLayer.Info.table(resource)
@@ -481,6 +530,29 @@ defmodule KilnCMS.Staging.Scrub do
         from(e in KilnCMS.CMS.WebhookEndpoint, where: e.active == true),
         set: [active: false, auto_disabled_at: DateTime.utc_now()]
       )
+
+    count
+  end
+
+  # Every endpoint, the inactive ones too (#2794): its URL is production's
+  # receiver, and for an incoming webhook the credential to post there; its
+  # signing secret lets whoever holds it sign as production. The address is
+  # under `.invalid` (RFC 2606), which never resolves.
+  #
+  # Repo-level, so nothing is recorded or checked against DNS. Both values are
+  # encrypted under the SECRET_KEY_BASE the scrub runs with. A row that already
+  # has its address was done by an earlier run; one that does not decrypt here
+  # is done again.
+  defp rewrite(:webhook_urls_replaced) do
+    {:ok, count} =
+      Repo.transaction(fn ->
+        from(e in "webhook_endpoints",
+          lock: "FOR UPDATE",
+          select: %{id: e.id, url: e.url, encrypted: e.url_encrypted}
+        )
+        |> Repo.all(log: false)
+        |> Enum.count(&replace_webhook_url/1)
+      end)
 
     count
   end
