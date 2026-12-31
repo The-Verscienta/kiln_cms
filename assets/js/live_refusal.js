@@ -22,6 +22,7 @@
 // None of this lets anybody in: the server has refused the join by now, and
 // judges every one that follows.
 import {GIVE_UP_MS, RELOAD_MEMORY_MS} from "./collab_refusal.js"
+import {drawn, has, isTick, show, showServers, valueOf} from "./held_typing.js"
 import {wait} from "./kept_line.js"
 
 export const REFUSED_PAGE = "/editor/connection-refused"
@@ -198,25 +199,18 @@ export function watchRefusals(
 //     brings back a form only from the second join on, and the form's own
 //     bookkeeping (./form_unsaved.js) starts with the first.
 //
-// Forms that send each change have ./held_typing.js. A password is not text to keep.
-export function watchTyping({win = window, doc = document} = {}) {
-  // Input -> what was typed into it.
+// It is never put over something the server has changed since it was typed: the next
+// save would undo what somebody else did, a permission taken away say. Nor is
+// what was submitted right before the refusal, which may have been saved and
+// changed again. Either is said to be `lost`, and so is what finds no place on the
+// page. Forms that send each change have ./held_typing.js. A password is not text
+// to keep.
+export function watchTyping({win = window, doc = document, lost = () => {}, online = () => true} = {}) {
+  // Input -> what was typed into it (`value`, `now`), over what (`base`), and
+  // whether it was submitted since (`sent`).
   const typed = new Map()
   let refused = false
   let joined = false
-  const isTick = el => ["checkbox", "radio"].includes(el.type)
-  const valueOf = el =>
-    isTick(el)
-      ? el.checked
-      : el.type === "select-multiple"
-        ? JSON.stringify([...el.options].map(option => option.selected))
-        : el.value
-  const show = (el, value) => {
-    if (isTick(el)) el.checked = value
-    else if (el.type === "select-multiple")
-      JSON.parse(value).forEach((on, i) => el.options[i] && (el.options[i].selected = on))
-    else el.value = value
-  }
 
   const kept = el => {
     if (!el?.name || !el.form || ["file", "password", "hidden", "search"].includes(el.type)) return false
@@ -225,45 +219,79 @@ export function watchTyping({win = window, doc = document} = {}) {
     return !!el.form.getAttribute("phx-submit") || el.form.method === "post"
   }
 
+  // A form the server sent back with errors is drawn with what was typed.
+  const rejected = form => !!form.querySelector("[aria-invalid=true]")
+  // Some forms say it in a flash alone, which may as well be about something else: the
+  // page is held for that, but nothing is put back on the strength of it.
+  const saved = el =>
+    drawn(el) === has(el) && !rejected(el.form) && !doc.getElementById("flash-error")
+
   const heard = ({target: el}) => {
     if (!kept(el)) return
+    let before = typed.get(el)
     // Of a group of radios only the last one chosen counts.
     if (el.type === "radio")
-      for (const other of typed.keys())
-        if (other !== el && other.name === el.name && other.form === el.form) typed.delete(other)
-    typed.set(el, {value: valueOf(el), form: el.form.id})
+      for (const [other, note] of typed)
+        if (other.type === "radio" && other.name === el.name && other.form === el.form) {
+          before = note
+          typed.delete(other)
+        }
+    // Still the same typing, unless a save came between.
+    const goesOn = before && (rejected(el.form) || (!before.sent && before.now !== drawn(el)))
+    typed.set(el, {
+      value: valueOf(el),
+      now: has(el),
+      base: goesOn ? before.base : drawn(el),
+      form: el.form.id,
+      sent: false,
+    })
   }
   win.addEventListener("input", heard, true)
   win.addEventListener("change", heard, true)
 
-  // Not what has gone from the page, or was put back by the server: saved, most
-  // likely.
-  const current = () => [...typed].filter(([el, {value}]) => el.isConnected && valueOf(el) === value)
+  // With nobody to take it, it is not sent.
+  const submitted = ({target: form}) => {
+    if (refused || !online()) return
+    for (const [el, note] of typed) if (el.form === form) note.sent = true
+  }
+  win.addEventListener("submit", submitted, true)
+
+  // Not what has gone from the page, was put back by the server, or is what the
+  // server has.
+  const current = () => [...typed].filter(([el, {now}]) => el.isConnected && has(el) === now && !saved(el))
 
   win.addEventListener("phx:page-loading-start", ({detail}) => {
     if (detail?.kind === "redirect") typed.clear()
   })
 
+  // The input as the page has it now, which may have been drawn again.
+  const placeOf = (el, {form}) =>
+    el.isConnected
+      ? el
+      : [...(doc.getElementById(form)?.elements ?? [])].find(
+          other => other.name === el.name && (!isTick(el) || other.value === el.value)
+        )
+
+  // Whether it is put back. One that the server has by now needs nothing.
+  const putBack = (el, {value, now, base, sent}) => {
+    if (!sent && drawn(el) === base) show(el, value)
+    if (has(el) === now && (drawn(el) === now || (!sent && drawn(el) === base))) return true
+    showServers(el)
+    return false
+  }
+
   win.addEventListener("phx:page-loading-stop", ({detail}) => {
     if (detail?.kind !== "initial") return
     joined = true
     // A page that was not refused is as LiveView leaves it.
-    const back = refused ? [...typed] : []
     if (!refused) return [...typed.keys()].forEach(el => kept(el) || typed.delete(el))
     refused = false
+    const notes = [...typed].map(([el, note]) => [placeOf(el, note), note])
     typed.clear()
-    const now = back.map(([el, note]) => [
-      el.isConnected
-        ? el
-        : [...(doc.getElementById(note.form)?.elements ?? [])].find(
-            other => other.name === el.name && (!isTick(el) || other.value === el.value)
-          ),
-      note.value,
-    ])
     // All of them first: each event sends the whole form.
-    const found = now.filter(([el]) => el)
-    found.forEach(([el, value]) => valueOf(el) !== value && show(el, value))
-    found.forEach(([el]) => {
+    const back = notes.filter(([el, note]) => el && putBack(el, note))
+    if (back.length < notes.length) lost()
+    back.forEach(([el]) => {
       el.dispatchEvent(new Event("input", {bubbles: true}))
       el.dispatchEvent(new Event("change", {bubbles: true}))
     })
@@ -277,7 +305,10 @@ export function watchTyping({win = window, doc = document} = {}) {
       if (refused) return
       refused = true
       const now = new Set(current().map(([el]) => el))
-      for (const el of [...typed.keys()]) if (!now.has(el)) typed.delete(el)
+      for (const [el, note] of [...typed]) {
+        if (!now.has(el)) typed.delete(el)
+        else if (rejected(el.form)) note.sent = false
+      }
     },
   }
 }

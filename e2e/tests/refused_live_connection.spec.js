@@ -46,7 +46,7 @@ const test = base.extend({
     };
     const proxy = await startSplitProxy(baseURL, { pageIp: LISTED, socketIp: LISTED });
     const drafts = [];
-    // Last in, first out, and none of them keeps another from running.
+    // Run from the last to the first, and none of them keeps another from running.
     const undo = [() => proxy.close()];
     // From here on the console is only reached through the proxy.
     const enforce = async () => {
@@ -219,7 +219,64 @@ test("a form that sends nothing until it is submitted holds the page too", async
   await waitForLiveConnected(page);
   await expect(notice(page)).toBeHidden();
   await expect(contacts).toHaveValue("Typed, not submitted");
+  await expect(page.locator("#flash-error")).toHaveCount(0);
   expect(seen).toEqual({ loads: [], questions: 0 });
+});
+
+test("a form that was submitted and saved does not hold the page", async ({ page, site }) => {
+  await site.enforce();
+  await page.goto(site.proxy.url + "/editor/security-txt");
+  // Last, when the page can be reached without the proxy.
+  site.undo.unshift(async () => {
+    await page.goto("/editor/security-txt");
+    const remove = page.getByRole("button", { name: "Remove security.txt" });
+    if (await remove.count()) await remove.click();
+    await expect(remove).toHaveCount(0);
+  });
+  await page.getByLabel("Preferred languages").fill("en");
+  await page.locator("#security-txt-form").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("#flash-info")).toContainText("saved");
+  await withoutFallback(page);
+  const seen = watch(page);
+
+  site.proxy.cut();
+  site.proxy.socketIp = UNLISTED;
+  site.proxy.restore();
+  await expect(page).toHaveURL(site.proxy.url + REFUSED_PAGE);
+  expect(seen).toEqual({ loads: [REFUSED_PAGE], questions: 0 });
+});
+
+// The page that comes back is a new one, without what a click had opened.
+test("what was typed into a form that does not come back is said to be lost", async ({ page, site }) => {
+  await site.enforce();
+  await page.goto(site.proxy.url + "/editor/team");
+  const name = `Reviewer ${Date.now()}`;
+  const add = page.locator("form", { has: page.getByRole("button", { name: "Add role" }) });
+  await add.getByLabel("Name", { exact: true }).fill(name);
+  await add.getByRole("button", { name: "Add role" }).click();
+  const edit = page.getByRole("button", { name: `Edit role ${name}` });
+  await expect(edit).toBeVisible();
+  site.undo.unshift(async () => {
+    await page.goto("/editor/team");
+    await page.getByRole("button", { name: `Delete role ${name}` }).click();
+    await expect(page.getByRole("button", { name: `Delete role ${name}` })).toHaveCount(0);
+  });
+  // The form to add one, which does come back, has inputs of the same names.
+  await edit.click();
+  const form = page.locator('form[id^="edit-role-"]');
+  await form.getByLabel("Description", { exact: true }).fill("Typed, not saved");
+  await withoutFallback(page);
+
+  site.proxy.cut();
+  site.proxy.socketIp = UNLISTED;
+  site.proxy.restore();
+  await expect(notice(page)).toBeVisible();
+
+  site.proxy.socketIp = LISTED;
+  await waitForLiveConnected(page);
+  await expect(notice(page)).toBeHidden();
+  await expect(form).toHaveCount(0);
+  await expect(page.locator("#flash-error")).toContainText("some could not be restored");
 });
 
 test("text the collaboration room has not confirmed holds the page too", async ({ page, site }) => {

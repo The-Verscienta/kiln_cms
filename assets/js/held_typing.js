@@ -10,6 +10,10 @@
 // goes back to what the server has, and that is said too. `data-writes-at-once` marks
 // those, beside the `phx-change` of a form or of an input with an event of its own.
 //
+// A page whose live connection was refused after it was joined (./live_refusal.js)
+// comes back through LiveView's own recovery, which has nowhere to put the text of a
+// form that only a click had opened. That is said to be lost as well.
+//
 // Not for the content editor's form (`form_unsaved.js`) nor the text edited in
 // place (`inline_regions.js`), which the server asks for itself.
 
@@ -34,23 +38,32 @@ const kept = el =>
   !!sender(el).getAttribute("phx-change") &&
   (writesAtOnce(el) || !el.form.querySelector("#form-unsaved"))
 
-const isTick = el => el.type === "checkbox" || el.type === "radio"
+export const isTick = el => el.type === "checkbox" || el.type === "radio"
 
-function valueOf(el) {
+export function valueOf(el) {
   if (isTick(el)) return el.checked
   if (el.type === "select-multiple") return [...el.options].map(option => option.selected)
   return el.value
 }
 
-function show(el, value) {
+export function show(el, value) {
   if (isTick(el)) el.checked = value
   else if (el.type === "select-multiple")
     [...el.options].forEach((option, i) => (option.selected = !!value[i]))
   else if (el.value !== value) el.value = value
 }
 
+// What is chosen or typed, and what the server drew there: of the whole group for a
+// radio, whose own state doesn't say what another choice was changed from.
+const group = el =>
+  el.type === "radio"
+    ? [...el.form.elements].filter(other => other.type === "radio" && other.name === el.name)
+    : [el]
+export const has = el => JSON.stringify(group(el).flatMap(valuesNow))
+export const drawn = el => JSON.stringify(group(el).flatMap(renderedValues))
+
 // Back to what the server has, with the others of its name for a tick.
-function showServers(el) {
+export function showServers(el) {
   const names = isTick(el) ? [...el.form.elements].filter(({name}) => name === el.name) : [el]
   for (const one of names) {
     const values = renderedValues(one)
@@ -109,7 +122,14 @@ export function changeCommand(el) {
   )
 }
 
-export function heldTyping({push, lost, now = () => Date.now()}) {
+// Whether LiveView sends it to a new process, given that its form is there.
+const recovered = el =>
+  !!el.form.id &&
+  !!el.form.getAttribute("phx-change") &&
+  !el.getAttribute("phx-change") &&
+  !staysHere(el)
+
+export function heldTyping({push, lost, now = () => Date.now(), joined = () => true}) {
   // Input -> when it was last typed into.
   const recent = new Map()
   // Input -> what was in it, while the page is on hold.
@@ -119,27 +139,60 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
   let drafts = false
   // Inputs typed into since the page was opened, saved or not.
   const touched = new Set()
+  // Inputs whose change is written at once, typed into with nobody to send it to.
+  const unsent = new Set()
+  // Input -> what was in it, while the page's connection is refused.
+  let refusal = null
+  // `drafts` as the refusal found it.
+  let refusedDrafts = false
+  // Whether the hold began before the page was ever joined.
+  let early = false
   // Inputs put back to what the server has, until they are typed into again.
   const putBack = new WeakSet()
 
-  const keep = el =>
-    put(held, el, {
+  const keep = (el, map = held) =>
+    put(map, el, {
       value: valueOf(el),
       values: writesAtOnce(el) && valuesNow(el),
       id: el.id,
       form: el.form.id,
+      now: has(el),
+      base: drawn(el),
     })
 
-  const giveBack = rejoined => {
-    if (!held) return
+  // Whether a page that was never joined may have it back: not over what somebody
+  // else has changed since, nor where the choice is gone.
+  const fits = ({el, value, now, base}) => {
+    if (![base, now].includes(drawn(el))) return false
+    show(el, value)
+    return has(el) === now
+  }
+
+  // Whether what a refused page held has no place on the one that came back. An
+  // input of the same id and name in another form is not its place.
+  const homeless = ([el, note]) => {
+    const now = onPage(el, note)
+    if (now?.form?.id !== note.form) return true
+    return !recovered(now) && `${valueOf(now)}` !== `${note.value}`
+  }
+
+  const giveBack = (rejoined, gone = false) => {
+    if (!held) return gone && lost()
     const all = [...held].map(([el, note]) => ({el: onPage(el, note), ...note}))
     held = null
-    let missing = rejoined && drafts
+    if (!rejoined) early = false
+    let missing = gone || (rejoined && drafts)
     const again = []
     for (const note of all) {
       const {el, values} = note
       if (!el || (rejoined && staysHere(el) && !writesAtOnce(el))) missing = true
-      else if (!writesAtOnce(el)) again.push(note)
+      else if (!writesAtOnce(el)) {
+        if (!early || fits(note)) again.push(note)
+        else {
+          showServers(el)
+          missing = true
+        }
+      }
       // The same means it was taken in before the hold.
       else if (`${values}` !== `${renderedValues(el)}`) {
         showServers(el)
@@ -147,6 +200,7 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
         missing = true
       }
     }
+    early = false
     if (missing) lost()
     // All of them first: the answer to one draws the whole form.
     again.forEach(({el, value}) => show(el, value))
@@ -164,6 +218,8 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
       if (!kept(el)) return true
       put(recent, el, now())
       if (!writesAtOnce(el)) touched.add(el)
+      else if (!joined()) unsent.add(el)
+      if (refusal && el.type !== "search") keep(el, refusal)
       putBack.delete(el)
       if (!held) return true
       keep(el)
@@ -176,6 +232,7 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
       drafts = !!document.querySelector("[data-drafts=true]")
       if (held) return
       held = new Map()
+      early = all
       for (const [el, at] of recent) {
         // One still being typed into may not have gone out at all.
         const open = all || now() - at < RECENT_MS || el === document.activeElement
@@ -183,14 +240,34 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
         else recent.delete(el)
       }
     },
+    // The connection of a joined page is refused, and may be let in later.
+    refused() {
+      if (refusal) return
+      refusal = new Map()
+      refusedDrafts = !!document.querySelector("[data-drafts=true]")
+      for (const el of [...touched, ...unsent])
+        if (el.isConnected && el.type !== "search") keep(el, refusal)
+    },
     decided: () => giveBack(false),
-    rejoined: () => giveBack(true),
+    rejoined() {
+      // What was kept for a hold as well is given back, or said to be lost, there.
+      const gone = !!refusal && (refusedDrafts || [...refusal].some(note => !held?.has(note[0]) && homeless(note)))
+      refusal = null
+      unsent.clear()
+      giveBack(true, gone)
+    },
+    lost,
     // Whether a page loaded again might lack something typed into this one.
-    // `search`: whether what is typed to search with counts.
-    typedInto: ({search = true} = {}) =>
-      [...touched].some(el => el.isConnected && (search || el.type !== "search")),
+    // `refused`: for a page whose connection is refused. What is typed to search with
+    // doesn't count then, and what was to be written at once and never went out does.
+    typedInto: ({refused = false} = {}) =>
+      [...touched, ...(refused ? unsent : [])].some(
+        el => el.isConnected && !(refused && el.type === "search"),
+      ),
     left() {
       held = null
+      refusal = null
+      unsent.clear()
       touched.clear()
       recent.clear()
     },
@@ -205,6 +282,7 @@ export function watchHeldTyping(liveSocket) {
       const main = document.querySelector("[data-phx-main]")
       if (main) liveSocket.execJS(main, JSON.stringify([["push", {event: "typing_lost"}]]))
     },
+    joined: () => liveSocket.main?.channel.state === "joined",
   })
 
   const listen = (types, heard) => {

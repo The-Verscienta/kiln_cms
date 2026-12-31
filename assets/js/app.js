@@ -1394,17 +1394,21 @@ initRevealInvalidField(liveSocket)
 
 // A live connection the site's admin allowlist refuses (#4093). Before the first
 // view is made; what it asks about is only there further down.
-const plainTyping = watchTyping()
+const plainTyping = watchTyping({
+  lost: () => heldTyping.lost(),
+  online: () => liveSocket.main?.channel.state === "joined",
+})
 const refusals = watchRefusals(liveSocket, {
   // What is typed to sign in or to search is not text to keep.
   hasUnsaved: () =>
-    !document.querySelector("main[data-credentials]") && (pageHasUnsaved({search: false}) || plainTyping.any()),
+    !document.querySelector("main[data-credentials]") && (pageHasUnsaved({refused: true}) || plainTyping.any()),
   storage: lastingStorage(),
   notify: cause => {
     if (cause) topbar.hide()
     if (cause) plainTyping.refused()
     // Nothing typed so far has gone out, however long ago it was.
     if (cause && !plainTyping.joined()) heldTyping.undecided({all: true})
+    else if (cause) heldTyping.refused()
     window.dispatchEvent(new CustomEvent("kiln:live-refused", {detail: {cause}}))
     return !!document.getElementById("refused-notice")
   },

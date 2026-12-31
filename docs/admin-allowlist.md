@@ -410,12 +410,15 @@ adding that block more than 5 minutes after opening the page reloads the page.
   connection right now" instead. **Try again** opens the console.
 
   If the page holds something unsaved, it stays open. Outside the content editor
-  Kiln can't tell whether what you typed into a form was saved, so the page then
-  stays open after a save as well. A notice names the cause, the text stays on
+  Kiln can't always tell whether what you typed into a form was saved, so the page
+  may stay open after a save as well. A notice names the cause, the text stays on
   the page, and the page connects again by itself, at first
   after a second or so and later about every 20 seconds. Once a connection is
   accepted (you are back on a listed network, or an admin has added yours) the
-  text is saved as usual. **Leave this page** gives up on it, and the browser
+  text is saved as usual. A form that you had to click to open may not come back
+  with the page, and what you typed is not put over a value somebody else has
+  changed meanwhile: a message then says that some changes could not be restored.
+  **Leave this page** gives up on it, and the browser
   asks first. Unsaved text is not stored anywhere else, so closing the tab
   loses it. If the page can't be let in by waiting (it has to be loaded again, or
   you have been signed out), the notice says so: copy the text, then reload.

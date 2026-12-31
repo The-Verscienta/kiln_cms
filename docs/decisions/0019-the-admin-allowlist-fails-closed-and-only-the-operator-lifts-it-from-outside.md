@@ -268,7 +268,9 @@ the console.
 - **A page with unsaved text stays** (owner, 2026-12-31). It says why, keeps the
   text, and connects again after waits that grow to about 20 seconds, on a new
   connection each time because the address belongs to the connection. An
-  admitted one saves as after any drop. Text the collaboration room has not
+  admitted one saves as after any drop, and what finds no place on the page that
+  comes back is said to be lost. So is what the page would have to put over a value
+  changed on the server meanwhile: the next save would undo that change. Text the collaboration room has not
   confirmed counts as unsaved, and a refused collaboration connection waits for
   the page. There is no way to save past the gate and no draft in the browser's
   storage: the first would be a write from an address the list refuses, and the
@@ -281,7 +283,7 @@ the console.
   answers a held page with another redirect, to sign in for example.
 - **Not covered.** A list change that excludes an open page still sends it to
   `/editor` by a full load. What is typed to sign in or to search, and a
-  password, never holds a page. A form outside the content editor counts as
+  password, never holds a page. A form that sends each change counts as
   unsaved once it is typed into, saved or not: the browser can't tell, and
   staying costs less than losing text.
 
