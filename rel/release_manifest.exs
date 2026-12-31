@@ -75,6 +75,7 @@
     # back needs KilnCMS.Webhooks.UrlBackfill.revert/0 first, which an updater
     # that swaps the image does not run.
     operator_action: [
+      "Before the first new node starts, and again before rolling back, check that no mail job queued before 1.11 is waiting (docs/releasing.md, Account mail that names its account)",
       "During a rolling deploy, don't add a webhook or change its URL until every node is upgraded",
       "If the rolling deploy takes longer than ten minutes, build with config :kiln_cms, :webhook_url_backfill_on_boot, false, and run KilnCMS.Webhooks.UrlBackfill.run/0 once the last old node has stopped",
       "If a database backup or dump from before the upgrade may have been read, regenerate webhook URLs that are credentials (Slack, Teams, Discord, Zapier) at the provider and save them on the endpoints",
