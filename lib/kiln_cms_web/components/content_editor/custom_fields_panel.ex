@@ -782,6 +782,11 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   defp input_value(form, %{field_type: :user, multiple: true, name: name}),
     do: GroupRows.posted(form, name)
 
+  # Business hours likewise: the cleaned value has dropped a break just added,
+  # and put the others in order, under whoever is still typing them.
+  defp input_value(form, %{field_type: :business_hours, name: name} = definition),
+    do: StringParams.input_value(definition, GroupRows.posted(form, name))
+
   # A map or list in a field drawn as one scalar control (stored outside a
   # save, #3687) draws as empty rather than crashing the input.
   defp input_value(form, definition),

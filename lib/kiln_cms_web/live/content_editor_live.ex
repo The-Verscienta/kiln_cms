@@ -3878,6 +3878,25 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("hours_clear", %{"day" => day} = params, socket) when is_binary(day),
     do: {:noreply, put_hours(socket, slider_target(params), {:clear, day})}
 
+  # A blank break to type in, or one of a day's further breaks taken away. An
+  # added one is asked for by the number it gets, so a second click sent before
+  # the first was answered adds nothing.
+  def handle_event("hours_break_add", %{"day" => day, "break" => number} = params, socket)
+      when is_binary(day) and number in ["2", "3"] do
+    target = slider_target(params)
+
+    {:noreply,
+     socket
+     |> put_hours(target, {:add_break, day, String.to_integer(number)})
+     |> focus_hours_part(target, "#{day}_break_#{number}_from")}
+  end
+
+  def handle_event("hours_break_remove", %{"day" => day, "break" => number} = params, socket)
+      when is_binary(day) and number in ["2", "3"] do
+    op = {:remove_break, day, String.to_integer(number)}
+    {:noreply, put_hours(socket, slider_target(params), op)}
+  end
+
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
   # the shared `Sortable` hook): server-side edits of the form params, as a
@@ -5869,6 +5888,37 @@ defmodule KilnCMSWeb.ContentEditorLive do
       else: :error
   end
 
+  defp hours_value(now, {:add_break, day, number}) do
+    if day in BusinessHours.days() and BusinessHours.day_state(now, day) != :closed and
+         length(BusinessHours.break_numbers(now, day)) == number - 1,
+       do: {:ok, BusinessHours.add_break(now, day)},
+       else: :error
+  end
+
+  defp hours_value(now, {:remove_break, day, number}) do
+    if day in BusinessHours.days() and number in BusinessHours.break_numbers(now, day),
+      do: {:ok, BusinessHours.remove_break(now, day, number)},
+      else: :error
+  end
+
+  # The caret in a business hours input, by the id it has on the page
+  # (`InspectorComponents.group_cell_input/1`); an id that is not there does
+  # nothing.
+  defp focus_hours_part(socket, target, part) do
+    field =
+      case target do
+        {:field, name} -> name
+        {:cell, group, nil, sub} -> "#{group}-#{sub}"
+        {:cell, group, index, sub} -> "#{group}-#{index}-#{sub}"
+        {:item, address, sub} -> "#{FlexibleItems.dom_key(address)}-#{sub}"
+        :error -> nil
+      end
+
+    if field,
+      do: push_event(socket, "kiln:focus-field", %{field: "#{field}-#{part}"}),
+      else: socket
+  end
+
   # What `fun` answers for the field or cell `target` names, given its
   # definition and its value in the form now.
   defp put_cell(socket, {:field, name}, fun) do
@@ -6206,15 +6256,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # every blank row (`ApplyCustomFields`) — so a row added a moment ago, and
   # not typed into yet, would vanish. Each repeating group that posted a
   # blank row has its rows validated back onto the rebuilt form, which is
-  # the same value the save just stored, plus the rows on screen.
+  # the same value the save just stored, plus the rows on screen. So has a
+  # field with a blank break in its business hours (`CompositeParams.pending/2`).
   defp keep_blank_group_rows(socket, previous_form) do
     params = AshPhoenix.Form.params(previous_form)
     definitions = socket.assigns.field_definitions
 
-    case Map.merge(
-           GroupRows.pending(params, definitions),
-           FlexibleItems.pending(params, definitions)
-         ) do
+    pending =
+      params
+      |> GroupRows.pending(definitions)
+      |> Map.merge(FlexibleItems.pending(params, definitions))
+      |> Map.merge(CompositeParams.pending(params, definitions))
+
+    case pending do
       pending when map_size(pending) == 0 ->
         socket
 

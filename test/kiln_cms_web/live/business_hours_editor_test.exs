@@ -1,8 +1,8 @@
 defmodule KilnCMSWeb.BusinessHoursEditorTest do
   @moduledoc """
   The business hours input in the content editor, on the record, in a repeating
-  group's rows and in a flexible field's item: the days, the copy and clear
-  buttons, the save, and a client hook's address inside a row.
+  group's rows and in a flexible field's item: the days, the copy, clear
+  and break buttons, the save, and a client hook's address inside a row.
   """
   use KilnCMSWeb.ConnCase, async: true
 
@@ -151,6 +151,144 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
              save(ctx)["bhe_places"]
   end
 
+  # The three places a field may be, by the id of its input and the nesting of
+  # its name in the form.
+  defp places(item) do
+    [
+      {"bhe_hours", &%{"bhe_hours" => &1}},
+      {"bhe_places-0-hours", &%{"bhe_places" => %{"0" => %{"hours" => &1}}}},
+      {"bhe_flex-#{item}-hours", &%{"bhe_flex" => %{"0" => %{"hours" => &1}}}}
+    ]
+  end
+
+  defp type(lv, fields),
+    do: lv |> form("#page-editor", %{"form" => %{"custom_fields" => fields}}) |> render_change()
+
+  test "a day takes up to three breaks, wherever the field is", ctx do
+    for {id, fields} <- places(ctx.item) do
+      day = "#custom-field-#{id}-mon"
+      refute has_element?(ctx.lv, "#{day}-break-2")
+      # A closed day has no break to add to.
+      refute has_element?(ctx.lv, "#custom-field-#{id}-sun-break-add")
+
+      click(ctx.lv, "#{day}-break-add")
+      focus = "#{id}-mon_break_2_from"
+      assert_push_event(ctx.lv, "kiln:focus-field", %{field: ^focus})
+      assert has_element?(ctx.lv, ~s(#{day}_break_2_from[aria-label="Monday break 2 starts"]))
+      assert has_element?(ctx.lv, day, "Open")
+
+      type(
+        ctx.lv,
+        fields.(%{"mon_break_2_from" => "15:00", "mon_break_2_to" => "15:15"})
+      )
+
+      click(ctx.lv, "#{day}-break-add")
+      refute has_element?(ctx.lv, "#{day}-break-add")
+
+      # Typed out of order, and shown as typed until it is saved.
+      type(
+        ctx.lv,
+        fields.(%{"mon_break_3_from" => "12:00", "mon_break_3_to" => "13:00"})
+      )
+
+      assert has_element?(ctx.lv, ~s(#{day}_break_3_from[value="12:00"]))
+    end
+
+    hours =
+      Map.merge(@weekday, %{
+        "mon_break_from" => "12:00",
+        "mon_break_to" => "13:00",
+        "mon_break_2_from" => "15:00",
+        "mon_break_2_to" => "15:15"
+      })
+
+    stored = save(ctx)
+    assert stored["bhe_hours"] == hours
+    assert [%{"hours" => ^hours}, _york] = stored["bhe_places"]
+    assert [%{"hours" => ^hours}] = stored["bhe_flex"]
+
+    for {id, _fields} <- places(ctx.item) do
+      assert has_element?(ctx.lv, "#custom-field-#{id}-mon-break-2")
+      refute has_element?(ctx.lv, "#custom-field-#{id}-mon-break-3")
+    end
+  end
+
+  test "a break just added stays through a change and an autosave, and saves as none", ctx do
+    for {id, _fields} <- places(ctx.item),
+        do: click(ctx.lv, "#custom-field-#{id}-mon-break-add")
+
+    still_there = fn ->
+      for {id, _fields} <- places(ctx.item),
+          do: assert(has_element?(ctx.lv, "#custom-field-#{id}-mon-break-2"))
+    end
+
+    still_there.()
+    ctx.lv |> form("#page-editor") |> render_change()
+    still_there.()
+    ctx.lv |> form("#page-editor", %{"form" => %{"title" => "Our places"}}) |> render_change()
+    send(ctx.lv.pid, :autosave)
+    _ = render(ctx.lv)
+    assert CMS.get_page!(ctx.page.id, actor: ctx.admin).title == "Our places"
+    still_there.()
+
+    assert save(ctx) == ctx.page.custom_fields
+  end
+
+  test "an autosave leaves breaks typed out of order where they are typed", ctx do
+    breaks = %{"mon_break_from" => "15:00", "mon_break_to" => "15:15"}
+
+    for {id, fields} <- places(ctx.item) do
+      click(ctx.lv, "#custom-field-#{id}-mon-break-add")
+
+      type(
+        ctx.lv,
+        fields.(Map.merge(breaks, %{"mon_break_2_from" => "12:00", "mon_break_2_to" => "13:00"}))
+      )
+    end
+
+    send(ctx.lv.pid, :autosave)
+    _ = render(ctx.lv)
+    stored = CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields
+    assert %{"mon_break_from" => "12:00", "mon_break_2_from" => "15:00"} = stored["bhe_hours"]
+
+    for {id, _fields} <- places(ctx.item) do
+      assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_break_from[value="15:00"]))
+      assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_break_2_from[value="12:00"]))
+    end
+
+    assert save(ctx) == stored
+  end
+
+  test "a break is removed, and the later one moves up", ctx do
+    for {id, fields} <- places(ctx.item) do
+      day = "#custom-field-#{id}-mon"
+      click(ctx.lv, "#{day}-break-add")
+      click(ctx.lv, "#{day}-break-add")
+
+      type(
+        ctx.lv,
+        fields.(%{
+          "mon_break_from" => "10:00",
+          "mon_break_to" => "10:15",
+          "mon_break_2_from" => "12:00",
+          "mon_break_2_to" => "13:00",
+          "mon_break_3_from" => "15:00",
+          "mon_break_3_to" => "15:15"
+        })
+      )
+
+      click(ctx.lv, "#{day}-break-2-remove")
+      refute has_element?(ctx.lv, "#{day}-break-3")
+      assert has_element?(ctx.lv, ~s(#{day}_break_2_from[value="15:00"]))
+    end
+
+    stored = save(ctx)
+    assert %{"mon_break_from" => "10:00", "mon_break_2_to" => "15:15"} = stored["bhe_hours"]
+    assert [%{"hours" => hours}, _york] = stored["bhe_places"]
+    assert hours == stored["bhe_hours"]
+    assert [%{"hours" => ^hours}] = stored["bhe_flex"]
+  end
+
   test "an autosave keeps an empty row with composite cells on screen", ctx do
     click(ctx.lv, "#custom-field-bhe_places-add")
     # The browser posts every part of an untouched cell.
@@ -191,6 +329,26 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
         do: render_hook(ctx.lv, "hours_copy", params)
 
     render_hook(ctx.lv, "hours_clear", %{"day" => "note", "field" => "bhe_hours"})
+
+    for {event, params} <- [
+          {"hours_break_add", %{"day" => "note", "break" => "2", "field" => "bhe_hours"}},
+          {"hours_break_add", %{"day" => "sun", "break" => "2", "field" => "bhe_hours"}},
+          {"hours_break_add", %{"day" => "mon", "break" => "3", "field" => "bhe_hours"}},
+          {"hours_break_add", %{"day" => "mon", "break" => "2", "field" => "title"}},
+          {"hours_break_add",
+           %{
+             "day" => "mon",
+             "break" => "2",
+             "field" => "bhe_places",
+             "sub" => "city",
+             "index" => "0"
+           }},
+          {"hours_break_remove", %{"day" => "mon", "break" => "2", "field" => "bhe_hours"}},
+          {"hours_break_remove", %{"day" => "note", "break" => "2", "field" => "bhe_hours"}}
+        ],
+        do: render_hook(ctx.lv, event, params)
+
+    refute has_element?(ctx.lv, "#custom-field-bhe_hours-mon-break-2")
     assert save(ctx) == ctx.page.custom_fields
   end
 

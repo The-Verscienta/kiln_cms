@@ -1233,8 +1233,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   end
 
   # Business hours: a row per day, with the day and what its times amount to
-  # ("Closed", "Closes the next day") before them, rather than a grid of 28
+  # ("Closed", "Closes the next day") before them, rather than a grid of
   # time inputs. Monday's times can be copied, and a day cleared, in one step.
+  # The first break has its inputs from the start; a second and a third are
+  # added to the day that needs them.
   # The columns follow the width the field has, which a row of a group and the
   # record's own panel do not share.
   def custom_field_input(%{definition: %{field_type: :business_hours}} = assigns) do
@@ -1319,6 +1321,62 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               />
             </div>
           </div>
+          <div
+            :for={break <- day.breaks}
+            id={"#{cf_id(@definition)}-#{day.key}-break-#{break.number}"}
+            class="mt-2 grid grid-cols-2 gap-2 @lg:grid-cols-4"
+          >
+            <div class="col-span-2 flex items-center gap-2 @lg:self-end @lg:pb-1.5">
+              <span class="text-xs text-base-content/70">
+                {gettext("Break %{number}", number: break.number)}
+              </span>
+              <button
+                type="button"
+                id={"#{cf_id(@definition)}-#{day.key}-break-#{break.number}-remove"}
+                phx-click="hours_break_remove"
+                phx-value-day={day.key}
+                phx-value-break={break.number}
+                {@target}
+                aria-label={
+                  gettext("Remove break %{number} of %{day}", number: break.number, day: day.name)
+                }
+                title={gettext("Remove")}
+                class="-my-1.5 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+              >
+                <.icon name="hero-x-mark" class="size-4" />
+              </button>
+            </div>
+            <div :for={{part, column} <- break.times}>
+              <label
+                for={cf_part_id(@definition, part)}
+                class="mb-0.5 block text-xs text-base-content/70"
+              >
+                {column}
+              </label>
+              <input
+                id={cf_part_id(@definition, part)}
+                type="time"
+                name={"#{@name}[#{part.key}]"}
+                value={composite_part_value(@value, part.key)}
+                aria-label={part.label}
+                aria-invalid={@errors != [] && "true"}
+                class="field-input px-2!"
+              />
+            </div>
+          </div>
+          <button
+            :if={day.next_break}
+            type="button"
+            id={"#{cf_id(@definition)}-#{day.key}-break-add"}
+            phx-click="hours_break_add"
+            phx-value-day={day.key}
+            phx-value-break={day.next_break}
+            {@target}
+            aria-label={gettext("Add a break: %{day}", day: day.name)}
+            class="btn btn-sm btn-ghost mt-2"
+          >
+            <.icon name="hero-plus" class="size-4" /> {gettext("Add a break")}
+          </button>
         </div>
       </div>
       <div class="mt-2 flex flex-wrap gap-2">
@@ -1372,20 +1430,38 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   end
 
   defp hours_day(day, value, parts) do
-    columns = [
-      {"opens", gettext("Opens")},
-      {"closes", gettext("Closes")},
-      {"break_from", gettext("Break starts")},
-      {"break_to", gettext("Break ends")}
-    ]
+    state = BusinessHours.day_state(value, day)
+    [1 | further] = numbers = BusinessHours.break_numbers(value, day)
 
     %{
       key: day,
       name: BusinessHours.day_name(day),
-      state: BusinessHours.day_state(value, day),
-      times: for({part, column} <- columns, do: {Map.fetch!(parts, "#{day}_#{part}"), column})
+      state: state,
+      times:
+        hours_columns(parts, day, [
+          {"opens", gettext("Opens")},
+          {"closes", gettext("Closes")},
+          {"break_from", gettext("Break starts")},
+          {"break_to", gettext("Break ends")}
+        ]),
+      breaks:
+        for number <- further do
+          %{
+            number: number,
+            times:
+              hours_columns(parts, day, [
+                {"break_#{number}_from", gettext("Break starts")},
+                {"break_#{number}_to", gettext("Break ends")}
+              ])
+          }
+        end,
+      # A closed day has no break to add to; a day has three at most.
+      next_break: if(state != :closed and length(numbers) < 3, do: length(numbers) + 1)
     }
   end
+
+  defp hours_columns(parts, day, columns),
+    do: for({part, column} <- columns, do: {Map.fetch!(parts, "#{day}_#{part}"), column})
 
   # A context of their own: elsewhere "Open" is a verb and "Closed" a list of
   # things, which other languages word differently.

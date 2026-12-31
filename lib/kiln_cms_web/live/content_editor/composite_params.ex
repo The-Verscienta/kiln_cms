@@ -11,10 +11,11 @@ defmodule KilnCMSWeb.ContentEditor.CompositeParams do
 
   `normalize/2` cleans the record's own fields; a cell in a group's row or a
   flexible item is cleaned by `clean/2` as `GroupRows` and `FlexibleItems` read
-  it.
+  it. `pending/2` is what an autosave has to put back on the screen.
   """
 
   alias KilnCMS.CMS.FieldTypes
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
 
   @doc "`params` with every composite field in `definitions` cleaned."
   @spec normalize(map(), [map()]) :: map()
@@ -44,6 +45,32 @@ defmodule KilnCMSWeb.ContentEditor.CompositeParams do
   end
 
   def clean(value, _definition), do: value
+
+  @doc """
+  The fields whose posted value holds business hours with breaks a save moves
+  (`BusinessHours.moves_breaks?/2`), in a row or an item included, as
+  `%{name => value}`. An autosave puts them back on the rebuilt form, as it does
+  a blank row (`GroupRows.pending/2`): a break just added would vanish, and one
+  still being typed would change places under the caret.
+  """
+  @spec pending(map(), [map()]) :: map()
+  def pending(%{"custom_fields" => %{} = custom}, definitions) do
+    for %{field_type: type, name: name} <- definitions,
+        type in [:business_hours, :group, :flexible],
+        value = Map.get(custom, name),
+        moves_breaks?(value),
+        into: %{},
+        do: {name, value}
+  end
+
+  def pending(_params, _definitions), do: %{}
+
+  defp moves_breaks?(values) when is_list(values), do: Enum.any?(values, &moves_breaks?/1)
+
+  defp moves_breaks?(%{} = value) when not is_struct(value),
+    do: BusinessHours.moves_breaks?(value) or value |> Map.values() |> moves_breaks?()
+
+  defp moves_breaks?(_value), do: false
 
   defp marker?(key), do: String.starts_with?(to_string(key), "_unused_")
 end

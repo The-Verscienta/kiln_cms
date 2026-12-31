@@ -1,11 +1,12 @@
 defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   @moduledoc """
-  A **business hours** custom field: a place's weekly opening hours, with one
-  break a day, a "by appointment only" mark and a note.
+  A **business hours** custom field: a place's weekly opening hours, with up to
+  three breaks a day, a "by appointment only" mark and a note.
 
       %{
         "mon_opens" => "09:00", "mon_closes" => "17:00",
         "mon_break_from" => "12:00", "mon_break_to" => "13:00",
+        "mon_break_2_from" => "15:00", "mon_break_2_to" => "15:15",
         "fri_opens" => "18:00", "fri_closes" => "02:00",
         "by_appointment" => true,
         "note" => "Closed on public holidays"
@@ -29,8 +30,11 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
       to `00:00` is open all day. `"24:00"` is accepted and stored as `"00:00"`
       (`<input type="time">` cannot hold `24:00`). Any other pair of equal times
       is refused.
-    * A break splits the day in two, and lies strictly between opening and
-      closing.
+    * A break lies strictly between opening and closing. A day has at most
+      three (`break_*`, `break_2_*`, `break_3_*`), given in any order and stored
+      in the order they come after opening, with no number left out. Between two
+      breaks the place is open, so they neither overlap nor touch. A break with
+      neither time is no break.
     * `by_appointment` is present only when true, `note` (at most 200
       characters, one line) only when set. Either is a value on its own, with no
       times.
@@ -42,19 +46,30 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   The value is served through GraphQL as the generic JSON value. It is neither
   filterable (other than for presence) nor sortable. A `searchable` flag indexes
-  the note only. Schema.org `openingHoursSpecification` output, more than one
-  break a day and dated exceptions are not implemented.
+  the note only. Schema.org `openingHoursSpecification` output and dated
+  exceptions are not implemented.
   """
   use Kiln.FieldType
   use Gettext, backend: KilnCMSWeb.Gettext
 
   @days ~w(mon tue wed thu fri sat sun)
-  @time_parts ~w(opens closes break_from break_to)
+  @break_parts [
+    {"break_from", "break_to"},
+    {"break_2_from", "break_2_to"},
+    {"break_3_from", "break_3_to"}
+  ]
+  @time_parts ~w(opens closes) ++ Enum.flat_map(@break_parts, &Tuple.to_list/1)
   @time_keys for day <- @days, part <- @time_parts, do: "#{day}_#{part}"
   @keys @time_keys ++ ~w(by_appointment note)
   @note_max 200
   @truthy ~w(true 1 on yes)
   @falsy ~w(false 0 off no)
+
+  @typedoc """
+  Whose times to look at in a map: a day of `days/0`, whose keys start with it
+  (`mon_opens`), or nil for a map that holds one day's times alone (`opens`).
+  """
+  @type day :: String.t() | nil
 
   @doc "The days' key prefixes, Monday first."
   @spec days() :: [String.t()]
@@ -142,41 +157,140 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   defp part_label("break_from", day), do: gettext("%{day} break starts", day: day)
   defp part_label("break_to", day), do: gettext("%{day} break ends", day: day)
 
+  for {{from, to}, number} <- Enum.with_index(@break_parts, 1), number > 1 do
+    defp part_label(unquote(from), day),
+      do: gettext("%{day} break %{number} starts", day: day, number: unquote(number))
+
+    defp part_label(unquote(to), day),
+      do: gettext("%{day} break %{number} ends", day: day, number: unquote(number))
+  end
+
   @doc """
   What the times of `day` in `value` (as stored, or as typed so far) amount to:
   `:closed`, `:open`, `:overnight` (it closes the next day), `:all_day`, or
   `:incomplete` when they are not a whole day's hours.
   """
-  @spec day_state(term(), String.t()) :: :closed | :open | :overnight | :all_day | :incomplete
+  @spec day_state(term(), day()) :: :closed | :open | :overnight | :all_day | :incomplete
   def day_state(value, day) when is_map(value) and not is_struct(value) do
     case times(value, day) do
-      {:ok, [nil, nil, nil, nil]} -> :closed
-      {:ok, times} -> if check(times, day) == :ok, do: open_state(times), else: :incomplete
+      {:ok, {nil, nil, []}} -> :closed
+      {:ok, times} -> if check(times, "") == :ok, do: open_state(times), else: :incomplete
       :error -> :incomplete
     end
   end
 
   def day_state(_value, _day), do: :closed
 
-  defp open_state([0, 0 | _break]), do: :all_day
-  defp open_state([opens, closes | _]) when closes != 0 and closes < opens, do: :overnight
+  defp open_state({0, 0, _breaks}), do: :all_day
+  defp open_state({opens, closes, _}) when closes != 0 and closes < opens, do: :overnight
   defp open_state(_times), do: :open
 
-  @doc "`value` with the four times of `from` copied to each of `days`, blanks included."
+  @doc "`value` with the times of `from` copied to each of `days`, blanks included."
   @spec copy_day(term(), String.t(), [String.t()]) :: map()
   def copy_day(value, from, days) do
-    value = if is_map(value) and not is_struct(value), do: value, else: %{}
+    value = to_map(value)
+    breaks = value |> typed_breaks(from) |> Enum.reject(&blank_break?/1)
 
-    for day <- days, part <- @time_parts, reduce: value do
-      acc -> Map.put(acc, "#{day}_#{part}", Map.get(value, "#{from}_#{part}") || "")
+    for day <- days, reduce: value do
+      acc ->
+        acc
+        |> Map.put(key(day, "opens"), typed(value, from, "opens"))
+        |> Map.put(key(day, "closes"), typed(value, from, "closes"))
+        |> put_breaks(day, breaks)
     end
   end
 
   @doc "`value` with no times on `day`: closed."
-  @spec clear_day(term(), String.t()) :: map()
+  @spec clear_day(term(), day()) :: map()
   def clear_day(value, day) do
-    value = if is_map(value) and not is_struct(value), do: value, else: %{}
-    Enum.reduce(@time_parts, value, &Map.put(&2, "#{day}_#{&1}", ""))
+    value
+    |> to_map()
+    |> Map.put(key(day, "opens"), "")
+    |> Map.put(key(day, "closes"), "")
+    |> put_breaks(day, [])
+  end
+
+  @doc """
+  The numbers of the breaks `day` has a place for in `value`, as stored or as
+  typed so far. The first is always there; the others are while their keys are,
+  so one just added counts before it has a time.
+  """
+  @spec break_numbers(term(), day()) :: [1..3, ...]
+  def break_numbers(value, day) do
+    value = to_map(value)
+
+    for {{from, to}, number} <- Enum.with_index(@break_parts, 1),
+        number == 1 or is_map_key(value, key(day, from)) or is_map_key(value, key(day, to)),
+        do: number
+  end
+
+  @doc "`value` with one more, blank break on `day`, unless it has three."
+  @spec add_break(term(), day()) :: map()
+  def add_break(value, day) do
+    value = to_map(value)
+    breaks = typed_breaks(value, day)
+
+    if length(breaks) < length(@break_parts),
+      do: put_breaks(value, day, breaks ++ [{"", ""}]),
+      else: value
+  end
+
+  @doc "`value` without break `number` of `day`; the later ones move up."
+  @spec remove_break(term(), day(), pos_integer()) :: map()
+  def remove_break(value, day, number) do
+    value = to_map(value)
+
+    case Enum.find_index(break_numbers(value, day), &(&1 == number)) do
+      nil -> value
+      index -> put_breaks(value, day, value |> typed_breaks(day) |> List.delete_at(index))
+    end
+  end
+
+  @doc """
+  Whether saving `value` moves the breaks of one of `days`: a blank one is
+  dropped, and the rest are put in order.
+  """
+  @spec moves_breaks?(term(), [day()]) :: boolean()
+  def moves_breaks?(value, days \\ @days) do
+    value = to_map(value)
+
+    Enum.any?(days, fn day ->
+      breaks = for {from, to} <- typed_breaks(value, day), do: {minute(from), minute(to)}
+
+      case times(value, day) do
+        {:ok, {opens, _closes, set}} -> breaks not in [[{nil, nil}], in_order(set, opens)]
+        :error -> false
+      end
+    end)
+  end
+
+  defp to_map(value) when is_map(value) and not is_struct(value), do: value
+  defp to_map(_value), do: %{}
+
+  defp key(nil, part), do: part
+  defp key(day, part), do: "#{day}_#{part}"
+
+  defp typed(value, day, part), do: Map.get(value, key(day, part)) || ""
+
+  defp typed_breaks(value, day) do
+    for number <- break_numbers(value, day) do
+      {from, to} = Enum.at(@break_parts, number - 1)
+      {typed(value, day, from), typed(value, day, to)}
+    end
+  end
+
+  defp blank_break?({from, to}), do: minute(from) == nil and minute(to) == nil
+
+  # The first break keeps its keys when there is none, as its inputs are always
+  # there; the others only have them while they have a place.
+  defp put_breaks(value, day, breaks) do
+    breaks = if breaks == [], do: [{"", ""}], else: breaks
+    keys = for {from, to} <- @break_parts, part <- [from, to], do: key(day, part)
+
+    for {{from, to}, {starts, ends}} <- Enum.zip(@break_parts, breaks),
+        reduce: Map.drop(value, keys) do
+      acc -> acc |> Map.put(key(day, from), starts) |> Map.put(key(day, to), ends)
+    end
   end
 
   @impl Kiln.FieldType
@@ -204,7 +318,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         {:error,
          dgettext(
            "errors",
-           "may only have opens, closes, break_from and break_to for each day (mon_opens to sun_break_to), by_appointment and note"
+           "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment and note"
          )}
   end
 
@@ -214,71 +328,112 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   defp hours(parts) do
     Enum.reduce_while(@days, {:ok, %{}}, fn day, {:ok, acc} ->
-      with {:ok, times} <- day_times(parts, day),
-           :ok <- check(times, day_name(day)) do
-        {:cont, {:ok, Map.merge(acc, stored(day, times))}}
-      else
+      case day_hours(parts, day, day_name(day)) do
+        {:ok, hours} -> {:cont, {:ok, Map.merge(acc, hours)}}
         {:error, _message} = error -> {:halt, error}
       end
     end)
   end
 
-  defp stored(day, times) do
-    for {part, minute} <- Enum.zip(@time_parts, times),
-        minute != nil,
-        into: %{},
-        do: {"#{day}_#{part}", format(minute)}
-  end
+  # One day's times in `parts`, checked and as they are stored, under the keys
+  # they came under. `name` is what an error calls the day.
+  defp day_hours(parts, day, name) do
+    with {:ok, times} <- times(parts, day),
+         :ok <- check(times, name) do
+      {:ok, stored(times, day)}
+    else
+      :error ->
+        {:error,
+         dgettext("errors", "%{day}: times must be a time of day such as 09:30", day: name)}
 
-  defp day_times(parts, day) do
-    with :error <- times(parts, day) do
-      {:error,
-       dgettext("errors", "%{day}: times must be a time of day such as 09:30", day: day_name(day))}
+      {:error, _message} = error ->
+        error
     end
   end
 
-  # A day's four times in `@time_parts` order, in minutes after midnight, nil
-  # for a blank one.
-  defp times(parts, day) do
-    times = Enum.map(@time_parts, &minute(Map.get(parts, "#{day}_#{&1}")))
-    if :error in times, do: :error, else: {:ok, times}
+  defp stored({opens, closes, breaks}, day) do
+    breaks = breaks |> in_order(opens) |> Enum.flat_map(&Tuple.to_list/1)
+
+    for {part, minute} <- Enum.zip(@time_parts, [opens, closes | breaks]),
+        minute != nil,
+        into: %{},
+        do: {key(day, part), format(minute)}
   end
 
-  defp check([nil, nil, nil, nil], _day), do: :ok
+  # A day's opening and closing time and its breaks as given, in minutes after
+  # midnight, nil for a blank time. A break with neither time is left out.
+  defp times(parts, day) do
+    times = Enum.map(@time_parts, &minute(Map.get(parts, key(day, &1))))
 
-  defp check([nil, nil, _from, _to], day),
+    if :error in times do
+      :error
+    else
+      [opens, closes | breaks] = times
+
+      breaks =
+        for [from, to] <- Enum.chunk_every(breaks, 2), from != nil or to != nil, do: {from, to}
+
+      {:ok, {opens, closes, breaks}}
+    end
+  end
+
+  defp check({nil, nil, []}, _day), do: :ok
+
+  defp check({nil, nil, _breaks}, day),
     do:
       {:error,
        dgettext("errors", "%{day}: a break needs an opening and a closing time", day: day)}
 
-  defp check([opens, closes, _from, _to], day) when is_nil(opens) or is_nil(closes),
+  defp check({opens, closes, _breaks}, day) when is_nil(opens) or is_nil(closes),
     do: {:error, dgettext("errors", "%{day}: needs both an opening and a closing time", day: day)}
 
-  defp check([same, same, _from, _to], day) when same != 0,
+  defp check({same, same, _breaks}, day) when same != 0,
     do:
       {:error,
        dgettext("errors", "%{day}: opening and closing time must not be the same", day: day)}
 
-  defp check([_opens, _closes, nil, nil], _day), do: :ok
+  defp check({opens, closes, breaks}, day) do
+    length = if closes == opens, do: 1440, else: since(closes, opens)
 
-  defp check([_opens, _closes, from, to], day) when is_nil(from) or is_nil(to),
-    do: {:error, dgettext("errors", "%{day}: a break needs both a start and an end", day: day)}
+    cond do
+      Enum.any?(breaks, fn {from, to} -> from == nil or to == nil end) ->
+        {:error, dgettext("errors", "%{day}: a break needs both a start and an end", day: day)}
+
+      not Enum.all?(breaks, &within?(&1, opens, length)) ->
+        {:error,
+         dgettext("errors", "%{day}: the break must be between opening and closing time",
+           day: day
+         )}
+
+      not apart?(in_order(breaks, opens), opens) ->
+        {:error,
+         dgettext("errors", "%{day}: breaks must not overlap or follow on from each other",
+           day: day
+         )}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp within?({from, to}, opens, length) do
+    0 < since(from, opens) and since(from, opens) < since(to, opens) and since(to, opens) < length
+  end
+
+  defp apart?(breaks, opens) do
+    breaks
+    |> Enum.zip(Enum.drop(breaks, 1))
+    |> Enum.all?(fn {{_from, to}, {next, _to}} -> since(to, opens) < since(next, opens) end)
+  end
 
   # The times on one line from the opening on, so a day that closes after
-  # midnight is checked as any other.
-  defp check([opens, closes, from, to], day) do
-    after_opening = fn minute -> Integer.mod(minute - opens, 1440) end
-    length = if closes == opens, do: 1440, else: after_opening.(closes)
+  # midnight is checked, and its breaks ordered, as any other's.
+  defp since(minute, opens), do: Integer.mod(minute - opens, 1440)
 
-    if 0 < after_opening.(from) and after_opening.(from) < after_opening.(to) and
-         after_opening.(to) < length,
-       do: :ok,
-       else:
-         {:error,
-          dgettext("errors", "%{day}: the break must be between opening and closing time",
-            day: day
-          )}
-  end
+  defp in_order(breaks, opens) when is_integer(opens),
+    do: Enum.sort_by(breaks, fn {from, _to} -> from && since(from, opens) end)
+
+  defp in_order(breaks, _no_opening), do: breaks
 
   defp minute(nil), do: nil
 
