@@ -364,8 +364,10 @@ The site's admins see its list, and its recent failures by recipient domain,
 under **Delivery health** on `/editor/site-mail`, and **Remove** clears an
 entry there. Each failure is badged **hard bounce**, **gave up** (retries
 exhausted) or **not sent** (a job queued by a release before 1.11, which this
-release cancels without trying to deliver it, #3888); `/editor/mail` uses the
-same badges.
+release cancels without trying to deliver it, #3888, #3045); `/editor/mail` uses
+the same badges. Account mail, invitations and newsletter confirmations of that
+age are among them. Their address is dropped, so they are listed under the
+domain "unknown".
 
 ## If Kiln refuses the mail key
 
