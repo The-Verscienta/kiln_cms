@@ -94,6 +94,19 @@ test.describe("business hours in a repeating group", () => {
     await id(1, "hours-fri_closes").fill("02:00");
     await expect(id(1, "hours-fri")).toContainText("Closes the next day");
 
+    // A second break, a holiday, and the week read back as one line.
+    await id(1, "hours-fri-break-add").click();
+    await expect(id(1, "hours-fri_break_2_from")).toBeFocused();
+    await id(1, "hours-fri_break_2_from").fill("22:00");
+    await id(1, "hours-fri_break_2_to").fill("22:30");
+    await id(1, "hours-special-add").click();
+    await id(1, "hours-special-0-date").fill("2030-12-25");
+    await id(1, "hours-special-0-closed").check();
+    await expect(id(1, "hours-special-0")).toContainText("Closed");
+    await expect(id(1, "hours-summary")).toHaveText(
+      "Closed Mon–Thu, Fri 6 pm–2 am (closed 10–10:30 pm), closed Sat–Sun, 1 special date"
+    );
+
     await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
     await page.reload();
 
@@ -105,5 +118,8 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(1, "hours-fri_opens")).toHaveValue("18:00");
     await expect(id(1, "hours-fri_closes")).toHaveValue("02:00");
     await expect(id(1, "hours-mon")).toContainText("Closed");
+    await expect(id(1, "hours-fri_break_from")).toHaveValue("22:00");
+    await expect(id(1, "hours-special-0-date")).toHaveValue("2030-12-25");
+    await expect(id(1, "hours-special-0-closed")).toBeChecked();
   });
 });

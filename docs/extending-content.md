@@ -1256,8 +1256,12 @@ The editor shows a row per day with **Opens**, **Closes**, **Break starts** and
 **Break ends**, and beside the day what its times come to: *Closed*, *Open*,
 *Open all day*, *Closes the next day* or *Check the times*. **Copy Monday to
 Tuesday–Friday** and **Copy Monday to every day** fill in the rest of the week,
-replacing the times there, and the × beside a day clears it. Below them are
-**By appointment only** and a **Note**.
+replacing the times there, and the × beside a day clears it. **Add a break**
+under a day adds a second and a third break. Below the week are **Special
+dates**, for a public holiday, then **By appointment only** and a **Note**.
+
+Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
+closed Sat–Sun*. The version history shows the same line for a saved value.
 
 ```json
 {
@@ -1265,12 +1269,17 @@ replacing the times there, and the × beside a day clears it. Below them are
   "mon_break_from": "12:00", "mon_break_to": "13:00",
   "fri_opens": "18:00", "fri_closes": "02:00",
   "by_appointment": true,
-  "note": "Closed on public holidays"
+  "note": "Ring the bell for the first floor",
+  "special": [
+    { "date": "2026-12-25", "closed": true, "note": "Christmas Day" },
+    { "date": "2026-12-31", "opens": "09:00", "closes": "13:00" }
+  ]
 }
 ```
 
-- **One flat object.** The keys are `mon` to `sun`, each with `_opens`,
-  `_closes`, `_break_from` and `_break_to`, plus `by_appointment` and `note`.
+- **One object.** The keys are `mon` to `sun`, each with `_opens`,
+  `_closes`, `_break_from` and `_break_to` (and `_break_2_from` to
+  `_break_3_to`), plus `by_appointment`, `note` and `special`.
   Only what is set is stored: a day with no times is **closed**, and
   `by_appointment` is there only when true. Any other key is refused.
 - **Times** are `HH:MM` on a 24-hour clock, in the place's own local time. The
@@ -1279,19 +1288,38 @@ replacing the times there, and the × beside a day clears it. Below them are
 - **Past midnight.** A closing time earlier than the opening time is on the next
   day (`18:00` to `02:00`). `00:00` closes at midnight, `00:00` to `00:00` is
   open all day, and `24:00` is stored as `00:00`.
-- **One break a day**, between opening and closing.
+- **Up to three breaks a day**, each between opening and closing. They are
+  stored in the order they come after opening, with no number left out, whatever
+  order they are sent in. Breaks may not overlap, or start the minute another
+  ends. A break with neither time is ignored.
+- **Special dates.** An entry of `special` is either `closed` or has `opens` and
+  `closes`, by the same rules as a weekday and with its own breaks, and it may
+  have a note. It replaces that weekday's hours completely. A value holds at most
+  60 dates, each once, stored in date order. A date that has passed stays until
+  someone removes it.
 - **Delivery and queries.** Served as JSON by every API (GraphQL's generic JSON
   value). `custom_filter` answers only "Empty or not" (`null`), and the field
-  cannot be sorted. A `searchable` flag indexes the note.
+  cannot be sorted. A `searchable` flag indexes the note
+  and the notes of the special dates.
 
-**Not yet:** more than one break a day, hours for a single date (a public
-holiday), and schema.org `openingHoursSpecification` in the JSON-LD output.
+**Search engines.** Public hours go into the page's JSON-LD, and into the fired
+`json_ld` artifact, as a schema.org `Place` with `openingHoursSpecification`. A
+record's own hours make a place named by its title. In a repeating group or a
+flexible field, each row with hours makes a place named by its text field called
+`name`, `title`, `location_name` or `location`; **a row without one is left
+out**. An Address field beside the hours becomes the place's `address`. Special
+dates are listed until they are over. The note and "by appointment only" have no
+schema.org equivalent and are not included. Nothing is stated when it would be a
+guess: two hours fields side by side, a field hidden by its condition, or a page
+that is not public. The type is `Place` and not `LocalBusiness`, which Google's
+business results need, because nothing in the content says it is a business.
 
 **What can go wrong.** *Monday: needs both an opening and a closing time*;
 *Monday: a break needs both a start and an end*; *Monday: the break must be
 between opening and closing time*; *Monday: opening and closing time must not be
-the same*; *note is too long (at most 200)*; *may only have opens, closes,
-break_from and break_to for each day …* (an unknown key).
+the same*; *Monday: breaks must not overlap or follow on from each other*;
+*2026-12-25: is in the special dates twice*; *note is too long (at most 200)*;
+*may only have opens, closes and up to three breaks …* (an unknown key).
 
 ### Make a field hold a list of values
 

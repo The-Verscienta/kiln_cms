@@ -352,6 +352,215 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
     assert save(ctx) == ctx.page.custom_fields
   end
 
+  describe "special dates" do
+    # The three places, each with its element id and the path its inputs post to.
+    defp special_places(ctx) do
+      [
+        {"bhe_hours", &%{"bhe_hours" => &1}, & &1["bhe_hours"]},
+        {"bhe_places-1-hours", &%{"bhe_places" => %{"1" => %{"hours" => &1}}},
+         &Enum.at(&1["bhe_places"], 1)["hours"]},
+        {"bhe_flex-#{ctx.item}-hours", &%{"bhe_flex" => %{"0" => %{"hours" => &1}}},
+         &hd(&1["bhe_flex"])["hours"]}
+      ]
+    end
+
+    defp change(lv, custom) do
+      lv |> form("#page-editor", %{"form" => %{"custom_fields" => custom}}) |> render_change()
+    end
+
+    test "are added, filled in, saved in date order and removed, wherever the field is", ctx do
+      for {id, post, _read} <- special_places(ctx) do
+        special = "#custom-field-#{id}-special"
+        refute has_element?(ctx.lv, "#{special}-0")
+        click(ctx.lv, "#{special}-add")
+        assert has_element?(ctx.lv, "#{special}-0-date[type=date]")
+        click(ctx.lv, "#{special}-add")
+        click(ctx.lv, "#{special}-add")
+
+        change(
+          ctx.lv,
+          post.(%{
+            "special" => %{
+              "0" => %{
+                "date" => "2026-12-31",
+                "opens" => "09:00",
+                "closes" => "13:00",
+                "break_from" => "11:00",
+                "break_to" => "11:15"
+              },
+              "1" => %{"date" => "2027-01-01", "opens" => "10:00", "closes" => "02:00"},
+              "2" => %{"date" => "2026-12-25", "closed" => "true", "note" => "Christmas Day"}
+            }
+          })
+        )
+
+        assert has_element?(ctx.lv, "#{special}-0", "Open")
+        assert has_element?(ctx.lv, "#{special}-1", "Closes the next day")
+        assert has_element?(ctx.lv, "#{special}-2", "Closed")
+        # A date that is closed has no times to fill in.
+        refute has_element?(ctx.lv, "#{special}-2-opens")
+        click(ctx.lv, "#{special}-1-remove")
+        refute has_element?(ctx.lv, "#{special}-2")
+      end
+
+      stored = save(ctx)
+
+      for {_id, _post, read} <- special_places(ctx) do
+        assert read.(stored)["special"] == [
+                 %{"date" => "2026-12-25", "closed" => true, "note" => "Christmas Day"},
+                 %{
+                   "date" => "2026-12-31",
+                   "opens" => "09:00",
+                   "closes" => "13:00",
+                   "break_from" => "11:00",
+                   "break_to" => "11:15"
+                 }
+               ]
+      end
+
+      # Emptied, the list goes and the week stays.
+      for {id, _post, _read} <- special_places(ctx), _entry <- 1..2 do
+        click(ctx.lv, "#custom-field-#{id}-special-0-remove")
+      end
+
+      stored = save(ctx)
+      assert stored["bhe_hours"] == @weekday
+      assert stored["bhe_places"] == ctx.page.custom_fields["bhe_places"]
+      assert [%{"hours" => @weekday}] = stored["bhe_flex"]
+    end
+
+    test "marking a date closed takes its times off", ctx do
+      click(ctx.lv, "#custom-field-bhe_hours-special-add")
+      times = %{"date" => "2026-12-25", "opens" => "09:00", "closes" => "13:00"}
+      change(ctx.lv, %{"bhe_hours" => %{"special" => %{"0" => times}}})
+      # The post that brings the mark still has the times.
+      change(ctx.lv, %{"bhe_hours" => %{"special" => %{"0" => Map.put(times, "closed", "true")}}})
+
+      assert save(ctx)["bhe_hours"]["special"] == [%{"date" => "2026-12-25", "closed" => true}]
+    end
+
+    test "an untouched entry is dropped by a save, and is no value of its own", ctx do
+      for {id, _post, _read} <- special_places(ctx),
+          do: click(ctx.lv, "#custom-field-#{id}-special-add")
+
+      ctx.lv |> form("#page-editor") |> render_change()
+      assert save(ctx) == ctx.page.custom_fields
+    end
+
+    test "an autosave keeps an untouched entry, and the order on screen", ctx do
+      for {id, post, read} <- special_places(ctx) do
+        special = "#custom-field-#{id}-special"
+        for _entry <- 1..2, do: click(ctx.lv, "#{special}-add")
+
+        change(
+          ctx.lv,
+          post.(%{
+            "special" => %{
+              "0" => %{"date" => "2026-12-31", "closed" => "true"},
+              "1" => %{"date" => "2026-12-25", "closed" => "true"}
+            }
+          })
+        )
+
+        send(ctx.lv.pid, :autosave)
+        assert has_element?(ctx.lv, ~s(#{special}-0-date[value="2026-12-31"]))
+        assert has_element?(ctx.lv, ~s(#{special}-1-date[value="2026-12-25"]))
+
+        stored = CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields
+        assert ["2026-12-25", "2026-12-31"] = Enum.map(read.(stored)["special"], & &1["date"])
+
+        click(ctx.lv, "#{special}-0-remove")
+        click(ctx.lv, "#{special}-add")
+        ctx.lv |> form("#page-editor") |> render_change()
+        send(ctx.lv.pid, :autosave)
+        assert has_element?(ctx.lv, ~s(#{special}-0-date[value="2026-12-25"]))
+        assert has_element?(ctx.lv, "#{special}-1-date")
+      end
+    end
+
+    test "LiveView's markers and the browser's order of entries do not matter", ctx do
+      entry = &%{"date" => &1, "closed" => "true", "_unused_note" => "", "note" => ""}
+
+      typed = %{
+        "special" => Map.new(1..11, &{to_string(&1), entry.("2026-12-#{10 + &1}")}),
+        "_unused_note" => ""
+      }
+
+      render_hook(ctx.lv, "save", %{
+        "form" => %{
+          "custom_fields" => %{
+            "bhe_hours" => typed,
+            "bhe_places" => %{"0" => %{"city" => "Leeds", "hours" => typed}},
+            "bhe_flex" => %{"0" => %{"_id" => ctx.item, "_type" => "place", "hours" => typed}}
+          }
+        }
+      })
+
+      stored = CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields
+      special = for day <- 11..21, do: %{"date" => "2026-12-#{day}", "closed" => true}
+      assert stored["bhe_hours"] == %{"special" => special}
+      assert [%{"hours" => %{"special" => ^special}}] = stored["bhe_places"]
+      assert [%{"hours" => %{"special" => ^special}}] = stored["bhe_flex"]
+    end
+
+    test "an error names the date", ctx do
+      click(ctx.lv, "#custom-field-bhe_hours-special-add")
+      change(ctx.lv, %{"bhe_hours" => %{"special" => %{"0" => %{"date" => "2026-12-25"}}}})
+      ctx.lv |> form("#page-editor") |> render_submit()
+
+      assert has_element?(
+               ctx.lv,
+               "#custom-field-bhe_hours-errors",
+               "2026-12-25: needs an opening and a closing time, or to be closed all day"
+             )
+    end
+
+    test "a special date's breaks are added, removed and kept by a save", ctx do
+      for {id, posted, read} <- special_places(ctx) do
+        special = "#custom-field-#{id}-special"
+        click(ctx.lv, "#{special}-add")
+        refute has_element?(ctx.lv, "#{special}-0-break-add")
+
+        entry = %{
+          "date" => "2026-12-31",
+          "opens" => "09:00",
+          "closes" => "17:00",
+          "break_from" => "12:00",
+          "break_to" => "12:30"
+        }
+
+        change(ctx.lv, posted.(%{"special" => %{"0" => entry}}))
+        click(ctx.lv, "#{special}-0-break-add")
+        click(ctx.lv, "#{special}-0-break-add")
+        assert has_element?(ctx.lv, "#{special}-0-break_3_from")
+        refute has_element?(ctx.lv, "#{special}-0-break-add")
+        click(ctx.lv, "#{special}-0-break-2-remove")
+
+        second = Map.merge(entry, %{"break_2_from" => "15:00", "break_2_to" => "15:15"})
+        change(ctx.lv, posted.(%{"special" => %{"0" => second}}))
+        assert read.(save(ctx))["special"] == [second]
+      end
+    end
+
+    test "a forged add or remove changes nothing", ctx do
+      for params <- [
+            %{"field" => "title"},
+            %{"field" => "bhe_places", "sub" => "city", "index" => "0"},
+            %{"field" => "bhe_places", "sub" => "hours", "index" => "9"}
+          ],
+          do: render_hook(ctx.lv, "hours_special_add", params)
+
+      for entry <- ["0", "-1", "x"],
+          do:
+            render_hook(ctx.lv, "hours_special_remove", %{
+              "field" => "bhe_hours",
+              "entry" => entry
+            })
+
+      assert save(ctx) == ctx.page.custom_fields
+    end
+  end
+
   test "a hooked type in a row or an item is asked by its address", ctx do
     for {id, address} <- [
           {"bhe_places-1-ref", "bhe_places/1/ref"},

@@ -22,7 +22,7 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
     assert week |> BusinessHours.clear_day("wed") |> Summary.line() ==
              "Mon–Tue 9–5, closed Wed, Thu–Fri 9–5, closed Sat–Sun"
 
-    assert Summary.line(hours(BusinessHours.days(), "08:30", "18:00")) == "every day 8:30–6"
+    assert Summary.line(hours(BusinessHours.days(), "08:30", "18:00")) == "Every day 8:30–6"
   end
 
   test "am and pm are left out only where nothing else can be meant" do
@@ -41,7 +41,7 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
           {"00:30", "14:00", "12:30 am–2 pm"},
           {"00:00", "00:00", "open all day"}
         ] do
-      assert Summary.line(hours(BusinessHours.days(), opens, closes)) == "every day " <> text
+      assert Summary.line(hours(BusinessHours.days(), opens, closes)) == "Every day " <> text
     end
   end
 
@@ -52,29 +52,29 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
       |> Map.merge(Map.new(BusinessHours.days(), &{"#{&1}_break_from", "12:00"}))
       |> Map.merge(Map.new(BusinessHours.days(), &{"#{&1}_break_to", "13:00"}))
 
-    assert Summary.line(value) == "every day 9–5 (closed 12–1 pm)"
-    assert Summary.line(%{"by_appointment" => true}) == "by appointment only"
+    assert Summary.line(value) == "Every day 9–5 (closed 12–1 pm)"
+    assert Summary.line(%{"by_appointment" => true}) == "By appointment only"
 
     assert value
            |> Map.merge(%{"by_appointment" => "true", "special" => [%{"date" => "2026-12-25"}]})
            |> Summary.line() ==
-             "every day 9–5 (closed 12–1 pm), by appointment only, 1 special date"
+             "Every day 9–5 (closed 12–1 pm), by appointment only, 1 special date"
   end
 
   test "a value half typed, empty or malformed" do
-    assert %{"mon_opens" => "09:00"} |> Summary.line() == "check Mon, closed Tue–Sun"
+    assert %{"mon_opens" => "09:00"} |> Summary.line() == "Check Mon, closed Tue–Sun"
 
     for empty <- [nil, "", [], %{}, %{"mon_opens" => "", "by_appointment" => "false"}],
         do: assert(Summary.line(empty) == nil)
 
-    assert Summary.line(%{"mon_opens" => 9, "special" => "x"}) == "check Mon, closed Tue–Sun"
+    assert Summary.line(%{"mon_opens" => 9, "special" => "x"}) == "Check Mon, closed Tue–Sun"
   end
 
   test "other languages use the 24-hour clock" do
     value = hours(@weekdays, "09:00", "17:00")
 
     Gettext.with_locale(KilnCMSWeb.Gettext, "fr", fn ->
-      assert Summary.line(value) == "lun.–ven. 09:00–17:00, fermé sam.–dim."
+      assert Summary.line(value) == "Lun.–ven. 09:00–17:00, fermé sam.–dim."
     end)
 
     Gettext.with_locale(KilnCMSWeb.Gettext, "es", fn ->

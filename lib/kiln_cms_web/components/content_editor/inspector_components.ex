@@ -1246,7 +1246,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       assigns
       |> assign(:parts, parts)
       |> assign(:summary, BusinessHours.Summary.line(assigns.value))
-      |> assign(:days, for(day <- BusinessHours.days(), do: hours_day(day, assigns.value, parts)))
+      |> assign(
+        :days,
+        for(
+          day <- BusinessHours.days(),
+          do: hours_day(day, assigns.value, parts, assigns.name, assigns.definition)
+        )
+      )
       |> assign(
         :target,
         assigns[:slider_target] || %{"phx-value-field" => assigns.definition.name}
@@ -1321,62 +1327,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               />
             </div>
           </div>
-          <div
-            :for={break <- day.breaks}
-            id={"#{cf_id(@definition)}-#{day.key}-break-#{break.number}"}
-            class="mt-2 grid grid-cols-2 gap-2 @lg:grid-cols-4"
-          >
-            <div class="col-span-2 flex items-center gap-2 @lg:self-end @lg:pb-1.5">
-              <span class="text-xs text-base-content/70">
-                {gettext("Break %{number}", number: break.number)}
-              </span>
-              <button
-                type="button"
-                id={"#{cf_id(@definition)}-#{day.key}-break-#{break.number}-remove"}
-                phx-click="hours_break_remove"
-                phx-value-day={day.key}
-                phx-value-break={break.number}
-                {@target}
-                aria-label={
-                  gettext("Remove break %{number} of %{day}", number: break.number, day: day.name)
-                }
-                title={gettext("Remove")}
-                class="-my-1.5 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
-              >
-                <.icon name="hero-x-mark" class="size-4" />
-              </button>
-            </div>
-            <div :for={{part, column} <- break.times}>
-              <label
-                for={cf_part_id(@definition, part)}
-                class="mb-0.5 block text-xs text-base-content/70"
-              >
-                {column}
-              </label>
-              <input
-                id={cf_part_id(@definition, part)}
-                type="time"
-                name={"#{@name}[#{part.key}]"}
-                value={composite_part_value(@value, part.key)}
-                aria-label={part.label}
-                aria-invalid={@errors != [] && "true"}
-                class="field-input px-2!"
-              />
-            </div>
-          </div>
-          <button
-            :if={day.next_break}
-            type="button"
-            id={"#{cf_id(@definition)}-#{day.key}-break-add"}
-            phx-click="hours_break_add"
-            phx-value-day={day.key}
-            phx-value-break={day.next_break}
-            {@target}
-            aria-label={gettext("Add a break: %{day}", day: day.name)}
-            class="btn btn-sm btn-ghost mt-2"
-          >
-            <.icon name="hero-plus" class="size-4" /> {gettext("Add a break")}
-          </button>
+          <.hours_breaks
+            id={"#{cf_id(@definition)}-#{day.key}"}
+            name={day.name}
+            breaks={day.breaks}
+            next={day.next_break}
+            target={Map.put(@target, "phx-value-day", day.key)}
+            errors={@errors}
+          />
         </div>
       </div>
       <div class="mt-2 flex flex-wrap gap-2">
@@ -1393,6 +1351,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {text}
         </button>
       </div>
+      <.hours_special
+        definition={@definition}
+        name={@name}
+        entries={BusinessHours.special(@value)}
+        errors={@errors}
+        target={@target}
+      />
       <div class="mt-2 space-y-2">
         <.composite_part
           :for={key <- ["by_appointment", "note"]}
@@ -1429,42 +1394,291 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     "rounded p-1 text-base-content/70 transition hover:bg-error/10 hover:text-error"
   end
 
-  defp hours_day(day, value, parts) do
-    state = BusinessHours.day_state(value, day)
-    [1 | further] = numbers = BusinessHours.break_numbers(value, day)
+  # A day's second and third break, each with its inputs and a way to take it
+  # out, and the button that adds one. Shared by a weekday and a special date.
+  attr :id, :string, required: true
+  attr :name, :string, required: true, doc: "what the day is called"
+  attr :breaks, :list, required: true
+  attr :next, :integer, required: true, doc: "the number the next break gets, or nil"
+  attr :target, :map, required: true
+  attr :errors, :list, required: true
+
+  defp hours_breaks(assigns) do
+    ~H"""
+    <div
+      :for={break <- @breaks}
+      id={"#{@id}-break-#{break.number}"}
+      class="mt-2 grid grid-cols-2 gap-2 @lg:grid-cols-4"
+    >
+      <div class="col-span-2 flex items-center gap-2 @lg:self-end @lg:pb-1.5">
+        <span class="text-xs text-base-content/70">
+          {gettext("Break %{number}", number: break.number)}
+        </span>
+        <button
+          type="button"
+          id={"#{@id}-break-#{break.number}-remove"}
+          phx-click="hours_break_remove"
+          phx-value-break={break.number}
+          {@target}
+          aria-label={gettext("Remove break %{number} of %{day}", number: break.number, day: @name)}
+          title={gettext("Remove")}
+          class="-my-1.5 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+        >
+          <.icon name="hero-x-mark" class="size-4" />
+        </button>
+      </div>
+      <div :for={input <- break.inputs}>
+        <label for={input.id} class="mb-0.5 block text-xs text-base-content/70">
+          {input.column}
+        </label>
+        <input
+          id={input.id}
+          type="time"
+          name={input.name}
+          value={input.value}
+          aria-label={input.label}
+          aria-invalid={@errors != [] && "true"}
+          class="field-input px-2!"
+        />
+      </div>
+    </div>
+    <button
+      :if={@next}
+      type="button"
+      id={"#{@id}-break-add"}
+      phx-click="hours_break_add"
+      phx-value-break={@next}
+      {@target}
+      aria-label={gettext("Add a break: %{day}", day: @name)}
+      class="btn btn-sm btn-ghost mt-2"
+    >
+      <.icon name="hero-plus" class="size-4" /> {gettext("Add a break")}
+    </button>
+    """
+  end
+
+  # The dates with hours of their own, under the week. An entry's inputs are
+  # named by its place in the list, `…[special][0][date]`, and its times are not
+  # drawn while it is closed all day (`CompositeParams` takes them off).
+  attr :definition, :map, required: true
+  attr :name, :string, required: true
+  attr :entries, :list, required: true
+  attr :errors, :list, required: true
+  attr :target, :map, required: true
+
+  defp hours_special(assigns) do
+    assigns =
+      assigns
+      |> assign(:id, "#{cf_id(assigns.definition)}-special")
+      |> assign(:full?, length(assigns.entries) >= BusinessHours.special_max())
+
+    ~H"""
+    <div id={@id} role="group" aria-labelledby={"#{@id}-title"} class="mt-4">
+      <p id={"#{@id}-title"} class="text-sm font-medium">{gettext("Special dates")}</p>
+      <p class="mb-1 text-xs text-base-content/70">
+        {gettext("Days with other hours, such as a public holiday. They replace the weekday's hours.")}
+      </p>
+      <div
+        :if={@entries != []}
+        class="divide-y divide-base-content/10 rounded-lg border border-base-content/10"
+      >
+        <div
+          :for={{entry, index} <- Enum.with_index(@entries)}
+          id={"#{@id}-#{index}"}
+          role="group"
+          aria-labelledby={"#{@id}-#{index}-name"}
+          class="space-y-2 p-2.5"
+        >
+          <div class="flex min-h-7 items-center gap-2">
+            <span id={"#{@id}-#{index}-name"} class="text-sm font-medium">
+              {gettext("Special date %{position}", position: index + 1)}
+            </span>
+            <span class="ml-auto text-xs text-base-content/70">
+              {hours_state(BusinessHours.special_state(entry))}
+            </span>
+            <button
+              type="button"
+              id={"#{@id}-#{index}-remove"}
+              phx-click="hours_special_remove"
+              phx-value-entry={index}
+              {@target}
+              aria-label={gettext("Remove special date %{position}", position: index + 1)}
+              title={gettext("Remove")}
+              class="-my-1.5 -mr-1 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+            >
+              <.icon name="hero-trash" class="size-4" />
+            </button>
+          </div>
+          <div class="grid grid-cols-1 items-end gap-2 @sm:grid-cols-2">
+            <.hours_special_input
+              id={"#{@id}-#{index}-date"}
+              type="date"
+              name={"#{@name}[special][#{index}][date]"}
+              label={gettext("Date")}
+              value={entry["date"]}
+              errors={@errors}
+            />
+            <label class="flex min-h-9 items-center gap-2 text-xs text-base-content/70">
+              <input
+                id={"#{@id}-#{index}-closed"}
+                type="checkbox"
+                name={"#{@name}[special][#{index}][closed]"}
+                value="true"
+                checked={composite_part_checked?(entry, "closed")}
+                class="size-4 rounded border border-base-content/30 accent-primary"
+              />
+              {gettext("Closed all day")}
+            </label>
+          </div>
+          <div :if={not composite_part_checked?(entry, "closed")}>
+            <div class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
+              <.hours_special_input
+                :for={{part, column} <- hours_columns()}
+                id={"#{@id}-#{index}-#{part}"}
+                type="time"
+                name={"#{@name}[special][#{index}][#{part}]"}
+                label={column}
+                value={entry[part]}
+                errors={@errors}
+              />
+            </div>
+            <.hours_breaks
+              id={"#{@id}-#{index}"}
+              name={gettext("Special date %{position}", position: index + 1)}
+              breaks={special_breaks(entry, "#{@id}-#{index}", "#{@name}[special][#{index}]")}
+              next={next_break(entry, nil)}
+              target={Map.put(@target, "phx-value-entry", index)}
+              errors={@errors}
+            />
+          </div>
+          <.hours_special_input
+            id={"#{@id}-#{index}-note"}
+            type="text"
+            name={"#{@name}[special][#{index}][note]"}
+            label={gettext("Note")}
+            value={entry["note"]}
+            errors={@errors}
+            maxlength={BusinessHours.note_max()}
+          />
+        </div>
+      </div>
+      <button
+        type="button"
+        id={"#{@id}-add"}
+        phx-click="hours_special_add"
+        {@target}
+        disabled={@full?}
+        class="btn btn-sm btn-default mt-2"
+      >
+        <.icon name="hero-plus" class="size-4" /> {gettext("Add a date")}
+      </button>
+      <p :if={@full?} class="mt-1 text-xs text-base-content/70">
+        {gettext("That's the most this field holds: %{max} dates.", max: BusinessHours.special_max())}
+      </p>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :type, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, required: true
+  attr :errors, :list, required: true
+  attr :maxlength, :integer, default: nil
+
+  defp hours_special_input(assigns) do
+    ~H"""
+    <div>
+      <label for={@id} class="mb-0.5 block text-xs text-base-content/70">{@label}</label>
+      <input
+        id={@id}
+        type={@type}
+        name={@name}
+        value={@value}
+        maxlength={@maxlength}
+        aria-invalid={@errors != [] && "true"}
+        class="field-input px-2!"
+      />
+    </div>
+    """
+  end
+
+  defp hours_day(day, value, parts, input_name, definition) do
+    [1 | further] = BusinessHours.break_numbers(value, day)
 
     %{
       key: day,
       name: BusinessHours.day_name(day),
-      state: state,
-      times:
-        hours_columns(parts, day, [
-          {"opens", gettext("Opens")},
-          {"closes", gettext("Closes")},
-          {"break_from", gettext("Break starts")},
-          {"break_to", gettext("Break ends")}
-        ]),
+      state: BusinessHours.day_state(value, day),
+      times: for({part, column} <- hours_columns(), do: {parts["#{day}_#{part}"], column}),
       breaks:
         for number <- further do
           %{
             number: number,
-            times:
-              hours_columns(parts, day, [
-                {"break_#{number}_from", gettext("Break starts")},
-                {"break_#{number}_to", gettext("Break ends")}
-              ])
+            inputs:
+              for {suffix, column} <- break_columns(number) do
+                part = Map.fetch!(parts, "#{day}_#{suffix}")
+
+                %{
+                  id: cf_part_id(definition, part),
+                  name: "#{input_name}[#{part.key}]",
+                  value: composite_part_value(value, part.key),
+                  label: part.label,
+                  column: column
+                }
+              end
           }
         end,
-      # A closed day has no break to add to; a day has three at most.
-      next_break: if(state != :closed and length(numbers) < 3, do: length(numbers) + 1)
+      next_break: next_break(value, day)
     }
   end
 
-  defp hours_columns(parts, day, columns),
-    do: for({part, column} <- columns, do: {Map.fetch!(parts, "#{day}_#{part}"), column})
+  defp special_breaks(entry, id, input_name) do
+    [1 | further] = BusinessHours.break_numbers(entry, nil)
+
+    for number <- further do
+      %{
+        number: number,
+        inputs:
+          for {part, column} <- break_columns(number) do
+            %{
+              id: "#{id}-#{part}",
+              name: "#{input_name}[#{part}]",
+              value: entry[part],
+              label: nil,
+              column: column
+            }
+          end
+      }
+    end
+  end
+
+  # A closed day has no break to add to; a day has three at most.
+  defp next_break(value, day) do
+    count = length(BusinessHours.break_numbers(value, day))
+    if BusinessHours.day_state(value, day) != :closed and count < 3, do: count + 1
+  end
+
+  defp hours_columns do
+    [
+      {"opens", gettext("Opens")},
+      {"closes", gettext("Closes")},
+      {"break_from", gettext("Break starts")},
+      {"break_to", gettext("Break ends")}
+    ]
+  end
+
+  defp break_columns(number) do
+    [
+      {"break_#{number}_from", gettext("Break starts")},
+      {"break_#{number}_to", gettext("Break ends")}
+    ]
+  end
 
   # A context of their own: elsewhere "Open" is a verb and "Closed" a list of
   # things, which other languages word differently.
+  defp hours_state(:blank), do: nil
   defp hours_state(:closed), do: pgettext("business hours", "Closed")
   defp hours_state(:open), do: pgettext("business hours", "Open")
   defp hours_state(:overnight), do: gettext("Closes the next day")

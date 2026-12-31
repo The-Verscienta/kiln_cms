@@ -16,7 +16,11 @@ carries the reasoning.
 
 <a id="business-hours"></a>
 
-- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and one break, a "by appointment only" mark and a note. The editor says what each day's times come to (*Closed*, *Closes the next day*), copies Monday to the weekdays or the whole week, and clears a day. The value is one flat object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with no time zone. See [Business hours fields](../extending-content.md#business-hours-fields).
+- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and up to three breaks, special dates such as public holidays, a "by appointment only" mark and a note. The editor reads the week back as one line (*Mon–Fri 9–5, closed Sat–Sun*), says what each day's times come to, copies Monday to the weekdays or the whole week, and clears a day. The value is one object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with no time zone. See [Business hours fields](../extending-content.md#business-hours-fields).
+
+<a id="business-hours-json-ld"></a>
+
+- **Opening hours in structured data.** Public business hours are published as schema.org `Place` nodes with `openingHoursSpecification`, breaks and special dates included, on Kiln's pages and in the `json_ld` artifact. A location in a repeating group needs a text field called `name`, `title`, `location_name` or `location` to be named by. See [Business hours fields](../extending-content.md#business-hours-fields).
 
 <a id="composite-sub-fields"></a>
 

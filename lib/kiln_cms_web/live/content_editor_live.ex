@@ -3878,24 +3878,46 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("hours_clear", %{"day" => day} = params, socket) when is_binary(day),
     do: {:noreply, put_hours(socket, slider_target(params), {:clear, day})}
 
-  # A blank break to type in, or one of a day's further breaks taken away. An
+  # A blank break to type in, or one of a day's further breaks taken away: a
+  # weekday's (`day`) or a special date's (`entry`, its place in the list). An
   # added one is asked for by the number it gets, so a second click sent before
   # the first was answered adds nothing.
-  def handle_event("hours_break_add", %{"day" => day, "break" => number} = params, socket)
-      when is_binary(day) and number in ["2", "3"] do
+  def handle_event("hours_break_add", %{"break" => number} = params, socket)
+      when number in ["2", "3"] do
     target = slider_target(params)
 
-    {:noreply,
-     socket
-     |> put_hours(target, {:add_break, day, String.to_integer(number)})
-     |> focus_hours_part(target, "#{day}_break_#{number}_from")}
+    case hours_day(params) do
+      :error ->
+        {:noreply, socket}
+
+      day ->
+        part =
+          case day do
+            {:special, index} -> "special-#{index}-break_#{number}_from"
+            day -> "#{day}_break_#{number}_from"
+          end
+
+        {:noreply,
+         socket
+         |> put_hours(target, {:add_break, day, String.to_integer(number)})
+         |> focus_hours_part(target, part)}
+    end
   end
 
-  def handle_event("hours_break_remove", %{"day" => day, "break" => number} = params, socket)
-      when is_binary(day) and number in ["2", "3"] do
-    op = {:remove_break, day, String.to_integer(number)}
+  def handle_event("hours_break_remove", %{"break" => number} = params, socket)
+      when number in ["2", "3"] do
+    op = {:remove_break, hours_day(params), String.to_integer(number)}
     {:noreply, put_hours(socket, slider_target(params), op)}
   end
+
+  # Its special dates, one more or one less. `entry` is a place in that list;
+  # `index`, where there is one, is still the group row the field is in.
+  def handle_event("hours_special_add", params, socket),
+    do: {:noreply, put_hours(socket, slider_target(params), :add_special)}
+
+  def handle_event("hours_special_remove", %{"entry" => entry} = params, socket)
+      when is_binary(entry),
+      do: {:noreply, put_hours(socket, slider_target(params), {:remove_special, entry})}
 
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
@@ -5888,18 +5910,52 @@ defmodule KilnCMSWeb.ContentEditorLive do
       else: :error
   end
 
-  defp hours_value(now, {:add_break, day, number}) do
-    if day in BusinessHours.days() and BusinessHours.day_state(now, day) != :closed and
-         length(BusinessHours.break_numbers(now, day)) == number - 1,
-       do: {:ok, BusinessHours.add_break(now, day)},
+  defp hours_value(now, :add_special), do: BusinessHours.add_special(now)
+
+  defp hours_value(now, {:remove_special, entry}) do
+    case Integer.parse(entry) do
+      {index, ""} -> BusinessHours.remove_special(now, index)
+      _other -> :error
+    end
+  end
+
+  # A special date holds one day's times, under keys with no day in them.
+  defp hours_value(now, {op, {:special, index}, number}) do
+    with %{} = entry <- now |> BusinessHours.special() |> Enum.at(index),
+         {:ok, entry} <- change_break(entry, nil, op, number) do
+      BusinessHours.update_special(now, index, fn _old -> entry end)
+    else
+      _no_such_entry -> :error
+    end
+  end
+
+  defp hours_value(now, {op, day, number}) when op in [:add_break, :remove_break] do
+    if day in BusinessHours.days(), do: change_break(now, day, op, number), else: :error
+  end
+
+  defp change_break(value, day, :add_break, number) do
+    if BusinessHours.day_state(value, day) != :closed and
+         length(BusinessHours.break_numbers(value, day)) == number - 1,
+       do: {:ok, BusinessHours.add_break(value, day)},
        else: :error
   end
 
-  defp hours_value(now, {:remove_break, day, number}) do
-    if day in BusinessHours.days() and number in BusinessHours.break_numbers(now, day),
-      do: {:ok, BusinessHours.remove_break(now, day, number)},
+  defp change_break(value, day, :remove_break, number) do
+    if number in BusinessHours.break_numbers(value, day),
+      do: {:ok, BusinessHours.remove_break(value, day, number)},
       else: :error
   end
+
+  # Whose break an event is about.
+  defp hours_day(%{"entry" => entry}) when is_binary(entry) do
+    case Integer.parse(entry) do
+      {index, ""} when index >= 0 -> {:special, index}
+      _other -> :error
+    end
+  end
+
+  defp hours_day(%{"day" => day}) when is_binary(day), do: day
+  defp hours_day(_params), do: :error
 
   # The caret in a business hours input, by the id it has on the page
   # (`InspectorComponents.group_cell_input/1`); an id that is not there does
@@ -6256,12 +6312,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # every blank row (`ApplyCustomFields`) — so a row added a moment ago, and
   # not typed into yet, would vanish. Each repeating group that posted a
   # blank row has its rows validated back onto the rebuilt form, which is
-  # the same value the save just stored, plus the rows on screen. So has a
-  # field with a blank break in its business hours (`CompositeParams.pending/2`).
+  # the same value the save just stored, plus the rows on screen. So is a
+  # business hours field whose breaks or special dates the save dropped or put
+  # in order (`CompositeParams.pending/2`).
   defp keep_blank_group_rows(socket, previous_form) do
     params = AshPhoenix.Form.params(previous_form)
     definitions = socket.assigns.field_definitions
 
+    # A field two of these name is the same posted value in each.
     pending =
       params
       |> GroupRows.pending(definitions)

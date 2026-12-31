@@ -885,8 +885,8 @@ msgstr "%{count} slugs seraient modifiés (%{pinned} définis manuellement ignor
 #, elixir-autogen, elixir-format
 msgid "%{count} special date"
 msgid_plural "%{count} special dates"
-msgstr[0] "%{count} date spéciale"
-msgstr[1] "%{count} dates spéciales"
+msgstr[0] "%{count} date particulière"
+msgstr[1] "%{count} dates particulières"
 
 #: lib/kiln_cms_web/live/funnel_live.ex
 #, elixir-autogen, elixir-format
@@ -1093,6 +1093,16 @@ msgstr "%{days} %{times}"
 #, elixir-autogen, elixir-format
 msgid "%{days} %{times} (closed %{breaks})"
 msgstr "%{days} %{times} (fermé %{breaks})"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day} break %{number} ends"
+msgstr "%{day} : fin de la pause %{number}"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day} break %{number} starts"
+msgstr "%{day} : début de la pause %{number}"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
@@ -3877,11 +3887,26 @@ msgstr "Ajouter un bloc (hors d’un champ de saisie)"
 msgid "Add a block here"
 msgstr "Ajouter un bloc ici"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a break"
+msgstr "Ajouter une pause"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a break: %{day}"
+msgstr "Ajouter une pause : %{day}"
+
 #: lib/kiln_cms_web/components/conditions_builder_components.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Add a condition"
 msgstr "Ajouter une condition"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a date"
+msgstr "Ajouter une date"
 
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
@@ -6605,6 +6630,11 @@ msgstr "La vérification des mots de passe divulgués est désactivée pour cett
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
+msgid "Break %{number}"
+msgstr "Pause %{number}"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
 msgid "Break ends"
 msgstr "Fin de la pause"
 
@@ -7898,6 +7928,11 @@ msgstr "Fermé"
 #, elixir-autogen, elixir-format
 msgid "Closed (collapsed)"
 msgstr "Fermée (repliée)"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Closed all day"
+msgstr "Fermé toute la journée"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
@@ -10150,6 +10185,7 @@ msgid "Database daily, files weekly"
 msgstr "Base de données quotidienne, fichiers hebdomadaire"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Date"
@@ -10194,6 +10230,11 @@ msgstr "Jours en vigueur"
 #, elixir-autogen, elixir-format
 msgid "Days until a date"
 msgstr "Jours avant une date"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Days with other hours, such as a public holiday. They replace the weekday's hours."
+msgstr "Jours avec d'autres horaires, comme un jour férié. Ils remplacent les horaires de ce jour de la semaine."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -13908,15 +13949,15 @@ msgstr "Pour chaque type de contenu, les champs que les membres ayant ce rôle p
 msgid "For each content type, which fields this member may change on existing documents. Only these fields replaces their custom role's grant for that type, and No fields overrides it. Creating documents and workflow steps are not affected, and any grant on a type also refuses restoring an old version of it."
 msgstr "Pour chaque type de contenu, les champs que ce membre peut modifier sur les documents existants. Seulement ces champs remplace l'autorisation de son rôle personnalisé pour ce type, et Aucun champ la supplante. La création de documents et les étapes du flux de travail ne sont pas concernées, et toute autorisation sur un type refuse aussi la restauration d'une ancienne version de celui-ci."
 
-#: lib/kiln_cms/cms/field_types/business_hours.ex
-#, elixir-autogen, elixir-format
-msgid "For example: closed on public holidays."
-msgstr "Par exemple : fermé les jours fériés."
-
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "For example: dose corrected to match the cited source"
 msgstr "Par exemple : dose corrigée selon la source citée"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "For example: ring the bell for the first floor."
+msgstr "Par exemple : sonnez pour le premier étage."
 
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
@@ -20384,6 +20425,7 @@ msgstr "Notable"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #: lib/kiln_cms_web/components/block_discussion_components.ex
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/governance_live.ex
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
@@ -21651,8 +21693,8 @@ msgstr "Ouvert sur un autre site"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "Opening and closing times for each day of the week, with a break, a note and a by-appointment mark. For a shop, an office or a clinic, or for each location in a repeating group. Cannot be filtered or sorted."
-msgstr "Heures d'ouverture et de fermeture de chaque jour de la semaine, avec une pause, une note et la mention sur rendez-vous. Pour un magasin, un bureau ou une clinique, ou pour chaque lieu d'un groupe répétable. Ne peut être ni filtré ni trié."
+msgid "Opening and closing times for each day of the week, with breaks, special dates such as public holidays, a note and a by-appointment mark. For a shop, an office or a clinic, or for each location in a repeating group. Cannot be filtered or sorted."
+msgstr "Heures d'ouverture et de fermeture de chaque jour de la semaine, avec des pauses, des dates particulières comme les jours fériés, une note et une mention « sur rendez-vous ». Pour un magasin, un bureau ou une clinique, ou pour chaque lieu d'un groupe répétable. Ne peut être ni filtré ni trié."
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -24386,6 +24428,11 @@ msgstr "Retirer %{title}"
 msgid "Remove block"
 msgstr "Supprimer le bloc"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Remove break %{number} of %{day}"
+msgstr "Supprimer la pause %{number} : %{day}"
+
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
 msgid "Remove column"
@@ -24465,6 +24512,11 @@ msgstr "Supprimer la planification"
 #, elixir-autogen, elixir-format
 msgid "Remove security.txt"
 msgstr "Supprimer security.txt"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Remove special date %{position}"
+msgstr "Retirer la date particulière %{position}"
 
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -28664,6 +28716,16 @@ msgstr "Mots-clés indésirables enregistrés."
 msgid "Spam keywords, one per line"
 msgstr "Mots-clés indésirables, un par ligne"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Special date %{position}"
+msgstr "Date particulière %{position}"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Special dates"
+msgstr "Dates particulières"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Splits the form into steps, answered one at a time."
@@ -30407,6 +30469,11 @@ msgstr[1] "C’est le maximum pour ce champ — %{count} lignes."
 #, elixir-autogen, elixir-format
 msgid "That's the most this field holds."
 msgstr "C'est le maximum que ce champ accepte."
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "That's the most this field holds: %{max} dates."
+msgstr "C'est le maximum pour ce champ : %{max} dates."
 
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
 #, elixir-autogen, elixir-format

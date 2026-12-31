@@ -25,11 +25,17 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   def line(value) when is_map(value) and not is_struct(value) do
     case days(value) ++ extras(value) do
       [] -> nil
-      parts -> Enum.join(parts, ", ")
+      parts -> parts |> Enum.join(", ") |> capitalize()
     end
   end
 
   def line(_value), do: nil
+
+  # `String.capitalize/1` would lower the rest, day names included.
+  defp capitalize(line) do
+    {first, rest} = String.split_at(line, 1)
+    String.upcase(first) <> rest
+  end
 
   defp days(value) do
     hours = Enum.map(BusinessHours.days(), &{&1, day_hours(value, &1)})

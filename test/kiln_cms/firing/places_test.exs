@@ -111,6 +111,33 @@ defmodule KilnCMS.Firing.PlacesTest do
     assert fired(page) == [place]
   end
 
+  test "breaks and a holiday, saved as the editor saves them, reach the page",
+       %{conn: conn, admin: admin} do
+    field!(admin, "hours", :business_hours)
+
+    hours =
+      Map.merge(@hours, %{
+        "mon_break_from" => "15:00",
+        "mon_break_to" => "15:30",
+        "mon_break_2_from" => "12:00",
+        "mon_break_2_to" => "13:00",
+        "special" => [%{"date" => "2999-12-25", "closed" => "true"}]
+      })
+
+    {_json, [place]} = served(conn, page!(admin, %{"hours" => hours}))
+
+    periods =
+      for %{"opens" => opens, "closes" => closes} = period <- place["openingHoursSpecification"],
+          do: {period["validFrom"], opens, closes}
+
+    assert periods == [
+             {nil, "09:00", "12:00"},
+             {nil, "13:00", "15:00"},
+             {nil, "15:30", "17:00"},
+             {"2999-12-25", "00:00", "00:00"}
+           ]
+  end
+
   test "each named row of a group and item of a flexible field is a place",
        %{conn: conn, admin: admin} do
     group = field!(admin, "locations", :group, %{multiple: true})
