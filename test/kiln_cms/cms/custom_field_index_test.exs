@@ -26,7 +26,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
   # rows, 0.05% of the table.
   @distinct 2_000
 
-  # The setup writes @rows rows into each of two indexed tables, then merges
+  # The setup writes @rows rows into each indexed table under test, then merges
   # the GIN pending lists and analyzes. Under load from another suite on the
   # same host, these statements can take longer than the repo's default 15 s
   # query `:timeout` (#2334: the `entries` INSERT was cut off at 15 s while
@@ -84,11 +84,33 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
   end
 
   describe "plans on a realistic table" do
-    setup do
+    setup %{tables: tables} do
       admin = admin()
       org_id = KilnCMS.Accounts.default_org_id()
       org = Ecto.UUID.dump!(org_id)
 
+      # Keep the full cardinality and a fresh transaction for each plan,
+      # but don't build an unrelated 20,000-row table for single-source reads.
+      if :pages in tables, do: seed_pages!(admin, org)
+      type = if :entries in tables, do: seed_entries!(admin, org)
+
+      %{admin: admin, org_id: org_id, type: type}
+    end
+
+    # Statistics for the rows just written, so the planner costs the table it
+    # has rather than the near-empty one it last sampled. Its `pg_statistic`
+    # rows roll back with the sandbox.
+    #
+    # A GIN index takes new rows into a pending list first (`fastupdate`),
+    # and the planner costs every scan of it by that list's size. Rows that
+    # earlier tests inserted and rolled back stay in the list until a vacuum
+    # merges it, so its size, and with it the `in` plan, depended on what
+    # ran before this module (#2333 CI: a Bitmap Index Scan on
+    # entries_unique_slug_index won). Merge it now so the plan is costed on
+    # this table alone. `type_definitions` is the other side of the entries
+    # join; analyze it too rather than plan against whatever autovacuum
+    # last sampled.
+    defp seed_pages!(admin, org) do
       # Fields hold an integer (`price`), a string (`color`) and a multiple
       # select (`tags`); every one takes @distinct values over @rows rows.
       Repo.query!(
@@ -122,6 +144,14 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
         actor: admin
       )
 
+      Repo.query!("SELECT gin_clean_pending_list('pages_custom_fields_gin_index')", [],
+        timeout: @seed_timeout
+      )
+
+      Repo.query!("ANALYZE pages", [], timeout: @seed_timeout)
+    end
+
+    defp seed_entries!(admin, org) do
       type =
         CMS.create_type_definition!(
           %{name: "cfi#{System.unique_integer([:positive])}", label: "Dyn"},
@@ -159,32 +189,14 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
         timeout: @seed_timeout
       )
 
-      # Statistics for the rows just written, so the planner costs the table it
-      # has rather than the near-empty one it last sampled. Its `pg_statistic`
-      # rows roll back with the sandbox.
-      #
-      # A GIN index takes new rows into a pending list first (`fastupdate`),
-      # and the planner costs every scan of it by that list's size. Rows that
-      # earlier tests inserted and rolled back stay in the list until a vacuum
-      # merges it, so its size, and with it the `in` plan, depended on what
-      # ran before this module (#2333 CI: a Bitmap Index Scan on
-      # entries_unique_slug_index won). Merge it now so the plan is costed on
-      # this table alone. `type_definitions` is the other side of the entries
-      # join; analyze it too rather than plan against whatever autovacuum
-      # last sampled.
-      Repo.query!("SELECT gin_clean_pending_list('pages_custom_fields_gin_index')", [],
-        timeout: @seed_timeout
-      )
-
       Repo.query!("SELECT gin_clean_pending_list('entries_custom_fields_gin_index')", [],
         timeout: @seed_timeout
       )
 
-      Repo.query!("ANALYZE pages", [], timeout: @seed_timeout)
       Repo.query!("ANALYZE entries", [], timeout: @seed_timeout)
       Repo.query!("ANALYZE type_definitions", [], timeout: @seed_timeout)
 
-      %{admin: admin, org_id: org_id, type: type}
+      type
     end
 
     defp read_page(filter, admin) do
@@ -232,6 +244,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       refute plan =~ "Seq Scan on #{source}", plan
     end
 
+    @tag tables: [:pages]
     test "page equality", %{admin: admin} do
       assert_indexed(
         "pages",
@@ -246,6 +259,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:pages]
     test "page in", %{admin: admin} do
       assert_indexed(
         "pages",
@@ -255,6 +269,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:pages]
     test "page list-has", %{admin: admin} do
       assert_indexed(
         "pages",
@@ -263,6 +278,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:entries]
     test "entry equality", %{admin: admin, type: type} do
       assert_indexed(
         "entries",
@@ -271,6 +287,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:entries]
     test "entry in", %{admin: admin, type: type} do
       assert_indexed(
         "entries",
@@ -280,6 +297,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:entries]
     test "entry list-has", %{admin: admin, type: type} do
       assert_indexed(
         "entries",
@@ -288,6 +306,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       )
     end
 
+    @tag tables: [:pages, :entries]
     test "the answers are the rows the filter names", %{admin: admin, type: type} do
       pages = CMS.list_pages!(%{custom_filter: %{"price" => "7"}}, actor: admin)
       assert length(pages) == div(@rows, @distinct)
@@ -307,6 +326,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       assert length(in_pages) == 2 * div(@rows, @distinct)
     end
 
+    @tag tables: [:pages]
     test "the public JSON:API path is planned through it", %{conn: conn} do
       fun = fn ->
         conn
@@ -321,6 +341,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       assert_indexed("pages", fun, "pages_custom_fields_gin_index")
     end
 
+    @tag tables: [:pages]
     test "range stays unindexed, as documented", %{admin: admin} do
       {sql, params} =
         capture_query(
@@ -332,6 +353,7 @@ defmodule KilnCMS.CMS.CustomFieldIndexTest do
       refute explain(sql, params) =~ "pages_custom_fields_gin_index"
     end
 
+    @tag tables: [:pages]
     test "a tenant-scoped read returns no other tenant's rows", %{admin: admin, org_id: org_id} do
       other =
         Ash.Seed.seed!(KilnCMS.Accounts.Organization, %{

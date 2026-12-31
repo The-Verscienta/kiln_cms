@@ -14,9 +14,9 @@ defmodule KilnCMS.Scripts.UpgradePolicyOverlayTest do
   where a release has its `lib/`. The image build runs the same command
   against the real release (`Dockerfile`).
 
-  `async: false`: it spawns processes; nothing global is touched.
+  Each release has a private working directory for the child VM.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   @script Path.expand("../../rel/overlays/bin/upgrade-policy", __DIR__)
   @selftest Path.expand("../../rel/overlays/share/upgrade-policy/selftest.json", __DIR__)
@@ -36,11 +36,15 @@ defmodule KilnCMS.Scripts.UpgradePolicyOverlayTest do
 
   setup do
     release =
-      Path.join(System.tmp_dir!(), "kiln_upgrade_policy_#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "kiln_upgrade_policy_#{System.pid()}_#{System.unique_integer([:positive])}"
+      )
 
     on_exit(fn -> File.rm_rf!(release) end)
 
-    for dir <- ["bin", "lib", "releases/0.0.0"], do: File.mkdir_p!(Path.join(release, dir))
+    for dir <- ["bin", "lib", "releases/0.0.0", "work"],
+        do: File.mkdir_p!(Path.join(release, dir))
 
     File.ln_s!(@erts, Path.join(release, Path.basename(@erts)))
     File.cp!(@boot, Path.join(release, "releases/0.0.0/start_clean.boot"))
@@ -72,7 +76,7 @@ defmodule KilnCMS.Scripts.UpgradePolicyOverlayTest do
         ["-c", ~s(exec env -i "$@" < "$INPUT" 2> "$STDERR"), "sh"] ++
           assignments ++ [ctx.script | args],
         env: [{"INPUT", input_file}, {"STDERR", stderr_file}],
-        cd: System.tmp_dir!()
+        cd: Path.join(ctx.release, "work")
       )
 
     {code, stdout, File.read!(stderr_file)}
@@ -211,7 +215,7 @@ defmodule KilnCMS.Scripts.UpgradePolicyOverlayTest do
       System.cmd(
         "sh",
         ["-c", wrapper, "sh", ctx.script, input_file, stderr_file, status_file],
-        cd: System.tmp_dir!()
+        cd: Path.join(ctx.release, "work")
       )
 
     assert String.trim(File.read!(status_file)) == "70"
@@ -231,7 +235,7 @@ defmodule KilnCMS.Scripts.UpgradePolicyOverlayTest do
     assert {2, _stdout, ""} = run(ctx, ["decide"], "{")
     # The harness's own two files, and nothing of the VM's: no crash dump.
     assert Enum.sort(File.ls!(ctx.release)) -- before == ["input.json", "stderr"]
-    refute File.exists?(Path.join(System.tmp_dir!(), "erl_crash.dump"))
+    refute File.exists?(Path.join(ctx.release, "work/erl_crash.dump"))
   end
 
   test "with standard output closed it exits as a crash, not as unusable input", ctx do

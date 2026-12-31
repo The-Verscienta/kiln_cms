@@ -147,6 +147,29 @@ defmodule KilnCMS.Collab.FieldLockTest do
       assert map_size(locks) == 1
     end
 
+    test "acquire retries when the registered process exits during the call", %{topic: topic} do
+      caller = self()
+
+      # Hold the name until the call arrives, then exit normally without
+      # answering. This forces the shutdown race without a timing window.
+      retiring =
+        Task.async(fn ->
+          {:ok, _} = Registry.register(FieldLock.registry(), topic, nil)
+          send(caller, {:registered, topic})
+
+          receive do
+            {:"$gen_call", _from, {:acquire, "title", @alice, ^caller}} ->
+              Registry.unregister(FieldLock.registry(), topic)
+          end
+        end)
+
+      assert_receive {:registered, ^topic}, 2_000
+      assert :ok = FieldLock.acquire(topic, "title", @alice, self())
+      assert :ok = Task.await(retiring)
+      assert %{"title" => %{user_id: "alice"}} = FieldLock.locks(topic)
+      assert :ok = FieldLock.release(topic, "title", self())
+    end
+
     test "the process stops once every field is free and nobody waits", %{topic: topic} do
       assert :ok = FieldLock.acquire(topic, "title", @alice, self())
       [{pid, _}] = Registry.lookup(FieldLock.registry(), topic)
