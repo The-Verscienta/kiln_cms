@@ -20,8 +20,9 @@ defmodule KilnCMSWeb.ProvenanceController do
   - `GET /api/provenance/verify/:type/:slug?surface=json` (#1929) — the
     served artifact checked against the manifest stored when it was fired:
     `verified`, `tampered`, `unsigned` (nothing was signed) or `unverifiable`
-    (signed with a key this instance no longer holds or has revoked, or, with
-    both signatures required, without an ML-DSA-65 signature it can check;
+    (signed with a key this instance no longer holds or has revoked; or, with
+    both signatures required, without an ML-DSA-65 signature it can check; or
+    signed for another document or surface;
     `reason` says which). Anonymous and cacheable, and it answers for every
     published document, signed or not.
 
@@ -105,7 +106,7 @@ defmodule KilnCMSWeb.ProvenanceController do
 
   def status(conn, params) do
     with_artifact(conn, params, fn record, artifact ->
-      {status, result} = Provenance.verdict(artifact)
+      {status, result} = Provenance.verdict(artifact, record)
       manifest = artifact.manifest || %{}
 
       conn
@@ -123,7 +124,9 @@ defmodule KilnCMSWeb.ProvenanceController do
         # (a key this instance does not hold), "revoked_key" (one it no
         # longer trusts), or with both signatures required
         # "signature_required" (there is no ML-DSA-65 one) or
-        # "signature_not_checked" (this server can't check it). `null` when the
+        # "signature_not_checked" (this server can't check it), or
+        # "other_document" (its manifest was made for another document or
+        # surface). `null` when the type's name or the
         # keys could not be read just now, and for every other status.
         "reason" => result && result["reason"],
         "unaltered" => result && result["unaltered"],
@@ -136,7 +139,10 @@ defmodule KilnCMSWeb.ProvenanceController do
     end)
   end
 
-  # Keys that can't be read just now may be readable for the next caller.
+  # A key or a type name that can't be read just now may be readable for the next
+  # caller.
+  defp status_cache_control(%{"reason" => nil}), do: "no-store"
+
   defp status_cache_control(%{"signatures" => signatures}) do
     if Enum.any?(signatures, &(&1["result"] == "key_unavailable")),
       do: "no-store",
@@ -149,8 +155,8 @@ defmodule KilnCMSWeb.ProvenanceController do
   defp signing_key_id(_none), do: nil
 
   def verify(conn, params) do
-    with_artifact(conn, params, fn _record, artifact ->
-      {status, result} = Provenance.verdict(artifact)
+    with_artifact(conn, params, fn record, artifact ->
+      {status, result} = Provenance.verdict(artifact, record)
       manifest = artifact.manifest || %{}
 
       json(conn, %{

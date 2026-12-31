@@ -369,6 +369,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
     socket
     |> assign(:settings, settings)
     |> assign(:selected_provider, settings.dkim_key_provider)
+    |> assign(:key_status, Mail.KeySource.status(settings))
     |> assign(:records, DnsCheck.expected_records(settings))
     |> assign(:results, settings.verification_results || %{})
   end
@@ -448,6 +449,38 @@ defmodule KilnCMSWeb.MailSettingsLive do
         "Zero-ops default: generate a key right here. Encrypted with a key derived from SECRET_KEY_BASE — rotate that secret only as the secrets rotation guide describes, or the key is lost."
       )
 
+  # A file or a variable signs mail as it is, so it is only said when it should sign
+  # content.
+  defp key_notice(:undecryptable, _settings),
+    do:
+      gettext(
+        "The stored key can't be decrypted, so mail goes out unsigned. SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key and publish the new DNS record."
+      )
+
+  defp key_notice(:unconfirmed, %{dkim_key_provider: :database}),
+    do:
+      gettext(
+        "Kiln can't confirm that it stored this key. A key from version 1.19.0 or earlier has to be replaced once. Otherwise its row was changed outside Kiln. Once every server runs the new version, rotate the key and publish the new DNS record. To keep the key instead, accept it on the server (KilnCMS.Release.trust_dkim_key). Until then, mail is still signed with it, and content is not."
+      )
+
+  # Kiln takes the seal away when it saves another source, so one that is there and says
+  # something else is a changed row, or a lost SECRET_KEY_BASE.
+  defp key_notice(:unconfirmed, %{sealed_dkim_source: seal}) when not is_nil(seal),
+    do:
+      gettext(
+        "The source below isn't the one that was accepted, or SECRET_KEY_BASE has changed since. Check it before you publish the DNS record. If it isn't the one you set, the row was changed outside Kiln. Mail is signed with it, and content is not."
+      )
+
+  defp key_notice(:unconfirmed, _env_or_file) do
+    if Keys.content_signed_with_mail_key?(),
+      do:
+        gettext(
+          "Content is set to be signed with this key, and isn't until you accept the key on the server (KilnCMS.Release.trust_dkim_key). Mail is signed with it. If the source below isn't the one you set, its row was changed outside Kiln."
+        )
+  end
+
+  defp key_notice(_confirmed_or_none, _settings), do: nil
+
   defp pointer_value(%{dkim_key_provider: :env, dkim_key_provider_config: config}, :env),
     do: config["var"]
 
@@ -522,7 +555,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                 <div class="flex justify-between gap-4 sm:block">
                   <dt class="text-base-content/70">{gettext("DKIM signing")}</dt>
                   <dd class="font-medium">
-                    <%= if @settings.dkim_public_key do %>
+                    <%= if @key_status != :none do %>
                       {gettext("configured (selector %{selector})", selector: @settings.dkim_selector)}
                     <% else %>
                       {gettext("no key — mail goes out unsigned")}
@@ -539,6 +572,13 @@ defmodule KilnCMSWeb.MailSettingsLive do
 
             <section id="mail-dkim" class="space-y-4 scroll-mt-24">
               <h2 class="text-lg font-medium">{gettext("DKIM key")}</h2>
+              <p
+                :if={notice = key_notice(@key_status, @settings)}
+                id="mail-dkim-notice"
+                class="rounded border border-warning/40 bg-warning/10 p-3 text-sm"
+              >
+                {notice}
+              </p>
               <div class="space-y-2">
                 <label
                   :for={provider <- Keys.provider_names()}
@@ -557,7 +597,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     <span class="flex items-center gap-2 font-medium">
                       {provider_label(provider)}
                       <span
-                        :if={@settings.dkim_key_provider == provider and @settings.dkim_public_key}
+                        :if={@settings.dkim_key_provider == provider and @key_status != :none}
                         class="rounded bg-success/20 px-1.5 py-0.5 text-xs text-success"
                       >
                         {gettext("active")}
@@ -569,7 +609,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
               </div>
 
               <div :if={Keys.writable?(@selected_provider)} class="flex items-center gap-3">
-                <%= if @settings.dkim_key_provider == @selected_provider and @settings.dkim_public_key do %>
+                <%= if @settings.dkim_key_provider == @selected_provider and @key_status != :none do %>
                   <.button
                     type="button"
                     phx-click="rotate"

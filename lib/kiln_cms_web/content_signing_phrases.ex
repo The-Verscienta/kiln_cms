@@ -64,6 +64,14 @@ defmodule KilnCMSWeb.ContentSigningPhrases do
         "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
       )
 
+  @doc "What to do when the mail key is to sign content and Kiln can't confirm it."
+  @spec mail_key_unconfirmed() :: String.t()
+  def mail_key_unconfirmed,
+    do:
+      gettext(
+        "Content is set to be signed with the mail key, and Kiln refuses that key, so what it signed can't be verified either. The Mail page says what to do. Then re-fire existing content to sign it."
+      )
+
   @doc "Why a rotation or a deletion is refused (`KilnCMS.Provenance.Errors.SigningKeyRefused`)."
   @spec refusal(SigningKeyRefused.reason()) :: String.t()
   def refusal(:disabled),

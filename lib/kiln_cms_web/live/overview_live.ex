@@ -166,6 +166,12 @@ defmodule KilnCMSWeb.OverviewLive do
            )
          )}
 
+      {:error, :unconfirmed_mail_key} ->
+        {:noreply,
+         socket
+         |> assign_provenance_warning()
+         |> put_flash(:error, KilnCMSWeb.ContentSigningPhrases.mail_key_unconfirmed())}
+
       # The button is not rendered for a revoked key; an event that arrives
       # anyway is declined before anything is written.
       {:error, {:revoked_key_id, _key_id}} ->
@@ -657,7 +663,16 @@ defmodule KilnCMSWeb.OverviewLive do
               )}
             </span>
           <% end %>
-          <%= if not @provenance_undecryptable? and not @provenance_unverified? do %>
+          <%= if @provenance_mail_key? do %>
+            <span class="block text-sm font-medium">
+              {gettext("Published content is served unsigned: the mail signing key is refused.")}
+            </span>
+            <span id="overview-provenance-mail-key" class="block text-xs text-base-content/70">
+              {KilnCMSWeb.ContentSigningPhrases.mail_key_unconfirmed()}
+            </span>
+          <% end %>
+          <%= if not @provenance_undecryptable? and not @provenance_unverified? and
+                not @provenance_mail_key? do %>
             <span class="block text-sm font-medium">
               {gettext("Published content is served unsigned: there is no provenance signing key.")}
             </span>
@@ -671,7 +686,7 @@ defmodule KilnCMSWeb.OverviewLive do
             <button
               :if={
                 is_nil(@origin_refusal) and not @provenance_undecryptable? and
-                  not @provenance_unverified?
+                  not @provenance_unverified? and not @provenance_mail_key?
               }
               type="button"
               id="overview-provenance-generate"
@@ -1375,9 +1390,13 @@ defmodule KilnCMSWeb.OverviewLive do
       end
 
     socket
-    |> assign(:provenance_unsigned?, status in [:missing, :undecryptable, :unverified])
+    |> assign(
+      :provenance_unsigned?,
+      status in [:missing, :undecryptable, :unverified, :unconfirmed_mail_key]
+    )
     |> assign(:provenance_undecryptable?, status == :undecryptable)
     |> assign(:provenance_unverified?, status == :unverified)
+    |> assign(:provenance_mail_key?, status == :unconfirmed_mail_key)
     |> assign(:provenance_revoked_key, revoked_key)
     |> assign(
       :provenance_both_advice,

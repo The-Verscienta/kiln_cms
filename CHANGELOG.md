@@ -76,9 +76,54 @@ Every summary line below that was shortened links to its own entry there.
 - **Secondary text across the console was too faint in the light theme.**
   It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
   ([long form](docs/changelog/unreleased.md#console-muted-text))
+
+## [1.19.1] - 2026-12-30
+
+Long form: [docs/changelog/v1.19.1.md](docs/changelog/v1.19.1.md) —
+the 1.19.1 entries as they were written when each change merged.
+Every summary line below that was shortened links to its own entry there.
+
+### Upgrade notes
+
+- **With `signing_key: :dkim`, save `GET /api/provenance/public-key` outside the database before you upgrade. With several sites, set `KILN_CONSOLE_HOST` before you rotate the mail key.**
+  The first answers `503` until that key is settled, and without the second it can't be rotated. Don't hold the upgrade back for the host.
+  ([long form](docs/changelog/v1.19.1.md#before-1-19-1-upgrade))
+
+- **If Kiln stores your mail signing key, rotate it on `/editor/mail` once every node runs this release, publish the new DNS record, and delete the old one after a few days.**
+  With `signing_key: :dkim`, wherever the key is kept, content is served unsigned until you rotate the key, or accept it after comparing its id with your DNS record or an older copy. Retire or revoke the old key.
+  ([long form](docs/changelog/v1.19.1.md#mail-key-settle-upgrade))
+
+- **Then fire everything again, so that each content signature names its own page, and purge `/api/provenance/*` at your CDN.**
+  `mix kiln.refire_all`, or `KilnCMS.Firing.Sweep.run()`. Coming from a release before 1.19.0, first run `KilnCMS.Provenance.GenerateMlDsaKeyWorker.perform(%Oban.Job{})` on the server, or content gets one signature instead of two.
+  ([long form](docs/changelog/v1.19.1.md#manifest-fire-again-upgrade))
+
+- **With several sites and no `KILN_CONSOLE_HOST`, *Export my data* covers only the site it is downloaded on.**
+  Set `KILN_CONSOLE_HOST` to offer the whole file, or make it on the server.
+  ([long form](docs/changelog/v1.19.1.md#export-one-site-upgrade))
+
+- **To go back to 1.19.0, change the image only, and leave the migrations in place.**
+  1.19.0 can't read a stored mail key generated or accepted on this release. Mail, and content signed with that key, is unsigned until you upgrade again.
+  ([long form](docs/changelog/v1.19.1.md#roll-back-1-19-1-upgrade))
+
+### Fixed
+
 - **A cron backup beside a malformed checksum file was shown as good, although `restore.sh` refuses it.**
   History now shows it as Failed, "malformed checksum sidecar", including ones already imported, and retention keeps an older good backup. If your own script writes paths into the `.sha256` files, that is every backup.
-  ([#4099](https://github.com/The-Verscienta/kiln_cms/issues/4099) · [long form](docs/changelog/unreleased.md#backup-malformed-sidecar))
+  ([#4099](https://github.com/The-Verscienta/kiln_cms/issues/4099) · [long form](docs/changelog/v1.19.1.md#backup-malformed-sidecar))
+
+### Security
+
+- **Someone who could write to the database could take the stored mail signing key, or choose the key that content is signed with.**
+  Affects 0.5.0 up to 1.19.0.
+  ([GHSA-h2jc-x98f-fpx8](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-h2jc-x98f-fpx8) · [long form](docs/changelog/v1.19.1.md#mail-key-sealed))
+
+- **A signature copied from one page to another in the database was still reported as `verified`.**
+  Affects 1.7.0 up to 1.19.0. Such an answer is now `unverifiable`, with the reason `other_document`.
+  ([GHSA-m6qw-8mf7-4457](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-m6qw-8mf7-4457) · [long form](docs/changelog/v1.19.1.md#manifest-made-for))
+
+- **With several sites on one installation, a script that a site's admin added could read a signed-in visitor's data on the other sites, from the account export.**
+  Affects 0.5.0 up to 1.19.0, where `KILN_CONSOLE_HOST` is not set.
+  ([GHSA-xpwq-grx2-53qm](https://github.com/The-Verscienta/kiln_cms/security/advisories/GHSA-xpwq-grx2-53qm) · [long form](docs/changelog/v1.19.1.md#export-one-site))
 
 ## [1.19.0] - 2026-12-29
 

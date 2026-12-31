@@ -39,7 +39,8 @@ defmodule KilnCMS.MailSettingsTest do
 
       assert settings.dkim_key_provider == :database
       assert settings.dkim_selector =~ ~r/^kiln/
-      assert is_binary(settings.dkim_private_key_encrypted)
+      assert is_binary(settings.sealed_dkim_source)
+      assert is_nil(settings.dkim_private_key_encrypted)
       assert {:ok, _der} = Base.decode64(settings.dkim_public_key)
 
       # The stored public key is derived from the resolvable private key.
