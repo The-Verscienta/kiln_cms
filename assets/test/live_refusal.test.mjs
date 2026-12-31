@@ -4,6 +4,7 @@
 // Phoenix's own socket and channel, on a WebSocket and a clock made up here. The
 // view stands in for LiveView's, as far as the last test pins it.
 import {test} from "node:test"
+import {noteRendered} from "../js/form_unsaved.js"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 
@@ -309,18 +310,30 @@ test("a page without the notice asks once, and is held for whoever stays", t => 
   assert.ok(state.asked.length > 3)
 })
 
+// What an input is to the code that compares it with what the server drew.
+const drawnAs = value => ({
+  tagName: "INPUT",
+  type: "text",
+  value,
+  defaultValue: value,
+  defaultChecked: false,
+  isConnected: true,
+  hasAttribute: () => false,
+  cloneNode: () => ({}),
+})
+
 // The content editor's form, with a field the server's page puts back.
 function editor({refused}) {
   const heard = {}
   const sent = []
-  const form = {id: "f", querySelector: () => ({})}
-  const title = {name: "form[title]", type: "text", value: "Saved", form, isConnected: true}
-  const slug = {name: "form[slug]", type: "text", value: "saved", form, isConnected: true}
+  const form = {id: "f", querySelector: selector => (selector === "#form-unsaved" ? {} : null)}
+  const title = {...drawnAs("Saved"), name: "form[title]", form}
+  const slug = {...drawnAs("saved"), name: "form[slug]", form}
   for (const el of [title, slug]) el.dispatchEvent = ({type}) => sent.push(`${type} ${el.name} ${title.value}`)
   form.elements = [title, slug]
   const typing = watchTyping({
     win: {addEventListener: (name, fn) => (heard[name] = fn)},
-    doc: {getElementById: () => form},
+    doc: {getElementById: id => (id === "f" ? form : null)},
   })
   const type = (el, value) => {
     el.value = value
@@ -390,24 +403,25 @@ test("LiveView still makes and refuses its root views the same way", () => {
   assert.match(source, /if \(resp\.redirect\) \{\s+return this\.onRedirect\(resp\.redirect\)/)
 })
 
+const isTicked = el => ["checkbox", "radio"].includes(el.type)
+
 // Forms outside the content editor. `attributes` are the form's.
 function plain(attributes = {"phx-submit": "save"}) {
+  const state = {back: null, lost: 0, errors: false, flash: null, online: true}
   const heard = {}
   const sent = []
   const form = {
     id: "profile",
     method: "get",
     getAttribute: name => attributes[name] ?? null,
-    querySelector: () => null,
+    querySelector: selector => (selector === "[aria-invalid=true]" && state.errors ? {} : null),
     elements: [],
   }
   const input = (name, value, more = {}) => {
     const el = {
+      ...drawnAs(value),
       name,
-      value,
-      type: "text",
       form,
-      isConnected: true,
       getAttribute: () => null,
       dispatchEvent: ({type}) => sent.push(`${type} ${name} ${el.value}`),
       ...more,
@@ -415,12 +429,16 @@ function plain(attributes = {"phx-submit": "save"}) {
     form.elements.push(el)
     return el
   }
+  state.back = form
   const typing = watchTyping({
     win: {addEventListener: (name, fn) => (heard[name] = fn)},
-    doc: {getElementById: () => form},
+    doc: {getElementById: id => (id === "flash-error" ? state.flash : state.back)},
+    lost: () => (state.lost += 1),
+    online: () => state.online,
   })
   return {
     typing,
+    state,
     sent,
     form,
     input,
@@ -430,6 +448,17 @@ function plain(attributes = {"phx-submit": "save"}) {
       heard.input({target: el})
     },
     joined: () => heard["phx:page-loading-stop"]({detail: {kind: "initial"}}),
+    submit: () => heard.submit({target: form}),
+    // The server draws it, over whatever is in it.
+    draw: (el, value) => {
+      if (isTicked(el)) {
+        noteRendered(el, {...el, defaultChecked: value})
+        el.checked = value
+      } else {
+        noteRendered(el, {...el, defaultValue: value})
+        el.value = value
+      }
+    },
     followed: () => heard["phx:page-loading-start"]({detail: {kind: "redirect"}}),
   }
 }
@@ -446,6 +475,7 @@ test("a form that sends nothing until it is submitted counts, and comes back aft
   summary.value = "Old"
   page.joined()
   assert.equal(summary.value, "New, and more")
+  assert.equal(page.state.lost, 0)
   // It is still to be submitted, and the connection may be refused once more.
   page.type(summary, summary.value)
   assert.equal(page.typing.any(), true)
@@ -491,8 +521,162 @@ test("only the last radio chosen of a group comes back", () => {
   page.type(one)
   page.typing.refused()
   one.checked = false
-  two.checked = true
+  two.checked = false
   page.joined()
   assert.equal(one.checked, true)
   assert.deepEqual(page.sent, ["input pick one", "change pick one"])
+})
+
+test("text whose form did not come back is said to be lost", () => {
+  const page = plain()
+  const note = page.input("note", "")
+  page.joined()
+  page.type(note, "Typed")
+  page.typing.refused()
+  note.isConnected = false
+  page.state.back = null
+  page.joined()
+  assert.equal(page.state.lost, 1)
+  page.joined()
+  assert.equal(page.state.lost, 1)
+})
+
+// The audiences of an account, one box each.
+const box = (page, name) => page.input(name, "true", {type: "checkbox", checked: false})
+const tick = (page, el, on = true) => {
+  el.checked = on
+  page.type(el, el.value)
+}
+
+test("what was saved is not unsaved, and is not put back over a later change", () => {
+  const page = plain()
+  const members = box(page, "members")
+  page.joined()
+  tick(page, members)
+  page.submit()
+  page.draw(members, true)
+  assert.equal(page.typing.any(), false)
+  page.typing.refused()
+  // Somebody else takes it away meanwhile.
+  page.draw(members, false)
+  page.joined()
+  assert.equal(members.checked, false)
+  assert.deepEqual([page.state.lost, page.sent], [0, []])
+})
+
+test("what the server changed since it was typed is not put back, and that is said", () => {
+  const page = plain()
+  const summary = page.input("summary", "Old")
+  page.joined()
+  page.type(summary, "Mine")
+  page.typing.refused()
+  page.draw(summary, "Theirs")
+  // The field in use keeps its text through a patch.
+  summary.value = "Mine"
+  page.joined()
+  assert.equal(summary.value, "Theirs")
+  assert.deepEqual([page.state.lost, page.sent], [1, []])
+})
+
+test("what was submitted right before the refusal is not put back either", () => {
+  const page = plain()
+  const members = box(page, "members")
+  page.joined()
+  tick(page, members)
+  page.submit()
+  // No answer came. It was saved, and taken away again, for all this page knows.
+  assert.equal(page.typing.any(), true)
+  page.typing.refused()
+  page.draw(members, false)
+  page.joined()
+  assert.equal(members.checked, false)
+  assert.equal(page.state.lost, 1)
+})
+
+test("nor called lost when the save had arrived", () => {
+  const page = plain()
+  const members = box(page, "members")
+  tick(page, members)
+  page.submit()
+  page.typing.refused()
+  page.draw(members, true)
+  page.joined()
+  assert.equal(members.checked, true)
+  assert.equal(page.state.lost, 0)
+})
+
+test("a form submitted with nobody to take it is still to be saved", () => {
+  const page = plain()
+  const members = box(page, "members")
+  tick(page, members)
+  page.state.online = false
+  page.submit()
+  page.typing.refused()
+  page.draw(members, false)
+  page.joined()
+  assert.equal(members.checked, true)
+  assert.equal(page.state.lost, 0)
+})
+
+test("a form sent back with errors is not saved, though it is drawn as typed", () => {
+  const page = plain()
+  const url = page.input("url", "Old")
+  page.type(url, "Wrong")
+  page.submit()
+  page.state.errors = true
+  page.draw(url, "Wrong")
+  assert.equal(page.typing.any(), true)
+  page.type(url, "Better")
+  page.typing.refused()
+  page.state.errors = false
+  page.draw(url, "Old")
+  page.joined()
+  assert.equal(url.value, "Better")
+  assert.equal(page.state.lost, 0)
+})
+
+test("typing after a save goes on from what was saved", () => {
+  const page = plain()
+  const summary = page.input("summary", "Old")
+  page.type(summary, "Saved")
+  page.submit()
+  page.draw(summary, "Saved")
+  page.type(summary, "Saved, and more")
+  page.typing.refused()
+  page.draw(summary, "Saved")
+  page.joined()
+  assert.equal(summary.value, "Saved, and more")
+  assert.equal(page.state.lost, 0)
+})
+
+test("another choice of a radio group is a change of the group", () => {
+  const page = plain()
+  const [one, two, three] = ["one", "two", "three"].map(value =>
+    page.input("pick", value, {type: "radio", checked: value === "one", defaultChecked: value === "one"})
+  )
+  page.type(two)
+  page.typing.refused()
+  page.draw(one, false)
+  page.draw(two, false)
+  page.draw(three, true)
+  page.joined()
+  assert.deepEqual([one, two, three].map(el => el.checked), [false, false, true])
+  assert.equal(page.state.lost, 1)
+})
+
+test("a save refused in a flash holds the page, and is not put back", () => {
+  const page = plain()
+  const url = page.input("url", "Old")
+  page.type(url, "Wrong")
+  page.submit()
+  page.draw(url, "Wrong")
+  assert.equal(page.typing.any(), false)
+  page.state.flash = {}
+  assert.equal(page.typing.any(), true)
+  page.typing.refused()
+  page.state.flash = null
+  page.draw(url, "Old")
+  page.joined()
+  assert.equal(url.value, "Old")
+  assert.equal(page.state.lost, 1)
 })
