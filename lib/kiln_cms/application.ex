@@ -30,6 +30,7 @@ defmodule KilnCMS.Application do
     # answers those before any action runs (`KilnCMSWeb.Mcp.LiveWrites`).
     _ = KilnCMSWeb.Mcp.LiveWrites.attach()
     warn_if_no_mailer_in_prod()
+    warn_if_mailer_tls_options_incompatible()
     warn_if_public_base_url_local()
     warn_if_secret_key_base_weak()
     warn_if_seo_drafting_egresses()
@@ -942,6 +943,18 @@ defmodule KilnCMS.Application do
           "email — confirmations, password resets, notifications — will be queued " <>
           "but never delivered. Set MAIL_MODE=smtp (with SMTP_HOST) or MAIL_MODE=direct."
       )
+    end
+  end
+
+  # Mailer TLS options Erlang refuses before it connects (#4074): a TLS 1.2
+  # override in `config/project.exs` merged with the middlebox flag Kiln sets.
+  # Every send then fails as `tls_failed`, which names neither. Not only in
+  # :prod: the combination is broken in any environment that sends over SMTP.
+  # A warning, not a repair: Kiln doesn't guess which option was meant. See
+  # KilnCMS.Config.MailerTLS.
+  defp warn_if_mailer_tls_options_incompatible do
+    if message = KilnCMS.Config.MailerTLS.boot_warning() do
+      KilnCMS.Config.Report.warn("mailer_tls_options", message)
     end
   end
 
