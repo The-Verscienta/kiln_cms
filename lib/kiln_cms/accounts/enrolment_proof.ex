@@ -264,7 +264,7 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
            }}
 
         {:error, reason} ->
-          failed(user, reason)
+          failed(user, session, reason)
       end
     else
       {:error, :throttled}
@@ -292,8 +292,11 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
 
   # The reason is classified, never logged as is: a relay's reply can quote
   # the message, and the message holds the code.
-  defp failed(user, reason) do
-    if Mail.no_relay?(reason) do
+  defp failed(user, session, reason) do
+    # A session the provider's step let in gets no skip (`accept/4` refuses
+    # it): offered one, its page would open the add controls for an add the
+    # action then refuses.
+    if Mail.no_relay?(reason) and not provider_second_step?(session) do
       {:skip, :no_relay}
     else
       Logger.warning(

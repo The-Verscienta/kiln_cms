@@ -322,7 +322,7 @@ defmodule KilnCMSWeb.TwoFactorController do
   # current-code proof for someone who provably had no live code.
   defp mark_recovery_login(conn, user) do
     if Ash.Resource.get_metadata(user, :second_factor_method) == :recovery,
-      do: put_session(conn, "totp_recovery_login", true),
+      do: KilnCMSWeb.SignInMarker.earn_recovery_login(conn),
       else: conn
   end
 

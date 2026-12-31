@@ -73,7 +73,11 @@ defmodule KilnCMSWeb.Plugs.PasskeyStepUp do
           PendingSignIn.mint_and_hold(:session, conn, user, token: token)
         )
         |> put_session(:sign_in_method, method)
-        |> then(&if operator?, do: put_session(&1, :sign_in_provider, "operator"), else: &1)
+        |> then(
+          &if operator?,
+            do: put_session(&1, :sign_in_provider, "operator"),
+            else: delete_session(&1, :sign_in_provider)
+        )
         |> continue_or_redirect(["sign-in", "verify"], "/sign-in/verify")
 
       _error ->

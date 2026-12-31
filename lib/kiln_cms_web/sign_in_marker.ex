@@ -55,6 +55,8 @@ defmodule KilnCMSWeb.SignInMarker do
   import Plug.Conn
 
   @key "sign_in"
+  @recovery_key "totp_recovery_login"
+  @recovery_earned :kiln_recovery_login_earned
 
   @typedoc "What `read/1` returns for a session whose marker is current."
   @type t :: %{
@@ -91,11 +93,44 @@ defmodule KilnCMSWeb.SignInMarker do
           )
           |> put_site_sso(method)
 
-        put_session(conn, @key, marker)
+        conn |> put_session(@key, marker) |> bind_recovery_login(jti)
 
       _no_token ->
-        delete_session(conn, @key)
+        conn |> delete_session(@key) |> delete_session(@recovery_key)
     end
+  end
+
+  @doc """
+  Marks the sign-in being completed in this request as made with a recovery
+  code (#786). `put/3`, which every sign-in door calls once the new token is
+  stored, binds it to that token's jti; a mark no `put/3` binds in its own
+  request never counts, and one from an earlier sign-in is dropped by the next.
+  """
+  @spec earn_recovery_login(Plug.Conn.t()) :: Plug.Conn.t()
+  def earn_recovery_login(conn), do: Plug.Conn.put_private(conn, @recovery_earned, true)
+
+  @doc """
+  Whether the session's current token was signed in with a recovery code
+  (#786): the waiver `KilnCMSWeb.TotpEnrolment` gives for replacing the
+  authenticator app. A conn or a LiveView's session map.
+  """
+  @spec recovery_login?(Plug.Conn.t() | map()) :: boolean()
+  def recovery_login?(%Plug.Conn{} = conn), do: recovery_login?(get_session(conn))
+
+  def recovery_login?(%{} = session) do
+    case {Map.get(session, @recovery_key), claims(Map.get(session, "user_token"))} do
+      {jti, %{"jti" => jti}} when is_binary(jti) -> true
+      _other -> false
+    end
+  end
+
+  # Earned in this request (a conn private, so it never crosses requests): now
+  # it names this token. Anything in the session is an earlier sign-in's, or
+  # a value from before it was bound (`true`): dropped.
+  defp bind_recovery_login(conn, jti) do
+    if conn.private[@recovery_earned] == true,
+      do: put_session(conn, @recovery_key, jti),
+      else: delete_session(conn, @recovery_key)
   end
 
   defp put_second_factor(marker, true),

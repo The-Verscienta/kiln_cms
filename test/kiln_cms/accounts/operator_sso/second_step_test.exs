@@ -14,8 +14,7 @@ defmodule KilnCMS.Accounts.OperatorSso.SecondStepTest do
 
   defp token(claims, header \\ %{"alg" => "RS256"}) do
     [header, claims]
-    |> Enum.map(&(&1 |> Jason.encode!() |> Base.url_encode64(padding: false)))
-    |> Enum.join(".")
+    |> Enum.map_join(".", &(&1 |> Jason.encode!() |> Base.url_encode64(padding: false)))
     |> Kernel.<>(".c2lnbmF0dXJl")
   end
 

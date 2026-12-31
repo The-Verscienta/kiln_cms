@@ -449,16 +449,33 @@ defmodule KilnCMSWeb.OperatorSsoSecondStepTest do
       assert EnrolmentProof.decide(user, nil, session) == {:not_needed, "not_required"}
     end
 
-    test "does not inherit another account's recovery-code waiver", %{key: key} do
+    test "does not inherit another sign-in's recovery-code waiver", %{key: key} do
+      for stale <- [true, "an-earlier-jti", "earned"] do
+        user = app_holder()
+
+        conn =
+          build_conn()
+          |> init_test_session(%{"totp_recovery_login" => stale})
+          |> sso(user, mfa(), key)
+
+        assert is_binary(get_session(conn, "user_token"))
+        assert get_session(conn, "totp_recovery_login") == nil
+        refute SignInMarker.recovery_login?(conn)
+      end
+    end
+
+    test "gets no skip from a missing mail relay, so its page stays locked",
+         %{conn: conn, key: key} do
       user = app_holder()
+      session = conn |> sso(user, mfa(), key) |> get_session() |> SignInMarker.enrolment_session()
 
-      conn =
-        build_conn()
-        |> init_test_session(%{"totp_recovery_login" => true})
-        |> sso(user, mfa(), key)
+      # What a release ships with no mailbox: no relay anywhere.
+      put_env(:kiln_cms, KilnCMS.Mailer, adapter: Swoosh.Adapters.Local)
+      put_env(:swoosh, :local, false)
+      refute KilnCMS.Mail.relay_available?(nil)
 
-      assert is_binary(get_session(conn, "user_token"))
-      assert get_session(conn, "totp_recovery_login") == nil
+      assert EnrolmentProof.send_code(user, nil, session) == {:error, :send_failed}
+      assert {:error, :proof_required} = EnrolmentProof.accept(user, nil, session, :no_relay)
     end
 
     test "is judged again by the collab socket, so turning it off withdraws it" do
@@ -470,6 +487,27 @@ defmodule KilnCMSWeb.OperatorSsoSecondStepTest do
       accept_mfa(nil)
       assert KilnCMSWeb.CollabSocket.refused?(user, site.id, :provider)
       refute KilnCMSWeb.CollabSocket.refused?(user, site.id, :kiln)
+    end
+  end
+
+  describe "the recovery-code waiver" do
+    test "is earned by a recovery code at Kiln's prompt, for that token only",
+         %{conn: conn, key: key} do
+      accept_mfa(nil)
+      {user, _secret} = TwoFactorFixtures.enabled_user(role: :editor)
+      {_user, [code | _]} = TwoFactorFixtures.with_recovery_codes(user)
+
+      verified = conn |> sso(user, %{}, key) |> post(~p"/sign-in/verify", %{"code" => code})
+
+      assert is_binary(get_session(verified, "user_token"))
+      assert SignInMarker.recovery_login?(verified)
+
+      # Another account's sign-in in the same browser does not inherit it.
+      other = seed_user(%{role: :editor})
+      again = verified |> recycle() |> sso(other, %{}, key)
+      assert is_binary(get_session(again, "user_token"))
+      refute SignInMarker.recovery_login?(again)
+      assert get_session(again, "totp_recovery_login") == nil
     end
   end
 

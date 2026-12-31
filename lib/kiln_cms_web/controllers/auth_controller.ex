@@ -39,12 +39,11 @@ defmodule KilnCMSWeb.AuthController do
   def success(conn, {:magic_link, :request}, _user, _token), do: magic_link_requested(conn)
 
   def success(conn, activity, user, token) do
-    # A new sign-in starts without the previous one's recovery-code waiver
-    # (#786): it was earned by that account's recovery code, and the code
-    # prompt sets it again for this one if a recovery code answers it.
+    # A new sign-in starts without the previous one's provider. (The
+    # recovery-code waiver is bound to its token by `SignInMarker.put/3`,
+    # which every sign-in door calls, so none carries over.)
     conn =
       conn
-      |> delete_session("totp_recovery_login")
       |> delete_session(:sign_in_provider)
       |> carry_password_notice(activity, user)
 

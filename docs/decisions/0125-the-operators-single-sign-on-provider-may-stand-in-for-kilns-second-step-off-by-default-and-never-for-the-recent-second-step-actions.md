@@ -103,10 +103,13 @@ operator's. A site's own provider's sessions now say `provider: "site"` and
 stay unasked. While the setting is off, decision 1b stands unchanged, so
 turning it off changes nothing.
 
-**A new sign-in starts clean.** `AuthController.success/4` drops the
-previous sign-in's recovery-code waiver (`"totp_recovery_login"`, #786)
-before anything else, so a sign-in on the provider's word cannot inherit
-another sign-in's licence to replace the authenticator app without a code.
+**A new sign-in starts clean.** The recovery-code waiver
+(`"totp_recovery_login"`, #786) now names the token it was earned with:
+`SignInMarker.put/3`, which every sign-in door calls once its token is stored,
+binds a waiver earned in that request and drops any other, and
+`SignInMarker.recovery_login?/1` honours only one that names the current
+token. So a sign-in on the provider's word, or any other, cannot inherit an
+earlier sign-in's licence to replace the authenticator app without a code.
 And a sign-in through the operator's provider that does stop at Kiln's prompt
 keeps `provider: "operator"` on the session the prompt completes.
 
