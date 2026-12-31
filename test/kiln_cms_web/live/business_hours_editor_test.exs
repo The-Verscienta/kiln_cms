@@ -542,6 +542,22 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
       end
     end
 
+    test "adding and removing moves the caret, and a part of the wrong shape draws empty", ctx do
+      click(ctx.lv, "#custom-field-bhe_hours-special-add")
+      assert_push_event(ctx.lv, "kiln:focus-field", %{field: "bhe_hours-special-0-date"})
+      click(ctx.lv, "#custom-field-bhe_hours-special-0-remove")
+      assert_push_event(ctx.lv, "kiln:focus-field", %{field: "bhe_hours-special-add"})
+
+      odd = %{"mon_opens" => %{"x" => "1"}, "special" => %{"0" => %{"date" => %{"x" => "1"}}}}
+
+      render_change(ctx.lv, "validate", %{
+        "form" => %{"title" => "Places", "custom_fields" => %{"bhe_hours" => odd}}
+      })
+
+      assert has_element?(ctx.lv, "#custom-field-bhe_hours-special-0-date:not([value])")
+      assert has_element?(ctx.lv, "#custom-field-bhe_hours-mon", "Check the times")
+    end
+
     test "a forged add or remove changes nothing", ctx do
       for params <- [
             %{"field" => "title"},

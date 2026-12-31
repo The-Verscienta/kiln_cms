@@ -18,8 +18,6 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
 
   alias KilnCMS.CMS.FieldTypes.BusinessHours
 
-  @breaks ~w(break break_2 break_3)
-
   @doc "The line for `value`, or `nil` when it says nothing yet."
   @spec line(term()) :: String.t() | nil
   def line(value) when is_map(value) and not is_struct(value) do
@@ -57,13 +55,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
         state
 
       state ->
-        breaks =
-          for name <- @breaks,
-              from = minute(value["#{day}_#{name}_from"]),
-              to = minute(value["#{day}_#{name}_to"]),
-              do: {from, to}
-
-        {state, minute(value["#{day}_opens"]), minute(value["#{day}_closes"]), breaks}
+        {opens, closes, breaks} = BusinessHours.day_times(value, day)
+        {state, opens, closes, breaks}
     end
   end
 
@@ -108,19 +101,20 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
 
   defp extras(value) do
     appointment =
-      if to_string(value["by_appointment"]) == "true",
+      if value["by_appointment"] in [true, "true"],
         do: [gettext("by appointment only")],
         else: []
 
-    appointment ++ special(value["special"])
+    appointment ++ special(value)
   end
 
-  defp special([_ | _] = dates) do
-    count = length(dates)
-    [ngettext("%{count} special date", "%{count} special dates", count)]
+  # One just added and still blank is not a date yet.
+  defp special(value) do
+    case Enum.count(BusinessHours.special(value), &(BusinessHours.special_state(&1) != :blank)) do
+      0 -> []
+      count -> [ngettext("%{count} special date", "%{count} special dates", count)]
+    end
   end
-
-  defp special(_none), do: []
 
   # "9–5", "1–5 pm", "9 pm–5 am".
   defp period(from, to) do
@@ -156,17 +150,4 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   defp clock24(minute), do: "#{pad(div(minute, 60))}:#{pad(rem(minute, 60))}"
 
   defp pad(number), do: number |> Integer.to_string() |> String.pad_leading(2, "0")
-
-  # As the type reads a time: "HH:MM", with or without seconds; "24:00" is
-  # midnight.
-  defp minute(<<hour::binary-size(2), ":", minute::binary-size(2), _rest::binary>>) do
-    with {hour, ""} when hour in 0..24 <- Integer.parse(hour),
-         {minute, ""} when minute in 0..59 <- Integer.parse(minute) do
-      rem(hour * 60 + minute, 1440)
-    else
-      _not_a_time -> nil
-    end
-  end
-
-  defp minute(_blank), do: nil
 end

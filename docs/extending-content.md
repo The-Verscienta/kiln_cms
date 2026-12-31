@@ -1308,7 +1308,8 @@ record's own hours make a place named by its title. In a repeating group or a
 flexible field, each row with hours makes a place named by its text field called
 `name`, `title`, `location_name` or `location`; **a row without one is left
 out**. An Address field beside the hours becomes the place's `address`. Special
-dates are listed until they are over. The note and "by appointment only" have no
+dates are listed until they are over: a page drops one within the hour, a fired
+artifact the next time the document is fired. The note and "by appointment only" have no
 schema.org equivalent and are not included. Nothing is stated when it would be a
 guess: two hours fields side by side, a field hidden by its condition, or a page
 that is not public. The type is `Place` and not `LocalBusiness`, which Google's

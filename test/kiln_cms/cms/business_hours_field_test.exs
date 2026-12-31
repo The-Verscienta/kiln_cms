@@ -311,6 +311,8 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
             {[%{}, %{"note" => "Christmas"}], "special date 2: needs a date such as 2026-12-25"},
             {[on("2026-02-30", closed: true)], "special date 1: needs a date such as 2026-12-25"},
             {[on("25/12/2026", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {[on("9999-12-31", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {[on("0026-12-25", closed: true)], "special date 1: needs a date such as 2026-12-25"},
             {["2026-12-25"], "special date 1: needs a date such as 2026-12-25"}
           ] do
         assert special(entries) == {:error, message}

@@ -226,6 +226,19 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   def day_state(_value, _day), do: :closed
 
+  @doc """
+  The times of `day` in `value` in minutes after midnight, its breaks in order,
+  or nil for a day that is closed or does not add up (`day_state/2`).
+  """
+  @spec day_times(term(), day()) ::
+          {non_neg_integer(), non_neg_integer(), [{non_neg_integer(), non_neg_integer()}]} | nil
+  def day_times(value, day) do
+    if day_state(value, day) not in [:closed, :incomplete] do
+      {:ok, {opens, closes, breaks}} = times(value, day)
+      {opens, closes, in_order(breaks, opens)}
+    end
+  end
+
   defp open_state({0, 0, _breaks}), do: :all_day
   defp open_state({opens, closes, _}) when closes != 0 and closes < opens, do: :overnight
   defp open_state(_times), do: :open
@@ -706,7 +719,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     date = if is_binary(value), do: String.trim(value), else: ""
 
     with true <- Regex.match?(~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, date),
-         {:ok, _date} <- Date.from_iso8601(date) do
+         # A year nobody means, 0026 or 9999, is a slip of the keyboard.
+         {:ok, %Date{year: year}} when year in 1900..2999 <- Date.from_iso8601(date) do
       {:ok, date}
     else
       _no_date ->

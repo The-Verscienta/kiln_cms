@@ -6635,6 +6635,16 @@ msgstr "Pausa %{number}"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
+msgid "Break %{number} ends"
+msgstr "Termina la pausa %{number}"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Break %{number} starts"
+msgstr "Empieza la pausa %{number}"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
 msgid "Break ends"
 msgstr "Termina la pausa"
 

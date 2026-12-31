@@ -67,6 +67,13 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
     for empty <- [nil, "", [], %{}, %{"mon_opens" => "", "by_appointment" => "false"}],
         do: assert(Summary.line(empty) == nil)
 
+    # A time the type reads, though not as it stores one.
+    assert Summary.line(%{"mon_opens" => "9:00", "mon_closes" => " 17:00"}) ==
+             "Mon 9–5, closed Tue–Sun"
+
+    assert Summary.line(%{"by_appointment" => %{"x" => "1"}, "special" => [%{"date" => ""}]}) ==
+             nil
+
     assert Summary.line(%{"mon_opens" => 9, "special" => "x"}) == "Check Mon, closed Tue–Sun"
   end
 

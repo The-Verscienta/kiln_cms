@@ -3906,18 +3906,49 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   def handle_event("hours_break_remove", %{"break" => number} = params, socket)
       when number in ["2", "3"] do
-    op = {:remove_break, hours_day(params), String.to_integer(number)}
-    {:noreply, put_hours(socket, slider_target(params), op)}
+    target = slider_target(params)
+
+    # The button that had the focus goes with the break.
+    case hours_day(params) do
+      :error ->
+        {:noreply, socket}
+
+      day ->
+        prefix =
+          case day do
+            {:special, index} -> "special-#{index}"
+            day -> day
+          end
+
+        {:noreply,
+         socket
+         |> put_hours(target, {:remove_break, day, String.to_integer(number)})
+         |> focus_hours_part(target, "#{prefix}-break-add")}
+    end
   end
 
   # Its special dates, one more or one less. `entry` is a place in that list;
   # `index`, where there is one, is still the group row the field is in.
-  def handle_event("hours_special_add", params, socket),
-    do: {:noreply, put_hours(socket, slider_target(params), :add_special)}
+  # On an add it is the place the new one gets, for the caret.
+  def handle_event("hours_special_add", params, socket) do
+    target = slider_target(params)
+    socket = put_hours(socket, target, :add_special)
+
+    case hours_day(params) do
+      {:special, index} -> {:noreply, focus_hours_part(socket, target, "special-#{index}-date")}
+      _no_place -> {:noreply, socket}
+    end
+  end
 
   def handle_event("hours_special_remove", %{"entry" => entry} = params, socket)
-      when is_binary(entry),
-      do: {:noreply, put_hours(socket, slider_target(params), {:remove_special, entry})}
+      when is_binary(entry) do
+    target = slider_target(params)
+
+    {:noreply,
+     socket
+     |> put_hours(target, {:remove_special, entry})
+     |> focus_hours_part(target, "special-add")}
+  end
 
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through

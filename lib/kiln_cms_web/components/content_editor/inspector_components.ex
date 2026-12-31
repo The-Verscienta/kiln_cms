@@ -1515,7 +1515,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               type="date"
               name={"#{@name}[special][#{index}][date]"}
               label={gettext("Date")}
-              value={entry["date"]}
+              value={composite_part_value(entry, "date")}
               errors={@errors}
             />
             <label class="flex min-h-9 items-center gap-2 text-xs text-base-content/70">
@@ -1538,7 +1538,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
                 type="time"
                 name={"#{@name}[special][#{index}][#{part}]"}
                 label={column}
-                value={entry[part]}
+                value={composite_part_value(entry, part)}
                 errors={@errors}
               />
             </div>
@@ -1556,7 +1556,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             type="text"
             name={"#{@name}[special][#{index}][note]"}
             label={gettext("Note")}
-            value={entry["note"]}
+            value={composite_part_value(entry, "note")}
             errors={@errors}
             maxlength={BusinessHours.note_max()}
           />
@@ -1566,6 +1566,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         type="button"
         id={"#{@id}-add"}
         phx-click="hours_special_add"
+        phx-value-entry={length(@entries)}
         {@target}
         disabled={@full?}
         class="btn btn-sm btn-default mt-2"
@@ -1645,8 +1646,8 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             %{
               id: "#{id}-#{part}",
               name: "#{input_name}[#{part}]",
-              value: entry[part],
-              label: nil,
+              value: composite_part_value(entry, part),
+              label: break_label(part, number),
               column: column
             }
           end
@@ -1667,6 +1668,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       {"break_from", gettext("Break starts")},
       {"break_to", gettext("Break ends")}
     ]
+  end
+
+  # Their columns say "Break starts" as the first break's do.
+  defp break_label(part, number) do
+    if String.ends_with?(part, "_from"),
+      do: gettext("Break %{number} starts", number: number),
+      else: gettext("Break %{number} ends", number: number)
   end
 
   defp break_columns(number) do
@@ -3095,7 +3103,15 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # One part of a composite value: the stored/mid-edit map's entry for that key.
   # The value may still be the raw param map during a validate round-trip, so
   # accept string keys only (jsonb and form params both give strings).
-  defp composite_part_value(value, key) when is_map(value), do: Map.get(value, key)
+  # A part that is itself a map or a list (stored outside a save, or a forged
+  # post) draws as empty: no input can show it.
+  defp composite_part_value(value, key) when is_map(value) do
+    case Map.get(value, key) do
+      part when is_map(part) or is_list(part) -> nil
+      part -> part
+    end
+  end
+
   defp composite_part_value(_value, _key), do: nil
 
   # The current selection for a pick-list field: the stored snapshot's id, or
