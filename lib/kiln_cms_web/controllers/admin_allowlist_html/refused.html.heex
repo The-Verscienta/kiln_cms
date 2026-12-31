@@ -7,6 +7,7 @@
     <title>
       {case @reason do
         :unavailable -> gettext("Temporarily unavailable")
+        :connection -> gettext("The console can't connect from this network")
         :connection_unchecked -> gettext("Kiln can't check this connection right now")
         _refused -> gettext("Not available from this network")
       end}

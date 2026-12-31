@@ -308,7 +308,9 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
         conn = conn |> from(site, @me, user) |> get("/editor/connection-refused" <> query)
         html = html_response(conn, 403)
 
-        assert html =~ title
+        # The tab and the heading say the same.
+        assert html =~ ~r/<title>\s*#{Regex.escape(title)}\s*<\/title>/
+        assert html =~ ~r/<h1[^>]*>\s*#{Regex.escape(title)}\s*<\/h1>/
         assert html =~ ~s(href="/editor")
         refute html =~ "203.0.113.7"
         refute html =~ "other"
