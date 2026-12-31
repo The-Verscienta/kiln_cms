@@ -87,7 +87,11 @@ once — so a release found nothing left to publish.
 - The **signed-in preview** (`/editor/preview/…`) shows the working copy with a
   strip saying so. Signed out, the site shows what was published.
 - The **content list** marks a live record whose copy has run ahead with
-  *edited since publishing*.
+  *edited since publishing*. To list only those, choose the **Unpublished
+  changes** view above the list, or tick **Only published with unpublished
+  changes** under **More filters** to combine it with the other filters
+  (`/editor?unpublished_changes=1`). Like any filter it can be saved as a
+  view, and the list's CSV and JSON export follows it.
 - A **release** whose `:publish` item points at a live document with pending
   changes publishes those changes on go-live; the release page says
   *Live — publishes the saved changes*, or *Live, no unpublished changes —
