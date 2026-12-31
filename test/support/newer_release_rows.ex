@@ -241,6 +241,7 @@ defmodule KilnCMS.NewerReleaseRows do
     "billing_webhook_events" => ~w(provider status),
     "idempotent_requests" => ~w(status),
     "content_releases" => ~w(state),
+    "release_items" => ~w(prior_state),
     "pages" => ~w(expiry_action audience state),
     "posts" => ~w(expiry_action audience state),
     "entries" => ~w(expiry_action audience state)
@@ -297,7 +298,8 @@ defmodule KilnCMS.NewerReleaseRows do
 
   @doc """
   Set the stored `column` of row `id` in `table`, one of the atom columns of
-  the AshOban-triggered resources (#3508), to `value` (default `unknown/0`),
+  the AshOban-triggered resources (#3508) or a release item's `prior_state`
+  (#4083), to `value` (default `unknown/0`),
   as a newer release that added a value would have written it. Returns `id`.
   """
   @spec triggered_column!(String.t(), Ecto.UUID.t(), String.t(), String.t()) :: Ecto.UUID.t()

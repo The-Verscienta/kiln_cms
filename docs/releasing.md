@@ -2088,6 +2088,7 @@ stored text.
 | `OrgMembership.status` | is not `:active`: the membership gives no tier, no audiences and no seat on a roster. Nobody can approve it here; **Accounts** shows it as awaiting approval. While the console shares an origin, a platform admin can't remove it, as with a pending one. |
 | `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** lists it as "No access". Revoking it works, and so does its expiry. |
 | `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out. |
+| `ReleaseItem.prior_state` | says neither that the record was live nor that it was down, so rolling its content release back is refused as a whole and nothing moves. An item whose content is gone is still recorded as undone. |
 | `audience` of every content type | is gated, and no reader holds it: not a visitor, not a member, and not an account whose own audiences hold the same stored text. It has no paywall teaser: its address answers 404 to a visitor. Staff read it. The editor offers the stored value, and saving anything else keeps it. Blocks that expand a record into another page treat it as public-only content would be on a gated host: nothing gated is expanded. |
 | `MediaItem.audience` | is gated, and no reader holds it. The file stays in private storage, and its download and stream answer 404 to everyone but staff. The media library shows the stored text. |
 | `Billing.MembershipTier.audience` | grants nothing, isn't on the join page and can't be bought. **Billing** lists it with a warning. A membership of it can still start and end, and other tiers grant as before. |
@@ -2141,10 +2142,10 @@ stored text.
   the OpenAPI enum will reject it. Accounts and memberships are in neither
   API. A write that names an unknown value is refused, and a filter that
   names it matches the stored text.
-- **One neighbour is still plain `:atom`**: `ReleaseItem.prior_state`. It isn't
-  on a triggered resource, so the test above doesn't cover it. A release item
-  records the state its record had, so a new workflow state needs
-  `prior_state` converted a release ahead as well.
+- **`ReleaseItem.prior_state` is converted too** (#4083), though it isn't on a
+  triggered resource, so the test above doesn't cover it. A release item records
+  the state its record had, so a new workflow state lands in this column as well
+  as in `state`. JSON:API answers the stored text, as above.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example

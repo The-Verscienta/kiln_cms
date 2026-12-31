@@ -490,6 +490,13 @@ and skipped. Failing on it would wedge the group: the release would return to
 missing record — so one purged page would strand every *other* item of the
 release live, with no way to take the group down.
 
+An item whose `prior_state` this release of Kiln **doesn't know** refuses the
+whole rollback, and nothing moves. That happens only after Kiln itself was rolled
+back to an older release: a newer one recorded a workflow state this one doesn't
+have, so it can't tell whether the document was live before. The release's page
+says why and names the document. Update Kiln again and roll the release back
+there, or unpublish and republish its documents by hand.
+
 Otherwise rollback runs in one transaction with the same all-or-nothing
 guarantee: if any item can't be restored, the release stays **Published** and
 nothing moves.

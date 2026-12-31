@@ -148,7 +148,10 @@ A release (`type: "release"`) carries `name`, `description`, `state` (`open`,
 `release_id`, `content_type` + `content_id` (the document it acts on — fetch it
 through that type's own route, under that route's own read policy), `action`
 (`publish` / `unpublish`), `status` (`pending`, `applied`, `skipped`,
-`cancelled`, `rolled_back`), `prior_state`, `prior_version_id` and `applied_at`.
+`cancelled`, `rolled_back`), `prior_state` (`draft`, `in_review`, `published`,
+`archived`, or `null` before the release ran), `prior_version_id` and
+`applied_at`. After Kiln itself is rolled back to an older release, `prior_state`
+can answer a state that release doesn't list, as its stored text.
 Who created, triggered or added to a release is not exposed — those are user
 ids.
 
