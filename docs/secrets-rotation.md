@@ -262,7 +262,7 @@ is none of these and not explained, so the list cannot fall behind the code.
 
 | Encrypted column | Resource | What stops working if it cannot be opened | In-app recovery if the old secret is gone |
 |---|---|---|---|
-| `dkim_private_key_encrypted` | `KilnCMS.Mail.Settings` | Outbound mail is no longer DKIM-signed (direct-delivery mode) | `/editor/mail` → *Rotate key*, then publish the new DNS TXT record |
+| `sealed_dkim_source`, `dkim_private_key_encrypted` (only a key from 1.19.0 or earlier, until you [settle it](direct-email-delivery.md#if-kiln-refuses-the-mail-key)) | `KilnCMS.Mail.Settings` | A key stored in Kiln: outbound mail is no longer DKIM-signed (direct-delivery mode), and `/editor/mail` says so. A file or variable still signs mail. Either way content is no longer signed with it (`signing_key: :dkim`) | A stored key: `/editor/mail` → *Rotate key*, then publish the new DNS TXT record. A file or variable that signs content: [accept it again](direct-email-delivery.md#if-kiln-refuses-the-mail-key) |
 | `credential_encrypted` | `KilnCMS.Social.Account` | Scheduled social posts stop being published | `/editor/social`: reconnect each account and enter its credential again |
 | `secret_key_encrypted`, `webhook_secret_encrypted` | `KilnCMS.Billing.Settings` | Payments and inbound payment webhooks stop | `/editor/billing`: paste the provider API key and the `whsec_…` from the provider dashboard again |
 | `password_encrypted` | `KilnCMS.CMS.SiteMailRelay` (one per site that set its own relay) | That site's mail is **held**: the delivery jobs retry for ~16 hours and then give up. It is never sent through the operator's relay instead | `/editor/site-mail` on each such site: enter the relay password again |
@@ -325,10 +325,9 @@ fails at boot and nothing sends an alert:
   `"DKIM key configured but unresolvable, sending unsigned"` at `warning` and
   **sends the mail anyway**, on the explicit reasoning that losing a signature
   hurts deliverability while losing the mail loses a password reset. So mail
-  keeps flowing, unsigned, and deliverability decays. `/editor/mail` still
-  renders the selector, the public key and the DNS record, because
-  `dkim_public_key` is a **plaintext** column. The page looks completely
-  healthy. **The log line is the only signal.**
+  keeps flowing, unsigned, and deliverability decays. `/editor/mail` says that
+  the stored key can't be decrypted, and with `signing_key: :dkim` so does the Home page.
+  Nothing else does, apart from the log line.
 - **Social**: the provider adapter turns the `nil` into a recorded post
   failure, `"no usable access token stored"`, on every attempt.
 - **Federation**: `/editor/federation` and `mix kiln.federation status` show

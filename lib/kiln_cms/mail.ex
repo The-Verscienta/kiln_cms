@@ -54,6 +54,8 @@ defmodule KilnCMS.Mail do
         action: :configure_key_source,
         args: [:provider, {:optional, :config}]
 
+      define :trust_dkim_key, action: :trust_dkim, args: [:key_id]
+
       define :set_mail_server_ip, action: :set_server_ip
       define :record_mail_verification, action: :record_verification
     end

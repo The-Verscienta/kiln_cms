@@ -25,7 +25,7 @@ defmodule KilnCMS.Keys.Vault do
 
   `seal/1` uses a key of its own, derived with another salt. A seal opens only with
   `unseal/1`, and what `encrypt/1` made doesn't open as one. It is for the
-  content-signing keys. Give it nothing that came from outside Kiln, or from the
+  content-signing keys and the mail signing key. Give it nothing that came from outside Kiln, or from the
   database unchecked, and don't send, show or log what `unseal/1` returns.
 
   ## Which columns hold vault ciphertext

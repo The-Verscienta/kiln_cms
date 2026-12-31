@@ -5902,10 +5902,13 @@ because other files cite them by number.
     one on any console host. `/account` is one of them, so on a site's host
     it lists the member's registration on that site only; registrations on
     every site are listed on a console host (`KilnCMSWeb.AccountLive`), on a
-    page that host served. With `KILN_CONSOLE_HOST` unset no page lists them
-    all, but the member's own data export
-    (`/editor/account/export.json`) is then served on every site's host and
-    includes every site's membership, so that script can still read it.
+    page that host served. With `KILN_CONSOLE_HOST` unset, `/account` lists
+    them all nowhere. A platform admin's own page under `/editor/accounts` still
+    does, on any site's host, and `/editor/settings` still offers the notices
+    for sites the person administers. The member's own data export (`/editor/account/export.json`) is then
+    served on every site's host, so on a deployment with more than one
+    organization it holds that site's rows only, without the account-wide role,
+    audiences and notification settings (`KilnCMSWeb.AccountController`).
 
     **Backup downloads (part of #2225).** Since #2225 a platform admin can
     download a backup's files, a full dump of every organization, so on an

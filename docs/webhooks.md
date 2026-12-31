@@ -859,7 +859,8 @@ appears. The same switch covers the emails about
 [a withdrawn page that is still shown](#when-a-withdrawn-page-is-still-shown). The switch is one for your whole account, across every site you
 administer, and is shown only to someone who would get these notices on some
 site. It is on for every account until turned off; erasure sets it back to on,
-and **Export my data** lists it under `notification_preferences`.
+and the whole **Export my data** file lists it under `notification_preferences`
+([which sites the file covers](data-flows.md#subject-rights-workflows)).
 
 The column behind the switch, `users.notify_on_webhook_failure`, came with
 1.11; run `mix ash.migrate` when you upgrade. Rolling back to 1.10 is safe:

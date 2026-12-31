@@ -404,7 +404,7 @@ defmodule KilnCMS.Accounts do
   The actor the accounts domain's own system reads run as (#1402, #1659): the
   tenant list behind every all-orgs sweep (`list_org_ids/0`), the default-org
   fallback (`default_org/0`) and the paid-membership half of a data-subject
-  export (`export_user_data/1`).
+  export (`export_user_data/2`).
 
   A `KilnCMS.SystemActor` labelled `:accounts`, admitted by name on
   `Accounts.Organization` for the plain `read` only and already admitted on
@@ -600,9 +600,28 @@ defmodule KilnCMS.Accounts do
   (#2991), and its site memberships in any status, with what each grants
   (#3010) and the name of the custom role it holds (#3033). No secrets (password hash, tokens, the subscriber's confirm and
   unsubscribe tokens) are included.
+
+  With `only_org: org_id` the three lists hold that site's rows only, for a file that a
+  script on the site could read too (`KilnCMSWeb.AccountController`). Of the account it
+  then says only who the person is: the rest is one value for every site, and can tell
+  of another.
   """
-  @spec export_user_data(KilnCMS.Accounts.User.t()) :: map()
-  def export_user_data(%KilnCMS.Accounts.User{} = user) do
+  @spec export_user_data(KilnCMS.Accounts.User.t(), only_org: Ash.UUID.t()) :: map()
+  def export_user_data(%KilnCMS.Accounts.User{} = user, opts \\ []) do
+    case Keyword.fetch(opts, :only_org) do
+      :error -> user_data(user, :all)
+      {:ok, org_id} when is_binary(org_id) -> user |> user_data(org_id) |> without_account_wide()
+    end
+  end
+
+  # Names what stays, so a field added to the export is left out until it is judged.
+  defp without_account_wide(export) do
+    export
+    |> Map.take([:memberships, :newsletter_subscriptions, :site_memberships])
+    |> Map.put(:account, Map.take(export.account, [:id, :email, :name]))
+  end
+
+  defp user_data(user, sites) do
     %{
       account: %{
         id: user.id,
@@ -627,11 +646,16 @@ defmodule KilnCMS.Accounts do
       # identifiers a subprocessor holds about this person, so GDPR Art. 15/20
       # covers them, and having them lets the subject exercise their rights
       # against the provider directly. They are not credentials.
-      memberships: membership_export(user),
-      newsletter_subscriptions: newsletter_export(user),
-      site_memberships: site_membership_export(user)
+      memberships: membership_export(user, sites),
+      newsletter_subscriptions: newsletter_export(user, sites),
+      site_memberships: site_membership_export(user, sites)
     }
   end
+
+  defp on_sites(rows, :all, _org_field), do: rows
+
+  defp on_sites(rows, org_id, org_field),
+    do: Enum.filter(rows, &(Map.get(&1, org_field) == org_id))
 
   # The account's site memberships (#3010), on every site and in any status:
   # a registration waiting for approval, or a rejected one kept, is data about
@@ -641,9 +665,10 @@ defmodule KilnCMS.Accounts do
   # `authorize_with: :error`, as `membership_export/1`. The site names come
   # from the system's org read; when that fails the rows still go out, with no
   # name.
-  defp site_membership_export(user) do
+  defp site_membership_export(user, sites) do
     case list_memberships_for_user(user.id, actor: user, authorize_with: :error) do
       {:ok, memberships} ->
+        memberships = on_sites(memberships, sites, :organization_id)
         names = site_names(user, memberships)
         custom_roles = custom_role_names(user, memberships)
 
@@ -752,7 +777,7 @@ defmodule KilnCMS.Accounts do
   # The confirm and unsubscribe tokens are left out; they are working links,
   # not data about the person. The org list is read without raising, for the
   # same reason: one refused read must not take down the rest of the export.
-  defp newsletter_export(user) do
+  defp newsletter_export(user, :all) do
     case list_organizations(actor: system(), authorize_with: :error, query: [select: [:id]]) do
       {:ok, orgs} ->
         Enum.flat_map(orgs, &newsletter_export(user, &1.id))
@@ -816,13 +841,15 @@ defmodule KilnCMS.Accounts do
   # request's tenant. Read as `system/0`, which `Billing.Membership` admits for
   # reads; `authorize_with: :error` so a refusal is an error that says so in
   # the log, not an empty list that reads as "no memberships".
-  defp membership_export(user) do
+  defp membership_export(user, sites) do
     case KilnCMS.Billing.memberships_for_export(user.id,
            actor: system(),
            authorize_with: :error
          ) do
       {:ok, memberships} ->
-        Enum.map(memberships, fn membership ->
+        memberships
+        |> on_sites(sites, :org_id)
+        |> Enum.map(fn membership ->
           %{
             org_id: membership.org_id,
             tier_id: membership.tier_id,

@@ -228,6 +228,7 @@ everyone, the anonymous visitor included (published `:public` content, a
 | `Firing.SyncExposure` | all (`read`, `for_documents`, `record`) | `read`, `record`, `for_documents`: `:feed`, `:sync` | The record of which document ids Kiln has disclosed to anonymous callers. Written by the sync API as `:sync` for each upsert it serves (`GET /api/sync`, `KilnCMS.Firing.Sync`, and `KilnCMS.Firing.SyncExposureBackfill`, which walks the sync snapshot to record what is already public), and by the change feed's publisher as `:feed` before it shows a public `published` / `updated` event to anonymous `GET /api/feed` streams (`KilnCMS.Delivery.Feed`, #2275). A sync tombstone may name only an id recorded here, and so may a feed `withdrawn`, except the ordinary unpublish of a still-public document; the table is what keeps a never-public draft, gated or locked document out of a delta and off the stream. No person has a read or write path — `forbid_if always()` for everyone, admin included. |
 | `Provenance.SigningKey` | `rotate`, `forget` **only** | `rotate`, `forget`: `:release_provenance_keys` | The stored ML-DSA-65 content-signing keys (#3829), from a shell on the server: `KilnCMS.Release.rotate_provenance_signing_key/1` replaces the active key and `forget_provenance_signing_key/1` deletes a retired one that no secret opens, as `Provenance.MlDsaKey.shell/0`, because an operator there has no account to act as. Each records its event in the instance security log with no person and `via` `release`. The label may not read or `generate`: the release functions look the row up themselves (`authorize?: false`), and the action reads it again before it writes. |
 | `Provenance.Settings` | `trust` **only** | `trust`: `:release_provenance_keys` | The generated RSA content-signing key, from a shell on the server: `KilnCMS.Release.trust_provenance_rsa_key/1` accepts a stored key that Kiln refuses, by its id, and records it in the instance security log with no person and `via` `release`. The label may not read or `generate`: the release function looks the row up itself (`authorize?: false`), and the action reads it again under a lock. |
+| `Mail.Settings` | `trust_dkim` **only** | `trust_dkim`: `:release_provenance_keys` | The mail (DKIM) signing key, from a shell on the server: `KilnCMS.Release.trust_dkim_key/1` accepts a key that Kiln can't confirm it saved, by its id, and records `provenance_key_trusted` in the instance security log with no person and `via` `release`. The label may not read, generate or rotate: the release function looks the row up as `Mail.system/0`, and the action reads it again under a lock. |
 | `CMS.TypeDefinition` | every read (`read`, `by_name`, `archived`, `get_by_id_including_archived`) | `read`, `archived`, `get_by_id_including_archived`, `by_name`: `:cms_registry`, `:firing`, `:operator`, `:promotion` | Read-only. The fire path resolves a dynamic document's public type name and its schema.org `@type` from its definition. Writing one is still admin-only. |
 | `CMS.FieldDefinition` | `read`, `for_type`, `for_definition`, `inverse_of`, `refresh_time_dependent` | `read`, `for_type`, `for_definition`, `inverse_of`: `:cms_bookkeeping`, `:cms_registry`, `:computed_fields`, `:events`, `:firing`, `:localization`, `:schema_export` · `refresh_time_dependent`: `:computed_fields` | Read-only, plus the daily computed-field refresh. `refresh_time_dependent` (`Computed.DailyRefresh`) is the scheduled action that moves `today()` formulas to the site's new day; it walks every org, so it sits ABOVE the admin bypass and admits only the scheduler (`AshObanInteraction`) and `:computed_fields` (an operator running it by hand) — no admin. It reads the computed definitions as `:computed_fields` with `authorize_with: :error`, since a refused read would freeze every countdown silently. Firing needs the field schema to turn a document's `custom_fields` values into JSON-LD, and every content write validates against it (`Changes.ApplyCustomFields`, as `CMS.Bookkeeping.system/0`, #1659, with `authorize_with: :error` — a filtered "no definitions" would drop every stored value). Field-level localization (#1327, `:localization`) reads each field's `localization` mode to know which values to share between locale variants or fill along the fallback chain. Which reverse fields a type shows (R4, `inverse_of`) is read as `:cms_registry` by `CMS.ReverseFields` — the editor, GraphQL's `referencedBy(inverse:)` and the schema export — and by `Validations.InverseName` to keep the names unique. Defining a field is still admin-only. |
 | `CMS.FieldSection` | every read (`read`, `for_type`, `for_definition`) | `read`, `for_type`, `for_definition`: `:schema_export` | Read-only. How each section of a type's custom fields is laid out in the editor (#2280); the schema export reports a fieldset or tab layout as `x-kiln-section-display`, reading it as it reads the field definitions — `authorize_with: :error`, so a refused read fails the export instead of dropping the annotation. Laying out a section is admin-only. |
@@ -653,11 +654,14 @@ administers a site.
 | Action | admin | editor | viewer | anonymous |
 |--------|:-----:|:------:|:------:|:---------:|
 | read, `init`, `generate_dkim`, `rotate_dkim`, `configure_key_source`, `set_server_ip`, `record_verification` | ✅ | ❌ | ❌ | ❌ |
+| `trust_dkim` | ❌ (a shell on the server only) | ❌ | ❌ | ❌ |
 
 Instance-wide mail/DKIM configuration (`/editor/mail`) is admin-only. The
 delivery pipeline resolves the DKIM key as the **system actor**
 (`KilnCMS.Mail.dkim_config/0`), as does the lazy singleton creation
-(`ensure_settings!/0`); both are admitted for `read` and `init` only.
+(`ensure_settings!/0`); both are admitted for `read` and `init` only. `trust_dkim`
+accepts a key Kiln can't confirm, named by its id. It admits only the
+`:release_provenance_keys` system actor (`KilnCMS.Release.trust_dkim_key/1`).
 
 ## Provenance settings — `Provenance.Settings`
 
@@ -1354,7 +1358,7 @@ would hard-forbid the self-read rather than filter it.
 | read (`read`, `for_org`), `create`, `update`, `destroy` | ✅ | ❌ | ❌ | ❌ |
 
 Scoping resolution itself reads roles as the **system** (`authorize?: false`).
-So does a person's own data export (`Accounts.export_user_data/1`, #3033), for
+So does a person's own data export (`Accounts.export_user_data/2`, #3033), for
 one thing: the names of the roles their own memberships hold. The person still
 can't read `Role`.
 
