@@ -186,6 +186,13 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
       assert FieldWidgets.allowed(sub(%{field_type: :integer, multiple: true})) == []
     end
 
+    test "a plugin type: the ones it offers, as at the top level" do
+      assert FieldWidgets.allowed(sub(%{field_type: :rating})) ==
+               FieldWidgets.allowed(field(%{field_type: :rating}))
+
+      assert FieldWidgets.allowed(sub(%{field_type: :rating})) != []
+    end
+
     test "an item's reference: the search or a dropdown" do
       reference = sub(%{field_type: :reference, target_type: "page"})
       assert FieldWidgets.allowed(reference) == ~w(autocomplete dropdown)
@@ -194,7 +201,7 @@ defmodule KilnCMS.CMS.FieldWidgetsTest do
     end
 
     test "every other type has no choice" do
-      for type <- [:string, :boolean, :date, :datetime, :url, :media, :flexible, :rating] do
+      for type <- [:string, :boolean, :date, :datetime, :url, :media, :flexible] do
         assert FieldWidgets.allowed(sub(%{field_type: type})) == [], "#{type}"
       end
     end

@@ -195,7 +195,7 @@ defmodule KilnCMS.CMS.SearchableFields do
   # What a built-in composite type (#2278) contributes when no extractor
   # decides: a link its label only (the URL, target and `rel` are not prose),
   # a key/value list its values (not its keys), a range nothing, an address
-  # its lines, locality, region and postal code. Every other
+  # its lines, locality, region and postal code, business hours their note. Every other
   # type reads with the generic rule.
   defp type_texts(%{field_type: :link}, %{"label" => label}) when is_binary(label),
     do: default_texts(label)
@@ -226,6 +226,24 @@ defmodule KilnCMS.CMS.SearchableFields do
   end
 
   defp type_texts(%{field_type: :address}, _value), do: []
+
+  # Business hours: the note. A time of day is not prose.
+  defp type_texts(%{field_type: :business_hours}, %{"note" => note}) when is_binary(note),
+    do: default_texts(note)
+
+  defp type_texts(%{field_type: :business_hours}, _value), do: []
+
+  # A group: each row's prose, read by its sub-fields' own rules, so a row's
+  # opening times and link URLs stay out as a top-level field's do.
+  defp type_texts(%{field_type: :group, group_fields: [_ | _] = subs}, value) do
+    subs = Enum.sort_by(subs, & &1.position)
+
+    for %{} = row <- List.wrap(value),
+        not is_struct(row),
+        sub <- subs,
+        text <- type_texts(sub, Map.get(row, sub.name)),
+        do: text
+  end
 
   # A flexible field (#2282): its items' prose, read by the item type's own
   # sub-field definitions. An item's `_id`, `_type` and `_settings` are

@@ -61,6 +61,14 @@ defmodule Kiln.FieldType do
 
   so the hook sees every part of a composite field, not only one `<input>`.
 
+  A field inside a repeating group's row or a flexible field's item gets its own
+  element, whose `data-field` is the **address** of that cell
+  (`locations/2/hours`), not the field's bare name. Treat it as opaque: send it
+  back as `field` and compare replies with it, as below, and the hook works in
+  both places. The callbacks are handed the sub-field's own definition, so
+  `definition.name` is its name wherever it sits. (Rows take plugin types from
+  the KilnCMS release after 1.19.)
+
   The hook itself is a **colocated hook** (`Phoenix.LiveView.ColocatedHook`)
   written in the type's own module. `projects/` compiles into the host
   application, so the hook is bundled into the editor's `app.js` at build time
@@ -180,7 +188,7 @@ defmodule Kiln.FieldType do
 
   `:geolocation`, `:computed`, `:datetime_range`, `:recurrence` and the format
   types `:email`, `:telephone`, `:color`, `:slug`, `:time`, `:json`, `:range`,
-  `:key_value`, `:link` and `:address` ship
+  `:key_value`, `:link`, `:address` and `:business_hours` ship
   in-tree and are implemented against this very contract rather than
   special-cased in the host — they're the reference implementations, and they
   register through

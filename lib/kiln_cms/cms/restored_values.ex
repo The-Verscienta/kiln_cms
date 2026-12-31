@@ -44,6 +44,7 @@ defmodule KilnCMS.CMS.RestoredValues do
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldRetype
+  alias KilnCMS.CMS.HeldSubFields
   alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.ScalarLists
 
@@ -66,12 +67,14 @@ defmodule KilnCMS.CMS.RestoredValues do
   @typedoc """
   The write path's own answers for a definition and a value: `attempt` coerces
   it, without the constraints, and `blank?` says whether it is no value. The
-  read options are the restoring person's.
+  read options are the restoring person's, and `held_subs` the sub-fields of a
+  type this release does not know (`KilnCMS.CMS.HeldSubFields`).
   """
   @type env :: %{
           blank?: (map(), term() -> boolean()),
           attempt: (map(), term() -> :skip | {:ok, term()} | {:error, term()} | {:errors, term()}),
-          read_opts: keyword()
+          read_opts: keyword(),
+          held_subs: HeldSubFields.t()
         }
 
   @record_types [:media, :reference]
@@ -459,10 +462,12 @@ defmodule KilnCMS.CMS.RestoredValues do
 
   # ── Groups and flexible content ───────────────────────────────────────────
 
+  # A held sub-field's value (`HeldSubFields`) comes back as it was saved.
   defp row(%{} = row, definition, path, env) do
+    {held, row} = HeldSubFields.split(row, definition, env.held_subs)
     subs = definition |> FieldDefinition.group_fields() |> Conditions.apply_to(row)
 
-    case sub_values(subs, row, path, env) do
+    case with_held(sub_values(subs, row, path, env), held) do
       {:dropped, reason} -> {:none, [{path, reason}]}
       {values, problems} when values == %{} -> {:none, problems}
       {values, problems} -> {{:ok, values}, problems}
@@ -470,6 +475,9 @@ defmodule KilnCMS.CMS.RestoredValues do
   end
 
   defp row(_row, _definition, path, _env), do: {:none, [{path, :invalid}]}
+
+  defp with_held({%{} = values, problems}, held), do: {Map.merge(values, held), problems}
+  defp with_held(dropped, _held), do: dropped
 
   @item_meta ~w(_id _type _settings)
 
@@ -483,6 +491,8 @@ defmodule KilnCMS.CMS.RestoredValues do
   defp typed_item(item, id, type, path, env) do
     content = Map.drop(item, @item_meta)
     settings = if is_map(item["_settings"]), do: item["_settings"], else: %{}
+    {held, content} = HeldSubFields.split(content, type, env.held_subs)
+    {held_settings, settings} = HeldSubFields.split(settings, type, env.held_subs)
 
     # An item's conditions see its content and its settings together.
     {setting_subs, content_subs} =
@@ -491,9 +501,12 @@ defmodule KilnCMS.CMS.RestoredValues do
       |> Conditions.apply_to(Map.merge(content, settings))
       |> Enum.split_with(& &1.item_setting)
 
-    with {%{} = content, problems} <- sub_values(content_subs, content, path, env),
+    with {%{} = content, problems} <-
+           content_subs |> sub_values(content, path, env) |> with_held(held),
          {%{} = settings, more} <-
-           sub_values(setting_subs, settings, path <> "._settings", env) do
+           setting_subs
+           |> sub_values(settings, path <> "._settings", env)
+           |> with_held(held_settings) do
       if content == %{} and settings == %{},
         do: {:none, problems ++ more},
         else: {{:ok, assemble(content, settings, id, type)}, problems ++ more}
