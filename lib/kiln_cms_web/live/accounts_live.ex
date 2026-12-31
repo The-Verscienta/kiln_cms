@@ -1298,7 +1298,12 @@ defmodule KilnCMSWeb.AccountsLive do
   # here onto one. The boxes are the stored set (`@stored_audiences`), which for a
   # waiting or rejected registration is not what it reads now.
   defp audiences_panel(assigns) do
-    assigns = assign(assigns, :source, elem(assigns.site_audiences, 0))
+    source = elem(assigns.site_audiences, 0)
+
+    assigns =
+      assigns
+      |> assign(:source, source)
+      |> assign(:unknown_status, unknown_status(source))
 
     ~H"""
     <section class="card card-pad space-y-4" id="site-audiences">
@@ -1329,6 +1334,12 @@ defmodule KilnCMSWeb.AccountsLive do
         <p :if={@source == :rejected} class="mt-2 text-sm text-base-content/70" id="audiences-source">
           {gettext(
             "This account's registration on this site was rejected, so it reads nothing gated here. The ticked audiences are saved on its registration and apply if it is approved later."
+          )}
+        </p>
+        <p :if={@unknown_status} class="mt-2 text-sm text-warning-ink" id="audiences-source">
+          {gettext(
+            "This account's membership on this site is in a status this release of Kiln does not know (%{status}), so it reads nothing gated here. The ticked audiences are saved on its membership.",
+            status: @unknown_status
           )}
         </p>
       </div>
@@ -1369,6 +1380,9 @@ defmodule KilnCMSWeb.AccountsLive do
     </section>
     """
   end
+
+  defp unknown_status({:unknown_status, status}), do: status
+  defp unknown_status(_source), do: nil
 
   defp temporary_role_panel(assigns) do
     ~H"""
@@ -1422,9 +1436,18 @@ defmodule KilnCMSWeb.AccountsLive do
 
       <p
         :if={not live_grant?(@account) and grantable_roles(@account) == []}
+        id="temporary-role-nothing-to-grant"
         class="text-sm text-base-content/70"
       >
-        {gettext("This account already holds the highest role — there is nothing to grant above it.")}
+        <%= if RoleGrant.tier(@account.role) do %>
+          {gettext(
+            "This account already holds the highest role — there is nothing to grant above it."
+          )}
+        <% else %>
+          {gettext(
+            "This account's role is one this release of Kiln does not know, so it gives no access. Choose a role for it before granting a temporary one."
+          )}
+        <% end %>
       </p>
 
       <form
@@ -1509,7 +1532,7 @@ defmodule KilnCMSWeb.AccountsLive do
             >
               <:note :if={@site_access[membership.id].source == :platform}>
                 {gettext("Site tier %{tier}, overridden by the platform admin role.",
-                  tier: role_label(RoleGrant.effective_role(membership))
+                  tier: RoleDisplay.membership_label(membership)
                 )}
               </:note>
             </.role_summary>
