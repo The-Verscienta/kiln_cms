@@ -65,7 +65,7 @@ Every summary line below that was shortened links to its own entry there.
 
 - **`OIDC_MFA_MAX_AGE` lets a second step at the operator's single sign-on provider stand in for Kiln's own code. Off unless set.**
   Whole seconds, 1 to 86400; Kiln skips its code only when the verified ID token has `mfa` in `amr` and a recent `auth_time`. A restart turns it on or off.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-mfa))
+  ([#4117](https://github.com/The-Verscienta/kiln_cms/pull/4117) · [long form](docs/changelog/unreleased.md#operator-sso-mfa))
 
 ### Changed
 
@@ -87,7 +87,7 @@ Every summary line below that was shortened links to its own entry there.
 
 - **With `OIDC_MFA_MAX_AGE` set, the provider's second step never counts for the actions that want one in the last 15 minutes, and a session it signed in proves its email before it adds a factor.**
   Every refusal stays, and a site's own provider never gets it. Off, nothing changes.
-  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-mfa-limits))
+  ([#4117](https://github.com/The-Verscienta/kiln_cms/pull/4117) · [long form](docs/changelog/unreleased.md#operator-sso-mfa-limits))
 
 ## [1.19.1] - 2026-12-30
 
