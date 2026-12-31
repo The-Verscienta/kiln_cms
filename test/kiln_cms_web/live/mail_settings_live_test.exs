@@ -75,6 +75,44 @@ defmodule KilnCMSWeb.MailSettingsLiveTest do
   end
 
   describe "DKIM key lifecycle" do
+    test "a key Kiln can't confirm is said until it is rotated", %{conn: conn} do
+      {lv, _html} = mount_as_admin(conn)
+      refute has_element?(lv, "#mail-dkim-notice")
+      lv |> element("button", "Generate key") |> render_click()
+      refute has_element?(lv, "#mail-dkim-notice")
+
+      {:ok, pem} = Keys.fetch(:dkim)
+
+      KilnCMS.Repo.update_all("mail_settings",
+        set: [sealed_dkim_source: nil, dkim_private_key_encrypted: Keys.Vault.encrypt(pem)]
+      )
+
+      {lv, _html} = mount_as_admin(conn)
+      assert has_element?(lv, "#mail-dkim-notice", "replaced once")
+      lv |> element("button", "Rotate key") |> render_click()
+      refute has_element?(lv, "#mail-dkim-notice")
+
+      # No secret opens it.
+      KilnCMS.Repo.update_all("mail_settings", set: [sealed_dkim_source: "lost"])
+      {lv, _html} = mount_as_admin(conn)
+      assert has_element?(lv, "#mail-dkim-notice", "can't be decrypted")
+      assert has_element?(lv, "button", "Rotate key")
+
+      # Pointed at a file nobody accepted.
+      KilnCMS.Repo.update_all("mail_settings", set: [dkim_key_provider: "file"])
+      {lv, _html} = mount_as_admin(conn)
+      assert has_element?(lv, "#mail-dkim-notice", "isn't the one that was accepted")
+      KilnCMS.Repo.update_all("mail_settings", set: [dkim_key_provider: "database"])
+
+      # A row that names a key and holds none.
+      KilnCMS.Repo.update_all("mail_settings", set: [sealed_dkim_source: nil])
+      {lv, html} = mount_as_admin(conn)
+      assert html =~ "no key — mail goes out unsigned"
+      refute has_element?(lv, "button", "Rotate key")
+      lv |> element("button", "Generate key") |> render_click()
+      assert has_element?(lv, "button", "Rotate key")
+    end
+
     test "generate creates a database key and fills the DNS record", %{conn: conn} do
       {lv, _html} = mount_as_admin(conn)
 

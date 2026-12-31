@@ -297,7 +297,12 @@ defmodule KilnCMS.Provenance.MlDsaKey do
           String.t() | nil,
           :ok | :undecryptable | :mismatch | nil,
           [KeyRegistry.additional_entry()],
-          :available | {:revoked, String.t()} | :undecryptable | :unverified | :missing
+          :available
+          | {:revoked, String.t()}
+          | :undecryptable
+          | :unverified
+          | :unconfirmed_mail_key
+          | :missing
         ) :: verifies() | nil
   def verifies(nil, _public_half, _additional, _rsa_status), do: nil
 
@@ -314,8 +319,9 @@ defmodule KilnCMS.Provenance.MlDsaKey do
 
   # A valid ML-DSA-65 signature is enough beside an RSA key that is revoked
   # (`KilnCMS.Provenance.Verdict`), and not beside one that isn't held.
-  defp verifies_beside(status) when status in [:missing, :undecryptable, :unverified],
-    do: :signatures_only
+  defp verifies_beside(status)
+       when status in [:missing, :undecryptable, :unverified, :unconfirmed_mail_key],
+       do: :signatures_only
 
   defp verifies_beside(_available_or_revoked), do: :yes
 

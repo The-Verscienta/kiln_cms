@@ -129,6 +129,32 @@ defmodule KilnCMSWeb.OverviewProvenanceWarningTest do
     assert html =~ "already stored but refused"
   end
 
+  test "a mail key Kiln can't confirm is said, with no generate button", %{conn: conn} do
+    cfg = Application.get_env(:kiln_cms, Provenance)
+    Application.put_env(:kiln_cms, Provenance, Keyword.put(cfg, :signing_key, :dkim))
+    pem = KilnCMS.Keys.generate_rsa_pem()
+    {:ok, public_key} = KilnCMS.Keys.rsa_public_key_b64(pem)
+    KilnCMS.Mail.ensure_settings!()
+
+    KilnCMS.Repo.update_all("mail_settings",
+      set: [
+        dkim_private_key_encrypted: KilnCMS.Keys.Vault.encrypt(pem),
+        dkim_public_key: public_key
+      ]
+    )
+
+    conn = log_in(conn, :admin)
+    {:ok, view, html} = live(conn, ~p"/editor/overview")
+    assert html =~ "the mail signing key is refused"
+    refute html =~ "there is no provenance signing key"
+    assert has_element?(view, "#overview-provenance-mail-key", "Mail page")
+    refute has_element?(view, "#overview-provenance-generate")
+    assert render_click(view, "generate_provenance_key", %{}) =~ "The Mail page says"
+
+    {:ok, _view, html} = live(conn, ~p"/editor/content-signing")
+    assert html =~ "The Mail page says"
+  end
+
   test "an editor sees nothing: the key is not theirs to set", %{conn: conn} do
     {:ok, _view, html} = conn |> log_in(:editor) |> live(~p"/editor/overview")
     refute html =~ "served unsigned"

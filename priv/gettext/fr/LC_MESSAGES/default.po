@@ -8456,6 +8456,16 @@ msgstr "L'intelligence de contenu a atteint sa limite de débit. Réessayez dans
 msgid "Content intelligence isn't available for unattended callers right now."
 msgstr "L'intelligence de contenu n'est pas disponible pour les appels non supervisés pour le moment."
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with the mail key, and Kiln refuses that key, so what it signed can't be verified either. The Mail page says what to do. Then re-fire existing content to sign it."
+msgstr "Le contenu doit être signé avec la clé de messagerie, et Kiln refuse cette clé : ce qu'elle a signé ne peut pas être vérifié non plus. La page Messagerie indique quoi faire. Republiez ensuite le contenu existant pour le signer."
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with this key, and isn't until you accept the key on the server (KilnCMS.Release.trust_dkim_key). Mail is signed with it. If the source below isn't the one you set, its row was changed outside Kiln."
+msgstr "Le contenu doit être signé avec cette clé, et ne le sera pas tant que vous ne l'aurez pas acceptée sur le serveur (KilnCMS.Release.trust_dkim_key). Les e-mails sont signés avec elle. Si la source ci-dessous n'est pas celle que vous avez définie, sa ligne a été modifiée hors de Kiln."
+
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content item"
@@ -16554,6 +16564,11 @@ msgstr "Kiln conserve aussi une clé qu’il a générée, qui ne signe pas tant
 msgid "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
 msgstr "Kiln ne peut pas confirmer qu'il a créé cette clé. Une clé de la version 1.18.1 ou antérieure doit être acceptée une fois. Sinon, sa ligne a été modifiée en dehors de Kiln. Sur le serveur, comparez l'identifiant de la clé avec une copie conservée hors de la base de données (KilnCMS.Release.trust_provenance_rsa_key). Sans cette copie, montez une nouvelle clé avec KILN_PROVENANCE_KEY_FILE, puis régénérez le contenu existant pour le signer avec elle."
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't confirm that it stored this key. A key from version 1.19.0 or earlier has to be replaced once. Otherwise its row was changed outside Kiln. Once every server runs the new version, rotate the key and publish the new DNS record. To keep the key instead, accept it on the server (KilnCMS.Release.trust_dkim_key). Until then, mail is still signed with it, and content is not."
+msgstr "Kiln ne peut pas confirmer qu'il a stocké cette clé. Une clé de la version 1.19.0 ou antérieure doit être remplacée une fois. Sinon, sa ligne a été modifiée hors de Kiln. Une fois que tous les serveurs exécutent la nouvelle version, renouvelez la clé et publiez le nouvel enregistrement DNS. Pour conserver la clé, acceptez-la plutôt sur le serveur (KilnCMS.Release.trust_dkim_key). D'ici là, les e-mails sont toujours signés avec elle, mais pas le contenu."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
@@ -23143,6 +23158,11 @@ msgstr "Le contenu publié et les artefacts générés sont mis en cache en mém
 #, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: the generated signing key can't be decrypted."
 msgstr "Le contenu publié est servi sans signature : la clé de signature générée ne peut pas être déchiffrée."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the mail signing key is refused."
+msgstr "Le contenu publié est servi sans signature : la clé de signature de messagerie est refusée."
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -32089,6 +32109,11 @@ msgstr "Le plus petit des nombres, ou, sans nombre, la date la plus ancienne."
 msgid "The snippet shown under the title in search results (aim for ~155 characters)."
 msgstr "L'extrait affiché sous le titre dans les résultats de recherche (visez environ 155 caractères)."
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The source below isn't the one that was accepted, or SECRET_KEY_BASE has changed since. Check it before you publish the DNS record. If it isn't the one you set, the row was changed outside Kiln. Mail is signed with it, and content is not."
+msgstr "La source ci-dessous n'est pas celle qui a été acceptée, ou SECRET_KEY_BASE a changé depuis. Vérifiez-la avant de publier l'enregistrement DNS. Si ce n'est pas celle que vous avez définie, la ligne a été modifiée hors de Kiln. Les e-mails sont signés avec elle, mais pas le contenu."
+
 #: lib/kiln_cms_web/live/content_editor/inspector_history_component.ex
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -32114,6 +32139,11 @@ msgstr "Le début d’un texte, coupé à une longueur donnée."
 #, elixir-autogen, elixir-format
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "Les éléments enregistrés n'ont pas pu être comptés. Ceux qui existent sont supprimés définitivement, de façon irréversible."
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key can't be decrypted, so mail goes out unsigned. SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key and publish the new DNS record."
+msgstr "La clé stockée ne peut pas être déchiffrée : les e-mails partent donc sans signature. SECRET_KEY_BASE a changé depuis la génération de la clé. Définissez PREVIOUS_SECRET_KEY_BASE avec l'ancien secret et exécutez mix kiln.vault.reencrypt. S'il est perdu, renouvelez la clé et publiez le nouvel enregistrement DNS."
 
 #: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format

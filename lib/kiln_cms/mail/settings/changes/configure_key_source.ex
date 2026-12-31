@@ -2,13 +2,15 @@ defmodule KilnCMS.Mail.Settings.Changes.ConfigureKeySource do
   @moduledoc """
   Point the DKIM key at an operator-managed source (env var or file): check
   the source is readable and a valid RSA PEM, derive + store the public key
-  from what it holds, and clear any database-stored material. The selector
+  from what it holds, and clear any database-stored material. That doesn't confirm the
+  source for signing content (`KilnCMS.Mail.KeySource`). The selector
   only rotates when the key material actually changed, so re-saving the same
   source doesn't invalidate the published DNS record.
   """
   use Ash.Resource.Change
 
   alias KilnCMS.Keys
+  alias KilnCMS.Mail.KeySource
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -21,13 +23,10 @@ defmodule KilnCMS.Mail.Settings.Changes.ConfigureKeySource do
 
     with {:ok, pem} <- Keys.provider!(provider).fetch(config),
          :ok <- Keys.validate_private_key_pem(pem),
-         {:ok, public_key} <- Keys.rsa_public_key_b64(pem) do
+         {:ok, attributes} <- KeySource.pointed(changeset.data, provider, config, pem) do
       changeset
-      |> Ash.Changeset.force_change_attribute(:dkim_key_provider, provider)
-      |> Ash.Changeset.force_change_attribute(:dkim_key_provider_config, config)
-      |> Ash.Changeset.force_change_attribute(:dkim_private_key_encrypted, nil)
-      |> Ash.Changeset.force_change_attribute(:dkim_public_key, public_key)
-      |> maybe_rotate_selector(public_key)
+      |> Ash.Changeset.force_change_attributes(attributes)
+      |> maybe_rotate_selector(attributes.dkim_public_key)
     else
       {:error, reason} ->
         Ash.Changeset.add_error(changeset,

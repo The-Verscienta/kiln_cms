@@ -8456,6 +8456,16 @@ msgstr ""
 msgid "Content intelligence isn't available for unattended callers right now."
 msgstr ""
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with the mail key, and Kiln refuses that key, so what it signed can't be verified either. The Mail page says what to do. Then re-fire existing content to sign it."
+msgstr ""
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with this key, and isn't until you accept the key on the server (KilnCMS.Release.trust_dkim_key). Mail is signed with it. If the source below isn't the one you set, its row was changed outside Kiln."
+msgstr ""
+
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content item"
@@ -16554,6 +16564,11 @@ msgstr ""
 msgid "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
 msgstr ""
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't confirm that it stored this key. A key from version 1.19.0 or earlier has to be replaced once. Otherwise its row was changed outside Kiln. Once every server runs the new version, rotate the key and publish the new DNS record. To keep the key instead, accept it on the server (KilnCMS.Release.trust_dkim_key). Until then, mail is still signed with it, and content is not."
+msgstr ""
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
@@ -23142,6 +23157,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: the generated signing key can't be decrypted."
+msgstr ""
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the mail signing key is refused."
 msgstr ""
 
 #: lib/kiln_cms_web/live/overview_live.ex
@@ -32089,6 +32109,11 @@ msgstr ""
 msgid "The snippet shown under the title in search results (aim for ~155 characters)."
 msgstr ""
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The source below isn't the one that was accepted, or SECRET_KEY_BASE has changed since. Check it before you publish the DNS record. If it isn't the one you set, the row was changed outside Kiln. Mail is signed with it, and content is not."
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor/inspector_history_component.ex
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -32114,6 +32139,11 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key can't be decrypted, so mail goes out unsigned. SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key and publish the new DNS record."
+msgstr ""
 
 #: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format

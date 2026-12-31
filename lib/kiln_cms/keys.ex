@@ -14,6 +14,7 @@ defmodule KilnCMS.Keys do
   """
 
   alias KilnCMS.Keys.Providers
+  alias KilnCMS.Mail.KeySource
 
   @providers %{
     database: Providers.Database,
@@ -41,7 +42,7 @@ defmodule KilnCMS.Keys do
   (#340). Its source is config, not the DB singleton: `config :kiln_cms,
   KilnCMS.Provenance, signing_key: {:env, %{"var" => …}} | {:file, %{"path" =>
   …}} | :dkim`. `:dkim` reuses the mail signing key (the same "this org's RSA
-  key" the issue points at); the tuple forms resolve through the env/file
+  key" the issue points at), once it is confirmed (`KilnCMS.Mail.KeySource`); the tuple forms resolve through the env/file
   providers, letting an operator point at a dedicated content-signing key.
   When the configured variable is unset, the key `/setup` generated and
   stored encrypted (`KilnCMS.Provenance.Settings`, #1929) is used instead.
@@ -98,8 +99,13 @@ defmodule KilnCMS.Keys do
 
   def fetch(:provenance) do
     case Application.get_env(:kiln_cms, KilnCMS.Provenance, [])[:signing_key] do
+      # Only a key Kiln is known to have saved: content is verified with the public
+      # half Kiln itself publishes, so a changed row must not choose it.
       :dkim ->
-        fetch(:dkim)
+        case KilnCMS.Mail.get_settings() do
+          nil -> {:error, :not_configured}
+          settings -> confirmed_mail_key(settings)
+        end
 
       {provider, config} when provider in @provider_names ->
         # An unset variable is "no key mounted", so the key `/setup` generated
@@ -154,6 +160,27 @@ defmodule KilnCMS.Keys do
     end
   end
 
+  defp confirmed_mail_key(settings) do
+    case KeySource.fetch_confirmed(settings) do
+      {:error, reason} = refused when reason in [:unconfirmed_mail_key, :decrypt_failed] ->
+        KilnCMS.Provenance.warn_mail_key_once(reason)
+        refused
+
+      # Settled, so a refusal after this is a new one, and is logged again.
+      {:ok, _pem} = confirmed ->
+        KilnCMS.Provenance.forget_mail_key_logged()
+        confirmed
+
+      none ->
+        none
+    end
+  end
+
+  @doc "Whether content is set to be signed with the mail key (`signing_key: :dkim`)."
+  @spec content_signed_with_mail_key?() :: boolean()
+  def content_signed_with_mail_key?,
+    do: Application.get_env(:kiln_cms, KilnCMS.Provenance, [])[:signing_key] == :dkim
+
   # The generated key, or the configured source's own error when there is none
   # (so the operator still reads which variable to set).
   defp stored_provenance_key(fallback) do
@@ -170,23 +197,13 @@ defmodule KilnCMS.Keys do
   avoid a second read and keep the selector and key from one snapshot.
   """
   @spec fetch_for(KilnCMS.Mail.Settings.t()) :: {:ok, binary()} | {:error, term()}
-  def fetch_for(settings),
-    do: provider!(settings.dkim_key_provider).fetch(provider_config(settings))
+  def fetch_for(settings), do: KeySource.fetch(settings)
 
   @doc "Whether `provider` accepts a generated key (vs pointing at an external source)."
   @spec writable?(atom()) :: boolean()
   def writable?(provider), do: provider!(provider).writable?()
 
-  # The database provider's material is a column, not part of the persisted
-  # provider-config map; assemble its in-memory config here.
-  defp provider_config(settings) do
-    case settings.dkim_key_provider do
-      :database -> %{"encrypted" => settings.dkim_private_key_encrypted}
-      _env_or_file -> settings.dkim_key_provider_config || %{}
-    end
-  end
-
-  # Billing secrets follow the same shape, but each has its own provider/config/
+  # Each billing secret has its own provider/config/
   # ciphertext trio on the settings row (`KilnCMS.Billing.Settings.fields/1`).
   @doc """
   Resolve one billing secret from an already-loaded settings row, so a caller
@@ -442,6 +459,9 @@ defmodule KilnCMS.Keys do
 
   def describe_error(:unverified_stored_key),
     do: "the stored signing key is not one Kiln is known to have put there"
+
+  def describe_error(:unconfirmed_mail_key),
+    do: "Kiln can't confirm that it saved the mail signing key or where it comes from"
 
   # Deliberately neutral: this registry now serves mail, provenance and billing
   # secrets, so naming one of them here would print a mail message on the

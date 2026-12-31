@@ -3,6 +3,8 @@ defmodule KilnCMS.Release do
   Used for executing DB release tasks when run in production without Mix
   installed.
   """
+  alias KilnCMS.Keys
+  alias KilnCMS.Mail.KeySource, as: MailKeySource
   alias KilnCMS.Provenance
   alias KilnCMS.Provenance.Errors.SigningKeyRefused
   alias KilnCMS.Provenance.MlDsaKey
@@ -1453,6 +1455,7 @@ defmodule KilnCMS.Release do
         {:revoked, key_id} -> "the RSA key #{key_id} is revoked"
         :undecryptable -> "the RSA key can't be decrypted with SECRET_KEY_BASE"
         :unverified -> "the stored RSA key is refused (see trust_provenance_rsa_key/0)"
+        :unconfirmed_mail_key -> "the mail key it is set to is refused (see trust_dkim_key/0)"
         :missing -> "there is no usable RSA key"
       end
 
@@ -1723,6 +1726,124 @@ defmodule KilnCMS.Release do
          "accepts. If the id is from your own copy, find out who changed the stored key."}
     else
       _same_or_not_accepted -> :ok
+    end
+  end
+
+  @doc """
+  Accept the mail (DKIM) signing key, named by its id, when Kiln can't confirm that it
+  saved the key or where it comes from (`KilnCMS.Mail.KeySource`). With no argument it
+  prints the key's id, its source and whether it is confirmed, and changes nothing.
+
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_dkim_key()'
+      bin/kiln_cms rpc 'KilnCMS.Release.trust_dkim_key("sha256:4f1c…")'
+
+  That includes every key from release 1.19.0 or earlier, and every file or variable set
+  in the console. Outgoing mail is signed with it
+  meanwhile, and content is not (`signing_key: :dkim`). **Compare the id with a copy kept
+  outside the database first**: the id this prints is the key's, whoever put it there.
+  Check the source it prints too: a file or a variable must be the one you set. With no
+  such copy, or if someone else may have read the database or a backup of it, rotate the
+  key at `/editor/mail` instead: accepting it doesn't take it away from them.
+
+  Accepting a key stored in Kiln moves it to where an earlier release can't read it. So
+  **run this once every node runs the new release**: a node that doesn't sends mail
+  unsigned. The selector and the DNS record stay the same.
+
+  Runs as the `:release_provenance_keys` system actor and records
+  `provenance_key_trusted` in the instance security log, in the same transaction. Returns
+  `{:ok, key_id}` or `{:error, message}`.
+  """
+  @spec trust_dkim_key(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def trust_dkim_key(key_id \\ nil), do: run_trust_dkim_key(key_id, serving?())
+
+  # `serving?` is an argument only so the test can take the `eval` branch.
+  @doc false
+  def run_trust_dkim_key(key_id, serving?) do
+    result =
+      with true <- serving? || {:error, @needs_running_node},
+           %{} = settings <- KilnCMS.Mail.get_settings() || {:error, "No mail key is set up."},
+           {:ok, %{key_id: stored}} <- identify_dkim_key(settings) do
+        cond do
+          is_nil(key_id) -> show_dkim_key(settings, stored)
+          is_binary(key_id) -> do_trust_dkim_key(settings, stored, key_id)
+          true -> {:error, "Give the key's id as a string."}
+        end
+      end
+
+    with {:error, message} <- result, do: IO.puts(message)
+    result
+  end
+
+  defp identify_dkim_key(settings) do
+    with {:error, reason} <- MailKeySource.identify(settings),
+         do: {:error, "The mail signing key can't be used: #{Keys.describe_error(reason)}."}
+  end
+
+  defp show_dkim_key(settings, stored) do
+    IO.puts("The mail signing key is #{stored}, #{dkim_key_place(settings)}.")
+
+    if MailKeySource.status(settings) == :confirmed do
+      IO.puts("Kiln accepts it. Nothing changed.")
+    else
+      IO.puts("""
+      Kiln can't confirm this key, so it doesn't sign content. A key from release 1.19.0 or
+      earlier has to be accepted or rotated once, and a file or a variable accepted once.
+      Nothing changed.
+      This id proves nothing by itself: compare it with a copy kept outside the database,
+      and check that the key's source above is the one you set. Only then accept it:
+        bin/kiln_cms rpc 'KilnCMS.Release.trust_dkim_key("#{stored}")'
+      Without a copy, or if someone else may have read the database or a backup of it,
+      rotate the key at /editor/mail: accepting it doesn't take it away from them.\
+      """)
+    end
+
+    {:ok, stored}
+  end
+
+  defp dkim_key_place(%{dkim_key_provider: :database}), do: "stored in the database"
+
+  # `inspect/1`: the value is the row's, and goes to a terminal.
+  defp dkim_key_place(%{dkim_key_provider: :env, dkim_key_provider_config: config}),
+    do: "read from the environment variable #{inspect(config["var"] || "DKIM_PRIVATE_KEY")}"
+
+  defp dkim_key_place(%{dkim_key_provider: :file, dkim_key_provider_config: config}),
+    do: "read from the file #{inspect(config["path"])}"
+
+  defp do_trust_dkim_key(settings, stored, key_id) do
+    # The id is compared first, for an accepted key too, as `do_trust_provenance_rsa_key/2`.
+    same? = Provenance.KeyRegistry.normalize_key_id(key_id) == {:ok, stored}
+
+    case {same?, MailKeySource.status(settings)} do
+      {false, _status} ->
+        {:error,
+         "The id given is not the mail signing key's, which is #{stored}. If the id is from " <>
+           "your own copy, find out who changed the key."}
+
+      {true, :confirmed} ->
+        show_dkim_key(settings, stored)
+
+      {true, _unconfirmed} ->
+        case KilnCMS.Mail.trust_dkim_key(settings, key_id, actor: MlDsaKey.shell()) do
+          {:ok, settings} ->
+            # Its boot job gives up while the key that signs content is refused.
+            if Keys.content_signed_with_mail_key?(),
+              do: Provenance.GenerateMlDsaKeyWorker.enqueue()
+
+            IO.puts(
+              "Kiln now accepts the mail signing key #{stored}, #{dkim_key_place(settings)}."
+            )
+
+            IO.puts(
+              "If it signs content too, fire everything again: what was fired meanwhile is unsigned.\n" <>
+                "  bin/kiln_cms rpc 'KilnCMS.Firing.Sweep.run()'\n" <>
+                "This is in the instance security log."
+            )
+
+            {:ok, stored}
+
+          {:error, error} ->
+            {:error, "The mail signing key was not accepted: #{Exception.message(error)}"}
+        end
     end
   end
 

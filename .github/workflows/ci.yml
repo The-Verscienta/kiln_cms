@@ -2093,6 +2093,7 @@ jobs:
             test/kiln_cms/crypto \
             test/kiln_cms/mail/relay_middlebox_test.exs \
             test/kiln_cms/keys/signing_test.exs \
+            test/kiln_cms/mail/key_source_test.exs \
             test/kiln_cms/provenance/generate_ml_dsa_key_worker_test.exs \
             test/kiln_cms/provenance/manifest_signing_test.exs \
             test/kiln_cms/provenance/ml_dsa_key_test.exs \
