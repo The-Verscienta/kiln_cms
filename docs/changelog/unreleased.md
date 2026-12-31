@@ -111,7 +111,8 @@ carries the reasoning.
 - **A console page whose live connection the admin allowlist refuses now says so, and keeps what was typed.** A network with both IPv4 and IPv6 can load a page from a listed address and open its live connection from one that isn't. The page then reloaded once and ended on a generic "Access denied" page, and unsaved text went with it. (#4093)
   - With nothing unsaved, the tab goes once to a page headed "The console can't connect from this network" and stays there. It names the usual cause but no address. If Kiln couldn't read the list, or couldn't tell where the connection came from, it says "Kiln can't check this connection right now" instead.
   - With unsaved text, the page stays open. A notice names the cause, the page connects again by itself, and the text can be saved once a connection is let in. **Leave this page** gives up on it, after the browser asks. Text is kept only on the open page, so closing the tab loses it.
-  - Outside the content editor Kiln can't tell whether what you typed into a form was saved, so such a page also stays open after a save.
+  - What you typed is not put over a value somebody else changed meanwhile, and a form you had to click to open may not come back. A message then says that some changes could not be restored.
+  - Outside the content editor Kiln can't always tell whether what you typed into a form was saved, so such a page may also stay open after a save.
   - Who is let in has not changed: the server still judges every connection.
   - See [The admin allowlist](../admin-allowlist.md).
 
