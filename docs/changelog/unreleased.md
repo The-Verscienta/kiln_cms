@@ -5,6 +5,15 @@ The long-form entries behind the Unreleased section of
 merged. `CHANGELOG.md` carries the one-line summary of each; this file
 carries the reasoning.
 
+## Added
+
+<a id="unpublished-changes-filter"></a>
+
+- **The content list can show only published content that has unpublished changes.** A live document edited since it was published was marked *edited since publishing* on its row, but nothing gathered those rows, so an editor had to page through the list to find changes still waiting for **Publish changes**.
+  - **Unpublished changes** is a new built-in view above the list, and **Only published with unpublished changes** a checkbox under **More filters**, which combines with type, author, tag and the rest. In the URL it is `/editor?unpublished_changes=1`. It can be saved as a view, and the CSV and JSON export follows it.
+  - It covers every content type. A row leaves the list once its changes are published or discarded. No migration.
+  - See [The working copy of a live document](../working-copy.md#using-it).
+
 ## Changed
 
 <a id="touch-targets"></a>

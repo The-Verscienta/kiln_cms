@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.EditorLive.Filters do
   | `reviewed`  | `never`: `mark_reviewed` has never run on the record      |
   | `consent_missing` | a consent kind the record has no consent of     |
   | `scheduled` | `1`: a publish date is set and it is not live yet         |
+  | `unpublished_changes` | `1`: published, and its working copy holds changes readers do not have yet |
   | `sort`      | `updated` (default), `published`, `title`, or `field:<name>` / `-field:<name>` (a custom field, one type selected) |
   | `cf`        | custom-field conditions (one type selected), see below    |
 
@@ -75,6 +76,7 @@ defmodule KilnCMSWeb.EditorLive.Filters do
     "to" => nil,
     "health" => nil,
     "scheduled" => nil,
+    "unpublished_changes" => nil,
     "reviewed" => nil,
     "consent_missing" => nil,
     "cf" => nil,
@@ -130,6 +132,7 @@ defmodule KilnCMSWeb.EditorLive.Filters do
       "to" => date(raw["to"]),
       "health" => one_of(raw["health"], @healths, nil),
       "scheduled" => if(raw["scheduled"] == "1", do: "1"),
+      "unpublished_changes" => if(raw["unpublished_changes"] == "1", do: "1"),
       "reviewed" => one_of(raw["reviewed"], @reviewed, nil),
       "consent_missing" => one_of(raw["consent_missing"], consent_kinds(), nil),
       "cf" => raw["cf"] |> decode_conditions(definitions) |> encode_conditions(),
@@ -179,6 +182,9 @@ defmodule KilnCMSWeb.EditorLive.Filters do
       health_filter(filters["health"]),
       filters["scheduled"] &&
         expr(not is_nil(scheduled_at) and state in [:draft, :in_review]),
+      # The question `KilnCMS.CMS.WorkingCopy.pending?/1` answers for one row.
+      filters["unpublished_changes"] &&
+        expr(state == :published and not is_nil(working_copy_at)),
       filters["reviewed"] == "never" && expr(is_nil(last_reviewed_at)),
       consent_missing_filter(filters["consent_missing"])
     ]
@@ -569,6 +575,11 @@ defmodule KilnCMSWeb.EditorLive.Filters do
       },
       %{id: "needs-review", name: gettext("Needs review"), params: %{"status" => "in_review"}},
       %{id: "scheduled", name: gettext("Scheduled"), params: %{"scheduled" => "1"}},
+      %{
+        id: "unpublished-changes",
+        name: gettext("Unpublished changes"),
+        params: %{"unpublished_changes" => "1"}
+      },
       %{id: "review-due", name: gettext("Review due"), params: %{"health" => "due"}}
     ]
   end

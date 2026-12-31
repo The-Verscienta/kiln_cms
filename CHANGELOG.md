@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Added
+
+- **The content list has an Unpublished changes view: published content edited since and not yet republished.**
+  Also a checkbox under **More filters**, to combine with the others.
+  ([long form](docs/changelog/unreleased.md#unpublished-changes-filter))
+
 ### Changed
 
 - **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**
