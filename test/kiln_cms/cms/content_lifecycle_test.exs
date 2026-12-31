@@ -184,9 +184,11 @@ defmodule KilnCMS.CMS.ContentLifecycleTest do
       live = published_page(admin, %{review_after_days: 30}) |> mark_reviewed_at!(days_ago(90))
       assert health(live, admin).health == :overdue
 
+      started = DateTime.utc_now()
       reviewed = CMS.mark_page_reviewed!(live, %{}, actor: admin)
 
-      assert DateTime.diff(DateTime.utc_now(), reviewed.last_reviewed_at) < 5
+      assert DateTime.compare(reviewed.last_reviewed_at, started) in [:eq, :gt]
+      assert DateTime.compare(reviewed.last_reviewed_at, DateTime.utc_now()) in [:lt, :eq]
       assert health(reviewed, admin).health == :fresh
     end
 

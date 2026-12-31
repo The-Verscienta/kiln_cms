@@ -44,20 +44,14 @@ defmodule KilnCMS.Cache.ClusterBustTest do
 
   defp tokens(org), do: {Cache.head_generation(org), Cache.menus_generation(org)}
 
-  defp await_queued(pid, count, tries \\ 200) do
-    {:message_queue_len, len} = Process.info(pid, :message_queue_len)
-
-    cond do
-      len >= count ->
-        :ok
-
-      tries == 0 ->
-        flunk("nothing reached #{inspect(pid)}'s mailbox")
-
-      true ->
-        Process.sleep(5)
-        await_queued(pid, count, tries - 1)
-    end
+  defp await_queued(pid, count) do
+    KilnCMS.Test.Eventually.eventually(
+      fn ->
+        {:message_queue_len, len} = Process.info(pid, :message_queue_len)
+        len >= count
+      end,
+      message: "expected #{count} messages in #{inspect(pid)}'s mailbox"
+    )
   end
 
   describe "the writing node" do
@@ -562,7 +556,8 @@ defmodule KilnCMS.Cache.ClusterBustTest do
       putting = Task.async(fn -> ClusterBust.broadcast_put([{key, "bumped"}]) end)
 
       # Waiting in the queue, not written straight into the store.
-      assert Task.yield(putting, 100) == nil
+      await_queued(queue, 2)
+      assert Task.yield(putting, 0) == nil
       assert {:ok, nil} = Cachex.get(Cache.generation_cache_name(), key)
 
       :sys.resume(queue)

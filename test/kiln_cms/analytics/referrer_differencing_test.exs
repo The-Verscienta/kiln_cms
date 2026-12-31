@@ -200,10 +200,11 @@ defmodule KilnCMS.Analytics.ReferrerDifferencingTest do
     end
 
     test "defaults to yesterday, so today's growing bucket is never published" do
-      assert Analytics.last_published_referrer_day() == Date.add(Date.utc_today(), -1)
-      id = Ecto.UUID.generate()
-
-      assert Analytics.published_referrer_cells([bucket(Date.utc_today(), id, :search, 9)]) == []
+      KilnCMS.Test.StableDay.stable_day(fn today ->
+        assert Analytics.last_published_referrer_day() == Date.add(today, -1)
+        id = Ecto.UUID.generate()
+        assert Analytics.published_referrer_cells([bucket(today, id, :search, 9)]) == []
+      end)
     end
   end
 

@@ -98,15 +98,14 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
     lv
   end
 
-  defp await_page(lv, tries \\ 20)
-  defp await_page(lv, 0), do: flunk("the Backups page was still busy: #{render(lv)}")
-
-  defp await_page(lv, tries) do
-    html = render_async(lv, 2_000)
-
-    if has_element?(lv, ~s|#backup-page[data-busy="false"]|),
-      do: html,
-      else: await_page(lv, tries - 1)
+  defp await_page(lv) do
+    KilnCMS.Test.Eventually.eventually(
+      fn ->
+        html = render_async(lv, 5_000)
+        has_element?(lv, ~s|#backup-page[data-busy="false"]|) && html
+      end,
+      message: fn -> "the Backups page was still busy: #{render(lv)}" end
+    )
   end
 
   defp released_events(admin) do
@@ -704,8 +703,9 @@ defmodule KilnCMSWeb.BackupLiveHoldsTest do
         set: [state: "completed"]
       )
 
-      Process.sleep(100)
-      refute has_element?(lv, "#backup-operations")
+      KilnCMS.Test.Eventually.eventually(fn -> not has_element?(lv, "#backup-operations") end,
+        message: "completed operation remained visible after polling"
+      )
     end
   end
 end

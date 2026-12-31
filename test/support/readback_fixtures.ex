@@ -81,6 +81,15 @@ defmodule KilnCMS.ReadbackFixtures do
   def deliver,
     do: Oban.drain_queue(queue: :webhooks, with_scheduled: true, with_recursion: true)
 
+  # First looks and the first requeue add 1..1000 ms of jitter. Bound
+  # the scheduling instant by the operation, including on a slow host.
+  def schedule_window(operation, delay_seconds) do
+    earliest = System.system_time(:microsecond) + delay_seconds * 1_000_000 + 1_000
+    operation.()
+    latest = System.system_time(:microsecond) + (delay_seconds + 1) * 1_000_000
+    earliest..latest
+  end
+
   def checks(opts \\ []) do
     CMS.list_readback_checks!(
       [authorize?: false, query: [sort: [transitioned_at: :asc, inserted_at: :asc]]] ++ opts
