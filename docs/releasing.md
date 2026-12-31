@@ -1771,8 +1771,10 @@ The cases that come up:
   by an upgrade. Expand and contract apply as for a column. **Expand:** the new release
   reads both shapes and writes the new one (release N). **Contract:** drop
   the old shape's reader no earlier than N+1 (#3445 removed the form mail
-  and automation readers, whose shapes v1.11 and v1.12 stopped writing, and
-  #3888 the workflow and task mail ones, which v1.11 stopped writing).
+  and automation readers, whose shapes v1.11 and v1.12 stopped writing,
+  #3888 the workflow and task mail ones, which v1.11 stopped writing, and
+  #3045 the account mail one, `KilnCMS.Mail.DeliveryWorker`'s, which v1.11
+  stopped writing too).
   When you remove one:
   - Give the old shape an explicit clause that ends the job visibly:
     `{:cancel, reason}` naming the release that wrote it. Never let it fall
@@ -3011,30 +3013,83 @@ account it is for in a `"user_id"` key, and the worker sends it only while
 that account exists, is not erased, and still holds the job's address.
 Erasure withholds the account's jobs that have not finished: it removes their
 address and message and adds `"withheld": "erased"`. The address and the
-sealed message are still written as before, so both releases can send a
-job of the new shape. No migration is involved, and the `mail` queue needs no
-draining in either direction.
+sealed message are still written as before, so a release before v1.11.0 can
+send a job of the new shape. No migration is involved; the job args are the
+contract.
 
-- **During a rolling deploy**, an old node sends a new-shape job without the
-  account check, as it sent every account mail before. An erasure that
-  commits while old nodes run can therefore miss mail: a request served by an
-  old node that read the address before the erasure committed queues a job
-  with no account id, and a job of either shape that an old node picks up is
-  sent to the address it carries. The gap closes when the last old node
-  stops.
-- **A withheld job that an old node picks up** finds no message and is
+- **From the release that includes #3045** (after v1.19.1), a job without the
+  `"user_id"` key is **cancelled, not sent**. Only a release before v1.11.0
+  queued such jobs, and they say nothing of who they were for: the account
+  may have been erased since. This covers every mail that worker sends, so
+  invitations and newsletter confirmations too. The job is listed as a
+  delivery failure, badged "not sent", under the domain "unknown" on
+  `/editor/mail`, and on the site's `/editor/site-mail` if it was sent for a
+  site, with the reason "queued by a release before 1.11". Its address and
+  message are dropped from the row, so rolling back afterwards cannot resend
+  it either. A job whose `"user_id"` is `null` is mail to an address with no
+  account behind it, and is sent as before.
+- **Upgrading from a release before v1.11.0**, to have that mail sent:
+  - **Step through** a release from v1.12.0 to v1.15.1 first, and let the
+    `mail` and `default` queues drain on it. This is the way that works with
+    a rolling deploy. Any release from v1.11.0 to v1.19.1 sends these jobs,
+    but later ones already cancel other old jobs
+    ([workflow and task mail](#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids),
+    which also says what to do before v1.10.0).
+  - Or **stop all traffic**, leave an old node running until the `mail` queue
+    is drained, stop it, and only then start the new release. Draining while
+    old nodes still serve does not help: they keep queuing the old shape.
+- **Upgrading from v1.11.0 or later**, run the check below too. Old jobs are
+  only expected where the `mail` queue was paused for a long time, or after
+  restoring a backup taken before v1.11.0.
+- **The check must return 0 before the first new node starts**, and again
+  before an older node starts when you roll back:
+
+  ```sql
+  SELECT count(*) FROM oban_jobs
+  WHERE worker = 'KilnCMS.Mail.DeliveryWorker'
+    AND NOT args ? 'user_id' AND NOT args ? 'withheld'
+    AND state IN ('available', 'scheduled', 'retryable', 'executing', 'suspended');
+  ```
+
+  Every release from v1.11.0 to v1.19.1 still sends these jobs without
+  checking the account, and erasure on the new release no longer withholds
+  them. So while both run, or after a rollback, **an older node can mail
+  someone the new release has erased**. If the count isn't 0, let the queue
+  drain (resume it if it is paused). To have the jobs cancelled rather than
+  sent, stop every older node before the first new one starts.
+- **To find what was not sent** after the upgrade:
+
+  ```sql
+  SELECT id, args->>'org_id' AS org_id, inserted_at,
+         coalesce(cancelled_at, discarded_at) AS ended_at
+  FROM oban_jobs
+  WHERE worker = 'KilnCMS.Mail.DeliveryWorker'
+    AND args @> '{"unsent": true}';
+  ```
+
+  The row no longer says who the mail was for or what it was. People ask for
+  a new sign-in or reset link themselves; resend a pending invitation on
+  **Team** (`/editor/team`). The Pruner deletes the row 7 days after the job
+  ended.
+
+  Two rare cases. If an older node was lost after it sent such a mail but
+  before it dropped the message, the new release lists that mail as not sent,
+  although it went out. And dropping the address and message is best-effort:
+  if that update fails, the log says "Could not drop the private arguments",
+  both stay in the cancelled row until the Pruner deletes it, and the job is
+  missing from this list and from `/editor/site-mail`.
+- **An overlay or plugin that inserts `KilnCMS.Mail.DeliveryWorker` jobs
+  itself** must queue its mail with `KilnCMS.Mail.enqueue!/2` instead, which
+  always writes the `"user_id"` key. Without the key its mail is cancelled.
+- **While nodes of a release before v1.11.0 run** (stepping up from one, or
+  after rolling back to one), they send a new-shape job without the account
+  check, as they sent every account mail before. An erasure in that time can
+  miss mail. The gap closes when the last of them stops.
+- **A withheld job that such a node picks up** finds no message and is
   canceled with "message no longer available: the job carries no subject or
   body". Nothing is delivered. It shows as a delivery failure on
   `/editor/mail` under the domain "unknown" until the Pruner deletes the row,
   7 days later.
-- **Old-shape jobs** (no `"user_id"` key) are sent by a new node as before,
-  without the account check. Erasure withholds those not yet finished that
-  are addressed to the erased account's address, which also catches an
-  invitation or newsletter confirmation of the old shape to that address.
-  That branch is needed for one release only.
-- **After rolling back**, new-shape jobs still queued are sent by the old
-  release without the account check, and a withheld one is canceled as
-  above. Nothing else changes.
 
 ### Rolling back after a database restore
 
