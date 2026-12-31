@@ -675,7 +675,9 @@ defmodule KilnCMS.Notifications.QueuedMailTest do
       workflow =
         mail_row!(WorkflowMailWorker, legacy_review(addr, "Legacy #{unique()}"), "discarded")
 
-      pending = mail_row!(DeliveryWorker, %{"to" => ["", addr]}, "available")
+      pending =
+        mail_row!(DeliveryWorker, %{"to" => ["", addr], "user_id" => person.id}, "available")
+
       other = mail_row!(DeliveryWorker, %{"to" => ["", address(bystander)]}, "completed")
 
       erase!(person)

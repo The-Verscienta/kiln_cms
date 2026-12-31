@@ -81,7 +81,7 @@ defmodule KilnCMSWeb.MailSettingsUnconfiguredLiveTest do
 
   test "the failures panel never shows a link from a stored crash", %{conn: conn} do
     job =
-      %{"to" => ["", "reader@example.com"]}
+      %{"to" => ["", "reader@example.com"], "user_id" => nil}
       |> KilnCMS.Mail.DeliveryWorker.new()
       |> KilnCMS.Repo.insert!()
 
