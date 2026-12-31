@@ -474,6 +474,16 @@ defmodule KilnCMSWeb.ReleaseLiveTest do
     assert has_element?(view, "#release-rollback-failed", KilnCMS.NewerReleaseRows.unknown())
     assert has_element?(view, "#release-rollback-failed", "Held:")
     refute render(view) =~ "did not ship"
+
+    # A retry whose worker dies says nothing about that document. Started from
+    # a struct read before the failure, as a page left open would.
+    stale = %{CMS.get_release!(rel.id, actor: admin) | failure_reason: nil, failed_item_id: nil}
+    claimed = CMS.start_release_rollback!(stale, %{}, actor: admin)
+    CMS.abandon_release!(claimed, %{}, actor: admin)
+
+    {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor/releases/#{rel.id}")
+    assert has_element?(view, "#release-rollback-failed", "Abandoned: the rollback worker")
+    refute has_element?(view, "#release-rollback-failed", "Held")
   end
 
   test "add to release from the content list", %{conn: conn} do
