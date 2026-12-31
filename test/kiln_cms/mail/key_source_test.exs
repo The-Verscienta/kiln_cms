@@ -293,13 +293,22 @@ defmodule KilnCMS.Mail.KeySourceTest do
       Repo.delete_all(Oban.Job)
       Mail.rotate_dkim!(store_as_1_19!(Keys.generate_rsa_pem()), actor: admin)
       assert jobs.() == 1
+    end
+
+    @tag :ml_dsa
+    test "queues no second signing key when there is one" do
+      worker = KilnCMS.Provenance.GenerateMlDsaKeyWorker
+      ml_dsa_supported!(true)
+      configure!(signing_key: :dkim)
+      trust!(store_as_1_19!(Keys.generate_rsa_pem()))
+      assert [_one] = all_enqueued(worker: worker)
       assert :ok = worker.perform(%Oban.Job{})
       assert MlDsaKey.status() == :available
 
       # Refused again, and settled with the second key there: nothing to queue.
       Repo.delete_all(Oban.Job)
       trust!(store_as_1_19!(Keys.generate_rsa_pem()))
-      assert jobs.() == 0
+      assert all_enqueued(worker: worker) == []
     end
 
     test "is not accepted by another id, in a stopped node, or by a platform admin", %{
