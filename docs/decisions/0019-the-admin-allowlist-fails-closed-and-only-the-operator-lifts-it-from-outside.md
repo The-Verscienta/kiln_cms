@@ -8,7 +8,9 @@
   networks, see "Amendment (2026-12-18, #2494)"); amended 2026-12-26 by
   [#3941](https://github.com/The-Verscienta/kiln_cms/issues/3941) (what a
   confirmation checks, a recorded lapse, and what a refused collaboration
-  connection does, see "Amendment (2026-12-26, #3941)").
+  connection does, see "Amendment (2026-12-26, #3941)"); amended 2026-12-31 by
+  [#4093](https://github.com/The-Verscienta/kiln_cms/issues/4093) (what a refused
+  live connection does, see "Amendment (2026-12-31, #4093)").
 - **References** — [#2248](https://github.com/The-Verscienta/kiln_cms/issues/2248),
   following [#2242](https://github.com/The-Verscienta/kiln_cms/issues/2242)
   (the block list) and
@@ -254,6 +256,34 @@ the console.
     does see its client never consults the stamp. This builds item 3 of #2494,
     which [ADR 0115](0115-the-endpoint-copies-a-trusted-platform-client-address-header-into-an-app-owned-x-header-that-sockets-read-and-clients-can-never-set.md)
     had set aside.
+
+## Amendment (2026-12-31, #4093): a refused live connection settles too
+
+- **The join is answered with a redirect, not an error.** A refused `/live` join
+  raised a 403, which LiveView turns into one reload that ends on the generic
+  "Access denied". Now it halts the mount with a redirect to
+  `/editor/connection-refused`, a static page beside the collaboration one that
+  names the cause. The answer also tells the browser which refusal it is: a
+  block, a spent join budget and an unknown host keep the 403.
+- **A page with unsaved text stays** (owner, 2026-12-31). It says why, keeps the
+  text, and connects again after waits that grow to about 20 seconds, on a new
+  connection each time because the address belongs to the connection. An
+  admitted one saves as after any drop. Text the collaboration room has not
+  confirmed counts as unsaved, and a refused collaboration connection waits for
+  the page. There is no way to save past the gate and no draft in the browser's
+  storage: the first would be a write from an address the list refuses, and the
+  second leaves a site's text on the device.
+- **A page whose stamp is what failed reloads once.** The stamp ran out where the
+  socket can't see its client, or it is for an address no longer listed while the
+  socket's own is. The page loads again for a new one, at most once in 5 minutes
+  per tab, as for collaboration. With unsaved text it asks the person to copy it
+  and reload, since no retry can renew a stamp. It does the same when the server
+  answers a held page with another redirect, to sign in for example.
+- **Not covered.** A list change that excludes an open page still sends it to
+  `/editor` by a full load. What is typed to sign in or to search, and a
+  password, never holds a page. A form outside the content editor counts as
+  unsaved once it is typed into, saved or not: the browser can't tell, and
+  staying costs less than losing text.
 
 ## Considered and rejected
 
