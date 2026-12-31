@@ -47,6 +47,12 @@ TLS is on by default (STARTTLS on port 587). Override the port with
 `SMTP_PORT`, or set `SMTP_TLS=false` only for a local/dev relay that can't do
 TLS.
 
+Leave the relay's TLS versions alone. If your deployment sets the mailer's TLS
+options in `config/project.exs`, don't limit `versions` to TLS 1.2 there:
+Erlang refuses that next to an option Kiln sets for TLS 1.3, and every email
+then fails with `tls_failed`. Kiln logs a warning at boot when it finds the
+two together ([what to do](#mail-fails-with-tls_failed)).
+
 Provider notes:
 
 - **Postmark** — `SMTP_HOST=smtp.postmarkapp.com`, port 587, and use your
@@ -179,6 +185,33 @@ mailbox providers distrust it until it warms up (see the note below). Send a
 test to [mail-tester.com](https://www.mail-tester.com) for a scored breakdown,
 and check your IP against the [Spamhaus lookup](https://check.spamhaus.org).
 Give it days of low, steady, genuinely-wanted mail.
+
+<a id="mail-fails-with-tls_failed"></a>
+
+**Every email through the relay fails with `tls_failed`.**
+The TLS handshake with the relay didn't finish, so nothing was sent and Kiln
+never signed in. Look for these, in this order:
+
+1. **A boot warning that starts "The mailer's TLS options".** Your
+   `config/project.exs` limits the mailer to TLS 1.2:
+
+   ```elixir
+   # Remove this, or add :"tlsv1.3" to the list:
+   config :kiln_cms, KilnCMS.Mailer, tls_options: [versions: [:"tlsv1.2"]]
+   ```
+
+   Kiln sets `middlebox_comp_mode: false` on the relay connection, and Erlang
+   refuses that option when TLS 1.3 is not among the versions. Remove the
+   override and rebuild. It was a workaround for relays that Kiln has worked
+   with since v1.19.0
+   ([upgrade note](changelog/v1.19.0.md#smtp-tls-override-upgrade)).
+2. **A certificate Kiln can't verify**: self-signed, or issued for another
+   name than `SMTP_HOST`. Fix the name or the certificate.
+   `SMTP_TLS_VERIFY=false` keeps the encryption but skips the check, so use it
+   only for a relay you control.
+3. **`KILN_CRYPTO_PROFILE=pq_required`** with a relay that has no hybrid
+   post-quantum key exchange. `mix kiln.crypto.check` says whether the relay
+   accepts it ([Security posture](security-posture.md#require-post-quantum-key-exchange)).
 
 **Port-25 preflight fails.**
 Your host blocks outbound port 25. OVH and Hetzner unblock on a support
