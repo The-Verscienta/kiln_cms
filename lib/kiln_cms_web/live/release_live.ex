@@ -650,7 +650,7 @@ defmodule KilnCMSWeb.ReleaseLive do
           </div>
           <div class="sm:col-span-3">
             <.button variant="primary" size="sm">{gettext("Create release")}</.button>
-            <span class="ml-2 text-xs text-base-content/60">
+            <span class="ml-2 text-xs text-base-content/70">
               {gettext("Add content to it from the content list.")}
             </span>
           </div>
@@ -694,7 +694,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                 <.link navigate={~p"/editor/releases/#{release.id}"} class="link font-medium">
                   {release.name}
                 </.link>
-                <p :if={release.description} class="text-xs text-base-content/60">
+                <p :if={release.description} class="text-xs text-base-content/70">
                   {release.description}
                 </p>
               </td>
@@ -704,8 +704,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                 </.badge>
               </td>
               <td class="text-sm">{Map.get(@counts, release.id, 0)}</td>
-              <td class="text-xs text-base-content/60">{stamp(release.scheduled_at)}</td>
-              <td class="text-xs text-base-content/60">{stamp(release.published_at)}</td>
+              <td class="text-xs text-base-content/70">{stamp(release.scheduled_at)}</td>
+              <td class="text-xs text-base-content/70">{stamp(release.published_at)}</td>
             </tr>
           </tbody>
         </table>
@@ -749,7 +749,7 @@ defmodule KilnCMSWeb.ReleaseLive do
         <div class="lg:col-span-2">
           <div class="flex flex-wrap items-baseline justify-between gap-2">
             <h2 class="text-sm font-medium">{gettext("Contents")}</h2>
-            <span :if={@pending_count > 0} class="text-xs text-base-content/60">
+            <span :if={@pending_count > 0} class="text-xs text-base-content/70">
               {gettext("%{count} of %{cap} slots used", count: @pending_count, cap: @max_items)}
             </span>
           </div>
@@ -802,9 +802,9 @@ defmodule KilnCMSWeb.ReleaseLive do
                       >
                         {record.title}
                       </.link>
-                      <span class="ml-1 text-xs text-base-content/50">{item.content_type}</span>
+                      <span class="ml-1 text-xs text-base-content/70">{item.content_type}</span>
                     <% else %>
-                      <span class="text-base-content/60">{gettext("Content no longer exists")}</span>
+                      <span class="text-base-content/70">{gettext("Content no longer exists")}</span>
                     <% end %>
                     <p
                       :if={note = readiness_note(item, @titles[item.id], @readiness[item.id])}
@@ -859,7 +859,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                       data-confirm={gettext("Remove this item from the release?")}
                       phx-value-id={item.id}
                       aria-label={gettext("Remove from release")}
-                      class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                      class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                     >
                       <.icon name="hero-x-mark" class="size-4" />
                     </button>
@@ -889,7 +889,7 @@ defmodule KilnCMSWeb.ReleaseLive do
               </div>
             </dl>
 
-            <p :if={not admin?(@tier)} class="mt-3 text-xs text-base-content/60">
+            <p :if={not admin?(@tier)} class="mt-3 text-xs text-base-content/70">
               {gettext("Scheduling and publishing a release need admin access.")}
             </p>
 
@@ -928,7 +928,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                     value={@schedule_form[:scheduled_at].value}
                     data-utc-input
                   />
-                  <p class="mt-1 text-xs text-base-content/60">
+                  <p class="mt-1 text-xs text-base-content/70">
                     {gettext("Shown in your local timezone; stored as UTC.")}
                   </p>
                 </div>
@@ -980,7 +980,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                   count: @blocked_count
                 )}
               </p>
-              <p :if={@blocked_count == 0 and @skip_count > 0} class="text-xs text-base-content/60">
+              <p :if={@blocked_count == 0 and @skip_count > 0} class="text-xs text-base-content/70">
                 {ngettext(
                   "1 item is already in its target state and will be skipped.",
                   "%{count} items are already in their target state and will be skipped.",
@@ -1004,7 +1004,7 @@ defmodule KilnCMSWeb.ReleaseLive do
               </button>
               <p
                 :if={blocker = ship_blocker(@pending_count, @blocked_count)}
-                class="text-xs text-base-content/60"
+                class="text-xs text-base-content/70"
               >
                 {blocker}
               </p>
@@ -1032,7 +1032,7 @@ defmodule KilnCMSWeb.ReleaseLive do
             >
               {gettext("Reopen for editing")}
             </button>
-            <p :if={@release.state == :failed} class="mt-1 text-xs text-base-content/60">
+            <p :if={@release.state == :failed} class="mt-1 text-xs text-base-content/70">
               {gettext("Fix the item above, then reopen to schedule or publish again.")}
             </p>
 
@@ -1056,7 +1056,7 @@ defmodule KilnCMSWeb.ReleaseLive do
 
           <div class="card card-pad">
             <h2 class="text-sm font-medium">{gettext("Preview")}</h2>
-            <p class="mt-1 text-xs text-base-content/60">
+            <p class="mt-1 text-xs text-base-content/70">
               {gettext("A shareable link showing the site as this release would leave it.")}
             </p>
             <button type="button" phx-click="share_preview" class="btn btn-sm btn-default mt-2">
@@ -1065,7 +1065,7 @@ defmodule KilnCMSWeb.ReleaseLive do
             <p :if={@preview_url} class="mt-2 break-all rounded bg-base-200 p-2 font-mono text-xs">
               {@preview_url}
             </p>
-            <p :if={@preview_url} class="mt-1 text-xs text-base-content/60">
+            <p :if={@preview_url} class="mt-1 text-xs text-base-content/70">
               {gettext("Valid for one hour.")}
             </p>
           </div>

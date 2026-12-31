@@ -284,8 +284,8 @@ defmodule KilnCMSWeb.SafetyFieldsLive do
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-medium">{type.label}</span>
-            <span class="font-mono text-xs text-base-content/50">{type.name}</span>
-            <span class="text-xs text-base-content/60">{source_label(type)}</span>
+            <span class="font-mono text-xs text-base-content/70">{type.name}</span>
+            <span class="text-xs text-base-content/70">{source_label(type)}</span>
           </div>
 
           <label class="mt-3 flex items-center gap-2 text-sm">
@@ -315,7 +315,7 @@ defmodule KilnCMSWeb.SafetyFieldsLive do
           </label>
 
           <fieldset class="mt-3">
-            <legend class="text-xs text-base-content/60">
+            <legend class="text-xs text-base-content/70">
               {gettext("Or only these fields")}
             </legend>
             <div class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -328,7 +328,7 @@ defmodule KilnCMSWeb.SafetyFieldsLive do
                   class="size-4 rounded border border-base-content/30 accent-primary"
                 />
                 <span>{field.label}</span>
-                <span :if={field.custom?} class="text-xs text-base-content/50">
+                <span :if={field.custom?} class="text-xs text-base-content/70">
                   {gettext("custom")}
                 </span>
               </label>

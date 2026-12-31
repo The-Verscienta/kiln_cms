@@ -78,7 +78,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             readonly={field_locked?(@locked_fields, "slug")}
             {field_attrs("slug")}
           />
-          <p class="mt-1 break-all text-xs text-base-content/60">
+          <p class="mt-1 break-all text-xs text-base-content/70">
             {gettext("URL:")}
             <a
               :if={@record.state == :published}
@@ -113,7 +113,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             readonly={field_locked?(@locked_fields, "path_alias")}
             {field_attrs("path_alias")}
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext(
               "Leave blank to use the slug URL above. Set a nested address such as /about/team and the slug URL redirects (301) to it; changing it later leaves a redirect behind on published content."
             )}
@@ -129,7 +129,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 behalf, hence `@may_write?` like every other write
                 affordance here; the policy re-checks it. --%>
         <div :if={@redirects != []} id="slug-redirects" class="text-xs">
-          <p class="text-base-content/60">{gettext("Redirects to this address")}</p>
+          <p class="text-base-content/70">{gettext("Redirects to this address")}</p>
           <ul class="mt-1 space-y-1">
             <li
               :for={redirect <- @redirects}
@@ -137,11 +137,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
               class="flex flex-wrap items-center gap-x-2 gap-y-1"
             >
               <span class="break-all font-mono">{redirect.path}</span>
-              <span aria-hidden="true" class="text-base-content/40">&rarr;</span>
+              <span aria-hidden="true" class="text-base-content/70">&rarr;</span>
               <span class="break-all font-mono text-base-content/70">
                 {KilnCMS.CMS.Slugs.public_path_for(@content_type, @record)}
               </span>
-              <span class="text-base-content/50">
+              <span class="text-base-content/70">
                 {gettext("since %{date}", date: redirect_since(redirect))}
               </span>
               <button
@@ -151,7 +151,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 phx-value-id={redirect.id}
                 data-confirm={gettext("Delete this redirect? The old URL will 404.")}
                 aria-label={gettext("Delete redirect")}
-                class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
               >
                 {gettext("Delete")}
               </button>
@@ -247,7 +247,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
               )
             }
           />
-          <p :if={content_locked?(@record)} class="text-xs text-base-content/60">
+          <p :if={content_locked?(@record)} class="text-xs text-base-content/70">
             {gettext("A passphrase is set. Leave blank to keep it.")}
           </p>
           <.input
@@ -318,7 +318,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           <%!-- Related content is one type only. A link to another type
                 is a reference field's job (R2), so say where that is set
                 up rather than offer a second, cross-type list here. --%>
-          <p id="related-content-hint" class="mt-1.5 text-xs text-base-content/60">
+          <p id="related-content-hint" class="mt-1.5 text-xs text-base-content/70">
             {gettext(
               "To link content of other types, use a reference field that links to several types."
             )}
@@ -349,7 +349,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           report={@a11y_report}
           class="rounded border border-base-content/10 bg-base-200/40 p-2"
         />
-        <p :if={@a11y_report.findings == []} class="text-xs text-base-content/60">
+        <p :if={@a11y_report.findings == []} class="text-xs text-base-content/70">
           {ngettext(
             "No accessibility issues found in %{count} applicable check.",
             "No accessibility issues found in %{count} applicable checks.",
@@ -379,7 +379,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           report={@compliance_report}
           class="rounded border border-base-content/10 bg-base-200/40 p-2"
         />
-        <p :if={@compliance_report.findings == []} class="text-xs text-base-content/60">
+        <p :if={@compliance_report.findings == []} class="text-xs text-base-content/70">
           {ngettext(
             "No claim issues found in %{count} applicable check.",
             "No claim issues found in %{count} applicable checks.",
@@ -514,7 +514,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             kind={@kind}
             inherited={Localization.inherited(@localization, {:attribute, :seo_keywords})}
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext("Comma-separated; the first keyphrase drives the auto-derived slug.")}
           </p>
           <.field_cursors field="seo_keywords" cursors={@cursors} />
@@ -603,7 +603,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             />
             <.field_cursors field={field} cursors={@cursors} />
           </div>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "Tells search engines not to list this page, or not to follow its links. If the page is already published, the change goes live when you publish."
             )}
@@ -641,7 +641,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 `scheduled_at` like Publish). The hidden input below still
                 carries the current value, so a save from here leaves it
                 untouched rather than tripping that policy. --%>
-          <p :if={not @may_schedule?} class="mt-1 text-xs text-base-content/60">
+          <p :if={not @may_schedule?} class="mt-1 text-xs text-base-content/70">
             {gettext("Publishing needs an admin on this site, so an admin sets the publish date.")}
           </p>
           <input
@@ -650,7 +650,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             value={@form[:scheduled_at].value && to_string(@form[:scheduled_at].value)}
             data-utc-input
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext("Shown in your local timezone; stored as UTC.")}
           </p>
         </div>
@@ -686,7 +686,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             value={@form[:proposed_publish_at].value && to_string(@form[:proposed_publish_at].value)}
             data-utc-input
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext("An admin confirms the date. Nothing is published until then.")}
           </p>
         </div>
@@ -759,7 +759,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
             value={@form[:unpublish_at].value && to_string(@form[:unpublish_at].value)}
             data-utc-input
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext("Published content is taken back to draft at this time.")}
           </p>
         </div>
@@ -775,11 +775,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
               that spends work on a click is offered only to someone who
               could act on the result. --%>
       <.inspector_section :if={@may_write?} title={gettext("Internal links")}>
-        <p class="text-xs text-base-content/60">
+        <p class="text-xs text-base-content/70">
           {gettext("Related pages worth linking to from this one.")}
         </p>
 
-        <p :if={@seo_links == []} class="text-xs text-base-content/60">
+        <p :if={@seo_links == []} class="text-xs text-base-content/70">
           {link_empty_reason(@record)}
         </p>
 
@@ -790,7 +790,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           >
             <p class="text-xs font-medium">{link.title || link.slug}</p>
             <div class="mt-0.5 flex items-center gap-2">
-              <code class="min-w-0 flex-1 truncate text-xs text-base-content/60">
+              <code class="min-w-0 flex-1 truncate text-xs text-base-content/70">
                 {link.path}
               </code>
               <%!-- Copy, not insert: mutating the block tree server-side
@@ -841,13 +841,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
               server-side too — this only stops showing a control that
               would be declined. --%>
       <.inspector_section :if={@may_write?} title={gettext("Similar content")}>
-        <p class="text-xs text-base-content/60">
+        <p class="text-xs text-base-content/70">
           {gettext("Near-duplicates of this page, and tags its content suggests.")}
         </p>
 
         <p
           :if={@intel_duplicates == [] and @intel_tags == []}
-          class="text-xs text-base-content/60"
+          class="text-xs text-base-content/70"
         >
           {intel_empty_reason(@record)}
         </p>
@@ -912,7 +912,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
         <p
           :if={@intel_tags != nil and @intel_tags_unindexed > 0}
           id="intel-tags-unindexed"
-          class="text-xs text-base-content/60"
+          class="text-xs text-base-content/70"
         >
           {ngettext(
             "Ranked over indexed tags only; %{count} tag not indexed yet — it fills in on a later run.",
@@ -947,7 +947,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
               inside this section, so someone who may restore but not trash
               never sees it. --%>
       <.inspector_section :if={@may_trash?} id="inspector-trash" title={gettext("Trash")}>
-        <p class="text-xs text-base-content/60">{ContentTrash.explanation(@record)}</p>
+        <p class="text-xs text-base-content/70">{ContentTrash.explanation(@record)}</p>
         <button
           id="inspector-move-to-trash"
           type="button"
@@ -1002,7 +1002,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
   defp backlinks(assigns) do
     ~H"""
     <div :if={@backlinks != []} id="backlinks" class="text-xs">
-      <p class="text-base-content/60">
+      <p class="text-base-content/70">
         {ngettext(
           "Linked from %{count} record",
           "Linked from %{count} records",
@@ -1022,7 +1022,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           >
             {link.title}
           </.link>
-          <span class="text-base-content/50">{backlink_via(link)}</span>
+          <span class="text-base-content/70">{backlink_via(link)}</span>
           <span
             :if={link.state != :published}
             class="rounded bg-base-content/10 px-1.5 py-0.5 text-base-content/70"
@@ -1031,7 +1031,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           </span>
         </li>
       </ul>
-      <p :if={@count > length(@backlinks)} class="mt-1 text-base-content/50">
+      <p :if={@count > length(@backlinks)} class="mt-1 text-base-content/70">
         {gettext("and %{count} more", count: @count - length(@backlinks))}
       </p>
     </div>

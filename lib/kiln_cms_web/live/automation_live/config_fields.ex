@@ -257,7 +257,7 @@ defmodule KilnCMSWeb.AutomationLive.ConfigFields do
     <fieldset class="space-y-3 rounded-lg border border-base-content/10 bg-base-200/30 p-4">
       <legend class="sr-only">{gettext("Settings")}</legend>
 
-      <p :if={@fields == []} class="text-sm text-base-content/60">
+      <p :if={@fields == []} class="text-sm text-base-content/70">
         {gettext("Nothing to set up — this action runs as soon as its trigger fires.")}
       </p>
 
@@ -348,7 +348,7 @@ defmodule KilnCMSWeb.AutomationLive.ConfigFields do
           />
           <span>
             <span class="block text-sm font-medium">{label}</span>
-            <span class="block text-xs text-base-content/60">{hint}</span>
+            <span class="block text-xs text-base-content/70">{hint}</span>
           </span>
         </label>
       </div>
@@ -370,7 +370,7 @@ defmodule KilnCMSWeb.AutomationLive.ConfigFields do
         checked={@value == true}
         errors={@errors}
       />
-      <p :if={@field.meta[:hint]} class="-mt-1 ml-6 text-xs text-base-content/60">
+      <p :if={@field.meta[:hint]} class="-mt-1 ml-6 text-xs text-base-content/70">
         {@field.meta.hint}
       </p>
     </div>
@@ -424,7 +424,7 @@ defmodule KilnCMSWeb.AutomationLive.ConfigFields do
         min={@type == "number" && "1"}
       />
       <div :if={@field.meta[:tokens]} class="-mt-1 flex flex-wrap items-center gap-1.5">
-        <span class="text-xs text-base-content/60">{gettext("Insert:")}</span>
+        <span class="text-xs text-base-content/70">{gettext("Insert:")}</span>
         <button
           :for={token <- tokens(@field.meta.tokens)}
           type="button"

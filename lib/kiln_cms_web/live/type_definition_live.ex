@@ -297,7 +297,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                 label={gettext("Slug pattern (optional)")}
                 placeholder="[yyyy]-[mm]-[title]"
               />
-              <p class="mt-1 text-xs text-base-content/60">
+              <p class="mt-1 text-xs text-base-content/70">
                 {gettext(
                   "Tokens: %{tokens}, [field:<name>]. Composes the last URL segment; blank = derive from the SEO keyphrase or title.",
                   tokens: Enum.map_join(KilnCMS.Slug.Pattern.tokens(), ", ", &"[#{&1}]")
@@ -322,7 +322,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                 label={gettext("Path alias pattern (optional)")}
                 placeholder="/products/shoes/size/[field:size]"
               />
-              <p class="mt-1 text-xs text-base-content/60">
+              <p class="mt-1 text-xs text-base-content/70">
                 {gettext(
                   "Auto-fills each entry's multi-segment canonical URL. Same tokens plus [slug]; segments that expand empty drop out. Blank = flat URLs."
                 )}
@@ -334,7 +334,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                 label={gettext("Default SEO title (optional)")}
                 placeholder="[category]: [title]"
               />
-              <p class="mt-1 text-xs text-base-content/60">
+              <p class="mt-1 text-xs text-base-content/70">
                 {gettext(
                   "Tokens: %{tokens}, [field:<name>]. Used only where an entry leaves its own SEO title blank — nothing is written to the entry, so editing this re-titles those entries immediately.",
                   tokens: Enum.map_join(KilnCMS.Seo.Pattern.tokens(), ", ", &"[#{&1}]")
@@ -347,7 +347,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                 label={gettext("Default SEO description (optional)")}
                 placeholder="[excerpt]"
               />
-              <p class="mt-1 text-xs text-base-content/60">
+              <p class="mt-1 text-xs text-base-content/70">
                 {gettext(
                   "Same tokens. Used only where an entry leaves its own meta description blank."
                 )}
@@ -432,15 +432,15 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                 <div class="min-w-0 space-y-1">
                   <div class="flex items-center gap-2">
                     <span class="font-medium">{definition.label}</span>
-                    <code class="text-xs text-base-content/60">{definition.name}</code>
+                    <code class="text-xs text-base-content/70">{definition.name}</code>
                     <span class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70">
                       /{definition.path_segment}
                     </span>
                   </div>
-                  <p :if={definition.description} class="text-xs text-base-content/60">
+                  <p :if={definition.description} class="text-xs text-base-content/70">
                     {definition.description}
                   </p>
-                  <p class="text-xs text-base-content/60">
+                  <p class="text-xs text-base-content/70">
                     {ngettext(
                       "%{count} field",
                       "%{count} fields",
@@ -520,7 +520,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                     label={gettext("Default SEO title (optional)")}
                     placeholder="[category]: [title]"
                   />
-                  <p class="mt-1 text-xs text-base-content/60">
+                  <p class="mt-1 text-xs text-base-content/70">
                     {gettext(
                       "Tokens: %{tokens}, [field:<name>]. Used only where an entry leaves its own SEO title blank — nothing is written to the entry, so editing this re-titles those entries immediately.",
                       tokens: Enum.map_join(KilnCMS.Seo.Pattern.tokens(), ", ", &"[#{&1}]")
@@ -533,7 +533,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                     label={gettext("Default SEO description (optional)")}
                     placeholder="[excerpt]"
                   />
-                  <p class="mt-1 text-xs text-base-content/60">
+                  <p class="mt-1 text-xs text-base-content/70">
                     {gettext(
                       "Same tokens. Used only where an entry leaves its own meta description blank."
                     )}
@@ -614,7 +614,7 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
             >
               <div class="flex items-center gap-2">
                 <span class="font-medium text-base-content/70">{definition.label}</span>
-                <code class="text-xs text-base-content/50">{definition.name}</code>
+                <code class="text-xs text-base-content/70">{definition.name}</code>
               </div>
               <button
                 type="button"

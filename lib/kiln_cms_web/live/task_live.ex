@@ -272,7 +272,7 @@ defmodule KilnCMSWeb.TaskLive do
               hides work. --%>
         <div class="flex flex-wrap items-center gap-2">
           <span class="flex items-center gap-1">
-            <span class="text-xs text-base-content/60">{gettext("Anchored to")}</span>
+            <span class="text-xs text-base-content/70">{gettext("Anchored to")}</span>
             <.help_tip
               id="tasks-anchor-help"
               label={gettext("About task anchoring")}
@@ -311,7 +311,7 @@ defmodule KilnCMSWeb.TaskLive do
             <p class="text-sm font-medium">
               {gettext("Publishing completes open tasks")}
             </p>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {if @auto_complete_default,
                 do:
                   gettext(
@@ -351,7 +351,7 @@ defmodule KilnCMSWeb.TaskLive do
           </.tasks_empty>
           <div :for={{assignee, tasks} <- @team_tasks} class="card">
             <div class="border-b border-base-content/10 px-4 py-2 text-sm font-semibold">
-              {assignee} <span class="text-base-content/50">({length(tasks)})</span>
+              {assignee} <span class="text-base-content/70">({length(tasks)})</span>
             </div>
             <div class="divide-y divide-base-content/10">
               <.task_row
@@ -378,7 +378,7 @@ defmodule KilnCMSWeb.TaskLive do
   defp tasks_empty(assigns) do
     ~H"""
     <div id={@id} class={["space-y-2", @class]}>
-      <p class="text-sm text-base-content/60" role="status">{render_slot(@inner_block)}</p>
+      <p class="text-sm text-base-content/70" role="status">{render_slot(@inner_block)}</p>
       <p class="text-sm text-base-content/70">
         {gettext(
           "Tasks are made on content: choose Assign on a document in the content list, or open a block's discussion in the editor and choose Create task."
@@ -433,18 +433,18 @@ defmodule KilnCMSWeb.TaskLive do
               would read as whole-document work. --%>
         <span
           :if={@task.block_label == :removed}
-          class="ml-2 inline-flex items-center gap-1 rounded-full border border-base-content/15 px-2 py-0.5 text-xs text-base-content/50"
+          class="ml-2 inline-flex items-center gap-1 rounded-full border border-base-content/15 px-2 py-0.5 text-xs text-base-content/70"
           title={gettext("The block this task was anchored to has been removed.")}
         >
           <.icon name="hero-chat-bubble-left-right" class="size-3" />
           {gettext("removed block")}
         </span>
-        <p :if={@task.note} class="truncate text-xs text-base-content/60">{@task.note}</p>
+        <p :if={@task.note} class="truncate text-xs text-base-content/70">{@task.note}</p>
         <%!-- Only when this task DISAGREES with the site (#818). The banner
               above states the site rule; repeating it on every row would be
               noise, but leaving a task that contradicts it unlabelled would
               make the banner wrong for the row directly beneath it. --%>
-        <p :if={overrides_site?(@task, @auto_complete_default)} class="text-xs text-base-content/60">
+        <p :if={overrides_site?(@task, @auto_complete_default)} class="text-xs text-base-content/70">
           {if @task.auto_complete_on_publish,
             do: gettext("Completes when its content publishes"),
             else: gettext("Stays open when its content publishes")}

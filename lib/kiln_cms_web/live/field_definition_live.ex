@@ -2896,7 +2896,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           {label}
         </label>
       </div>
-      <p id={"#{@id}-hint"} class="mt-1 text-xs text-base-content/60">
+      <p id={"#{@id}-hint"} class="mt-1 text-xs text-base-content/70">
         {targets_hint(length(@picked))}
       </p>
       <p :for={error <- @errors} class="mt-1 flex items-center gap-1.5 text-sm text-error">
@@ -3013,7 +3013,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 <.icon name={icon} class="size-4 text-base-content/60" />
                 {title}
               </span>
-              <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+              <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
             </span>
           </label>
         </div>
@@ -3046,7 +3046,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               placeholder={gettext("No limit")}
             />
           </div>
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/70">
             {gettext(
               "Leave a box empty for no limit. Editors are told when they save outside these numbers; an empty field is fine unless Required is ticked."
             )}
@@ -3089,7 +3089,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         <p
           :if={@type == :group}
           id={"#{@id}-sub-fields-hint"}
-          class="mt-2 text-xs text-base-content/60"
+          class="mt-2 text-xs text-base-content/70"
         >
           {gettext(
             "Once the field is saved, add the fields each row holds — an amount, a unit — under it in the list below."
@@ -3221,7 +3221,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 <.icon name={icon} class="size-4 text-base-content/60" />
                 {title}
               </span>
-              <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+              <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
             </span>
           </label>
         </div>
@@ -3230,7 +3230,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           id={"#{@id}-delete-newer"}
           acts_as={gettext("Until you choose one of these, nothing linked can be deleted for good.")}
         />
-        <p class="mt-1 text-xs text-base-content/60">
+        <p class="mt-1 text-xs text-base-content/70">
           {gettext(
             "Moving a record to the trash never changes anything here — restoring it brings everything back. These only apply when it is deleted for good."
           )}
@@ -3651,7 +3651,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         />
         <span>
           <span class="font-medium">{gettext("Let editors edit the related record here")}</span>
-          <span id={"#{@id}-edit-inline-hint"} class="mt-0.5 block text-xs text-base-content/60">
+          <span id={"#{@id}-edit-inline-hint"} class="mt-0.5 block text-xs text-base-content/70">
             {gettext(
               "Each linked record gets an expandable card in the editor. A related record is saved on its own, under its own permissions, not with this page, and only editors who may change it see a card."
             )}
@@ -3707,7 +3707,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               <.icon name={icon} class="size-4 text-base-content/60" />
               {title}
             </span>
-            <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+            <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
           </span>
         </label>
       </div>
@@ -3792,7 +3792,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               {@source}
             </span>
           </p>
-          <p :if={@scopes} class="mt-1 text-xs text-base-content/60">
+          <p :if={@scopes} class="mt-1 text-xs text-base-content/70">
             {gettext("The records this field is on. Each ticked type gets its own copy.")}
           </p>
           <p :if={@scope_error} class="mt-1.5 flex items-center gap-2 text-sm text-error">
@@ -3879,7 +3879,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                   <.icon name={icon} class="size-4 text-base-content/60" />
                   {title}
                 </span>
-                <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+                <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
               </span>
             </label>
           </div>
@@ -3890,7 +3890,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           >
             <legend class="px-1 text-sm font-medium">
               {bounds_legend(:reference, @target)}
-              <span class="font-normal text-base-content/60">{gettext("(optional)")}</span>
+              <span class="font-normal text-base-content/70">{gettext("(optional)")}</span>
             </legend>
             <div class="grid gap-3 sm:grid-cols-2">
               <.input
@@ -3912,7 +3912,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 placeholder={gettext("No limit")}
               />
             </div>
-            <p class="mt-2 text-xs text-base-content/60">
+            <p class="mt-2 text-xs text-base-content/70">
               {gettext(
                 "Leave a box empty for no limit. Editors are told when they save outside these numbers; an empty field is fine unless Required is ticked."
               )}
@@ -3949,7 +3949,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                   <.icon name={icon} class="size-4 text-base-content/60" />
                   {title}
                 </span>
-                <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+                <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
               </span>
             </label>
           </div>
@@ -3964,7 +3964,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               placeholder={gettext("No limit")}
             />
           </div>
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/70">
             {gettext(
               "Limit it when what you link to is scarce — a seat, a slot, a featured place. Once a record is full, editors see it as full in the picker. Lowering the number later never removes links that already exist."
             )}
@@ -4028,7 +4028,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     >
       <legend class="px-1 text-sm font-medium">
         {gettext("What %{type} calls this", type: @target)}
-        <span class="font-normal text-base-content/60">{gettext("(optional)")}</span>
+        <span class="font-normal text-base-content/70">{gettext("(optional)")}</span>
       </legend>
       <div class="grid gap-3">
         <.input
@@ -4043,7 +4043,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           hint={gettext("Filled in from the name if left empty. The API uses it.")}
         />
       </div>
-      <p class="mt-2 text-xs text-base-content/60">
+      <p class="mt-2 text-xs text-base-content/70">
         {gettext(
           "Give it a name and every %{type} shows a list of the records that connect to it through this field. Leave it empty for no list.",
           type: @target
@@ -4310,7 +4310,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               <.icon name={icon} class="size-4 text-base-content/60" />
               {title}
             </span>
-            <span class="mt-0.5 block text-xs text-base-content/60">{hint}</span>
+            <span class="mt-0.5 block text-xs text-base-content/70">{hint}</span>
           </span>
         </label>
       </div>
@@ -4553,7 +4553,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         />
         <span>
           {gettext("Also deliver as plain text")}
-          <span class="block text-xs text-base-content/60">
+          <span class="block text-xs text-base-content/70">
             {gettext(
               "APIs add a copy with HTML tags removed under custom_fields_plain, for apps that cannot render HTML."
             )}
@@ -4572,7 +4572,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         />
         <span>
           {gettext("Keep paragraph breaks")}
-          <span class="block text-xs text-base-content/60">
+          <span class="block text-xs text-base-content/70">
             {gettext(
               "A blank line between paragraphs and a new line for each line break, instead of one line."
             )}
@@ -4611,7 +4611,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       />
       <span>
         {gettext("Also deliver as Portable Text")}
-        <span class="block text-xs text-base-content/60">
+        <span class="block text-xs text-base-content/70">
           {gettext(
             "APIs add the formatting as structured data under custom_fields_portable, for apps that render rich text natively."
           )}
@@ -4647,7 +4647,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
       />
       <span>
         {gettext("Include in AI-readable outputs")}
-        <span class="block text-xs text-base-content/60">
+        <span class="block text-xs text-base-content/70">
           {gettext(
             "Adds this field's text to the Markdown and structured data that answer engines read. For a group or flexible field, every text sub-field is included, and is public."
           )}
@@ -4695,7 +4695,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
     >
       <legend class="px-1 text-sm font-medium">
         {gettext("Validation")}
-        <span class="font-normal text-base-content/60">{gettext("(optional)")}</span>
+        <span class="font-normal text-base-content/70">{gettext("(optional)")}</span>
       </legend>
       <div class="grid gap-3 sm:grid-cols-2">
         <.input
@@ -4841,7 +4841,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           />
           <span>
             {gettext("Unique")}
-            <span class="block text-xs text-base-content/60">
+            <span class="block text-xs text-base-content/70">
               {gettext("No two documents of this type and language may hold the same value.")}
             </span>
           </span>
@@ -4906,7 +4906,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         <.icon name="hero-lock-closed" class="mt-0.5 size-4 text-base-content/60" />
         <span>
           {gettext("Private")}
-          <span class="block text-xs text-base-content/60">
+          <span class="block text-xs text-base-content/70">
             {gettext("A person field is always private: only editors and admins see it.")}
           </span>
         </span>
@@ -4929,7 +4929,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         />
         <span>
           {gettext("Private")}
-          <span class="block text-xs text-base-content/60">
+          <span class="block text-xs text-base-content/70">
             {gettext(
               "Only editors and admins see the value. It is left out of the site, every API, feeds and search."
             )}
@@ -4963,10 +4963,10 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
         rows="3"
         class="field-input"
       >{options_text(@form)}</textarea>
-      <p class="mt-1 text-xs text-base-content/60">
+      <p class="mt-1 text-xs text-base-content/70">
         {options_hint(@form)}
       </p>
-      <p class="mt-0.5 text-xs text-base-content/60">
+      <p class="mt-0.5 text-xs text-base-content/70">
         {gettext("To show editors a label, write it after a bar:")}
         <code class="rounded bg-base-200 px-1">clear_heat | Clear heat</code>. {gettext(
           "The value before the bar is what is stored and delivered."
@@ -5439,14 +5439,14 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                     data-drag-handle
                     aria-label={gettext("Drag to reorder %{label}", label: definition.label)}
                     title={gettext("Drag to reorder")}
-                    class="-ml-1 cursor-grab rounded p-1 text-base-content/50 hover:bg-base-200 hover:text-base-content active:cursor-grabbing"
+                    class="-ml-1 cursor-grab rounded p-1 text-base-content/70 hover:bg-base-200 hover:text-base-content active:cursor-grabbing"
                   >
                     <.icon name="hero-bars-2" class="size-4" />
                   </button>
                   <div class="min-w-0 flex-1 space-y-1">
                     <div class="flex flex-wrap items-center gap-2">
                       <span class="font-medium">{definition.label}</span>
-                      <code class="text-xs text-base-content/60">{definition.name}</code>
+                      <code class="text-xs text-base-content/70">{definition.name}</code>
                       <span class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70">
                         {type_label(definition.field_type)}
                       </span>
@@ -5570,7 +5570,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                         {gettext("required")}
                       </span>
                     </div>
-                    <p :if={definition.help_text} class="text-xs text-base-content/60">
+                    <p :if={definition.help_text} class="text-xs text-base-content/70">
                       {definition.help_text}
                     </p>
                     <p
@@ -5592,7 +5592,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                           target_rules_summary(definition, @target_types) != ""
                       }
                       id={"field-#{definition.id}-rules"}
-                      class="text-xs text-base-content/60"
+                      class="text-xs text-base-content/70"
                     >
                       {target_rules_summary(definition, @target_types)}
                     </p>
@@ -5601,24 +5601,24 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                         definition.field_type == :reference and schema_org_summary(definition) != ""
                       }
                       id={"field-#{definition.id}-schema-org"}
-                      class="text-xs text-base-content/60"
+                      class="text-xs text-base-content/70"
                     >
                       {schema_org_summary(definition)}
                     </p>
-                    <p :if={definition.compute} class="text-xs text-base-content/60">
+                    <p :if={definition.compute} class="text-xs text-base-content/70">
                       {gettext("Formula")}: <code>{definition.compute}</code>
                     </p>
                     <p
                       :if={constraints_summary(definition) != ""}
                       id={"field-#{definition.id}-validation"}
-                      class="text-xs text-base-content/60"
+                      class="text-xs text-base-content/70"
                     >
                       {constraints_summary(definition)}
                     </p>
                     <p
                       :if={definition.field_type == :group and definition.multiple}
                       id={"field-#{definition.id}-bounds"}
-                      class="text-xs text-base-content/60"
+                      class="text-xs text-base-content/70"
                     >
                       {rows_summary(definition)}
                     </p>
@@ -5684,7 +5684,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                         gettext("Delete this field? Existing values stop being delivered.")
                       }
                       aria-label={gettext("Delete field")}
-                      class="rounded px-2 py-1 text-xs text-base-content/60 hover:bg-base-200 hover:text-error"
+                      class="rounded px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-error"
                     >
                       <.icon name="hero-trash" class="size-4" />
                     </button>
@@ -5909,12 +5909,12 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                 <div class="min-w-0 space-y-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-medium">{definition.label}</span>
-                    <code class="text-xs text-base-content/60">{definition.name}</code>
+                    <code class="text-xs text-base-content/70">{definition.name}</code>
                     <span class="rounded bg-warning/20 px-1.5 py-0.5 text-xs text-warning">
                       {gettext("orphaned")}
                     </span>
                   </div>
-                  <p class="text-xs text-base-content/60">
+                  <p class="text-xs text-base-content/70">
                     {gettext("Content type %{type} no longer exists.",
                       type: to_string(definition.content_type)
                     )}
@@ -6077,7 +6077,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               "The values this group holds together — a width, a height, a weight. Plain values only: a group can't hold an image, a link to a record or another group."
             )}
       </p>
-      <p :if={!@group?} class="mt-0.5 text-xs text-base-content/60">
+      <p :if={!@group?} class="mt-0.5 text-xs text-base-content/70">
         {gettext(
           "What an editor fills in for every %{type} this field connects — a quantity, a role, a note. It belongs to the connection, not to either record.",
           type: @target || gettext("record")
@@ -6089,7 +6089,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           <div :if={!(@open && @open.id == link.id)} class="flex items-center justify-between gap-3">
             <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
               <span class="font-medium">{link.label}</span>
-              <code class="text-xs text-base-content/60">{link.name}</code>
+              <code class="text-xs text-base-content/70">{link.name}</code>
               <span class="rounded bg-base-200 px-1.5 py-0.5 text-xs text-base-content/70">
                 {type_label(link.field_type)}
               </span>
@@ -6117,14 +6117,14 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
               </span>
               <span
                 :if={link.field_type == :select and link.options != []}
-                class="text-xs text-base-content/60"
+                class="text-xs text-base-content/70"
               >
                 {options_summary(link)}
               </span>
               <span
                 :if={constraints_summary(link) != ""}
                 id={"field-#{link.id}-validation"}
-                class="text-xs text-base-content/60"
+                class="text-xs text-base-content/70"
               >
                 {constraints_summary(link)}
               </span>
@@ -6189,7 +6189,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                     do: gettext("Delete field %{label}", label: link.label),
                     else: gettext("Delete detail %{label}", label: link.label)
                 }
-                class="rounded px-2 py-1 text-xs text-base-content/60 hover:bg-base-200 hover:text-error"
+                class="rounded px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-error"
               >
                 <.icon name="hero-trash" class="size-4" />
               </button>
@@ -6222,7 +6222,7 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
           </div>
         </li>
       </ol>
-      <p :if={@links == [] and !@open} class="mt-2 text-xs text-base-content/50">
+      <p :if={@links == [] and !@open} class="mt-2 text-xs text-base-content/70">
         {cond do
           @item? -> gettext("No fields yet — an item of this type is empty until you add one.")
           @group? -> gettext("No fields yet — editors see nothing to fill in until you add one.")

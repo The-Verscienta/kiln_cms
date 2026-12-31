@@ -679,7 +679,7 @@ defmodule KilnCMSWeb.RedirectLive do
           class={[
             "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
             (@tab == tab && "border-primary text-primary-ink") ||
-              "border-transparent text-base-content/60 hover:text-base-content"
+              "border-transparent text-base-content/70 hover:text-base-content"
           ]}
         >
           {label}
@@ -702,7 +702,7 @@ defmodule KilnCMSWeb.RedirectLive do
           {gettext("Nothing has asked for a URL this site can't serve.")}
         </.empty_state>
 
-        <p :if={@missed_total > length(@missed)} class="mt-2 text-xs text-base-content/60">
+        <p :if={@missed_total > length(@missed)} class="mt-2 text-xs text-base-content/70">
           {gettext("Showing the %{count} most-requested of %{total}.",
             count: length(@missed),
             total: @missed_total
@@ -726,8 +726,8 @@ defmodule KilnCMSWeb.RedirectLive do
                 <td class="font-mono text-xs">{missed.path}</td>
                 <td>{missed.locale}</td>
                 <td class="tabular-nums">{missed.count}</td>
-                <td class="text-xs text-base-content/60">{stamp(missed.inserted_at)}</td>
-                <td class="text-xs text-base-content/60">{stamp(missed.last_seen_at)}</td>
+                <td class="text-xs text-base-content/70">{stamp(missed.inserted_at)}</td>
+                <td class="text-xs text-base-content/70">{stamp(missed.last_seen_at)}</td>
                 <td class="text-right whitespace-nowrap">
                   <button
                     type="button"
@@ -746,7 +746,7 @@ defmodule KilnCMSWeb.RedirectLive do
                       gettext("Remove this path from the list? It returns if it's hit again.")
                     }
                     aria-label={gettext("Remove %{path} from the 404 list", path: missed.path)}
-                    class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                    class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
                     <.icon name="hero-x-mark" class="size-4" />
                   </button>
@@ -787,7 +787,7 @@ defmodule KilnCMSWeb.RedirectLive do
           <.input field={@new[:slug]} label={gettext("Target slug")} placeholder="my-page" />
           <div class="sm:col-span-5">
             <.button variant="primary" size="sm">{gettext("Add redirect")}</.button>
-            <span class="ml-2 text-xs text-base-content/60">
+            <span class="ml-2 text-xs text-base-content/70">
               {gettext("A draft target starts redirecting once it's published.")}
             </span>
           </div>
@@ -918,7 +918,7 @@ defmodule KilnCMSWeb.RedirectLive do
             phx-debounce="300"
           />
         </form>
-        <p :if={@capped?} class="text-xs text-base-content/60">
+        <p :if={@capped?} class="text-xs text-base-content/70">
           {gettext("Showing the %{count} most recent — narrow with the filter.", count: limit())}
         </p>
       </div>
@@ -952,7 +952,7 @@ defmodule KilnCMSWeb.RedirectLive do
                     <a href={path} target="_blank" rel="noopener" class="link font-mono text-xs">
                       {path}
                     </a>
-                    <span class="ml-1 text-xs text-base-content/50">({redirect.target_type})</span>
+                    <span class="ml-1 text-xs text-base-content/70">({redirect.target_type})</span>
                   <% %{path: path, live?: false} -> %>
                     <span class="font-mono text-xs">{path}</span>
                     <.badge variant="warning">{gettext("unpublished")}</.badge>
@@ -960,7 +960,7 @@ defmodule KilnCMSWeb.RedirectLive do
                     <.badge variant="error">{gettext("target missing")}</.badge>
                 <% end %>
               </td>
-              <td class="text-xs text-base-content/60">{stamp(redirect.updated_at)}</td>
+              <td class="text-xs text-base-content/70">{stamp(redirect.updated_at)}</td>
               <td class="text-right">
                 <button
                   type="button"
@@ -968,7 +968,7 @@ defmodule KilnCMSWeb.RedirectLive do
                   phx-value-id={redirect.id}
                   data-confirm={gettext("Delete this redirect? The old URL will 404.")}
                   aria-label={gettext("Delete redirect from %{path}", path: redirect.path)}
-                  class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                  class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >
                   <.icon name="hero-trash" class="size-4" />
                 </button>

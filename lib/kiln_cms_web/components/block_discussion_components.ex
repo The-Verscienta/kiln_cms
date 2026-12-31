@@ -112,7 +112,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
               otherwise just confusing. --%>
         <p
           :if={@orphan?}
-          class="rounded bg-base-content/5 px-2 py-1 text-xs text-base-content/60"
+          class="rounded bg-base-content/5 px-2 py-1 text-xs text-base-content/70"
         >
           {gettext("This block was removed. The discussion and its tasks are kept.")}
         </p>
@@ -127,12 +127,12 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
           </div>
         </div>
 
-        <div :if={@thread == []} class="text-xs text-base-content/60">
+        <div :if={@thread == []} class="text-xs text-base-content/70">
           {gettext("No comments on this block yet.")}
-          <span class="block text-base-content/50">
+          <span class="block text-base-content/70">
             {gettext("Type @ to bring someone in.")}
           </span>
-          <span class="block text-base-content/50">
+          <span class="block text-base-content/70">
             {gettext("Comments live on this block — discuss here, not in a page gutter.")}
           </span>
         </div>
@@ -145,7 +145,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
           </div>
         </div>
 
-        <p :if={@typing != []} class="text-xs text-base-content/60">
+        <p :if={@typing != []} class="text-xs text-base-content/70">
           <span class="animate-pulse">{typing_label(@typing)}</span>
         </p>
 
@@ -186,7 +186,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
   """
   def comment_card(assigns) do
     ~H"""
-    <div class="flex items-center justify-between gap-2 text-base-content/60">
+    <div class="flex items-center justify-between gap-2 text-base-content/70">
       <span>{author_label(@comment)}</span>
       <time datetime={DateTime.to_iso8601(@comment.inserted_at)}>
         {Calendar.strftime(@comment.inserted_at, "%b %-d, %H:%M")}
@@ -200,7 +200,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
       type="button"
       phx-click={if @comment.resolved_at, do: "comment_unresolve", else: "comment_resolve"}
       phx-value-id={@comment.id}
-      class="btn-link mt-1 text-base-content/60 underline hover:text-base-content"
+      class="btn-link mt-1 text-base-content/70 underline hover:text-base-content"
     >
       {if @comment.resolved_at, do: gettext("Reopen thread"), else: gettext("Resolve thread")}
     </button>
@@ -244,7 +244,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
         </button>
 
         <div :if={@linkable_tasks != []} class="flex items-center gap-1">
-          <label for={"link-task-#{@block_id}"} class="text-xs text-base-content/60">
+          <label for={"link-task-#{@block_id}"} class="text-xs text-base-content/70">
             {gettext("Link existing")}
           </label>
           <select
@@ -262,7 +262,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
 
       <div :if={@draft} class="space-y-2">
         <div>
-          <label for={"task-assignee-#{@block_id}"} class="text-xs text-base-content/60">
+          <label for={"task-assignee-#{@block_id}"} class="text-xs text-base-content/70">
             {gettext("Assignee")}
           </label>
           <select
@@ -283,7 +283,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
         </div>
 
         <div>
-          <label for={"task-due-#{@block_id}"} class="text-xs text-base-content/60">
+          <label for={"task-due-#{@block_id}"} class="text-xs text-base-content/70">
             {gettext("Due")}
           </label>
           <input
@@ -297,7 +297,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
         </div>
 
         <div>
-          <label for={"task-note-#{@block_id}"} class="text-xs text-base-content/60">
+          <label for={"task-note-#{@block_id}"} class="text-xs text-base-content/70">
             {gettext("Note")}
           </label>
           <textarea
@@ -314,7 +314,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
               "whatever the site is set to", which is the only way a task can
               follow a setting an admin changes later. --%>
         <div>
-          <label for={"task-auto-#{@block_id}"} class="text-xs text-base-content/60">
+          <label for={"task-auto-#{@block_id}"} class="text-xs text-base-content/70">
             {gettext("On publish")}
           </label>
           <select
@@ -349,7 +349,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
           <button
             type="button"
             phx-click="block_task_close"
-            class="btn-link text-xs text-base-content/60 underline hover:text-base-content"
+            class="btn-link text-xs text-base-content/70 underline hover:text-base-content"
           >
             {gettext("Cancel")}
           </button>
@@ -416,7 +416,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
       >
         {initials(viewer.name)}
       </span>
-      <span :if={length(@viewers) > 2} class="ml-1 text-[10px] text-base-content/60">
+      <span :if={length(@viewers) > 2} class="ml-1 text-[10px] text-base-content/70">
         +{length(@viewers) - 2}
       </span>
     </span>
@@ -480,7 +480,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
               {initials(suggestion.name)}
             </span>
             <span class="min-w-0 flex-1 truncate">{suggestion.name}</span>
-            <span class="text-base-content/50">@{suggestion.handle}</span>
+            <span class="text-base-content/70">@{suggestion.handle}</span>
             <%!-- Two people whose names normalise identically: the mention can
                   be written and read, but `Mentions.resolve/2` will refuse to
                   guess, so say so here rather than let the author assume it
@@ -504,7 +504,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
         <button
           type="button"
           phx-click="comment_close"
-          class="btn-link text-xs text-base-content/60 underline hover:text-base-content"
+          class="btn-link text-xs text-base-content/70 underline hover:text-base-content"
         >
           {gettext("Close")}
         </button>
@@ -579,7 +579,7 @@ defmodule KilnCMSWeb.BlockDiscussionComponents do
 
   defp pin_class(:unresolved), do: "border-warning/40 bg-warning/10 text-warning-ink"
   defp pin_class(:tasks), do: "border-info/40 bg-info/10 text-info-ink"
-  defp pin_class(:resolved), do: "border-base-content/20 text-base-content/50"
+  defp pin_class(:resolved), do: "border-base-content/20 text-base-content/70"
   defp pin_class(:empty), do: "border-base-content/20"
 
   defp pin_icon(:unresolved), do: "hero-chat-bubble-left-ellipsis"

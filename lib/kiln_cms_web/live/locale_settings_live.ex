@@ -224,7 +224,7 @@ defmodule KilnCMSWeb.LocaleSettingsLive do
               <tr :for={locale <- @locales} id={"locale-#{locale}"}>
                 <td>
                   <span class="font-mono font-medium">{locale}</span>
-                  <span class="ml-2 text-xs text-base-content/60">
+                  <span class="ml-2 text-xs text-base-content/70">
                     {I18n.language_name(locale)}
                   </span>
                 </td>
@@ -295,7 +295,7 @@ defmodule KilnCMSWeb.LocaleSettingsLive do
         </p>
         <dl class="mt-3 grid gap-2 sm:grid-cols-3">
           <div :for={locale <- @locales}>
-            <dt class="font-mono text-xs text-base-content/60">{locale}</dt>
+            <dt class="font-mono text-xs text-base-content/70">{locale}</dt>
             <dd class="font-mono text-xs">{walk(@defaults, locale)}</dd>
           </div>
         </dl>

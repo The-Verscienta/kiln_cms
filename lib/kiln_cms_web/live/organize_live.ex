@@ -356,7 +356,7 @@ defmodule KilnCMSWeb.OrganizeLive do
         </:subtitle>
       </.header>
 
-      <p :if={not @enabled?} id="organize-off" class="mt-6 text-sm text-base-content/60">
+      <p :if={not @enabled?} id="organize-off" class="mt-6 text-sm text-base-content/70">
         {gettext("These views appear once semantic search is switched on for this site.")}
       </p>
 
@@ -376,7 +376,7 @@ defmodule KilnCMSWeb.OrganizeLive do
 
         <div
           :if={@loading?}
-          class="flex items-center gap-2 text-sm text-base-content/60"
+          class="flex items-center gap-2 text-sm text-base-content/70"
           role="status"
         >
           <.icon name="hero-arrow-path" class="size-4 animate-spin" />
@@ -410,7 +410,7 @@ defmodule KilnCMSWeb.OrganizeLive do
   defp clusters(assigns) do
     ~H"""
     <section id="organize-clusters" class="space-y-4">
-      <p class="text-sm text-base-content/60">
+      <p class="text-sm text-base-content/70">
         <%= if @data.truncated? do %>
           {gettext("Clustering the %{count} most recently updated published documents.",
             count: @data.considered
@@ -460,7 +460,7 @@ defmodule KilnCMSWeb.OrganizeLive do
                 <.badge variant="warning">{gettext("Missing term?")}</.badge>
             <% end %>
           </header>
-          <p class="text-xs text-base-content/55">
+          <p class="text-xs text-base-content/70">
             {ngettext("%{count} document", "%{count} documents", length(cluster.members))}
           </p>
           <ul class="space-y-1 text-sm">
@@ -468,9 +468,9 @@ defmodule KilnCMSWeb.OrganizeLive do
               <.link navigate={editor_path(doc)} class="hover:underline">
                 {doc.title || gettext("(untitled)")}
               </.link>
-              <span class="text-xs text-base-content/45">{doc.type}</span>
+              <span class="text-xs text-base-content/70">{doc.type}</span>
             </li>
-            <li :if={length(cluster.members) > 8} class="text-xs text-base-content/50">
+            <li :if={length(cluster.members) > 8} class="text-xs text-base-content/70">
               {gettext("and %{count} more", count: length(cluster.members) - 8)}
             </li>
           </ul>
@@ -620,7 +620,7 @@ defmodule KilnCMSWeb.OrganizeLive do
         <.link navigate={editor_path(@row)} class="font-medium hover:underline">
           {@row.title || gettext("(untitled)")}
         </.link>
-        <span class="ml-2 text-xs text-base-content/50">{@row.type}</span>
+        <span class="ml-2 text-xs text-base-content/70">{@row.type}</span>
       </div>
       <.badge :if={@applied == :saved} variant="success">{gettext("Applied")}</.badge>
       <.badge :if={@applied == :working_copy} variant="info">
@@ -641,25 +641,25 @@ defmodule KilnCMSWeb.OrganizeLive do
           <label :for={s <- @row.suggestions} class="flex items-center gap-2 text-sm">
             <input type="checkbox" name="tag_ids[]" value={s.term.id} class="field-checkbox" />
             {s.term.name}
-            <span class="text-xs text-base-content/45">{percent(s.distance)}%</span>
+            <span class="text-xs text-base-content/70">{percent(s.distance)}%</span>
           </label>
           <.button size="sm" type="submit">{gettext("Apply")}</.button>
         </.form>
       <% :nothing -> %>
-        <p class="mt-2 text-sm text-base-content/60">{gettext("No existing tag fits closely.")}</p>
+        <p class="mt-2 text-sm text-base-content/70">{gettext("No existing tag fits closely.")}</p>
       <% :too_large -> %>
-        <p class="mt-2 text-sm text-base-content/60">
+        <p class="mt-2 text-sm text-base-content/70">
           {gettext(
             "Too large to propose in bulk (%{count} embeddings). Open it in the editor for its own suggestions.",
             count: @row.cost
           )}
         </p>
       <% :unindexed -> %>
-        <p class="mt-2 text-sm text-base-content/60">
+        <p class="mt-2 text-sm text-base-content/70">
           {gettext("Published but not indexed yet, so there is nothing to compare.")}
         </p>
       <% :unavailable -> %>
-        <p class="mt-2 text-sm text-base-content/60">
+        <p class="mt-2 text-sm text-base-content/70">
           {gettext("No longer available — it may have been deleted.")}
         </p>
     <% end %>
@@ -685,7 +685,7 @@ defmodule KilnCMSWeb.OrganizeLive do
             {gettext("Review tags")}
           </.button>
         </header>
-        <p :if={@data.untagged == []} class="text-sm text-base-content/60">
+        <p :if={@data.untagged == []} class="text-sm text-base-content/70">
           {gettext("Every document carries at least one tag.")}
         </p>
         <ul class="space-y-1 text-sm">
@@ -700,19 +700,19 @@ defmodule KilnCMSWeb.OrganizeLive do
             </.badge>
           </li>
         </ul>
-        <p :if={@data.untagged_truncated?} class="text-xs text-base-content/50">
+        <p :if={@data.untagged_truncated?} class="text-xs text-base-content/70">
           {gettext("Showing the %{count} most recently updated.", count: length(@data.untagged))}
         </p>
       </div>
 
       <div class="card card-pad space-y-3">
         <h2 class="text-sm font-medium">{gettext("Far from every tag")}</h2>
-        <p class="text-xs text-base-content/55">
+        <p class="text-xs text-base-content/70">
           {gettext(
             "Published documents no tag describes closely, tagged or not — the vocabulary may be missing a word. Tags only: categories have no vector."
           )}
         </p>
-        <p :if={not @data.vocabulary_indexed?} class="text-sm text-base-content/60">
+        <p :if={not @data.vocabulary_indexed?} class="text-sm text-base-content/70">
           {gettext("Index your tag names on the Tag review tab to see these.")}
         </p>
         <ul class="space-y-1 text-sm">
@@ -720,7 +720,7 @@ defmodule KilnCMSWeb.OrganizeLive do
             <.link navigate={editor_path(row.doc)} class="hover:underline">
               {row.doc.title || gettext("(untitled)")}
             </.link>
-            <span :if={row.nearest} class="text-xs text-base-content/50">
+            <span :if={row.nearest} class="text-xs text-base-content/70">
               {gettext("closest: %{tag} (%{pct}%)",
                 tag: elem(row.nearest, 0).name,
                 pct: percent(elem(row.nearest, 1))
@@ -728,12 +728,12 @@ defmodule KilnCMSWeb.OrganizeLive do
             </span>
           </li>
         </ul>
-        <p :if={@data.vocabulary_truncated?} class="text-xs text-base-content/50">
+        <p :if={@data.vocabulary_truncated?} class="text-xs text-base-content/70">
           {gettext("Compared against the first %{count} tags by name.",
             count: Organize.bound(:term_limit)
           )}
         </p>
-        <p :if={@data.far_truncated?} class="text-xs text-base-content/50">
+        <p :if={@data.far_truncated?} class="text-xs text-base-content/70">
           {gettext("Checked the %{count} most recently updated published documents.",
             count: @data.far_considered
           )}
@@ -752,7 +752,7 @@ defmodule KilnCMSWeb.OrganizeLive do
     <section id="organize-health" class="grid gap-6 lg:grid-cols-2">
       <div class="card card-pad space-y-3">
         <h2 class="text-sm font-medium">{gettext("Unused and single-use terms")}</h2>
-        <p class="text-xs text-base-content/55">
+        <p class="text-xs text-base-content/70">
           {gettext("Trashed items don't count. Counts cover the content you can see.")}
         </p>
         <.term_list
@@ -767,7 +767,7 @@ defmodule KilnCMSWeb.OrganizeLive do
           label={gettext("Used once")}
           empty={gettext("No term is used only once.")}
         />
-        <p :if={@data.terms_truncated?} class="text-xs text-base-content/50">
+        <p :if={@data.terms_truncated?} class="text-xs text-base-content/70">
           {gettext("Reporting on the first %{count} terms by name.",
             count: Organize.bound(:term_limit)
           )}
@@ -779,17 +779,17 @@ defmodule KilnCMSWeb.OrganizeLive do
 
       <div class="card card-pad space-y-3">
         <h2 class="text-sm font-medium">{gettext("Tags that may be the same")}</h2>
-        <p :if={@data.near_duplicates == []} class="text-sm text-base-content/60">
+        <p :if={@data.near_duplicates == []} class="text-sm text-base-content/70">
           {gettext("No tag names are close enough to look like duplicates.")}
         </p>
         <ul id="health-duplicates" class="space-y-1 text-sm">
           <li :for={pair <- @data.near_duplicates} class="flex flex-wrap items-center gap-2">
             <.badge>{pair.a.name}</.badge>
-            <span class="text-base-content/40">≈</span>
+            <span class="text-base-content/70">≈</span>
             <.badge>{pair.b.name}</.badge>
           </li>
         </ul>
-        <p :if={@data.missing_vectors > 0} class="text-xs text-base-content/50">
+        <p :if={@data.missing_vectors > 0} class="text-xs text-base-content/70">
           {ngettext(
             "%{count} tag isn't indexed yet and isn't compared.",
             "%{count} tags aren't indexed yet and aren't compared.",
@@ -800,12 +800,12 @@ defmodule KilnCMSWeb.OrganizeLive do
 
       <div class="card card-pad space-y-3 lg:col-span-2">
         <h2 class="text-sm font-medium">{gettext("Nothing links here")}</h2>
-        <p class="text-xs text-base-content/55">
+        <p class="text-xs text-base-content/70">
           {gettext(
             "Published documents with no way in: no related link, no reference field and no menu points to them. A link from a trashed page still counts until that page is purged."
           )}
         </p>
-        <p :if={@data.unlinked == []} class="text-sm text-base-content/60">
+        <p :if={@data.unlinked == []} class="text-sm text-base-content/70">
           {gettext("Every published document has at least one link in.")}
         </p>
         <ul id="health-unlinked" class="grid gap-1 text-sm sm:grid-cols-2">
@@ -813,10 +813,10 @@ defmodule KilnCMSWeb.OrganizeLive do
             <.link navigate={editor_path(doc)} class="hover:underline">
               {doc.title || gettext("(untitled)")}
             </.link>
-            <span class="text-xs text-base-content/45">{doc.type}</span>
+            <span class="text-xs text-base-content/70">{doc.type}</span>
           </li>
         </ul>
-        <p :if={@data.unlinked_truncated?} class="text-xs text-base-content/50">
+        <p :if={@data.unlinked_truncated?} class="text-xs text-base-content/70">
           {gettext("Checked the %{count} most recently updated published documents.",
             count: @data.unlinked_considered
           )}
@@ -834,8 +834,8 @@ defmodule KilnCMSWeb.OrganizeLive do
   defp term_list(assigns) do
     ~H"""
     <div id={@id}>
-      <p class="text-xs font-medium uppercase tracking-wide text-base-content/50">{@label}</p>
-      <p :if={@terms == []} class="text-sm text-base-content/60">{@empty}</p>
+      <p class="text-xs font-medium uppercase tracking-wide text-base-content/70">{@label}</p>
+      <p :if={@terms == []} class="text-sm text-base-content/70">{@empty}</p>
       <ul class="mt-1 flex flex-wrap gap-1.5">
         <li :for={term <- @terms}>
           <.badge variant={if term.kind == :tag, do: "neutral", else: "outline"}>
@@ -854,20 +854,20 @@ defmodule KilnCMSWeb.OrganizeLive do
   defp gaps(assigns) do
     ~H"""
     <section id="organize-gaps" class="space-y-4">
-      <p class="text-sm text-base-content/60">
+      <p class="text-sm text-base-content/70">
         {gettext(
           "Searches that found nothing, read as organization: a term that exists but has no page behind it, or a term the site doesn't have."
         )}
       </p>
-      <p :if={@data.vocabulary_truncated?} class="text-xs text-base-content/50">
+      <p :if={@data.vocabulary_truncated?} class="text-xs text-base-content/70">
         {gettext("Compared against the first %{count} tags by name.",
           count: Organize.bound(:term_limit)
         )}
       </p>
-      <p :if={@data.skipped == :no_vectors} class="text-sm text-base-content/60">
+      <p :if={@data.skipped == :no_vectors} class="text-sm text-base-content/70">
         {gettext("Index your tag names on the Tag review tab to classify these.")}
       </p>
-      <p :if={match?({:rate_limited, _}, @data.skipped)} class="text-sm text-base-content/60">
+      <p :if={match?({:rate_limited, _}, @data.skipped)} class="text-sm text-base-content/70">
         {gettext("Not classified right now — the embedding budget has no room. Reload later.")}
       </p>
       <.empty_state
@@ -882,7 +882,7 @@ defmodule KilnCMSWeb.OrganizeLive do
         >
           <div class="min-w-0">
             <p class="truncate font-medium">“{short_query(gap.query)}”</p>
-            <p class="text-xs text-base-content/50">
+            <p class="text-xs text-base-content/70">
               {ngettext("%{count} search", "%{count} searches", gap.searches)}
             </p>
           </div>

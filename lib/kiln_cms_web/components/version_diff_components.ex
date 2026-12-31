@@ -69,12 +69,12 @@ defmodule KilnCMSWeb.VersionDiffComponents do
   defp diff_body(assigns) do
     ~H"""
     <div class="flex-1 overflow-y-auto p-4">
-      <p :if={!@diff.changed?} class="text-sm text-base-content/60">
+      <p :if={!@diff.changed?} class="text-sm text-base-content/70">
         {@identical || gettext("These two versions are identical.")}
       </p>
 
       <section :if={@diff.fields != []} class="mb-6">
-        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/70">
           {gettext("Fields")}
         </h3>
         <ul class="space-y-3">
@@ -89,11 +89,11 @@ defmodule KilnCMSWeb.VersionDiffComponents do
                       rationale is a visible line rather than a `title=`
                       tooltip: `/editor` ships as an installable PWA (#65),
                       and a phone has no hover. --%>
-              <.pill :if={!field.restorable?} tone="bg-base-200 text-base-content/60">
+              <.pill :if={!field.restorable?} tone="bg-base-200 text-base-content/70">
                 {gettext("Not restored")}
               </.pill>
             </div>
-            <p :if={!field.restorable?} class="mt-1 text-xs text-base-content/60">
+            <p :if={!field.restorable?} class="mt-1 text-xs text-base-content/70">
               {gettext(
                 "Restoring a version reverts editorial content. Workflow state, schedule and author stay as they are."
               )}
@@ -108,7 +108,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
               forty times under a banner saying the versions are identical is
               noise, not context. --%>
       <section :if={@diff.changed? && @diff.blocks != []}>
-        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+        <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/70">
           {gettext("Content blocks")}
         </h3>
         <ol class="space-y-2">
@@ -132,7 +132,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
 
             <p
               :if={block.status == :unchanged && !block.moved?}
-              class="mt-1 text-xs text-base-content/50"
+              class="mt-1 text-xs text-base-content/70"
             >
               {gettext("No changes")}
             </p>
@@ -149,7 +149,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
                     `fields` when it emitted runs for them. --%>
             <dl :if={block.fields != []} class="mt-2 space-y-1 text-sm">
               <div :for={change <- block.fields} class="flex flex-wrap items-baseline gap-2">
-                <dt class="text-xs uppercase tracking-wide text-base-content/50">
+                <dt class="text-xs uppercase tracking-wide text-base-content/70">
                   {change.name}
                 </dt>
                 <dd class="flex flex-wrap items-baseline gap-2">
@@ -312,7 +312,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
         class="flex flex-wrap items-baseline gap-2"
         data-custom-field={entry.key}
       >
-        <dt class="text-xs uppercase tracking-wide text-base-content/50">
+        <dt class="text-xs uppercase tracking-wide text-base-content/70">
           {entry_label(@definitions, entry.key)}
         </dt>
         <dd class="flex flex-wrap items-baseline gap-2">
@@ -353,7 +353,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
         class="flex flex-wrap items-baseline gap-2"
         data-custom-field={entry.key}
       >
-        <dt class="text-xs uppercase tracking-wide text-base-content/50">
+        <dt class="text-xs uppercase tracking-wide text-base-content/70">
           {entry_label(@definitions, entry.key)}
         </dt>
         <dd class="flex flex-wrap items-baseline gap-2">
@@ -428,7 +428,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
     <ins :if={present?(@new)} class="rounded bg-success/20 px-1 text-success-ink no-underline">
       {@format.(@new)}
     </ins>
-    <span :if={!present?(@old) && !present?(@new)} class="text-base-content/50">—</span>
+    <span :if={!present?(@old) && !present?(@new)} class="text-base-content/70">—</span>
     """
   end
 
@@ -474,7 +474,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
   defp status_class(:added), do: "bg-success/20 text-success-ink"
   defp status_class(:removed), do: "bg-error/20 text-error-ink"
   defp status_class(:changed), do: "bg-warning/20 text-warning-ink"
-  defp status_class(_unchanged), do: "bg-base-200 text-base-content/60"
+  defp status_class(_unchanged), do: "bg-base-200 text-base-content/70"
 
   defp status_label(:added), do: gettext("Added")
   defp status_label(:removed), do: gettext("Removed")

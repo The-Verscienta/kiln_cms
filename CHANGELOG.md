@@ -61,8 +61,21 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Changed
+
+- **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**
+  Kit controls and fields are at least 44px high, formatting buttons 36px, other buttons and checkboxes 28px. Mouse layouts are unchanged. If your own CSS sizes these controls, check a phone.
+  ([long form](docs/changelog/unreleased.md#touch-targets))
+- **Buttons, tabs, menu items and sidebar links show when they are pressed.**
+  ([long form](docs/changelog/unreleased.md#pressed-states))
+- **The system's Increase Contrast setting now strengthens secondary text, accents and borders.**
+  ([long form](docs/changelog/unreleased.md#increase-contrast))
+
 ### Fixed
 
+- **Secondary text across the console was too faint in the light theme.**
+  It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
+  ([long form](docs/changelog/unreleased.md#console-muted-text))
 - **A cron backup beside a malformed checksum file was shown as good, although `restore.sh` refuses it.**
   History now shows it as Failed, "malformed checksum sidecar", including ones already imported, and retention keeps an older good backup. If your own script writes paths into the `.sha256` files, that is every backup.
   ([#4099](https://github.com/The-Verscienta/kiln_cms/issues/4099) · [long form](docs/changelog/unreleased.md#backup-malformed-sidecar))

@@ -534,7 +534,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                   {post.title}
                 </option>
               </select>
-              <span :if={@posts == []} class="mt-1 block text-xs text-base-content/60">
+              <span :if={@posts == []} class="mt-1 block text-xs text-base-content/70">
                 {gettext("No published, public posts available to send.")}
               </span>
             </label>
@@ -608,7 +608,7 @@ defmodule KilnCMSWeb.NewsletterLive do
               <li :for={segment <- @segments} class="flex items-center justify-between p-3">
                 <div>
                   <span class="text-sm font-medium">{segment.name}</span>
-                  <code class="ml-2 text-xs text-base-content/60">{segment.slug}</code>
+                  <code class="ml-2 text-xs text-base-content/70">{segment.slug}</code>
                 </div>
                 <span
                   :if={segment.managed_by == :tier}
@@ -630,7 +630,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                     )
                   }
                   aria-label={gettext("Delete segment %{name}", name: segment.name)}
-                  class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                  class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >
                   <.icon name="hero-trash" class="size-4" />
                 </button>
@@ -691,7 +691,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                     "ml-2 rounded px-1.5 py-0.5 text-xs font-medium",
                     subscriber.status == :confirmed && "bg-success/15 text-success",
                     subscriber.status == :pending && "bg-warning/15 text-warning",
-                    subscriber.status == :unsubscribed && "bg-base-200 text-base-content/60"
+                    subscriber.status == :unsubscribed && "bg-base-200 text-base-content/70"
                   ]}>
                     {subscriber.status}
                   </span>
@@ -715,7 +715,7 @@ defmodule KilnCMSWeb.NewsletterLive do
                     aria-label={
                       gettext("Remove subscriber %{email}", email: to_string(subscriber.email))
                     }
-                    class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                    class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
                     <.icon name="hero-trash" class="size-4" />
                   </button>

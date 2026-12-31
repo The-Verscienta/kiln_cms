@@ -430,7 +430,7 @@ defmodule KilnCMSWeb.TrashLive do
             active={:trash}
           />
           <h1 class="mt-1 text-2xl font-semibold">{gettext("Trash")}</h1>
-          <p class="text-sm text-base-content/60">
+          <p class="text-sm text-base-content/70">
             {gettext(
               "Soft-deleted content. Restore brings it back to where it was. Trash is purged automatically after %{days} days.",
               days: @retention_days

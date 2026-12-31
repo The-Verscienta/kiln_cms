@@ -426,7 +426,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
     >
       <div class="space-y-8">
         <div>
-          <.link navigate={~p"/editor/forms"} class="text-sm text-base-content/60 hover:underline">
+          <.link navigate={~p"/editor/forms"} class="text-sm text-base-content/70 hover:underline">
             &larr; {gettext("Forms")}
           </.link>
           <h1 class="mt-1 text-2xl font-semibold">{gettext("Form settings")}</h1>
@@ -439,13 +439,13 @@ defmodule KilnCMSWeb.FormSettingsLive do
 
         <section class="card card-pad max-w-2xl space-y-3">
           <h2 class="text-lg font-medium">{gettext("Who may embed this site's forms")}</h2>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "The default for every form on this site that has not chosen its own list on its Embed tab. Pages on this site may always frame its forms."
             )}
           </p>
           <%!-- #1133: says a cap exists, never what is in it (#1130). --%>
-          <p :if={@ceiling_locked?} class="text-xs text-base-content/60">
+          <p :if={@ceiling_locked?} class="text-xs text-base-content/70">
             {gettext(
               "The operator of this deployment has capped which sites may embed forms. You can narrow that list here but not add to it — ask them to allow a site that is refused."
             )}
@@ -497,7 +497,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
               placeholder="https://acme.com, https://blog.acme.com"
               class="field-input font-mono text-xs"
             />
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext(
                 "Comma-separated origins (scheme and host, optionally a port). Pages on this form's own site may always frame it."
               )}
@@ -672,7 +672,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
 
         <section class="card card-pad max-w-2xl space-y-3">
           <h2 class="text-lg font-medium">{gettext("Spam keywords")}</h2>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "A submission whose text contains any of these words or phrases is scored as spam and held for review rather than delivered. Matching ignores case and applies to every form on this site."
             )}
@@ -687,7 +687,7 @@ defmodule KilnCMSWeb.FormSettingsLive do
               placeholder={gettext("one keyword or phrase per line")}
               class="field-input font-mono text-xs"
             >{@keywords_draft || keywords_value(@spam_row)}</textarea>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {ngettext(
                 "One per line. %{count} keyword saved.",
                 "One per line. %{count} keywords saved.",

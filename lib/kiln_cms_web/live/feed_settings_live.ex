@@ -245,14 +245,14 @@ defmodule KilnCMSWeb.FeedSettingsLive do
               <tr :for={type <- @types}>
                 <td>
                   <span class="font-medium">{type.label}</span>
-                  <span class="ml-2 font-mono text-xs text-base-content/50">{type.type}</span>
+                  <span class="ml-2 font-mono text-xs text-base-content/70">{type.type}</span>
                   <p :if={not indexed?(type)} class="mt-1 text-xs text-warning-ink">
                     {gettext(
                       "No public index of published entries, so this type never syndicates. Turn that on in Content types first."
                     )}
                   </p>
                 </td>
-                <td class="text-xs text-base-content/60">{source_label(type)}</td>
+                <td class="text-xs text-base-content/70">{source_label(type)}</td>
                 <td>
                   <input
                     type="checkbox"
@@ -321,19 +321,19 @@ defmodule KilnCMSWeb.FeedSettingsLive do
         </p>
         <dl class="mt-3 grid gap-2 sm:grid-cols-3">
           <div>
-            <dt class="text-xs text-base-content/60">{gettext("Not in feeds")}</dt>
+            <dt class="text-xs text-base-content/70">{gettext("Not in feeds")}</dt>
             <dd class="font-mono text-xs">{name_list(@defaults.exclude)}</dd>
           </div>
           <div>
-            <dt class="text-xs text-base-content/60">{gettext("Full content")}</dt>
+            <dt class="text-xs text-base-content/70">{gettext("Full content")}</dt>
             <dd class="font-mono text-xs">{name_list(@defaults.full_content)}</dd>
           </div>
           <div>
-            <dt class="text-xs text-base-content/60">{gettext("Entries per feed")}</dt>
+            <dt class="text-xs text-base-content/70">{gettext("Entries per feed")}</dt>
             <dd class="font-mono text-xs">{@entry_limit}</dd>
           </div>
         </dl>
-        <p class="mt-3 text-xs text-base-content/60">
+        <p class="mt-3 text-xs text-base-content/70">
           {gettext(
             "The entry limit is deployment-wide and not configurable per site: it bounds the work a feed request costs the server, rather than expressing a publishing choice."
           )}

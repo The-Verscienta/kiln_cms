@@ -41,7 +41,7 @@ defmodule KilnCMSWeb.AdvisoryComponents do
       </span>
       <span
         :if={@report.total > 0}
-        class="text-xs font-normal text-base-content/60"
+        class="text-xs font-normal text-base-content/70"
         aria-label={
           gettext("%{passed} of %{total} checks passing",
             passed: @report.passed,
@@ -164,7 +164,7 @@ defmodule KilnCMSWeb.AdvisoryComponents do
 
   defp severity_tone(:error), do: "text-error"
   defp severity_tone(:warning), do: "text-warning"
-  defp severity_tone(:info), do: "text-base-content/60"
+  defp severity_tone(:info), do: "text-base-content/70"
 
   defp severity_icon(:error), do: "hero-exclamation-triangle"
   defp severity_icon(:warning), do: "hero-light-bulb"

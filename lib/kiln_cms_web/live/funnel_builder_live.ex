@@ -198,7 +198,7 @@ defmodule KilnCMSWeb.FunnelBuilderLive do
     >
       <div class="space-y-8">
         <div>
-          <.link navigate={~p"/editor/funnels"} class="text-sm text-base-content/60 hover:underline">
+          <.link navigate={~p"/editor/funnels"} class="text-sm text-base-content/70 hover:underline">
             &larr; {gettext("Funnels")}
           </.link>
           <h1 class="mt-1 text-2xl font-semibold">{@funnel.name}</h1>
@@ -246,7 +246,7 @@ defmodule KilnCMSWeb.FunnelBuilderLive do
 
           <p
             :if={@steps == []}
-            class="rounded border border-dashed border-base-300 p-6 text-center text-sm text-base-content/60"
+            class="rounded border border-dashed border-base-300 p-6 text-center text-sm text-base-content/70"
           >
             {gettext("No steps yet — add one below.")}
           </p>
@@ -269,11 +269,11 @@ defmodule KilnCMSWeb.FunnelBuilderLive do
                   aria-label={
                     gettext("Reorder step %{title}", title: step_title(step, @titles, @current_org))
                   }
-                  class="cursor-grab active:cursor-grabbing p-1 text-base-content/60 hover:text-base-content"
+                  class="cursor-grab active:cursor-grabbing p-1 text-base-content/70 hover:text-base-content"
                 >
                   <.icon name="hero-arrows-up-down" class="size-4" />
                 </button>
-                <span class="text-sm font-medium text-base-content/50">{index}.</span>
+                <span class="text-sm font-medium text-base-content/70">{index}.</span>
                 <span class="min-w-0 truncate">{step_title(step, @titles, @current_org)}</span>
               </span>
               <button

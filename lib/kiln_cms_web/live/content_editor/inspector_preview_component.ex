@@ -16,7 +16,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorPreviewComponent do
   def render(assigns) do
     ~H"""
     <div class={[@inspector_tab != :preview && "hidden"]} {inspector_panel_attrs(:preview)}>
-      <p :if={@preview_html != []} class="mb-2 flex items-center gap-1.5 text-xs text-base-content/50">
+      <p :if={@preview_html != []} class="mb-2 flex items-center gap-1.5 text-xs text-base-content/70">
         <.icon name="hero-cursor-arrow-rays" class="size-3.5" />
         {gettext("Hover a block and click Edit, or Tab to it, to change it on the page.")}
       </p>
@@ -29,7 +29,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorPreviewComponent do
         slug={@record.slug}
         locale={@record.locale}
       />
-      <p :if={@preview_html == []} class="mt-3 text-center text-xs text-base-content/60">
+      <p :if={@preview_html == []} class="mt-3 text-center text-xs text-base-content/70">
         {gettext("Add blocks on the left — this pane shows exactly what publishes.")}
       </p>
     </div>

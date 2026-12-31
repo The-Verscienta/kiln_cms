@@ -512,7 +512,7 @@ defmodule KilnCMSWeb.TaxonomyLive do
     <section class="space-y-4">
       <div>
         <h2 class="text-lg font-medium">{@labels.heading} ({length(@records)})</h2>
-        <p class="text-sm text-base-content/60">{@labels.blurb}</p>
+        <p class="text-sm text-base-content/70">{@labels.blurb}</p>
       </div>
 
       <.form
@@ -570,9 +570,9 @@ defmodule KilnCMSWeb.TaxonomyLive do
       <div :if={@records != [] and not is_nil(@grouped)} class="space-y-4">
         <section :for={{_key, label, records} <- @grouped} class="space-y-1">
           <h3 class="text-sm font-semibold text-base-content/70">
-            {label} <span class="font-normal text-base-content/50">({length(records)})</span>
+            {label} <span class="font-normal text-base-content/70">({length(records)})</span>
           </h3>
-          <p :if={records == []} class="text-xs text-base-content/50">
+          <p :if={records == []} class="text-xs text-base-content/70">
             {gettext("No tags in this group yet.")}
           </p>
           <ul :if={records != []} class="card divide-y divide-base-content/10">
@@ -621,7 +621,7 @@ defmodule KilnCMSWeb.TaxonomyLive do
           <p class="truncate text-xs text-base-content/70">
             <code>{@record.slug}</code> · {usage_line(@kind, @record)}
           </p>
-          <p :if={@scope} class="truncate text-xs text-base-content/50">{@scope}</p>
+          <p :if={@scope} class="truncate text-xs text-base-content/70">{@scope}</p>
         </div>
         <div class="flex shrink-0 items-center gap-1">
           <button
@@ -642,7 +642,7 @@ defmodule KilnCMSWeb.TaxonomyLive do
             phx-value-id={@record.id}
             data-confirm={delete_confirm(@kind, @record)}
             aria-label={gettext("Delete %{name}", name: @record.name)}
-            class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+            class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
           >
             <.icon name="hero-trash" class="size-4" />
           </button>
@@ -699,7 +699,7 @@ defmodule KilnCMSWeb.TaxonomyLive do
       <legend class="mb-1 block text-sm font-medium text-base-content">
         {gettext("Content types")}
       </legend>
-      <p class="mb-2 text-xs text-base-content/60">
+      <p class="mb-2 text-xs text-base-content/70">
         {gettext("Leave all unchecked to offer this group on every content type.")}
       </p>
       <%!-- Sentinel so an all-unchecked group still submits the key and clears

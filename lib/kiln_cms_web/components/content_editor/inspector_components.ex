@@ -218,7 +218,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           />
         </div>
 
-        <p :if={@tags_capped? and not @filtering?} class="text-xs text-base-content/60">
+        <p :if={@tags_capped? and not @filtering?} class="text-xs text-base-content/70">
           {gettext(
             "Showing the first %{limit} tags. Filter to find others.",
             limit: @tag_limit
@@ -245,14 +245,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         >
           <summary class="cursor-pointer px-2 py-1.5 text-sm font-medium">
             {section.label}
-            <span class="font-normal text-base-content/60">
+            <span class="font-normal text-base-content/70">
               ({gettext("%{selected} of %{total}",
                 selected: section.selected_count,
                 total: length(section.tags)
               )})
             </span>
           </summary>
-          <p :if={section.note} class="px-2 pb-1 text-xs text-base-content/60">{section.note}</p>
+          <p :if={section.note} class="px-2 pb-1 text-xs text-base-content/70">{section.note}</p>
           <div class="flex flex-wrap gap-2 p-2 pt-1">
             <label
               :for={tag <- section.tags}
@@ -377,11 +377,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         </optgroup>
       </select>
 
-      <p :if={@path != []} class="text-xs text-base-content/60">
+      <p :if={@path != []} class="text-xs text-base-content/70">
         {gettext("In:")} {Enum.map_join(@path, " / ", &crumb/1)}
       </p>
 
-      <p class="text-xs text-base-content/60">
+      <p class="text-xs text-base-content/70">
         {gettext("Moving a document saves straight away, without waiting for Save.")}
       </p>
     </div>
@@ -534,7 +534,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <span id={"#{cf_id(@definition)}-label"} class="text-sm font-medium">
           {@definition.label}
         </span>
-        <span :if={@items != []} class="text-xs text-base-content/60">
+        <span :if={@items != []} class="text-xs text-base-content/70">
           {ngettext("%{count} image", "%{count} images", length(@items))}
         </span>
       </div>
@@ -559,7 +559,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           />
           <span
             :if={!item.url}
-            class="flex size-full items-center justify-center text-base-content/40"
+            class="flex size-full items-center justify-center text-base-content/70"
           >
             <.icon name="hero-photo" class="size-6" />
           </span>
@@ -606,7 +606,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           </div>
         </li>
       </ol>
-      <p :if={@items == []} class="text-sm text-base-content/60">
+      <p :if={@items == []} class="text-sm text-base-content/70">
         {gettext("No images yet.")}
       </p>
       <button
@@ -619,7 +619,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <.icon name="hero-plus" class="size-4" />
         {gettext("Add images")}
       </button>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -654,7 +654,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       </span>
       <input type="hidden" name={@name} value={(@item && @item.id) || ""} />
       <div class="flex flex-wrap items-center gap-3">
-        <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-base-content/10 bg-base-200 text-base-content/40">
+        <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-base-content/10 bg-base-200 text-base-content/70">
           <img
             :if={@item && @item.url}
             src={@item.url}
@@ -685,7 +685,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {gettext("Remove")}
         </button>
       </div>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -710,7 +710,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           aria-describedby={@errors != [] && cf_errors_id(@definition)}
         />
         <span class="font-medium">{@definition.label}</span>
-        <span :if={@definition.help_text} class="text-base-content/60">— {@definition.help_text}</span>
+        <span :if={@definition.help_text} class="text-base-content/70">— {@definition.help_text}</span>
       </label>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
     </div>
@@ -766,7 +766,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <span id={"#{cf_id(@definition)}-label"} class="text-sm font-medium">
           {@definition.label}
         </span>
-        <span :if={@items != []} class="text-xs tabular-nums text-base-content/60">
+        <span :if={@items != []} class="text-xs tabular-nums text-base-content/70">
           {ngettext("%{count} item", "%{count} items", length(@items))}
         </span>
       </div>
@@ -788,7 +788,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           <span
             data-drag-handle
             title={gettext("Drag to reorder")}
-            class="cursor-grab rounded p-1 text-base-content/30 transition-colors group-hover:text-base-content/60 active:cursor-grabbing"
+            class="cursor-grab rounded p-1 text-base-content/70 transition-colors group-hover:text-base-content active:cursor-grabbing"
           >
             <.icon name="hero-bars-2" class="size-3.5" />
           </span>
@@ -819,14 +819,14 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             phx-value-field={@definition.name}
             phx-value-index={index}
             aria-label={gettext("Remove item %{position}", position: index + 1)}
-            class="rounded p-1 text-base-content/40 opacity-60 transition hover:bg-error/10 hover:text-error group-hover:opacity-100 focus-visible:opacity-100"
+            class="rounded p-1 text-base-content/70 transition hover:bg-error/10 hover:text-error"
           >
             <.icon name="hero-x-mark" class="size-4" />
           </button>
         </li>
       </ol>
       <div :if={!@full?} class="flex items-center gap-1">
-        <span class="p-1 text-base-content/30"><.icon name="hero-plus" class="size-3.5" /></span>
+        <span class="p-1 text-base-content/70"><.icon name="hero-plus" class="size-3.5" /></span>
         <input
           type={@input_type}
           id={"#{cf_id(@definition)}-entry"}
@@ -852,7 +852,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {gettext("Add")}
         </button>
       </div>
-      <p class="mt-1 text-xs text-base-content/60">
+      <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={!@full? and !@whole?}>
           {gettext("Press Enter to add. Paste several lines to add one item per line.")}
@@ -1026,7 +1026,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         {@definition.label}
         <span
           title={gettext("Only editors and admins see this")}
-          class="inline-flex items-center gap-1 text-xs font-normal text-base-content/60"
+          class="inline-flex items-center gap-1 text-xs font-normal text-base-content/70"
         >
           <.icon name="hero-lock-closed" class="size-3" />{gettext("private")}
         </span>
@@ -1237,13 +1237,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # The people list's glyph controls (#2681): icons, not text — each row's
   # name is the text, and the × carries an aria-label.
   defp people_handle_class do
-    # contrast-ok: a drag-handle glyph, not text
-    "cursor-grab rounded p-1 text-base-content/30 transition-colors group-hover:text-base-content/60 active:cursor-grabbing"
+    "cursor-grab rounded p-1 text-base-content/70 transition-colors group-hover:text-base-content active:cursor-grabbing"
   end
 
   defp people_remove_class do
-    # contrast-ok: an × glyph button, labelled by its aria-label
-    "rounded p-1 text-base-content/40 opacity-60 transition hover:bg-error/10 hover:text-error group-hover:opacity-100 focus-visible:opacity-100"
+    "rounded p-1 text-base-content/70 transition hover:bg-error/10 hover:text-error"
   end
 
   defp default_custom_field_input(assigns) do
@@ -1302,7 +1300,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <span id={"#{cf_id(@definition)}-label"} class="text-sm font-medium">
           {@definition.label}
         </span>
-        <span :if={@terms != []} class="text-xs tabular-nums text-base-content/60">
+        <span :if={@terms != []} class="text-xs tabular-nums text-base-content/70">
           {ngettext("%{count} term", "%{count} terms", length(@terms))}
         </span>
       </div>
@@ -1330,7 +1328,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             <span
               data-drag-handle
               title={gettext("Drag to reorder")}
-              class="cursor-grab text-base-content/30 transition-colors group-hover:text-base-content/60 active:cursor-grabbing"
+              class="cursor-grab text-base-content/70 transition-colors group-hover:text-base-content active:cursor-grabbing"
             >
               <.icon name="hero-bars-2" class="size-3" />
             </span>
@@ -1348,7 +1346,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               aria-label={
                 gettext("Remove %{term}", term: FieldDefinition.option_label(@definition, term))
               }
-              class="rounded-full p-0.5 text-base-content/50 transition-colors hover:bg-error/15 hover:text-error focus-visible:bg-error/15 focus-visible:text-error"
+              class="rounded-full p-0.5 text-base-content/70 transition-colors hover:bg-error/15 hover:text-error focus-visible:bg-error/15 focus-visible:text-error"
             >
               <.icon name="hero-x-mark" class="size-3.5" />
             </button>
@@ -1371,7 +1369,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             )
           }
           aria-label={gettext("Add a term to %{field}", field: @definition.label)}
-          class="min-w-32 flex-1 border-0 bg-transparent p-0.5 text-sm outline-none placeholder:text-base-content/40 focus:ring-0"
+          class="min-w-32 flex-1 border-0 bg-transparent p-0.5 text-sm outline-none placeholder:text-base-content/70 focus:ring-0"
         />
         <datalist id={"#{cf_id(@definition)}-suggestions"}>
           <%!-- The label is what an editor types and reads; `list_item_add`
@@ -1382,7 +1380,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           />
         </datalist>
       </div>
-      <p class="mt-1 text-xs text-base-content/60">
+      <p class="mt-1 text-xs text-base-content/70">
         <span :if={@definition.help_text}>{@definition.help_text}</span>
         <span :if={!@full?}>
           {if(@definition.allow_custom,
@@ -1421,7 +1419,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           {FieldDefinition.option_label(@definition, opt)}
         </option>
       </select>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1497,7 +1495,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           <span>{FieldDefinition.option_label(@definition, option)}</span>
         </label>
       </div>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1652,7 +1650,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         </div>
         <div data-field-editor></div>
       </div>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1685,7 +1683,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         aria-describedby={@errors != [] && cf_errors_id(@definition)}
         class="field-input"
       >{@value}</textarea>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -1719,7 +1717,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           />
         </div>
       <% end %>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@problems.field} />
@@ -1748,7 +1746,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <span id={"#{cf_id(@definition)}-label"} class="text-sm font-medium">
           {@definition.label}
         </span>
-        <span :if={@rows != []} class="text-xs text-base-content/60">
+        <span :if={@rows != []} class="text-xs text-base-content/70">
           {rows_count(@rows, @definition)}
         </span>
       </div>
@@ -1784,7 +1782,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
                   data-drag-handle
                   aria-label={gettext("Drag to reorder row %{position}", position: index + 1)}
                   title={gettext("Drag to reorder")}
-                  class="-ml-1 cursor-grab rounded p-1 text-base-content/50 hover:bg-base-200 hover:text-base-content active:cursor-grabbing"
+                  class="-ml-1 cursor-grab rounded p-1 text-base-content/70 hover:bg-base-200 hover:text-base-content active:cursor-grabbing"
                 >
                   <.icon name="hero-bars-2" class="size-4" />
                 </button>
@@ -1832,7 +1830,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
                         @definition.min_items
                       )
                   }
-                  class="rounded px-1.5 py-1 text-base-content/60 transition-colors hover:bg-base-200 hover:text-error disabled:pointer-events-none disabled:opacity-40"
+                  class="rounded px-1.5 py-1 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error disabled:pointer-events-none disabled:opacity-40"
                 >
                   <.icon name="hero-trash" class="size-4" />
                 </button>
@@ -1859,7 +1857,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             </p>
           </li>
         </ol>
-        <p :if={@rows == []} class="text-sm text-base-content/60">
+        <p :if={@rows == []} class="text-sm text-base-content/70">
           {gettext("No rows yet.")}
         </p>
         <button
@@ -1873,7 +1871,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           <.icon name="hero-plus" class="size-4" />
           {gettext("Add row")}
         </button>
-        <p :if={@full?} class="mt-1 text-xs text-base-content/60">
+        <p :if={@full?} class="mt-1 text-xs text-base-content/70">
           {ngettext(
             "That's the most this field holds — one row.",
             "That's the most this field holds — %{count} rows.",
@@ -1881,7 +1879,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           )}
         </p>
       <% end %>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@problems.field} />
@@ -1891,7 +1889,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
 
   defp group_empty_note(assigns) do
     ~H"""
-    <p class="text-sm text-base-content/60">
+    <p class="text-sm text-base-content/70">
       {gettext("This group has no fields yet. An admin adds them under Custom fields.")}
     </p>
     """
@@ -2134,7 +2132,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           />
         </div>
       </div>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -2316,7 +2314,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         class="field-input"
         {@extra}
       />
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <.custom_field_errors_list definition={@definition} errors={@errors} />
@@ -2677,7 +2675,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   def task_list(assigns) do
     ~H"""
     <div class="space-y-2">
-      <p :if={@tasks == []} class="text-xs text-base-content/60">
+      <p :if={@tasks == []} class="text-xs text-base-content/70">
         {gettext("No open tasks.")}
       </p>
 
@@ -2694,7 +2692,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               {gettext("Mark done")}
             </button>
           </div>
-          <p :if={task.due_on} class="text-base-content/60">
+          <p :if={task.due_on} class="text-base-content/70">
             {gettext("Due %{date}", date: Date.to_iso8601(task.due_on))}
           </p>
           <%!-- Shown only when this task DISAGREES with the site default
@@ -2705,7 +2703,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
                 `TaskSettings` so the precedence rule lives in one module. --%>
           <p
             :if={task_overrides_site?(task, @auto_complete_default)}
-            class="text-base-content/60"
+            class="text-base-content/70"
           >
             {if task.auto_complete_on_publish,
               do: gettext("Completes when this publishes"),
@@ -2846,7 +2844,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
           </button>
         </div>
       <% else %>
-        <p :if={@releases == []} class="text-xs text-base-content/60">
+        <p :if={@releases == []} class="text-xs text-base-content/70">
           {gettext("No open releases.")}
           <.link navigate={~p"/editor/releases"} class="link">{gettext("Create one")}</.link>
         </p>
@@ -2914,7 +2912,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
 
     ~H"""
     <div class="space-y-4">
-      <p :if={@threads == []} class="text-xs text-base-content/60">
+      <p :if={@threads == []} class="text-xs text-base-content/70">
         {gettext("No document-level comments.")}
       </p>
 
@@ -2979,12 +2977,12 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         />
         <div
           :if={!@card_image}
-          class="flex aspect-[1.91/1] w-full items-center justify-center bg-base-200 text-xs text-base-content/50"
+          class="flex aspect-[1.91/1] w-full items-center justify-center bg-base-200 text-xs text-base-content/70"
         >
           {gettext("No social image")}
         </div>
         <div class="space-y-0.5 border-t border-base-content/10 p-2">
-          <p class="text-xs uppercase text-base-content/50">{@card_host}</p>
+          <p class="text-xs uppercase text-base-content/70">{@card_host}</p>
           <p class="truncate text-sm font-medium">
             {@card_title || gettext("Untitled")}
           </p>
@@ -3190,7 +3188,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     ~H"""
     <section id={@id} class="rounded-lg border border-base-content/10 p-4">
       <div class="mb-3 flex items-center justify-between gap-2">
-        <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/50">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/70">
           {@title}
         </h3>
         <span :if={@aside != []}>{render_slot(@aside)}</span>
@@ -3234,7 +3232,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <.link
           :if={id}
           navigate={~p"/editor/site/#{@kind}/#{@slug}?#{[locale: @locale, focus: id]}"}
-          class="absolute right-1 top-1 z-10 inline-flex items-center gap-1 rounded bg-base-100/95 px-1.5 py-0.5 text-xs font-medium text-base-content no-underline opacity-0 shadow ring-1 ring-base-content/10 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:opacity-100"
+          class="absolute right-1 top-1 z-10 inline-flex items-center gap-1 rounded bg-base-100/95 px-1.5 py-0.5 text-xs font-medium text-base-content no-underline opacity-0 shadow ring-1 ring-base-content/10 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:opacity-100"
           title={gettext("Edit this block on the page")}
           aria-label={gettext("Edit block %{n} on the page", n: i)}
         >

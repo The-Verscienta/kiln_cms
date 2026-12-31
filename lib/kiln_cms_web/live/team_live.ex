@@ -1141,7 +1141,7 @@ defmodule KilnCMSWeb.TeamLive do
                 says admin, and the note why (#2364). --%>
           <p
             :if={@membership.custom_role}
-            class="flex flex-wrap items-center gap-1 text-xs text-base-content/60"
+            class="flex flex-wrap items-center gap-1 text-xs text-base-content/70"
           >
             <span>{gettext("Custom role:")}</span>
             <.badge variant="outline">
@@ -1150,7 +1150,7 @@ defmodule KilnCMSWeb.TeamLive do
           </p>
           <p
             :if={scope_summary(@membership, @catalog) != ""}
-            class="text-xs text-base-content/60"
+            class="text-xs text-base-content/70"
           >
             {scope_summary(@membership, @catalog)}
           </p>
@@ -1172,7 +1172,7 @@ defmodule KilnCMSWeb.TeamLive do
             phx-value-id={@membership.id}
             data-confirm={remove_confirm(@membership.user)}
             aria-label={gettext("Remove %{email}", email: @membership.user.email)}
-            class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+            class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
           >
             <.icon name="hero-trash" class="size-4" />
           </button>
@@ -1202,7 +1202,7 @@ defmodule KilnCMSWeb.TeamLive do
             options={custom_role_options(@roles)}
           />
         </div>
-        <p class="text-xs text-base-content/60">{tier_hint()}</p>
+        <p class="text-xs text-base-content/70">{tier_hint()}</p>
         <p
           :if={@edit.promotion}
           id={"edit-member-#{@membership.id}-promotion"}
@@ -1493,7 +1493,7 @@ defmodule KilnCMSWeb.TeamLive do
                   label={gettext("On this site:")}
                   access={@access[user.id]}
                 />
-                <p class="text-xs text-base-content/60">
+                <p class="text-xs text-base-content/70">
                   {gettext(
                     "Admin on every site through their account role, so there is no site tier to set here."
                   )}
@@ -1642,7 +1642,7 @@ defmodule KilnCMSWeb.TeamLive do
                   <p :if={role.description} class="text-sm text-base-content/70">
                     {role.description}
                   </p>
-                  <p :if={scope_summary(role, @catalog) != ""} class="text-xs text-base-content/60">
+                  <p :if={scope_summary(role, @catalog) != ""} class="text-xs text-base-content/70">
                     {scope_summary(role, @catalog)}
                   </p>
                 </div>
@@ -1664,7 +1664,7 @@ defmodule KilnCMSWeb.TeamLive do
                       gettext("Delete this role? Members keep their tier and direct scope.")
                     }
                     aria-label={gettext("Delete role %{name}", name: role.name)}
-                    class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                    class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
                     <.icon name="hero-trash" class="size-4" />
                   </button>
@@ -1716,7 +1716,7 @@ defmodule KilnCMSWeb.TeamLive do
     ~H"""
     <div class="mt-4 border-t border-base-content/10 pt-4">
       <p class="text-sm font-medium">{gettext("Temporary tier")}</p>
-      <p class="text-xs text-base-content/60">
+      <p class="text-xs text-base-content/70">
         {gettext(
           "A higher tier on this site that expires on its own. The site tier above is untouched, so the elevation ends whether or not anything runs on time."
         )}
@@ -1737,7 +1737,7 @@ defmodule KilnCMSWeb.TeamLive do
 
       <p
         :if={is_nil(grant_summary(@membership)) and grantable_tiers(@membership) == []}
-        class="mt-3 text-sm text-base-content/60"
+        class="mt-3 text-sm text-base-content/70"
       >
         {gettext("This member already holds the highest tier on this site.")}
       </p>

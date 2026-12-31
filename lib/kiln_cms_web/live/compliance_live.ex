@@ -370,7 +370,7 @@ defmodule KilnCMSWeb.ComplianceLive do
             type="checkbox"
             label={gettext("Refuse to publish a document containing a blocking claim")}
           />
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "The publish gate acts only on rules marked as blocking. Authors editing a document that already carried a flagged phrase are not stopped for words they did not add."
             )}
@@ -455,12 +455,12 @@ defmodule KilnCMSWeb.ComplianceLive do
                 {severity_label(rule.severity)}
               </span>
             </div>
-            <p class="mt-1 font-mono text-xs text-base-content/60">
+            <p class="mt-1 font-mono text-xs text-base-content/70">
               {Enum.join(rule.phrases, ", ")}
             </p>
           </li>
         </ul>
-        <p class="mt-4 text-xs text-base-content/60">
+        <p class="mt-4 text-xs text-base-content/70">
           {gettext(
             "The shipped pack deliberately leaves out bare marketing words — \"best\", \"free\", \"proven\" — because they have too many legitimate uses to flag without knowing a publication's subject. That is what the phrase list above is for."
           )}

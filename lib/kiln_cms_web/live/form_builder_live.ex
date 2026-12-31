@@ -2583,7 +2583,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
-            <.link navigate={~p"/editor/forms"} class="text-sm text-base-content/60 hover:underline">
+            <.link navigate={~p"/editor/forms"} class="text-sm text-base-content/70 hover:underline">
               &larr; {gettext("All forms")}
             </.link>
             <h1 class="mt-1 flex items-center gap-2 text-2xl font-semibold">
@@ -2602,7 +2602,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
               href={public_url(@form, @current_org)}
               target="_blank"
               rel="noopener"
-              class="break-all font-mono text-xs text-base-content/60 hover:underline"
+              class="break-all font-mono text-xs text-base-content/70 hover:underline"
             >
               {public_url(@form, @current_org)}
               <span class="sr-only">{gettext("(opens in a new tab)")}</span>
@@ -2617,7 +2617,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
             <p
               :if={!Availability.answers_publicly?(@form)}
               id="form-public-url"
-              class="text-xs text-base-content/60"
+              class="text-xs text-base-content/70"
             >
               {gettext("Not public while inactive.")}
             </p>
@@ -2712,7 +2712,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
 
               <p
                 :if={@fields == []}
-                class="rounded border border-dashed border-base-300 p-6 text-center text-sm text-base-content/60"
+                class="rounded border border-dashed border-base-300 p-6 text-center text-sm text-base-content/70"
               >
                 {gettext("No fields yet — add one from the palette.")}
               </p>
@@ -2757,7 +2757,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                           do: gettext("Reorder page break %{label}", label: field.label),
                           else: gettext("Reorder field %{label}", label: field.label)
                       }
-                      class="cursor-grab active:cursor-grabbing p-1 text-base-content/60 hover:text-base-content"
+                      class="cursor-grab active:cursor-grabbing p-1 text-base-content/70 hover:text-base-content"
                     >
                       <.icon name="hero-arrows-up-down" class="size-3.5" />
                     </button>
@@ -2767,7 +2767,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       phx-click="duplicate_field"
                       phx-value-id={field.id}
                       aria-label={gettext("Duplicate field %{label}", label: field.label)}
-                      class="p-1 text-base-content/60 hover:text-base-content"
+                      class="p-1 text-base-content/70 hover:text-base-content"
                     >
                       <.icon name="hero-square-2-stack" class="size-3.5" />
                     </button>
@@ -2785,7 +2785,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                           do: gettext("Delete page break %{label}", label: field.label),
                           else: gettext("Delete field %{label}", label: field.label)
                       }
-                      class="p-1 text-base-content/60 hover:text-error"
+                      class="p-1 text-base-content/70 hover:text-error"
                     >
                       <.icon name="hero-trash" class="size-3.5" />
                     </button>
@@ -2830,7 +2830,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <p
                     :if={!Logic.page_break?(field)}
                     id={"canvas-field-name-#{field.id}"}
-                    class="mt-1 font-mono text-xs text-base-content/50"
+                    class="mt-1 font-mono text-xs text-base-content/70"
                   >
                     {field.name}
                   </p>
@@ -2879,7 +2879,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
             <%!-- Options panel: edit the selected field in place. --%>
             <aside class="card card-pad h-fit" aria-label={gettext("Field settings")}>
               <% selected = Enum.find(@fields, &(&1.id == @selected_id)) %>
-              <p :if={!selected} class="text-sm text-base-content/60">
+              <p :if={!selected} class="text-sm text-base-content/70">
                 {gettext("Select a field on the canvas to edit it, or add one from the palette.")}
               </p>
 
@@ -3004,7 +3004,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                       <.icon name="hero-exclamation-triangle" class="mt-px size-4 shrink-0" />
                       {reserved_name_note(selected.name)}
                     </p>
-                    <p id="fs-name-hint" class="mt-1 text-xs text-base-content/60">
+                    <p id="fs-name-hint" class="mt-1 text-xs text-base-content/70">
                       {gettext(
                         "Keys this field's value in submissions. Entries already received keep the old key: the Entries tab and CSV export show it as a renamed field; API clients and webhooks use the new name from now on. The autoresponder's [field:…] tokens follow the rename."
                       )}
@@ -3332,7 +3332,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     <p
                       :if={default_value_hint(selected.field_type)}
                       id="fs-default-hint"
-                      class="mt-1 text-xs text-base-content/60"
+                      class="mt-1 text-xs text-base-content/70"
                     >
                       {default_value_hint(selected.field_type)}
                     </p>
@@ -4331,7 +4331,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
               <button
                 type="button"
                 phx-click="clear_selection"
-                class="btn-link text-base-content/60 underline hover:text-base-content"
+                class="btn-link text-base-content/70 underline hover:text-base-content"
               >
                 {gettext("Clear")}
               </button>
@@ -4360,7 +4360,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
               :if={@submissions != []}
               type="button"
               phx-click="select_all_visible"
-              class="btn-link text-xs text-base-content/60 underline hover:text-base-content"
+              class="btn-link text-xs text-base-content/70 underline hover:text-base-content"
             >
               {gettext("Select all visible")}
             </button>
@@ -4387,7 +4387,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     ]}>
                       {status_label(submission.status)}
                     </span>
-                    <span :if={submission.spam_score > 0} class="text-xs text-base-content/50">
+                    <span :if={submission.spam_score > 0} class="text-xs text-base-content/70">
                       {gettext("score %{score}", score: submission.spam_score)}
                     </span>
                     <span
@@ -4402,7 +4402,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     id={"submission-#{submission.id}"}
                     phx-hook="LocalTime"
                     datetime={DateTime.to_iso8601(submission.inserted_at)}
-                    class="text-xs text-base-content/60"
+                    class="text-xs text-base-content/70"
                   >
                     {Calendar.strftime(submission.inserted_at, "%Y-%m-%d %H:%M")} UTC
                   </time>
@@ -4424,7 +4424,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                   <div :for={{field, value} <- current} class="flex gap-2">
                     <dt class="font-medium">
                       {field.label}
-                      <span class="font-mono text-xs font-normal text-base-content/50">
+                      <span class="font-mono text-xs font-normal text-base-content/70">
                         {field.name}
                       </span>
                     </dt>

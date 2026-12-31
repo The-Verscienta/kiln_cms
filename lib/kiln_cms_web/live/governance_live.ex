@@ -212,7 +212,7 @@ defmodule KilnCMSWeb.GovernanceLive do
     do: "bg-warning/15 text-warning-ink"
 
   defp row_chain_tone(:tampered), do: "bg-error/15 text-error-ink"
-  defp row_chain_tone(_unanchored), do: "bg-base-200 text-base-content/60"
+  defp row_chain_tone(_unanchored), do: "bg-base-200 text-base-content/70"
 
   # Compact display of a version value: strings verbatim, everything else
   # inspected and capped (block trees can be huge).
@@ -286,7 +286,7 @@ defmodule KilnCMSWeb.GovernanceLive do
       </span>
       <span
         :if={@chain == :unanchored}
-        class="rounded bg-base-200 px-1.5 py-0.5 text-xs font-medium text-base-content/60"
+        class="rounded bg-base-200 px-1.5 py-0.5 text-xs font-medium text-base-content/70"
       >
         {gettext("Not yet anchored — anchors are minted at publish")}
       </span>
@@ -337,7 +337,7 @@ defmodule KilnCMSWeb.GovernanceLive do
           sequence: @witnessed.sequence,
           position: @witnessed.anchor_position
         )}
-        <span :if={witness_attestation_label(@witnessed.attestation)} class="text-base-content/60">
+        <span :if={witness_attestation_label(@witnessed.attestation)} class="text-base-content/70">
           · {witness_attestation_label(@witnessed.attestation)}
         </span>
       </span>
@@ -428,7 +428,7 @@ defmodule KilnCMSWeb.GovernanceLive do
           :for={health <- KilnCMS.CMS.HealthSummary.unhealthy()}
           class={[
             "inline-flex items-baseline gap-1.5 rounded-lg px-2.5 py-1 text-sm",
-            @health.counts[health] == 0 && "bg-base-200 text-base-content/50",
+            @health.counts[health] == 0 && "bg-base-200 text-base-content/70",
             @health.counts[health] > 0 && count_tone(health)
           ]}
         >
@@ -439,7 +439,7 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <p
         :if={@health.in_use? and @health.worst == []}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
       >
         {gettext("Everything with a cadence is inside it.")}
       </p>
@@ -456,9 +456,9 @@ defmodule KilnCMSWeb.GovernanceLive do
           >
             {row.title}
           </.link>
-          <span class="text-xs text-base-content/50">{row.label}</span>
+          <span class="text-xs text-base-content/70">{row.label}</span>
           <.health_badge health={row.health} due_at={row.due_at} />
-          <span :if={row.due_at} class="text-xs text-base-content/60">
+          <span :if={row.due_at} class="text-xs text-base-content/70">
             {gettext("due %{date}", date: Calendar.strftime(row.due_at, "%Y-%m-%d"))}
           </span>
         </li>
@@ -473,7 +473,7 @@ defmodule KilnCMSWeb.GovernanceLive do
         data-role="review-queues"
         aria-label={gettext("Review work queues")}
       >
-        <span class="text-base-content/60">{gettext("Work queues:")}</span>
+        <span class="text-base-content/70">{gettext("Work queues:")}</span>
         <.link :if={@health.in_use?} navigate={~p"/editor?health=due"} class="link">
           {gettext("Review due")}
         </.link>
@@ -515,7 +515,7 @@ defmodule KilnCMSWeb.GovernanceLive do
     <section class="card card-pad space-y-3" data-role="claim-findings">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-lg font-medium">{gettext("Live claims")}</h2>
-        <span :if={@claims.enabled?} class="text-xs text-base-content/60">
+        <span :if={@claims.enabled?} class="text-xs text-base-content/70">
           {ngettext(
             "%{count} published document scanned",
             "%{count} published documents scanned",
@@ -534,7 +534,7 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <p
         :if={@claims.enabled? and @claims.findings == []}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
       >
         {gettext("No flagged claims in anything currently published.")}
       </p>
@@ -554,7 +554,7 @@ defmodule KilnCMSWeb.GovernanceLive do
           >
             {finding.title}
           </.link>
-          <span class="text-xs text-base-content/50">{finding.type}</span>
+          <span class="text-xs text-base-content/70">{finding.type}</span>
           <.badge :if={finding.errors?} variant="error">
             {gettext("would refuse a publish")}
           </.badge>
@@ -586,7 +586,7 @@ defmodule KilnCMSWeb.GovernanceLive do
     <section class="card card-pad space-y-3" data-role="witness-status">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-lg font-medium">{gettext("History witness")}</h2>
-        <span class="font-mono text-xs text-base-content/60">{@witness.adapter}</span>
+        <span class="font-mono text-xs text-base-content/70">{@witness.adapter}</span>
       </div>
 
       <p :if={not @witness.checkpointing?} class="text-sm text-base-content/70">
@@ -628,30 +628,30 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <p
         :if={@witness.checkpointing? and is_nil(@witness.latest)}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
       >
         {gettext("No checkpoint has been minted yet.")}
       </p>
 
       <dl :if={@witness.latest} class="grid gap-3 text-sm sm:grid-cols-3">
         <div>
-          <dt class="text-xs text-base-content/60">{gettext("Last checkpoint")}</dt>
+          <dt class="text-xs text-base-content/70">{gettext("Last checkpoint")}</dt>
           <dd class="tabular-nums">#{@witness.latest.sequence}</dd>
         </div>
         <div>
-          <dt class="text-xs text-base-content/60">{gettext("Covering")}</dt>
+          <dt class="text-xs text-base-content/70">{gettext("Covering")}</dt>
           <dd>
             {ngettext("%{count} document", "%{count} documents", @witness.latest.document_count,
               count: @witness.latest.document_count
             )}
-            <span class="text-base-content/60">· {when_str(@witness.latest.covered_at)}</span>
+            <span class="text-base-content/70">· {when_str(@witness.latest.covered_at)}</span>
           </dd>
         </div>
         <div>
-          <dt class="text-xs text-base-content/60">{gettext("Published to the witness")}</dt>
+          <dt class="text-xs text-base-content/70">{gettext("Published to the witness")}</dt>
           <dd>
             <span :if={@witness.latest.witnessed_at}>{when_str(@witness.latest.witnessed_at)}</span>
-            <span :if={is_nil(@witness.latest.witnessed_at)} class="text-base-content/60">
+            <span :if={is_nil(@witness.latest.witnessed_at)} class="text-base-content/70">
               {gettext("not yet")}
             </span>
           </dd>
@@ -777,7 +777,7 @@ defmodule KilnCMSWeb.GovernanceLive do
             >
               {item.title}
             </.link>
-            <span class="ml-2 text-xs text-base-content/50">{item.type} · {item.state}</span>
+            <span class="ml-2 text-xs text-base-content/70">{item.type} · {item.state}</span>
           </div>
           <.link
             navigate={~p"/editor/governance/#{item.type}/#{item.id}"}
@@ -845,7 +845,7 @@ defmodule KilnCMSWeb.GovernanceLive do
               {gettext("Redeliver")}
             </button>
           </div>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext("Gave up %{at} after %{count} attempt(s)",
               at: when_str(lost.failed_at),
               count: lost.attempts
@@ -870,13 +870,13 @@ defmodule KilnCMSWeb.GovernanceLive do
     <section id="transitions" class="space-y-3">
       <div>
         <h2 class="text-lg font-medium">{gettext("What readers saw")}</h2>
-        <p class="text-sm text-base-content/60">
+        <p class="text-sm text-base-content/70">
           {gettext(
             "Each publish and withdrawal, who approved it, and when the CDN and every webhook endpoint caught up. Times are UTC."
           )}
         </p>
       </div>
-      <p :if={@transitions == []} class="text-sm text-base-content/60">
+      <p :if={@transitions == []} class="text-sm text-base-content/70">
         {gettext("Never published or withdrawn.")}
       </p>
       <div :if={@transitions != []} class="overflow-x-auto">
@@ -903,12 +903,12 @@ defmodule KilnCMSWeb.GovernanceLive do
                 ]}>
                   {t.action}
                 </span>
-                <span :if={t.scheduled?} class="mt-1 block text-xs text-base-content/60">
+                <span :if={t.scheduled?} class="mt-1 block text-xs text-base-content/70">
                   {gettext("run by the scheduler")}
                 </span>
                 <span
                   :if={t.action == :restore}
-                  class="mt-1 block text-xs text-base-content/60"
+                  class="mt-1 block text-xs text-base-content/70"
                 >
                   {gettext("back from the trash, live again")}
                 </span>
@@ -926,13 +926,13 @@ defmodule KilnCMSWeb.GovernanceLive do
                   </span>
                   <span
                     :if={t.propagation.cdn.enqueued_at}
-                    class="block text-base-content/60"
+                    class="block text-base-content/70"
                   >
                     {gettext("enqueued")} {stamp(t.propagation.cdn.enqueued_at, t.at)}
                   </span>
                   <span
                     :if={t.propagation.cdn.settled_at}
-                    class="block text-base-content/60"
+                    class="block text-base-content/70"
                   >
                     {if t.propagation.cdn.status == :failed,
                       do: gettext("gave up"),
@@ -942,7 +942,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                 <td class="text-xs" data-role="endpoints">
                   <span
                     :if={t.propagation.endpoints_expected == 0}
-                    class="text-base-content/60"
+                    class="text-base-content/70"
                   >
                     {gettext("No endpoints subscribed")}
                   </span>
@@ -950,7 +950,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                         so, and what the record still knows of them all. --%>
                   <p
                     :if={t.propagation.endpoints_pruned > 0}
-                    class="mb-1 text-base-content/60"
+                    class="mb-1 text-base-content/70"
                     data-role="endpoints-pruned"
                   >
                     {ngettext(
@@ -984,7 +984,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                       </span>
                       <span :if={e.status == :failed} class="text-error-ink">
                         {gettext("given up")} {stamp(e.failed_at, t.at)}
-                        <span :if={e.error} class="block text-base-content/60">{e.error}</span>
+                        <span :if={e.error} class="block text-base-content/70">{e.error}</span>
                       </span>
                       <span
                         :if={e.status == :failed and e.recovered_at}
@@ -1007,7 +1007,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                   </ul>
                 </td>
               <% else %>
-                <td colspan="2" class="text-xs text-base-content/60" data-role="no-propagation">
+                <td colspan="2" class="text-xs text-base-content/70" data-role="no-propagation">
                   {missing_label(t.propagation_missing)}
                 </td>
               <% end %>
@@ -1021,7 +1021,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                 >
                   {gettext("View as of then")}
                 </a>
-                <span :if={is_nil(t.as_of_url)} class="text-xs text-base-content/60">—</span>
+                <span :if={is_nil(t.as_of_url)} class="text-xs text-base-content/70">—</span>
               </td>
               <td>
                 <span
@@ -1046,11 +1046,11 @@ defmodule KilnCMSWeb.GovernanceLive do
     ~H"""
     <div class="space-y-8">
       <div>
-        <.link navigate={~p"/editor/governance"} class="text-sm text-base-content/60 hover:underline">
+        <.link navigate={~p"/editor/governance"} class="text-sm text-base-content/70 hover:underline">
           &larr; {gettext("Governance")}
         </.link>
         <h1 class="mt-1 text-2xl font-semibold">{@trail.item.title}</h1>
-        <p class="text-sm text-base-content/60">
+        <p class="text-sm text-base-content/70">
           {@trail.item.type} · {@trail.item.state}
           <span :if={@trail.item.trashed?}> · {gettext("in the trash")}</span>
         </p>
@@ -1061,7 +1061,7 @@ defmodule KilnCMSWeb.GovernanceLive do
           revoked_key?={@trail.chain_revoked_key?}
         />
         <.witnessed_badge witnessed={@trail.witnessed} />
-        <p :if={@trail.unanchored_tail > 0} class="mt-1 text-xs text-base-content/60">
+        <p :if={@trail.unanchored_tail > 0} class="mt-1 text-xs text-base-content/70">
           {gettext("%{count} edit(s) since the last anchor — covered at the next publish.",
             count: @trail.unanchored_tail
           )}
@@ -1088,7 +1088,7 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <section class="space-y-3">
         <h2 class="text-lg font-medium">{gettext("Consent records")} ({length(@trail.consents)})</h2>
-        <p :if={@trail.consents == []} class="text-sm text-base-content/60">
+        <p :if={@trail.consents == []} class="text-sm text-base-content/70">
           {gettext("No consent recorded for this content.")}
         </p>
         <ul :if={@trail.consents != []} class="card divide-y divide-base-content/10 overflow-hidden">
@@ -1097,8 +1097,8 @@ defmodule KilnCMSWeb.GovernanceLive do
               {c.kind}
             </span>
             <span :if={c.grantor} class="ml-2">{gettext("by")} {c.grantor}</span>
-            <span :if={c.granted_at} class="ml-2 text-base-content/60">{when_str(c.granted_at)}</span>
-            <code :if={c.reference} class="ml-2 text-xs text-base-content/60">{c.reference}</code>
+            <span :if={c.granted_at} class="ml-2 text-base-content/70">{when_str(c.granted_at)}</span>
+            <code :if={c.reference} class="ml-2 text-xs text-base-content/70">{c.reference}</code>
           </li>
         </ul>
 
@@ -1145,7 +1145,7 @@ defmodule KilnCMSWeb.GovernanceLive do
 
       <section class="space-y-3">
         <h2 class="text-lg font-medium">{gettext("Version timeline")}</h2>
-        <p :if={@trail.timeline == []} class="text-sm text-base-content/60">
+        <p :if={@trail.timeline == []} class="text-sm text-base-content/70">
           {gettext("No versions recorded.")}
         </p>
         <div :if={@trail.timeline != []} class="overflow-x-auto">
@@ -1176,7 +1176,7 @@ defmodule KilnCMSWeb.GovernanceLive do
                 <td class="whitespace-nowrap text-xs text-base-content/70">
                   {e.actor || "—"}
                 </td>
-                <td class="max-w-md text-xs text-base-content/60">
+                <td class="max-w-md text-xs text-base-content/70">
                   <details :if={e.diffs != []}>
                     <summary class="cursor-pointer truncate">
                       {e.diffs |> Enum.map(&elem(&1, 0)) |> Enum.join(", ")}

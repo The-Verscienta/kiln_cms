@@ -131,7 +131,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
           />
         </form>
 
-        <p :if={@media == [] and is_nil(@upload)} class="text-sm text-base-content/60">
+        <p :if={@media == [] and is_nil(@upload)} class="text-sm text-base-content/70">
           {gettext("No media yet — upload some in the")} <.link
             navigate={~p"/media"}
             class="underline"
@@ -140,7 +140,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
         <p :if={@media == [] and @upload} class="text-sm text-base-content/70">
           {gettext("No images in the library yet — upload one above.")}
         </p>
-        <p :if={@media != [] and @visible == []} class="text-sm text-base-content/60">
+        <p :if={@media != [] and @visible == []} class="text-sm text-base-content/70">
           {gettext("No media matches “%{query}”.", query: @query)}
         </p>
 
@@ -203,7 +203,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
           </.button>
         </form>
 
-        <p class="mt-2 text-xs text-base-content/60">
+        <p class="mt-2 text-xs text-base-content/70">
           {gettext(
             "Photos from Unsplash — importing adds a copy to your library and inserts it here."
           )}
@@ -211,7 +211,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
 
         <p
           :if={@unsplash_searching? and @unsplash_photos == []}
-          class="mt-3 text-sm text-base-content/60"
+          class="mt-3 text-sm text-base-content/70"
           role="status"
         >
           {gettext("Searching…")}
@@ -219,7 +219,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
 
         <p
           :if={!@unsplash_searching? and @unsplash_photos == [] and @unsplash_query != ""}
-          class="mt-3 text-sm text-base-content/60"
+          class="mt-3 text-sm text-base-content/70"
           role="status"
         >
           {gettext("No photos match “%{query}”.", query: @unsplash_query)}
@@ -451,13 +451,13 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
           />
         </form>
 
-        <p :if={@files == []} class="text-sm text-base-content/60">
+        <p :if={@files == []} class="text-sm text-base-content/70">
           {gettext("No documents yet — upload a PDF in the")} <.link
             navigate={~p"/media"}
             class="underline"
           >{gettext("media library")}</.link>.
         </p>
-        <p :if={@files != [] and @visible == []} class="text-sm text-base-content/60">
+        <p :if={@files != [] and @visible == []} class="text-sm text-base-content/70">
           {gettext("No documents match “%{query}”.", query: @query)}
         </p>
 
@@ -538,10 +538,10 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
           />
         </form>
 
-        <p :if={@visible == [] and @query != ""} class="text-sm text-base-content/60">
+        <p :if={@visible == [] and @query != ""} class="text-sm text-base-content/70">
           {gettext("Nothing matches “%{query}”.", query: @query)}
         </p>
-        <p :if={@visible == [] and @query == ""} class="text-sm text-base-content/60">
+        <p :if={@visible == [] and @query == ""} class="text-sm text-base-content/70">
           {av_picker_empty(@field)} <.link navigate={~p"/media"} class="underline">{gettext(
                 "media library"
               )}</.link>.
@@ -561,7 +561,7 @@ defmodule KilnCMSWeb.ContentEditor.MediaPickerComponents do
                 class="size-5 shrink-0 text-base-content/60"
               />
               <span class="min-w-0 flex-1 truncate">{item.filename}</span>
-              <span :if={av_item_duration(item)} class="shrink-0 text-xs text-base-content/60">
+              <span :if={av_item_duration(item)} class="shrink-0 text-xs text-base-content/70">
                 {av_item_duration(item)}
               </span>
               <span

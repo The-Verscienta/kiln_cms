@@ -473,7 +473,7 @@ defmodule KilnCMSWeb.ContentEditorSeoTest do
       {_lv, html} = open_editor(%{conn | host: host}, admin, page)
 
       # The card's host line (see the `p.text-xs.uppercase` in `social_card/1`).
-      assert html =~ ~s(text-xs uppercase text-base-content/50">#{host}</p>)
+      assert html =~ ~s(text-xs uppercase text-base-content/70">#{host}</p>)
     end
   end
 

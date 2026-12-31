@@ -123,6 +123,19 @@ just because axe never ran. To run it on its own:
 Console pages, plugin pages and other public routes are still checked by eye,
 in both themes.
 
+In the kit's own CSS, secondary text uses `var(--muted-text)` (70%) as its
+`color-mix` strength, never a number of its own.
+
+### Increase Contrast
+
+A reader who turns on Increase Contrast (macOS, iOS, or the Windows and Android
+equivalents) gets `prefers-contrast: more`. The rules are at the end of
+`app.css`: `--muted-text` goes to 100%, the ink tokens move further from the
+surface, and hairlines become `--contrast-line`. The
+`text-base-content/N`, `border-base-content/N` and `divide-base-content/N`
+utilities follow without anything at the call site. A new kit class that draws
+its own border goes on that block's list.
+
 ### Scrolling code blocks
 
 A `<pre>` that scrolls sideways (`overflow-x-auto`) must take keyboard focus.
@@ -378,6 +391,15 @@ written as a function component or a raw `class="…"` in a template.
   submit button under `phx-submit-loading`) dims after 0.2s and shows
   `progress`. Drag handles pair `cursor-grab` with `active:cursor-grabbing`.
   Any `cursor-*` utility still overrides the base rule.
+- **Every press shows** — a kit control gets an inset wash of the text colour
+  on `:active`, a bare `button` or `summary` dims to 70%. A new kit control
+  goes on the "Pressed" list in `app.css`. Don't signal a press with movement.
+- **Touch targets** — under `pointer: coarse`, kit controls and text fields are
+  at least 2.75rem (44px) high, formatting-toolbar buttons 2.25rem, and every
+  other button, checkbox and radio 1.75rem (28px). These are the default and
+  minimum iOS control sizes in Apple's Human Interface Guidelines. Mouse
+  layouts keep the compact sizes. Links in running text are exempt.
+  `e2e/tests/touch_contrast.spec.js` measures all three rules.
 - **Destructive actions confirm** — a `phx-click` that deletes, removes, revokes
   or purges carries `data-confirm={gettext("…?")}`; name the thing and the
   consequence ("Stop sending notifications to this device?").

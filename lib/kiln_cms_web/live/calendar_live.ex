@@ -1122,7 +1122,7 @@ defmodule KilnCMSWeb.CalendarLive do
                   gettext("Sun")
                 ]
               }
-              class="border border-base-content/10 px-2 py-1 text-left text-xs font-semibold uppercase tracking-wide text-base-content/60"
+              class="border border-base-content/10 px-2 py-1 text-left text-xs font-semibold uppercase tracking-wide text-base-content/70"
             >
               {day}
             </th>
@@ -1135,7 +1135,7 @@ defmodule KilnCMSWeb.CalendarLive do
               class={[
                 "border border-base-content/10 p-1 align-top",
                 if(@view == "week", do: "h-64", else: "h-28 min-w-28"),
-                day.month != @at.month && @view == "month" && "bg-base-200/40 text-base-content/40",
+                day.month != @at.month && @view == "month" && "bg-base-200/40 text-base-content/70",
                 today?(day) && "ring-1 ring-inset ring-primary"
               ]}
             >
@@ -1154,7 +1154,7 @@ defmodule KilnCMSWeb.CalendarLive do
                   phx-value-date={Date.to_iso8601(day)}
                   aria-label={gettext("New content on %{date}", date: day_label(day))}
                   title={gettext("New content on %{date}", date: day_label(day))}
-                  class="flex size-5 cursor-pointer items-center justify-center rounded text-base-content/60 transition hover:bg-primary/10 hover:text-primary-ink focus-visible:text-primary-ink group-hover/day:text-base-content"
+                  class="flex size-5 cursor-pointer items-center justify-center rounded text-base-content/70 transition hover:bg-primary/10 hover:text-primary-ink focus-visible:text-primary-ink group-hover/day:text-base-content"
                 >
                   <.icon name="hero-plus" class="size-3.5" />
                 </button>
@@ -1281,14 +1281,14 @@ defmodule KilnCMSWeb.CalendarLive do
       >
         <p class={[
           "mb-2 text-xs font-semibold uppercase tracking-wide",
-          if(today?(date), do: "text-primary-ink", else: "text-base-content/60")
+          if(today?(date), do: "text-primary-ink", else: "text-base-content/70")
         ]}>
           {Calendar.strftime(date, "%A %-d %B")}
           <span :if={today?(date)}>· {gettext("today")}</span>
         </p>
         <ul class="space-y-1.5">
           <li :for={ev <- events} class="flex flex-wrap items-center gap-2">
-            <span class="w-12 shrink-0 text-xs tabular-nums text-base-content/60">
+            <span class="w-12 shrink-0 text-xs tabular-nums text-base-content/70">
               {Calendar.strftime(ev.at, "%H:%M")}
             </span>
             <span class={["inline-block size-3 shrink-0 rounded border", kind_class(ev.kind)]} />

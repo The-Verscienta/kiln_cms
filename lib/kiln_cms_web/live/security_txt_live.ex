@@ -243,7 +243,7 @@ defmodule KilnCMSWeb.SecurityTxtLive do
           label={gettext("Contacts (one per line, preferred first)")}
           placeholder="mailto:security@example.com"
         />
-        <p class="-mt-4 text-xs text-base-content/60">
+        <p class="-mt-4 text-xs text-base-content/70">
           {gettext("A mailto:, https:// or tel: address. Required to publish the file.")}
         </p>
 
@@ -252,7 +252,7 @@ defmodule KilnCMSWeb.SecurityTxtLive do
           type="date"
           label={gettext("Expires")}
         />
-        <p class="-mt-4 text-xs text-base-content/60">
+        <p class="-mt-4 text-xs text-base-content/70">
           {gettext(
             "Required with a contact. Researchers treat the file as stale after this date; the RFC recommends less than a year ahead."
           )}
@@ -278,7 +278,7 @@ defmodule KilnCMSWeb.SecurityTxtLive do
           label={gettext("Encryption key")}
           placeholder="https://example.com/pgp-key.txt"
         />
-        <p class="-mt-4 text-xs text-base-content/60">
+        <p class="-mt-4 text-xs text-base-content/70">
           {gettext("An https:// URL to a public key, or an openpgp4fpr: fingerprint.")}
         </p>
 
@@ -305,7 +305,7 @@ defmodule KilnCMSWeb.SecurityTxtLive do
 
       <section :if={@preview} class="mt-10 max-w-2xl">
         <h2 class="text-sm font-medium">{gettext("As served")}</h2>
-        <p class="mt-1 text-xs text-base-content/60">
+        <p class="mt-1 text-xs text-base-content/70">
           <a href={@canonical_url} target="_blank" rel="noopener" class="link">{@canonical_url}</a>
         </p>
         <pre

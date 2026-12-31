@@ -332,7 +332,7 @@ defmodule KilnCMSWeb.FederationLive do
           </dl>
 
           <form :if={is_nil(@settings) or not @settings.enabled} phx-submit="enable" class="space-y-2">
-            <p :if={is_nil(@settings)} class="text-xs text-base-content/60">
+            <p :if={is_nil(@settings)} class="text-xs text-base-content/70">
               {gettext(
                 "Enabling mints this site's permanent actor identity. The handle cannot be renamed once other servers know it — pick the username with care."
               )}
@@ -395,7 +395,7 @@ defmodule KilnCMSWeb.FederationLive do
         <%!-- ── the profile ──────────────────────────────────────────── --%>
         <section :if={@settings} class="card card-pad space-y-3">
           <h2 class="text-lg font-medium">{gettext("Profile")}</h2>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "What other servers show for this actor. Peers refetch it on their own schedule."
             )}
@@ -422,7 +422,7 @@ defmodule KilnCMSWeb.FederationLive do
         <section class="space-y-3">
           <h2 class="text-lg font-medium">
             {gettext("Followers")} ({length(@followers)})
-            <span class="ml-2 text-xs font-normal text-base-content/60">
+            <span class="ml-2 text-xs font-normal text-base-content/70">
               {gettext("%{count} will be delivered to", count: @deliverable_count)}
             </span>
           </h2>
@@ -537,7 +537,7 @@ defmodule KilnCMSWeb.FederationLive do
               <.button type="submit" size="sm">{gettext("Block")}</.button>
             </div>
           </form>
-          <p :if={@blocks == []} class="text-sm text-base-content/60">
+          <p :if={@blocks == []} class="text-sm text-base-content/70">
             {gettext("Nothing is blocked.")}
           </p>
           <ul
@@ -553,7 +553,7 @@ defmodule KilnCMSWeb.FederationLive do
               <div class="min-w-0">
                 <.badge class="mr-2">{block_kind(b.kind)}</.badge>
                 <span class="break-all font-mono text-xs">{b.value}</span>
-                <span :if={b.reason} class="ml-2 text-xs text-base-content/60">— {b.reason}</span>
+                <span :if={b.reason} class="ml-2 text-xs text-base-content/70">— {b.reason}</span>
               </div>
               <button
                 type="button"
@@ -570,7 +570,7 @@ defmodule KilnCMSWeb.FederationLive do
         <%!-- ── deliveries ───────────────────────────────────────────── --%>
         <section class="space-y-3">
           <h2 class="text-lg font-medium">{gettext("Recent deliveries")}</h2>
-          <p :if={@deliveries == []} class="text-sm text-base-content/60">
+          <p :if={@deliveries == []} class="text-sm text-base-content/70">
             {gettext("Nothing has been delivered yet.")}
           </p>
           <div :if={@deliveries != []} class="card overflow-x-auto">
