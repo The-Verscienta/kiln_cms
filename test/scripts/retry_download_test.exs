@@ -14,10 +14,9 @@ defmodule KilnCMS.Scripts.RetryDownloadTest do
   Runs under dash where it is installed (the builder's `/bin/sh`, which has no
   `pipefail`), else `sh`. `KILN_FETCH_BACKOFF=0` keeps the retries instant.
 
-  `async: false`: it spawns processes; nothing global is touched, but the
-  stub's counter files share the tmp namespace with the other script tests.
+  Each test uses a private working directory and child environment.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   @script Path.expand("../../rel/docker/retry_download.sh", __DIR__)
   @shell System.find_executable("dash") || "sh"
@@ -76,7 +75,10 @@ defmodule KilnCMS.Scripts.RetryDownloadTest do
 
   setup do
     tmp =
-      Path.join(System.tmp_dir!(), "kiln_retry_download_#{System.unique_integer([:positive])}")
+      Path.join(
+        System.tmp_dir!(),
+        "kiln_retry_download_#{System.pid()}_#{System.unique_integer([:positive])}"
+      )
 
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf!(tmp) end)

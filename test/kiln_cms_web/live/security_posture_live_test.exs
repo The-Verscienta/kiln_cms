@@ -34,9 +34,14 @@ defmodule KilnCMSWeb.SecurityPostureLiveTest do
     def title, do: "A slow check"
     def scope, do: :site
 
+    def timeout, do: 5_000
+
     def run(_context) do
-      Process.sleep(400)
-      pass("Done.")
+      send(__MODULE__, {:checking, self()})
+
+      receive do
+        :finish -> pass("Done.")
+      end
     end
   end
 
@@ -221,18 +226,20 @@ defmodule KilnCMSWeb.SecurityPostureLiveTest do
   end
 
   test "Run checks again is refused while a run is in flight", %{conn: conn, site: site} do
-    Application.put_env(:kiln_cms, KilnCMS.Security.Posture, checks: [__MODULE__.Slow])
+    Process.register(self(), Slow)
+    Application.put_env(:kiln_cms, KilnCMS.Security.Posture, checks: [Slow])
     admin = authed_user(:viewer)
     member!(admin, site, :admin)
 
     {:ok, lv, _html} =
       conn |> org_conn(site) |> log_in(admin) |> live(~p"/editor/security-posture")
 
-    # The mount-time run is still waiting on the slow check.
+    assert_receive {:checking, check}, 5_000
     html = lv |> element("#security-posture-rerun") |> render_click()
     assert html =~ "The checks are already running."
 
-    render_async(lv, 2000)
+    send(check, :finish)
+    render_async(lv, 5_000)
     assert has_element?(lv, "#posture-test-slow", "OK")
   end
 

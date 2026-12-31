@@ -15,6 +15,7 @@ defmodule KilnCMS.Cache.ContentFillGuardTest do
   use ExUnit.Case, async: false
 
   import Cachex.Spec, only: [cache: 1, hook: 1, hooks: 1]
+  import KilnCMS.Test.Eventually
 
   alias KilnCMS.Cache
   alias KilnCMS.Cache.ClusterBust
@@ -268,40 +269,26 @@ defmodule KilnCMS.Cache.ContentFillGuardTest do
 
     try do
       send(worker, :go)
-      await(fn -> parked_in_cachex?(worker) end)
+      eventually(fn -> parked_in_cachex?(worker) end)
       true = :erlang.suspend_process(worker)
     after
       :ok = :sys.resume(queue)
     end
 
-    await(fn -> Cache.peek(key) == :old end)
+    eventually(fn -> Cache.peek(key) == :old end)
   end
 
   # `count` callers are joined to the Courier's task for `key`.
   defp await_waiters(key, count) do
-    await(fn ->
+    eventually(fn ->
       {_cache, tasks} = :sys.get_state(:"#{Cache.cache_name()}_courier")
       match?({_worker, callers} when length(callers) == count, tasks[key])
     end)
   end
 
-  defp await(condition, tries \\ 400) do
-    cond do
-      condition.() ->
-        :ok
-
-      tries == 0 ->
-        flunk("the condition never held")
-
-      true ->
-        Process.sleep(5)
-        await(condition, tries - 1)
-    end
-  end
-
   # The waiter is blocked on the Courier's reply, so it joined the held fill
   # rather than arriving after it.
-  defp await_parked_in_cachex(pid), do: await(fn -> parked_in_cachex?(pid) end)
+  defp await_parked_in_cachex(pid), do: eventually(fn -> parked_in_cachex?(pid) end)
 
   defp parked_in_cachex?(pid) do
     with {:current_function, {:gen, :do_call, 4}} <- Process.info(pid, :current_function),

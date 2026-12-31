@@ -145,11 +145,11 @@ defmodule KilnCMS.Readback.SweepWorkerTest do
   describe "a look that is overdue" do
     test "with no job left is queued again, once", ctx do
       check = lost!(ctx)
-      sweep()
+      window = schedule_window(&sweep/0, 0)
       assert [%{scheduled_at: at}] = jobs(check)
       check = reload(check)
       assert %{state: :acknowledged, looks: 0, settled_at: nil, next_look_at: ^at} = check
-      assert DateTime.diff(at, DateTime.utc_now()) in -1..2
+      assert DateTime.to_unix(at, :microsecond) in window
 
       sweep()
       assert [_job] = jobs(check)
@@ -237,9 +237,9 @@ defmodule KilnCMS.Readback.SweepWorkerTest do
   test "lost first looks do not put off the ones that follow", ctx do
     for _n <- 1..3, do: lost!(ctx)
     page = page!(ctx.admin)
-    deliver()
+    window = schedule_window(&deliver/0, 5)
 
-    assert DateTime.diff(last_check(page).next_look_at, DateTime.utc_now()) in 4..6
+    assert DateTime.to_unix(last_check(page).next_look_at, :microsecond) in window
   end
 
   test "takes a bounded number a run, and the rest the next", ctx do

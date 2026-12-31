@@ -6,6 +6,8 @@ defmodule KilnCMS.Media.TransformGateTest do
   """
   use ExUnit.Case, async: true
 
+  import KilnCMS.Test.Eventually
+
   alias KilnCMS.Media.TransformGate
 
   setup do
@@ -31,7 +33,7 @@ defmodule KilnCMS.Media.TransformGateTest do
         )
       end)
 
-    assert_receive {:holding, ^pid}
+    assert_receive {:holding, ^pid}, 5_000
     pid
   end
 
@@ -49,7 +51,7 @@ defmodule KilnCMS.Media.TransformGateTest do
     holder = hold(gate)
     waiter = Task.async(fn -> TransformGate.run(fn -> :after_wait end, server: gate) end)
 
-    wait_until(fn -> TransformGate.stats(gate).waiting == 1 end)
+    eventually(fn -> TransformGate.stats(gate).waiting == 1 end)
     send(holder, :release)
 
     assert Task.await(waiter) == :after_wait
@@ -65,7 +67,7 @@ defmodule KilnCMS.Media.TransformGateTest do
   test "a full queue refuses at once rather than queueing without bound", %{gate: gate} do
     holder = hold(gate)
     queued = Task.async(fn -> TransformGate.run(fn -> :queued end, server: gate) end)
-    wait_until(fn -> TransformGate.stats(gate).waiting == 1 end)
+    eventually(fn -> TransformGate.stats(gate).waiting == 1 end)
 
     assert TransformGate.run(fn -> :never end, server: gate, timeout: 5_000) == {:error, :busy}
 
@@ -83,10 +85,10 @@ defmodule KilnCMS.Media.TransformGateTest do
   test "a waiter that dies leaves the queue", %{gate: gate} do
     holder = hold(gate)
     waiter = spawn(fn -> TransformGate.run(fn -> :never end, server: gate) end)
-    wait_until(fn -> TransformGate.stats(gate).waiting == 1 end)
+    eventually(fn -> TransformGate.stats(gate).waiting == 1 end)
 
     Process.exit(waiter, :kill)
-    wait_until(fn -> TransformGate.stats(gate).waiting == 0 end)
+    eventually(fn -> TransformGate.stats(gate).waiting == 0 end)
 
     send(holder, :release)
     assert TransformGate.run(fn -> :fine end, server: gate) == :fine
@@ -102,20 +104,6 @@ defmodule KilnCMS.Media.TransformGateTest do
 
     send(holder, :release)
     assert Task.await(waiter) in [:raced, {:error, :busy}]
-    wait_until(fn -> TransformGate.stats(gate) == %{busy: 0, waiting: 0} end)
-  end
-
-  defp wait_until(fun, attempts \\ 100) do
-    cond do
-      fun.() ->
-        :ok
-
-      attempts == 0 ->
-        flunk("condition never held")
-
-      true ->
-        Process.sleep(5)
-        wait_until(fun, attempts - 1)
-    end
+    eventually(fn -> TransformGate.stats(gate) == %{busy: 0, waiting: 0} end)
   end
 end
