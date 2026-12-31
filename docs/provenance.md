@@ -85,7 +85,8 @@ config :kiln_cms, KilnCMS.Provenance,
 `KILN_PROVENANCE_AI_DISCLOSURE` set them without a rebuild.
 
 `signing_key` is resolved through `KilnCMS.Keys` (the same provider mechanism as
-DKIM): `:dkim` reuses the mail signing key; `{:env, %{"var" => …}}` and
+DKIM): `:dkim` reuses the mail signing key, once you have
+[rotated or accepted it](direct-email-delivery.md#if-kiln-refuses-the-mail-key); `{:env, %{"var" => …}}` and
 `{:file, %{"path" => …}}` point at a PKCS#1 RSA PEM (Docker/K8s secret-friendly).
 
 ## Using it
@@ -107,6 +108,7 @@ GET /api/provenance/post/my-post?surface=json
 {
   "kiln_provenance": "1.0",
   "artifact": {
+    "id": "…document uuid…", "locale": "en",
     "type": "post", "slug": "my-post", "surface": "json",
     "hash": { "alg": "sha-256", "canonicalization": "kiln-jcs-v1", "value": "…base64…" }
   },
@@ -134,6 +136,10 @@ GET /api/provenance/post/my-post?surface=json
 `signed_with` and `additional` are explained under
 [Manifests with two signatures](#manifests-with-two-signatures). A manifest made
 before they existed has neither.
+
+`artifact.id` and `artifact.locale` say which document was signed: the type and slug
+can be the same in another language, or on another site. A manifest from 1.19.0 or
+earlier has neither. [Fire the content again](#content-with-no-manifest) to add them.
 
 This is the manifest that was stored when the artifact was fired. If there is none, the
 answer is `404` with the code `unsigned`, although the header above still names the URL:
@@ -222,10 +228,10 @@ fired**:
 
 | `status` | Meaning |
 |---|---|
-| `verified` | The body hashes to the manifest's hash, and its signatures are enough: see [the rules](#how-the-verdict-is-reached) |
+| `verified` | The manifest was made for this document and surface, the body hashes to the manifest's hash, and its signatures are enough: see [the rules](#how-the-verdict-is-reached) |
 | `tampered` | Either check fails against a key this instance holds: the body was changed after it was signed, or the manifest was. Also a manifest whose signatures aren't the ones it says it was made with, or that can't be read as a manifest |
 | `unsigned` | No manifest was stored: fired before 1.7, while no key resolved or while provenance was switched off. Fire it again to sign it |
-| `unverifiable` | Signed with a key this instance no longer holds or has revoked, or without an ML-DSA-65 signature it can check while both are required; `reason` says which. This is never reported as tampering |
+| `unverifiable` | Signed with a key this instance no longer holds or has revoked, without an ML-DSA-65 signature it can check while both are required, or for another document or surface; `reason` says which. This is never reported as tampering |
 
 `reason` says why an `unverifiable` artifact could not be checked, and is
 `null` for every other status:
@@ -236,11 +242,12 @@ fired**:
 | `revoked_key` | The manifest names a key the operator revoked | Re-fire the document to sign it with the current key ([Revoke a key you no longer trust](#revoke-a-key-you-no-longer-trust)) |
 | `signature_required` | Both signatures are required, and the manifest has no ML-DSA-65 one | Re-fire the document while there is an ML-DSA-65 key ([Require both signatures](#require-both-signatures)) |
 | `signature_not_checked` | Both signatures are required, and this server can't check ML-DSA-65 | Run it on OTP 29.2 with OpenSSL 3.5, as the official image does |
-| `null` | Any other status, or a key that could not be read just now | If a signature's `result` is `key_unavailable`, ask again later |
+| `other_document` | The signatures are good, and the manifest was made for another document or surface | If the slug changed a moment ago, ask again once the document has been fired. Otherwise the row was changed in the database: find out who can write to it, then re-fire the document |
+| `null` | Any other status, or a key or the content type's name that could not be read just now | If the status is `unverifiable`, ask again later. If it stays, fire the document again |
 
 When several apply, `reason` is the first of `revoked_key`, `unknown_key`, `null`
-(a key that can't be read just now), `signature_required` and
-`signature_not_checked`.
+(a key that can't be read just now), `signature_required`, `signature_not_checked`
+and `other_document`.
 
 `signatures` has one entry for each signature, with its algorithm, the key it
 names and a `result`. It is `[]` when the artifact is `unsigned` or its manifest
@@ -266,7 +273,8 @@ manifest with `signed_with`.
 so a client that reads only `status` is unaffected. `key_id` is always the RSA
 key's. `authentic` can be `null` beside a `tampered` status: the body was
 changed, and the signatures alone don't settle anything. An answer in which a
-`result` is `key_unavailable` has `Cache-Control: no-store`.
+`result` is `key_unavailable`, or that is `unverifiable` with no `reason`, has
+`Cache-Control: no-store`.
 
 Anonymous, `Cache-Control: public, max-age=60`, and covered by the 1.0 API
 contract ([overlay-contract.md](overlay-contract.md)).
@@ -536,6 +544,12 @@ way on if RSA is broken, or if the RSA key leaks.
 An algorithm this release doesn't know, named in `signed_with`, is reported
 `not_checked` and never decides.
 
+Last, a manifest that is `verified` by these rules must have been made for the document
+and surface you asked for: its `artifact` has to name the same id, language, type, slug and
+surface. If not, the answer is `unverifiable` with the reason `other_document`. A manifest
+from 1.19.0 or earlier names no id or language, so only the rest is compared, and on the
+`json` surface the id in the body.
+
 ### What the second signature doesn't do
 
 - **By default it doesn't stop someone who can forge RSA.** A manifest with an RSA
@@ -729,8 +743,9 @@ need the artifact, its manifest and the published keys.
 
 `VERIFIED` means the content is exactly what we signed, at the stated version, with
 the stated AI disclosure. It doesn't mean it is the newest version, or the page you
-asked for. Compare `artifact.type`, `artifact.slug`, `claim.origin` and
-`claim.fired_at` with what you expect. `ML-DSA-65 none` means the manifest has an RSA
+asked for. Compare `artifact.type`, `artifact.slug`, `artifact.locale`,
+`artifact.surface`, `claim.origin` and `claim.fired_at` with what you expect, and
+`artifact.id` with the `id` in the `json` artifact. `ML-DSA-65 none` means the manifest has an RSA
 signature alone, and proves as much as RSA does.
 
 | It says | Meaning |
@@ -1044,8 +1059,8 @@ Accept the key soon after the upgrade. If you suspect that someone else had acce
 database or a backup of it, don't accept the key:
 [mount a new one](#move-off-the-generated-rsa-key).
 
-Accepting it doesn't change how Kiln stores the mail signing key. If you sign content with
-that key (`signing_key: :dkim`), mount it instead of storing it in Kiln.
+The mail signing key is separate. If you sign content with it (`signing_key: :dkim`), see
+[If Kiln refuses the mail key](direct-email-delivery.md#if-kiln-refuses-the-mail-key).
 
 ### Rotate a key you mounted
 
@@ -1426,6 +1441,39 @@ slower and always right. Verdicts are not affected.
 - `KilnCMS.Provenance.StoredKeys` — checks each stored key before anything trusts it.
 - `KilnCMSWeb.ProvenanceController` — the public endpoints.
 - `KilnCMSWeb.ContentSigningLive` — the console's Content signing page.
+
+## What a verified answer doesn't say
+
+Someone who can write to your database doesn't get your signing key. They can still make
+Kiln answer `verified` for something you didn't mean to publish:
+
+- **A change to the document itself.** Kiln signs what the document's row holds when it is
+  next fired. If that row was changed in the database, the change is signed like an edit
+  made in the console.
+- **A document moved to another of your sites.** The manifest doesn't name the site, so a
+  document whose row is moved there in the database, with its artifacts, still verifies
+  without being fired again.
+- **An older version of the same page.** It was signed for that page, so it still
+  verifies. `claim.version` and `claim.fired_at` in the answer say which version it is.
+- **A manifest from 1.19.0 or earlier, from any document that has or had the same type
+  and slug,** for example in another language or on another site. Those manifests name
+  only the type, slug and surface. On the `json` surface Kiln still tells them apart,
+  because that body carries the document's id.
+
+You can close the last one by no longer trusting the keys that signed those manifests, but
+it has a price: history anchors, governance checkpoints and version signatures made with
+the old RSA key can't be signed again and stop verifying (see *What re-firing can't
+re-sign* above).
+Unless you suspect that someone has changed your database, firing everything again and
+accepting this limit is usually the better choice. To close it anyway, in this order:
+
+1. [Replace the keys](#key-rotation), both the RSA key and the ML-DSA-65 key if you have
+   one. A manifest signed with both still verifies when only its RSA key is revoked, and
+   one signed with RSA alone still verifies until that key is.
+2. [Fire everything again](#content-with-no-manifest) and wait until none is pending.
+   Until the old keys are revoked, content that was not fired again verifies too, so check
+   that answers show the new `key_id`.
+3. [Revoke the old keys](#revoke-a-key-you-no-longer-trust), both of them.
 
 ## Scope & Phase 2
 

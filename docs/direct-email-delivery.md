@@ -104,7 +104,7 @@ not built for bulk/marketing sending.
      `openssl rsa -in key.pem -traditional -out dkim.pem`. The page checks the
      source and derives the public key from it.
    - **Database** *(zero-ops default)* — click **Generate key**. The private
-     key is stored AES-256-GCM-encrypted with a key derived from
+     key is stored sealed (AES-256-GCM) with a key derived from
      `SECRET_KEY_BASE`, so **rotating `SECRET_KEY_BASE` orphans the key**
      unless you follow the [rotation procedure](secrets-rotation.md#secret_key_base),
      which keeps the old value readable and re-encrypts the key under the new
@@ -333,6 +333,125 @@ entry there. Each failure is badged **hard bounce**, **gave up** (retries
 exhausted) or **not sent** (a job queued by a release before 1.11, which this
 release cancels without trying to deliver it, #3888); `/editor/mail` uses the
 same badges.
+
+## If Kiln refuses the mail key
+
+Kiln seals the mail signing key together with where it comes from, and notices when the
+settings row in the database says something else. Mail is still signed with the key the row
+names, so delivery carries on. What stops is signing content with it, if you
+[set that up](provenance.md) (`signing_key: :dkim`). Until you settle the key:
+
+- new content is served unsigned
+- content the key signed earlier can't be verified, and neither can history anchors
+- `GET /api/provenance/public-key` doesn't publish the key
+
+A key of its own for content (`KILN_PROVENANCE_KEY_FILE`) isn't affected.
+
+### After an upgrade from 1.19.0 or earlier
+
+Those releases sealed nothing, so settle the key once. Do it once every node runs the new
+release: an older one can't read a sealed key, and sends mail unsigned.
+
+**With several sites, set `KILN_CONSOLE_HOST` before you rotate**
+([how](multi-tenancy.md#serving-the-console-from-its-own-host)). Without it `/editor/mail` refuses every change.
+
+**A key stored in Kiln: rotate it.** Click **Rotate key** on `/editor/mail` and publish
+the new DNS record. Then delete the old record: after a few days, so that mail on its way
+still verifies, or at once if you think somebody took the key. As long as the old record is
+there, whoever has the old key can sign mail as your domain. Earlier releases stored the key
+in a way that let someone who can write to your database take it, and older backups still
+hold it like that. Do this also if you don't sign content.
+
+If you sign content with it, note the old key's id **before you rotate**
+(step 1 of keeping a key, below), then decide what happens to it:
+
+- If nobody else can have had access to your database or a backup, register its public
+  half as [retired](provenance.md#rotate-a-key-you-mounted), and what it signed keeps
+  verifying. Kiln never shows the private key, so take the public half from
+  `public_key_pem` in a saved answer of `GET /api/provenance/public-key`, or make the file
+  from the `p=` value of your DNS record:
+
+  ```bash
+  echo '<the p= value>' | openssl base64 -d -A | openssl pkey -pubin -inform DER -out old-mail-key.pub.pem
+  ```
+
+  Don't take it from the database without checking it against one of those. Make the file
+  before you delete the old DNS record: Kiln doesn't keep the public half either.
+- Otherwise [revoke it](provenance.md#revoke-a-key-you-no-longer-trust). Someone who has the
+  key could sign content that verifies for as long as it is registered.
+
+**A key stored in Kiln that you want to keep:** do this only if nobody else can have had
+that access, because accepting the key doesn't take it away from them. The DNS record stays
+the same.
+
+1. See the key's id and where it comes from. This changes nothing:
+
+   ```bash
+   /app/bin/kiln_cms rpc "KilnCMS.Release.trust_dkim_key()"
+   ```
+2. Compare the id with a copy kept outside the database: your DNS record, or `key_id` in an
+   old answer of `GET /api/provenance/public-key`. An answer saved just before the upgrade
+   came from the same database, so it proves little. The id is the SHA-256 of the
+   record's `p=` value, decoded:
+
+   ```bash
+   echo '<the p= value>' | openssl base64 -d -A | openssl dgst -sha256
+   ```
+
+   The id printed is the stored key's, whoever put it there, so it proves nothing by itself.
+3. If they are the same, accept the key:
+
+   ```bash
+   /app/bin/kiln_cms rpc 'KilnCMS.Release.trust_dkim_key("sha256:4f1c…")'
+   ```
+
+**An environment variable or a file:** nothing to do if the key signs only mail. Kiln
+doesn't check the source then, so before you publish a DNS record, see for yourself that
+`/editor/mail` shows the file or variable you set. If the key signs content too, accept
+it with the same steps. Check that the file or variable printed is the one you set.
+
+If the key signs content, fire everything again afterwards, because what was fired meanwhile
+is unsigned. If you came from a release before 1.19.0, first have Kiln make its second
+signing key, or content gets one signature instead of [two](provenance.md). Kiln also does
+that by itself about ten minutes after you settle the key. With a key there already, the
+first command changes nothing. The second has to print `:available`:
+
+```bash
+/app/bin/kiln_cms rpc "KilnCMS.Provenance.GenerateMlDsaKeyWorker.perform(%Oban.Job{})"
+/app/bin/kiln_cms rpc "IO.inspect(KilnCMS.Provenance.MlDsaKey.status())"
+/app/bin/kiln_cms rpc "KilnCMS.Firing.Sweep.run()"   # mix kiln.refire_all
+```
+
+### When you set a file or a variable
+
+Saving one on `/editor/mail` is enough for mail. To sign content with it, accept it once
+with the steps above. An administrator's account alone isn't enough for that, on purpose.
+Saving the same source again keeps it accepted.
+
+### At any other time
+
+If you didn't just upgrade, change the source, change `SECRET_KEY_BASE` or restore an older
+backup, someone changed the row outside Kiln. Find out who can write to your database.
+Then replace the key, and don't publish the DNS record the page shows until you have: for a
+key stored in Kiln click **Rotate key**. If the page shows a file or variable you didn't
+set, enter the right one again, or choose **Database** and click **Generate key**. If you sign
+content with it, [revoke the old key](provenance.md#revoke-a-key-you-no-longer-trust) as
+well: rotating alone isn't enough, because someone who can write to your database can put an
+older row back.
+
+### If you roll back
+
+1.19.0 and earlier can't read a key stored in Kiln that a newer release generated or
+accepted. They send mail unsigned, and **Rotate key** there answers that there is no key.
+If the key signs content, content is served unsigned there too, and what the key signed
+can't be verified. A file or a variable keeps working. Upgrade again and the key works, with
+nothing to accept; if it signs content, fire everything again. If you have to stay on the older release, set a file or a
+variable as the source there.
+
+- Change the image only. Kiln refuses to roll the database migration back while it holds the
+  only copy of a key.
+- Don't change `SECRET_KEY_BASE`, because the older release doesn't re-encrypt this key. If
+  you did, run `mix kiln.vault.reencrypt` again after the upgrade, with the old secret.
 
 ## Operational notes
 

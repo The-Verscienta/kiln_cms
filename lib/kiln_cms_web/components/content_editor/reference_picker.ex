@@ -1828,7 +1828,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         <span id={"#{@root}-label"} class="text-sm font-medium">{@definition.label}</span>
         <span
           :if={@rows and @multiple? and @items != []}
-          class="text-xs tabular-nums text-base-content/60"
+          class="text-xs tabular-nums text-base-content/70"
         >
           {count_label(length(@items), @definition.max_items)}
         </span>
@@ -1899,7 +1899,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         </.row>
       </ol>
 
-      <p :if={@rows and @items == [] and not @searchable?} class="text-sm text-base-content/60">
+      <p :if={@rows and @items == [] and not @searchable?} class="text-sm text-base-content/70">
         {gettext("Nothing connected yet.")}
       </p>
 
@@ -2015,7 +2015,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
                 max: @definition.max_sources
               )}
             </span>
-            <span class="shrink-0 text-xs text-base-content/60">{result.type_label}</span>
+            <span class="shrink-0 text-xs text-base-content/70">{result.type_label}</span>
             <.state_badge state={result.state} class="shrink-0" />
           </li>
           <li
@@ -2070,7 +2070,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
           <li
             :if={@results == [] and not @filtering?}
             role="presentation"
-            class="px-3 py-2 text-sm text-base-content/60"
+            class="px-3 py-2 text-sm text-base-content/70"
           >
             {no_results_label(@query)}
             <span :if={@summary != :none and String.trim(@query) == ""} id={"#{@root}-filter-empty"}>
@@ -2125,10 +2125,10 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       />
       <p class="sr-only" aria-live="polite">{@announcement}</p>
 
-      <p :if={@full?} class="mt-1 text-xs text-base-content/60">
+      <p :if={@full?} class="mt-1 text-xs text-base-content/70">
         {gettext("The limit is reached. Remove one to connect another.")}
       </p>
-      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/60">
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
         {@definition.help_text}
       </p>
       <div :if={@errors != []} id={"#{@root}-errors"}>
@@ -2375,7 +2375,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         <p id={"#{@form_id}-heading"} class="text-sm font-medium">
           {gettext("New %{type}", type: @entry.label)}
         </p>
-        <span class="text-xs text-base-content/60">
+        <span class="text-xs text-base-content/70">
           {gettext("Saved as a draft and connected here.")}
         </span>
       </div>
@@ -2529,7 +2529,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
   defp link_dropdown_input(assigns) do
     ~H"""
     <div>
-      <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/60">
+      <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/70">
         {@field.label}<span :if={@field.required} class="text-error"> *</span>
       </label>
       <select
@@ -2634,7 +2634,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
 
     ~H"""
     <div>
-      <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/60">
+      <label for={@id} class="mb-0.5 block text-[11px] font-medium text-base-content/70">
         {@field.label}<span :if={@field.required} class="text-error"> *</span>
       </label>
       <input
@@ -2688,7 +2688,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
         :if={@sortable}
         data-drag-handle
         title={gettext("Drag to reorder")}
-        class="flex shrink-0 cursor-grab items-center text-base-content/30 transition-colors group-hover:text-base-content/60 active:cursor-grabbing"
+        class="flex shrink-0 cursor-grab items-center text-base-content/70 transition-colors group-hover:text-base-content active:cursor-grabbing"
       >
         <.icon name="hero-bars-2" class="size-4" />
       </span>
@@ -2701,7 +2701,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
       <.thumb_image src={Map.get(@item, :thumb)} slot={@thumb_slot} />
       <div class="min-w-0 flex-1">
         <p class="truncate text-sm">{@item.title || gettext("Untitled")}</p>
-        <p class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-base-content/60">
+        <p class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
           <span :if={@item.type_label}>{@item.type_label}</span>
           <.state_badge :if={@item.state} state={@item.state} />
           <span
@@ -2726,7 +2726,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
             gettext("Open %{title} in a new tab", title: @item.title || gettext("Untitled"))
           }
           title={gettext("Open in a new tab")}
-          class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-base-content/10 hover:text-base-content"
+          class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-base-content/10 hover:text-base-content"
         >
           <.icon name="hero-arrow-top-right-on-square" class="size-4" />
         </.link>
@@ -2739,7 +2739,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
           phx-target={@target}
           disabled={@index == 0}
           aria-label={gettext("Move item %{position} up", position: @index + 1)}
-          class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
+          class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
         >
           <.icon name="hero-chevron-up" class="size-4" />
         </button>
@@ -2752,7 +2752,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
           phx-target={@target}
           disabled={@index == @last}
           aria-label={gettext("Move item %{position} down", position: @index + 1)}
-          class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
+          class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
         >
           <.icon name="hero-chevron-down" class="size-4" />
         </button>
@@ -2764,7 +2764,7 @@ defmodule KilnCMSWeb.ContentEditor.ReferencePicker do
           phx-target={@target}
           data-ref-remove
           aria-label={gettext("Remove %{title}", title: @item.title || gettext("Untitled"))}
-          class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-error/10 hover:text-error"
+          class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-error/10 hover:text-error"
         >
           <.icon name="hero-x-mark" class="size-4" />
         </button>

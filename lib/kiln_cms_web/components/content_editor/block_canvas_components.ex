@@ -91,7 +91,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
         phx-mounted={@keep_expanded}
         aria-controls={"#{@id}-list"}
         aria-label={gettext("Insert block here")}
-        class="group/ins flex w-full items-center gap-2 py-1 text-base-content/30 hover:text-base-content/70"
+        class="group/ins flex w-full items-center gap-2 py-1 text-base-content/70 hover:text-base-content"
       >
         <span class="h-px flex-1 bg-current opacity-30 transition group-hover/ins:opacity-60"></span>
         <span class="inline-flex items-center gap-1 text-xs">
@@ -150,13 +150,13 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
               <.icon name={bt.icon} class="mt-0.5 size-5 shrink-0 opacity-70" />
               <span class="min-w-0">
                 <span class="block font-medium">{bt.label}</span>
-                <span class="block truncate text-xs opacity-60">{bt.description}</span>
+                <span class="block truncate text-xs opacity-70">{bt.description}</span>
               </span>
             </button>
           </li>
         </ul>
 
-        <p data-inserter-empty hidden phx-mounted={@keep_hidden} class="px-3 py-2 text-sm opacity-60">
+        <p data-inserter-empty hidden phx-mounted={@keep_hidden} class="px-3 py-2 text-sm opacity-70">
           {gettext("No blocks match.")}
         </p>
       </div>
@@ -1107,7 +1107,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
             data-image-handle
             aria-hidden="true"
             tabindex="-1"
-            class="mt-1 cursor-grab active:cursor-grabbing text-base-content/40"
+            class="mt-1 cursor-grab active:cursor-grabbing text-base-content/70"
           >
             <.icon name="hero-bars-2" class="size-4" />
           </button>
@@ -1195,7 +1195,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
         </div>
       </div>
 
-      <p :if={@images == []} class="text-sm text-base-content/60">
+      <p :if={@images == []} class="text-sm text-base-content/70">
         {gettext("No images yet.")}
       </p>
 
@@ -1302,7 +1302,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
           class="rounded border border-dashed border-base-content/25 p-2"
         >
           <div class="mb-2 flex items-center justify-between">
-            <span class="text-xs font-medium text-base-content/60">
+            <span class="text-xs font-medium text-base-content/70">
               {gettext("Column %{n}", n: ci + 1)}
             </span>
             <button
@@ -1329,7 +1329,7 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
               <div class="mb-1 flex items-center justify-between gap-2">
                 <span
                   data-child-handle
-                  class="flex cursor-grab active:cursor-grabbing items-center gap-1 text-xs text-base-content/60"
+                  class="flex cursor-grab active:cursor-grabbing items-center gap-1 text-xs text-base-content/70"
                 >
                   <.icon name="hero-bars-3" class="size-4" />
                   {block_label(child["_type"])}

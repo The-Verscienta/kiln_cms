@@ -63,7 +63,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
           <button
             type="button"
             phx-click="seo_dismiss_all"
-            class="btn-link text-xs text-base-content/60 underline"
+            class="btn-link text-xs text-base-content/70 underline"
           >
             {gettext("Dismiss")}
           </button>
@@ -74,7 +74,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
         :for={field <- @pending}
         class="rounded border border-base-content/15 bg-base-200/40 p-2"
       >
-        <p class="text-xs font-medium text-base-content/60">{seo_field_label(field)}</p>
+        <p class="text-xs font-medium text-base-content/70">{seo_field_label(field)}</p>
         <p class="mt-0.5 text-xs break-words">{seo_suggestion_value(@draft, field)}</p>
         <div class="mt-1.5 flex items-center gap-2">
           <button
@@ -90,11 +90,11 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
             type="button"
             phx-click="seo_dismiss"
             phx-value-field={field}
-            class="text-xs text-base-content/60 hover:text-base-content"
+            class="text-xs text-base-content/70 hover:text-base-content"
           >
             {gettext("Dismiss")}
           </button>
-          <span class="ml-auto text-xs text-base-content/50">
+          <span class="ml-auto text-xs text-base-content/70">
             {seo_suggestion_length(@draft, field)}
           </span>
         </div>
@@ -227,7 +227,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
           <button
             type="button"
             phx-click="assist_close"
-            class="btn-link text-xs text-base-content/60 underline hover:text-base-content"
+            class="btn-link text-xs text-base-content/70 underline hover:text-base-content"
           >
             {gettext("Close")}
           </button>
@@ -243,7 +243,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
         </p>
 
         <div :if={@result} class="rounded border border-base-content/15 bg-base-100 p-2">
-          <p class="text-xs font-medium text-base-content/60">
+          <p class="text-xs font-medium text-base-content/70">
             {gettext("Suggestion")} · {ngettext("%{count} word", "%{count} words", @result.word_count,
               count: @result.word_count
             )}
@@ -253,7 +253,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
           <p :for={paragraph <- @result.paragraphs} class="mt-1 text-xs break-words">
             {paragraph}
           </p>
-          <p :if={@result.truncated?} class="mt-1 text-xs text-base-content/50">
+          <p :if={@result.truncated?} class="mt-1 text-xs text-base-content/70">
             {gettext("Cut to fit the length limit.")}
           </p>
           <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -279,7 +279,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
             <button
               type="button"
               phx-click="assist_dismiss"
-              class="btn-link text-xs text-base-content/60 underline hover:text-base-content"
+              class="btn-link text-xs text-base-content/70 underline hover:text-base-content"
             >
               {gettext("Dismiss")}
             </button>

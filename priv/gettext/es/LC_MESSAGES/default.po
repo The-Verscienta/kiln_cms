@@ -8456,6 +8456,16 @@ msgstr "La inteligencia de contenido ha alcanzado su límite de velocidad. Vuelv
 msgid "Content intelligence isn't available for unattended callers right now."
 msgstr "La inteligencia de contenido no está disponible para llamadas no supervisadas en este momento."
 
+#: lib/kiln_cms_web/content_signing_phrases.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with the mail key, and Kiln refuses that key, so what it signed can't be verified either. The Mail page says what to do. Then re-fire existing content to sign it."
+msgstr "El contenido se debe firmar con la clave de correo, y Kiln rechaza esa clave, así que lo que firmó tampoco se puede verificar. La página Correo indica qué hacer. Después vuelve a generar el contenido existente para firmarlo."
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Content is set to be signed with this key, and isn't until you accept the key on the server (KilnCMS.Release.trust_dkim_key). Mail is signed with it. If the source below isn't the one you set, its row was changed outside Kiln."
+msgstr "El contenido se debe firmar con esta clave, y no se firmará hasta que la aceptes en el servidor (KilnCMS.Release.trust_dkim_key). El correo sí se firma con ella. Si el origen de abajo no es el que definiste, su fila se modificó fuera de Kiln."
+
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Content item"
@@ -16554,6 +16564,11 @@ msgstr "Kiln también guarda una clave que generó, que no firma mientras haya u
 msgid "Kiln can't confirm that it made this key. A key from version 1.18.1 or earlier has to be accepted once. Otherwise its row was changed outside Kiln. On the server, compare the key's id with a copy kept outside the database (KilnCMS.Release.trust_provenance_rsa_key). Without such a copy, mount a new key with KILN_PROVENANCE_KEY_FILE, then re-fire existing content to sign it with the new key."
 msgstr "Kiln no puede confirmar que creó esta clave. Una clave de la versión 1.18.1 o anterior se debe aceptar una vez. Si no es el caso, su fila se modificó fuera de Kiln. En el servidor, compara el id de la clave con una copia guardada fuera de la base de datos (KilnCMS.Release.trust_provenance_rsa_key). Si no tienes esa copia, monta una clave nueva con KILN_PROVENANCE_KEY_FILE y vuelve a generar el contenido existente para firmarlo con ella."
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't confirm that it stored this key. A key from version 1.19.0 or earlier has to be replaced once. Otherwise its row was changed outside Kiln. Once every server runs the new version, rotate the key and publish the new DNS record. To keep the key instead, accept it on the server (KilnCMS.Release.trust_dkim_key). Until then, mail is still signed with it, and content is not."
+msgstr "Kiln no puede confirmar que guardó esta clave. Una clave de la versión 1.19.0 o anterior se debe sustituir una vez. Si no es el caso, su fila se modificó fuera de Kiln. Cuando todos los servidores ejecuten la versión nueva, rota la clave y publica el nuevo registro DNS. Si prefieres conservar la clave, acéptala en el servidor (KilnCMS.Release.trust_dkim_key). Hasta entonces, el correo se sigue firmando con ella, pero el contenido no."
+
 #: lib/kiln_cms_web/live/admin_allowlist_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln can't see your real address."
@@ -23148,6 +23163,11 @@ msgstr "El contenido publicado y los artefactos generados se guardan en memoria 
 #, elixir-autogen, elixir-format
 msgid "Published content is served unsigned: the generated signing key can't be decrypted."
 msgstr "El contenido publicado se sirve sin firmar: la clave de firma generada no se puede descifrar."
+
+#: lib/kiln_cms_web/live/overview_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published content is served unsigned: the mail signing key is refused."
+msgstr "El contenido publicado se sirve sin firmar: se rechaza la clave de firma del correo."
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -32099,6 +32119,11 @@ msgstr "El menor de los números o, si no hay números, la fecha más antigua."
 msgid "The snippet shown under the title in search results (aim for ~155 characters)."
 msgstr "El fragmento que se muestra bajo el título en los resultados de búsqueda (apunte a unos 155 caracteres)."
 
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The source below isn't the one that was accepted, or SECRET_KEY_BASE has changed since. Check it before you publish the DNS record. If it isn't the one you set, the row was changed outside Kiln. Mail is signed with it, and content is not."
+msgstr "El origen de abajo no es el que se aceptó, o SECRET_KEY_BASE ha cambiado desde entonces. Compruébalo antes de publicar el registro DNS. Si no es el que definiste, la fila se modificó fuera de Kiln. El correo se firma con esta clave, pero el contenido no."
+
 #: lib/kiln_cms_web/live/content_editor/inspector_history_component.ex
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
@@ -32124,6 +32149,11 @@ msgstr "El principio de un texto, cortado a una longitud."
 #, elixir-autogen, elixir-format
 msgid "The stored items couldn't be counted. Any that exist are removed permanently, and this can't be undone."
 msgstr "No se pudieron contar los elementos almacenados. Los que existan se eliminan permanentemente y no se puede deshacer."
+
+#: lib/kiln_cms_web/live/mail_settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "The stored key can't be decrypted, so mail goes out unsigned. SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key and publish the new DNS record."
+msgstr "La clave guardada no se puede descifrar, así que el correo sale sin firmar. SECRET_KEY_BASE ha cambiado desde que se generó la clave. Define PREVIOUS_SECRET_KEY_BASE con el secreto anterior y ejecuta mix kiln.vault.reencrypt. Si se ha perdido, rota la clave y publica el nuevo registro DNS."
 
 #: lib/kiln_cms_web/content_signing_phrases.ex
 #, elixir-autogen, elixir-format

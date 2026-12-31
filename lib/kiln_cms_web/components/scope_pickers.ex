@@ -140,7 +140,7 @@ defmodule KilnCMSWeb.ScopePickers do
       <legend class="mb-1 block text-sm font-medium text-base-content">
         {axis_legend(@axis)}
       </legend>
-      <p id={"#{@base}-hint"} class="text-xs text-base-content/60">
+      <p id={"#{@base}-hint"} class="text-xs text-base-content/70">
         {axis_hint(@axis, @level)}
       </p>
       <div class="flex flex-wrap gap-x-4 gap-y-1">
@@ -162,7 +162,7 @@ defmodule KilnCMSWeb.ScopePickers do
           {label}
         </label>
       </div>
-      <p :if={@level == :member and @mode == "all"} class="text-xs text-base-content/60">
+      <p :if={@level == :member and @mode == "all"} class="text-xs text-base-content/70">
         {gettext("Currently inherited: %{value}", value: inherited_types_text(@inherited))}
       </p>
 
@@ -182,7 +182,7 @@ defmodule KilnCMSWeb.ScopePickers do
         </div>
         <p
           :if={"entry" in Enum.map(@choices, &elem(&1, 1)) and @dynamic_labels != []}
-          class="text-xs text-base-content/60"
+          class="text-xs text-base-content/70"
         >
           {gettext(
             "Custom content types (all of them) covers every custom type on this site: %{types}. They can't be picked one by one here.",
@@ -377,7 +377,7 @@ defmodule KilnCMSWeb.ScopePickers do
       <legend class="mb-1 block text-sm font-medium text-base-content">
         {gettext("Field grants")}
       </legend>
-      <p id={"#{@base}-hint"} class="text-xs text-base-content/60">
+      <p id={"#{@base}-hint"} class="text-xs text-base-content/70">
         {grants_hint(@level)}
       </p>
       <div
@@ -391,8 +391,8 @@ defmodule KilnCMSWeb.ScopePickers do
         :if={Enum.any?(@rows, &(&1.group == group))}
         class="space-y-2"
       >
-        <p class="text-xs font-medium uppercase tracking-wide text-base-content/60">{heading}</p>
-        <p :if={group == :stale} class="text-xs text-base-content/60">
+        <p class="text-xs font-medium uppercase tracking-wide text-base-content/70">{heading}</p>
+        <p :if={group == :stale} class="text-xs text-base-content/70">
           {gettext(
             "Grants stored for types this site doesn't have. Setting one to no restriction deletes it — and a type created later with that name would then not be field-restricted."
           )}
@@ -422,7 +422,7 @@ defmodule KilnCMSWeb.ScopePickers do
               do: gettext("%{name} (type not found)", name: @row.key),
               else: @row.label}
           </span>
-          <span class="ml-2 text-xs text-base-content/60">{mode_summary(@row, @level)}</span>
+          <span class="ml-2 text-xs text-base-content/70">{mode_summary(@row, @level)}</span>
         </span>
         <.icon
           name="hero-chevron-down-mini"
@@ -442,7 +442,7 @@ defmodule KilnCMSWeb.ScopePickers do
           label={grant_mode_label(@row)}
           hint={grant_mode_hint(@row.mode, @level)}
         />
-        <p :if={@level == :member and @row.mode == "any"} class="text-xs text-base-content/60">
+        <p :if={@level == :member and @row.mode == "any"} class="text-xs text-base-content/70">
           {gettext("Currently inherited: %{value}", value: grant_text(@row.inherited))}
         </p>
 
@@ -496,7 +496,7 @@ defmodule KilnCMSWeb.ScopePickers do
           </div>
           <div :if={@row.other != []} class="space-y-1">
             <p class="text-xs font-medium text-base-content/70">{gettext("Other stored fields")}</p>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext(
                 "Stored for this type, but not a field that can be granted here, so they allow nothing. Untick one to remove it."
               )}
@@ -571,7 +571,7 @@ defmodule KilnCMSWeb.ScopePickers do
         </div>
         <div :if={@row.read_other != []} class="space-y-1">
           <p class="text-xs font-medium text-base-content/70">{gettext("Other stored fields")}</p>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "Stored for this type, but not a private field here, so they allow nothing. Untick one to remove it."
             )}
@@ -634,7 +634,7 @@ defmodule KilnCMSWeb.ScopePickers do
         class="field-checkbox size-3.5"
       />
       {@label}
-      <code :if={@raw} class="font-mono text-xs text-base-content/50">{@raw}</code>
+      <code :if={@raw} class="font-mono text-xs text-base-content/70">{@raw}</code>
     </label>
     """
   end

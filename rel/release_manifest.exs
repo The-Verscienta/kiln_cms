@@ -55,5 +55,18 @@
       "Commit an up-to-date config/project.lock if your overlay has its own dependencies",
       "Coming from 1.10 or earlier, step through a release from 1.12.0 to 1.15.1 and drain the mail and default queues there"
     ]
+  },
+  "1.19.1" => %{
+    # No rollback_to: 1.19.0 can't read a mail key generated or accepted here,
+    # and sends mail unsigned. No auto_apply: with `signing_key: :dkim` content
+    # is served unsigned until a person settles the key.
+    operator_action: [
+      "With several sites, set KILN_CONSOLE_HOST before you rotate the mail key, without holding the upgrade back for it: without it the key can't be rotated, and people can download only one site's data at a time",
+      "If content is signed with the mail key (signing_key: :dkim), save GET /api/provenance/public-key outside the database before upgrading",
+      "If Kiln stores the mail signing key, rotate it on /editor/mail once every node is upgraded, publish the new DNS record, and delete the old record after a few days, or at once if the key may have been taken",
+      "If content is signed with the mail key, retire or revoke the old key after rotating it; to keep a key instead, or for a file or variable, compare the id that KilnCMS.Release.trust_dkim_key/0 prints with your published DNS record or an older saved copy, check that a file or variable shown is the one you set, and accept it with trust_dkim_key/1 only if they match",
+      "After that, and coming from a release before 1.19.0, have Kiln make its second signing key with KilnCMS.Provenance.GenerateMlDsaKeyWorker.perform(%Oban.Job{}) before you fire content again",
+      "Only then fire all content again with KilnCMS.Firing.Sweep.run/0, and purge /api/provenance/* at the CDN"
+    ]
   }
 }

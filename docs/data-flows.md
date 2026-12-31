@@ -735,14 +735,30 @@ so changing it needs a rebuild. The staging scrub purges the table.
 Any signed-in user can self-export their own data from **`/editor/settings` →
 "Export my data"** — and a member from **`/account` → "Export my data"** — which
 downloads `kiln-account-export.json` (profile, notification preferences, paid
-memberships, the newsletter subscriptions linked to the account on every
-site, with their status, dates and segment names, and its site memberships;
+memberships, the newsletter subscriptions linked to the account, with their
+status, dates and segment names, and its site memberships;
 no secrets, and none of the subscriptions' confirm or unsubscribe tokens).
-The export is deliberately **cross-organization**: it
+With one site, or with `KILN_CONSOLE_HOST` set,
+the export is deliberately **cross-organization**: it
 answers "what do you hold about me" for the whole instance, not just the site the
 request arrived on. Programmatically this is
-`KilnCMS.Accounts.export_user_data/1`, served by
+`KilnCMS.Accounts.export_user_data/2`, served by
 `KilnCMSWeb.AccountController.export/2` (scoped to `current_user`).
+
+**With more than one site, set `KILN_CONSOLE_HOST` to offer that whole file.** Without
+it the download is served on each site's own address, where code the site's admin
+injected could read it. The file then holds the account and that site's rows only. Of
+the account it holds the `id`, `email` and `name`, and leaves out `role`, `audiences`,
+`confirmed_at`, `anonymized_at` and all of `notification_preferences`, which are one
+value for every site and could tell of another. Its `covers` field says so:
+`{"every_site": false, "org_id": "…", "note": "…"}`, or `{"every_site": true}` for the
+whole file. A person can download the file on each site that lets them in. A site's
+[admin allowlist](admin-allowlist.md) can refuse them the download. To answer a request
+for everything at once, make the whole file on the server:
+
+```bash
+/app/bin/kiln_cms rpc 'KilnCMS.Accounts.get_user_by_email!("person@example.com", authorize?: false) |> KilnCMS.Accounts.export_user_data() |> Jason.encode!(pretty: true) |> IO.puts()'
+```
 
 `site_memberships` (#3010) lists the account's membership on each site, in
 any status (`active`, `pending` or `rejected`): a registration waiting for

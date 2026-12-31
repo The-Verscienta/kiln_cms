@@ -514,7 +514,7 @@ defmodule KilnCMSWeb.ExperimentLive do
         <div>
           <.link
             navigate={~p"/editor/experiments"}
-            class="text-sm text-base-content/60 hover:underline"
+            class="text-sm text-base-content/70 hover:underline"
           >
             &larr; {gettext("Experiments")}
           </.link>
@@ -604,7 +604,7 @@ defmodule KilnCMSWeb.ExperimentLive do
             </p>
           </div>
 
-          <div class={["overflow-x-auto card", @results.blocked && "opacity-60"]}>
+          <div class={["overflow-x-auto card", @results.blocked && "opacity-70"]}>
             <table class="table" id="results-table">
               <thead>
                 <tr>
@@ -619,7 +619,7 @@ defmodule KilnCMSWeb.ExperimentLive do
                 <tr :for={row <- @results.rows} id={"result-#{row.variant.id}"}>
                   <td>
                     <span class="font-medium">{row.variant.name}</span>
-                    <span :if={row.variant.control} class="ml-1 text-xs text-base-content/60">{gettext(
+                    <span :if={row.variant.control} class="ml-1 text-xs text-base-content/70">{gettext(
                       "control"
                     )}</span>
                     <.badge
@@ -648,7 +648,7 @@ defmodule KilnCMSWeb.ExperimentLive do
           <p
             :if={not @results.decidable? and is_nil(@results.blocked)}
             id="results-floor"
-            class="text-xs text-base-content/60"
+            class="text-xs text-base-content/70"
           >
             {gettext(
               "Not enough data to call a leader: every variant needs at least %{floor} impressions first. Rates on fewer are shown but not compared.",
@@ -657,11 +657,11 @@ defmodule KilnCMSWeb.ExperimentLive do
           </p>
           <p
             :if={@results.decidable? and is_nil(@results.leader) and is_nil(@results.blocked)}
-            class="text-xs text-base-content/60"
+            class="text-xs text-base-content/70"
           >
             {gettext("Every variant is over the floor and no arm leads outright.")}
           </p>
-          <p :if={@results.leader} class="text-xs text-base-content/60">
+          <p :if={@results.leader} class="text-xs text-base-content/70">
             {gettext(
               "“Leading” means the highest rate so far over at least %{floor} impressions per arm — a comparison, not a significance test.",
               floor: @results.floor
@@ -685,7 +685,7 @@ defmodule KilnCMSWeb.ExperimentLive do
             </.button>
           </div>
 
-          <p :if={@experiment.state == :running} class="text-xs text-base-content/60">
+          <p :if={@experiment.state == :running} class="text-xs text-base-content/70">
             {gettext(
               "A running experiment's variants are locked: changing a split or a patch mid-run would invalidate every result gathered so far. Conclude it first."
             )}
@@ -698,13 +698,13 @@ defmodule KilnCMSWeb.ExperimentLive do
             >
               <div class="min-w-0 flex-1">
                 <span class="font-medium">{variant.name}</span>
-                <span :if={variant.control} class="ml-1 text-xs text-base-content/60">{gettext(
+                <span :if={variant.control} class="ml-1 text-xs text-base-content/70">{gettext(
                   "control"
                 )}</span>
-                <span class="ml-2 text-xs text-base-content/60">{gettext("weight %{weight}",
+                <span class="ml-2 text-xs text-base-content/70">{gettext("weight %{weight}",
                   weight: variant.weight
                 )}</span>
-                <p :if={variant.patch != %{}} class="mt-1 font-mono text-xs text-base-content/60">
+                <p :if={variant.patch != %{}} class="mt-1 font-mono text-xs text-base-content/70">
                   {Jason.encode!(variant.patch)}
                 </p>
               </div>
@@ -764,7 +764,7 @@ defmodule KilnCMSWeb.ExperimentLive do
 
             <fieldset class="space-y-2">
               <legend class="text-sm font-medium">{gettext("Document fields")}</legend>
-              <p class="text-xs text-base-content/60">
+              <p class="text-xs text-base-content/70">
                 {gettext(
                   "Only these fields may be varied. Leave a field as it is to keep the document's value."
                 )}
@@ -782,7 +782,7 @@ defmodule KilnCMSWeb.ExperimentLive do
 
             <fieldset :if={@doc.blocks != []} class="space-y-3">
               <legend class="text-sm font-medium">{gettext("Blocks")}</legend>
-              <p class="text-xs text-base-content/60">
+              <p class="text-xs text-base-content/70">
                 {gettext(
                   "Each block's text fields, addressed by the block's stable id — a patch survives reordering."
                 )}
@@ -790,7 +790,7 @@ defmodule KilnCMSWeb.ExperimentLive do
               <div :for={block <- @doc.blocks} class="rounded-lg border border-base-300 p-3">
                 <p class="text-xs font-medium text-base-content/70">
                   {block.type}
-                  <span class="ml-1 font-mono text-base-content/50">{String.slice(block.id, 0, 8)}</span>
+                  <span class="ml-1 font-mono text-base-content/70">{String.slice(block.id, 0, 8)}</span>
                 </p>
                 <div :for={{key, current} <- block.fields} class="mt-2">
                   <label for={"block-#{block.id}-#{key}"} class="text-xs text-base-content/70">{key}</label>

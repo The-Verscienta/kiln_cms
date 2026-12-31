@@ -1311,6 +1311,10 @@ initServerReveal()
 // `initPasskeyStepUp` in assets/js/passkeys.js.
 initPasskeyStepUp()
 
+// Safari on iOS applies `:active` only on a page that listens for touches, so
+// without this the pressed states in app.css never show there.
+document.addEventListener("touchstart", () => {}, {passive: true})
+
 // ⌘K / Ctrl-K opens the editor search palette from anywhere — see
 // assets/js/search_shortcut.js, which public.js shares.
 initSearchShortcut()

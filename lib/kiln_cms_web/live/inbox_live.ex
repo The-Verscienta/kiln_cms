@@ -359,7 +359,7 @@ defmodule KilnCMSWeb.InboxLive do
                 time rides along in `datetime` for anyone who needs it. --%>
           <time
             datetime={DateTime.to_iso8601(@notification.inserted_at)}
-            class="text-xs text-base-content/50"
+            class="text-xs text-base-content/70"
           >
             {ago(@notification.inserted_at)}
           </time>
@@ -379,7 +379,7 @@ defmodule KilnCMSWeb.InboxLive do
         type="button"
         phx-click={if is_nil(@notification.read_at), do: "mark-read", else: "mark-unread"}
         phx-value-id={@notification.id}
-        class="shrink-0 rounded-md px-2 py-1 text-xs text-base-content/60 hover:bg-base-200 hover:text-base-content"
+        class="shrink-0 rounded-md px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-base-content"
       >
         {if is_nil(@notification.read_at), do: gettext("Mark read"), else: gettext("Mark unread")}
       </button>

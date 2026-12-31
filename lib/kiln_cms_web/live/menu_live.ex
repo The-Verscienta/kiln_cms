@@ -613,7 +613,7 @@ defmodule KilnCMSWeb.MenuLive do
               </td>
               <td class="font-mono text-xs">{menu.key}</td>
               <td>{menu.locale}</td>
-              <td class="font-mono text-xs text-base-content/60">
+              <td class="font-mono text-xs text-base-content/70">
                 /api/menus/{menu.key}?locale={menu.locale}
               </td>
               <td class="text-right">
@@ -624,7 +624,7 @@ defmodule KilnCMSWeb.MenuLive do
                   phx-value-id={menu.id}
                   data-confirm={gettext("Delete this menu and all of its items?")}
                   aria-label={gettext("Delete menu")}
-                  class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                  class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >
                   <.icon name="hero-trash" class="size-4" />
                 </button>
@@ -647,7 +647,7 @@ defmodule KilnCMSWeb.MenuLive do
       active={:menus}
     >
       <.header>
-        <.link navigate={~p"/editor/menus"} class="text-sm text-base-content/60 hover:underline">
+        <.link navigate={~p"/editor/menus"} class="text-sm text-base-content/70 hover:underline">
           &larr; {gettext("All menus")}
         </.link>
         <div class="mt-1">{@menu.name}</div>
@@ -734,7 +734,7 @@ defmodule KilnCMSWeb.MenuLive do
           <.input field={@new_item[:url]} label={gettext("or URL")} placeholder="https://…" />
           <div class="sm:col-span-5">
             <.button variant="primary" size="sm">{gettext("Add item")}</.button>
-            <span class="ml-2 text-xs text-base-content/60">
+            <span class="ml-2 text-xs text-base-content/70">
               {gettext(
                 "A content item stores a reference, so its URL follows the record. Items pointing at unpublished content are omitted from the API."
               )}
@@ -761,14 +761,14 @@ defmodule KilnCMSWeb.MenuLive do
         <div class="card flex flex-wrap items-center gap-3 p-3">
           <span
             data-drag-handle
-            class="cursor-grab active:cursor-grabbing text-base-content/40"
+            class="cursor-grab active:cursor-grabbing text-base-content/70"
             aria-hidden="true"
           >
             <.icon name="hero-bars-2" class="size-4" />
           </span>
           <div class="min-w-0 flex-1">
             <p class="truncate font-medium">{node.label}</p>
-            <p class="truncate font-mono text-xs text-base-content/60">
+            <p class="truncate font-mono text-xs text-base-content/70">
               {node.url || gettext("(no link)")}
             </p>
           </div>
@@ -807,7 +807,7 @@ defmodule KilnCMSWeb.MenuLive do
               phx-value-id={node.id}
               data-confirm={gettext("Delete this item and anything nested under it?")}
               aria-label={gettext("Delete item")}
-              class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+              class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
             >
               <.icon name="hero-trash" class="size-4" />
             </button>

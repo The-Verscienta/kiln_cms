@@ -128,7 +128,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
           id="console-origin-notice"
         />
         <div>
-          <.link navigate={~p"/editor/system"} class="text-sm text-base-content/60 hover:underline">
+          <.link navigate={~p"/editor/system"} class="text-sm text-base-content/70 hover:underline">
             &larr; {gettext("System")}
           </.link>
           <h1 class="mt-1 text-2xl font-semibold">{gettext("Image backend")}</h1>
@@ -146,13 +146,13 @@ defmodule KilnCMSWeb.ImageBackendLive do
           </div>
 
           <dl :if={@backend} class="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-            <dt class="text-base-content/60">{gettext("Name")}</dt>
+            <dt class="text-base-content/70">{gettext("Name")}</dt>
             <dd class="font-mono">{@backend.name()}</dd>
 
-            <dt class="text-base-content/60">{gettext("Module")}</dt>
+            <dt class="text-base-content/70">{gettext("Module")}</dt>
             <dd class="font-mono break-all">{inspect(@backend)}</dd>
 
-            <dt class="text-base-content/60">{gettext("Plugin")}</dt>
+            <dt class="text-base-content/70">{gettext("Plugin")}</dt>
             <dd :if={@plugin} class="font-mono">{@plugin.name()}</dd>
             <dd :if={is_nil(@plugin)} class="text-base-content/70">
               {gettext("None — set in config without a plugin declaring it")}
@@ -210,7 +210,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
 
           <.check_result check={@check} />
 
-          <p :if={@checked_at} class="mt-3 text-xs text-base-content/60">
+          <p :if={@checked_at} class="mt-3 text-xs text-base-content/70">
             {gettext("Checked at %{time}.", time: Calendar.strftime(@checked_at, "%H:%M:%S UTC"))}
           </p>
         </section>
@@ -218,7 +218,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
         <section :if={@backend} id="image-backend-library" class="card card-pad max-w-2xl">
           <h2 class="text-lg font-semibold">{gettext("This site's images")}</h2>
 
-          <p :if={@census == :loading} class="mt-4 text-sm text-base-content/60">
+          <p :if={@census == :loading} class="mt-4 text-sm text-base-content/70">
             {gettext("Counting…")}
           </p>
 
@@ -240,7 +240,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
               </dd>
             </dl>
 
-            <p class="mt-4 text-xs text-base-content/60">
+            <p class="mt-4 text-xs text-base-content/70">
               {gettext(
                 "An imported link is a row with a URL and no file in Kiln, so Kiln can't make its sizes, rotate it or delete the image. Adopting hands the backend the ones it already holds."
               )}
@@ -297,7 +297,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
   defp check_result(assigns) do
     ~H"""
     <div class="mt-4 text-sm">
-      <p :if={@check == :loading} class="text-base-content/60">{gettext("Checking…")}</p>
+      <p :if={@check == :loading} class="text-base-content/70">{gettext("Checking…")}</p>
 
       <div :if={match?({:ok, _}, @check)} id="check-ok">
         <.badge variant="success">{gettext("Reachable")}</.badge>
@@ -306,7 +306,7 @@ defmodule KilnCMSWeb.ImageBackendLive do
           class="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2"
         >
           <div :for={{label, value} <- elem(@check, 1)} class="contents">
-            <dt class="text-base-content/60">{label}</dt>
+            <dt class="text-base-content/70">{label}</dt>
             <dd class="font-mono">{value}</dd>
           </div>
         </dl>

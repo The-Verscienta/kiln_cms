@@ -186,7 +186,7 @@ defmodule KilnCMSWeb.AuthOverrides do
   override Components.Password do
     set :root_class, "mt-4 mb-4"
     set :interstitial_class, "flex flex-row justify-between text-sm font-medium"
-    set :toggler_class, @link <> " px-0"
+    set :toggler_class, @link <> " px-0 pointer-coarse:py-3"
     set :sign_in_toggle_text, "Already have an account?"
     set :register_toggle_text, "Need an account?"
     set :reset_toggle_text, "Forgot your password?"

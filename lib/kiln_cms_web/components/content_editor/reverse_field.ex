@@ -400,16 +400,16 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
           id={"#{@root}-capacity"}
           class={[
             "text-xs tabular-nums",
-            if(full?(@capacity), do: "text-warning-ink", else: "text-base-content/60")
+            if(full?(@capacity), do: "text-warning-ink", else: "text-base-content/70")
           ]}
         >
           {gettext("%{count} of %{max}", count: elem(@capacity, 0), max: elem(@capacity, 1))}
         </span>
-        <span :if={!@capacity and @total > 0} class="text-xs tabular-nums text-base-content/60">
+        <span :if={!@capacity and @total > 0} class="text-xs tabular-nums text-base-content/70">
           {ngettext("%{count} connected", "%{count} connected", @total)}
         </span>
       </div>
-      <p id={"#{@root}-hint"} class="mb-1.5 text-xs text-base-content/60">
+      <p id={"#{@root}-hint"} class="mb-1.5 text-xs text-base-content/70">
         {gettext("%{type} records that connect to this one through their %{field} field.",
           type: @reverse.source_label,
           field: @reverse.definition.label
@@ -520,14 +520,14 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
         </ReferencePicker.row>
       </ol>
 
-      <p :if={@rows == []} class="text-sm text-base-content/60">
+      <p :if={@rows == []} class="text-sm text-base-content/70">
         {gettext("Nothing connects to this record yet.")}
       </p>
 
       <p
         :if={@actor && full?(@capacity)}
         id={"#{@root}-full"}
-        class="mt-2 flex items-center gap-1.5 text-xs text-base-content/60"
+        class="mt-2 flex items-center gap-1.5 text-xs text-base-content/70"
       >
         <.icon name="hero-no-symbol" class="size-3.5 shrink-0" />
         {gettext("Full — %{count} of %{max} connected. Remove one to connect another.",
@@ -567,7 +567,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
       <nav
         :if={@total > length(@rows)}
         aria-label={gettext("%{field} pages", field: @reverse.label)}
-        class="mt-1.5 flex items-center justify-between gap-2 text-xs text-base-content/60"
+        class="mt-1.5 flex items-center justify-between gap-2 text-xs text-base-content/70"
       >
         <span class="tabular-nums">
           {gettext("%{first}–%{last} of %{total}",
@@ -640,7 +640,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
     <span
       id={"#{@root}-#{@row.source.id}-locked"}
       title={gettext("You can't change this record, so its connection is read-only here.")}
-      class="p-0.5 text-base-content/40"
+      class="p-0.5 text-base-content/70"
     >
       <.icon name="hero-lock-closed" class="size-4" />
     </span>
@@ -675,7 +675,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
       phx-target={@target}
       disabled={@position == 0}
       aria-label={gettext("Move up in %{title}", title: @row.source.title || gettext("Untitled"))}
-      class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
+      class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
     >
       <.icon name="hero-chevron-up" class="size-4" />
     </button>
@@ -688,7 +688,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
       phx-target={@target}
       disabled={@position >= @row.count - 1}
       aria-label={gettext("Move down in %{title}", title: @row.source.title || gettext("Untitled"))}
-      class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
+      class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-base-content/10 hover:text-base-content disabled:opacity-30"
     >
       <.icon name="hero-chevron-down" class="size-4" />
     </button>
@@ -699,7 +699,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
       phx-target={@target}
       data-ref-remove
       aria-label={gettext("Disconnect %{title}", title: @row.source.title || gettext("Untitled"))}
-      class="rounded p-0.5 text-base-content/60 transition-colors hover:bg-error/10 hover:text-error"
+      class="rounded p-0.5 text-base-content/70 transition-colors hover:bg-error/10 hover:text-error"
     >
       <.icon name="hero-x-mark" class="size-4" />
     </button>
@@ -774,7 +774,7 @@ defmodule KilnCMSWeb.ContentEditor.ReverseField do
         {gettext("No. %{position} in its list", position: @position + 1)}
       </span>
       <span :for={{field, value} <- @shown} class="rounded bg-base-200 px-1.5 py-0.5">
-        <span class="text-base-content/50">{field.label}:</span> {format(value)}
+        <span class="text-base-content/70">{field.label}:</span> {format(value)}
       </span>
     </p>
     """

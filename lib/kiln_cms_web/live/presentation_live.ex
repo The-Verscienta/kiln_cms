@@ -581,7 +581,7 @@ defmodule KilnCMSWeb.PresentationLive do
           <span class="text-sm font-medium">{@record.title}</span>
           <.state_badge state={@record.state} />
         </div>
-        <span class="text-xs text-base-content/60">{save_label(@save_state)}</span>
+        <span class="text-xs text-base-content/70">{save_label(@save_state)}</span>
       </div>
 
       <div class="flex min-h-0 flex-1">
@@ -624,7 +624,7 @@ defmodule KilnCMSWeb.PresentationLive do
         <%!-- Right: the field edit pane. --%>
         <aside class="flex w-96 flex-col border-l border-base-300 bg-base-100">
           <div :if={is_nil(@editing)} class="flex h-full items-center justify-center p-6 text-center">
-            <p class="text-sm text-base-content/60">
+            <p class="text-sm text-base-content/70">
               {gettext("Click a highlighted region in your site to edit it here.")}
             </p>
           </div>
@@ -644,7 +644,7 @@ defmodule KilnCMSWeb.PresentationLive do
           <div :if={match?({:scalar, _, _}, @editing)} class="flex min-h-0 flex-1 flex-col">
             <% {:scalar, field, value} = @editing %>
             <div class="flex items-center justify-between border-b border-base-300 px-4 py-2">
-              <span class="text-xs font-medium uppercase tracking-wide text-base-content/60">
+              <span class="text-xs font-medium uppercase tracking-wide text-base-content/70">
                 {@kind} · {field}
               </span>
               <button type="button" phx-click="close_panel" class="btn-link text-xs underline">
@@ -675,7 +675,7 @@ defmodule KilnCMSWeb.PresentationLive do
 
           <div :if={is_map(@editing)} class="flex min-h-0 flex-1 flex-col">
             <div class="flex items-center justify-between border-b border-base-300 px-4 py-2">
-              <span class="text-xs font-medium uppercase tracking-wide text-base-content/60">
+              <span class="text-xs font-medium uppercase tracking-wide text-base-content/70">
                 {@editing.type} · {@editing.field}
               </span>
               <button

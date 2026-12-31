@@ -251,7 +251,7 @@ defmodule KilnCMSWeb.SearchPaletteLive do
               <.icon name={screen.icon} class="mt-0.5 size-4 shrink-0 text-base-content/50" />
               <span class="min-w-0">
                 <span class="font-medium">{screen.label}</span>
-                <span :if={screen[:section]} class="ml-2 text-xs text-base-content/60">
+                <span :if={screen[:section]} class="ml-2 text-xs text-base-content/70">
                   {screen.section}
                 </span>
                 <span :if={screen[:description]} class="block text-xs text-base-content/70">
@@ -289,7 +289,7 @@ defmodule KilnCMSWeb.SearchPaletteLive do
               class="block rounded px-3 py-2 hover:bg-base-200"
             >
               <span class="font-medium">{c.name}</span>
-              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/50">
+              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/70">
                 {gettext("Category")}
               </span>
             </.link>
@@ -299,7 +299,7 @@ defmodule KilnCMSWeb.SearchPaletteLive do
               class="block rounded px-3 py-2 hover:bg-base-200"
             >
               <span class="font-medium">{t.name}</span>
-              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/50">
+              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/70">
                 {gettext("Tag")}
               </span>
             </.link>
@@ -309,7 +309,7 @@ defmodule KilnCMSWeb.SearchPaletteLive do
               class="block rounded px-3 py-2 hover:bg-base-200"
             >
               <span class="font-medium">{g.name}</span>
-              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/50">
+              <span class="ml-2 text-xs uppercase tracking-wide text-base-content/70">
                 {gettext("Tag group")}
               </span>
             </.link>
@@ -349,12 +349,12 @@ defmodule KilnCMSWeb.SearchPaletteLive do
     >
       <span class="font-medium">{@record.title}</span>
       <span class="ml-2 text-xs text-base-content/70">/{@record.slug}</span>
-      <span :if={@label} class="ml-2 text-xs uppercase tracking-wide text-base-content/50">
+      <span :if={@label} class="ml-2 text-xs uppercase tracking-wide text-base-content/70">
         {@label}
       </span>
       <p
         :if={snippet(@record)}
-        class="mt-0.5 line-clamp-2 text-xs text-base-content/60 [&_mark]:rounded-sm [&_mark]:bg-warning/30 [&_mark]:px-0.5 [&_mark]:text-base-content"
+        class="mt-0.5 line-clamp-2 text-xs text-base-content/70 [&_mark]:rounded-sm [&_mark]:bg-warning/30 [&_mark]:px-0.5 [&_mark]:text-base-content"
       >
         {Highlight.to_safe_html(snippet(@record))}
       </p>

@@ -366,9 +366,9 @@ defmodule KilnCMSWeb.TranslationsLive do
     }
   end
 
-  defp chip_class(:missing), do: "border-dashed border-base-content/30 text-base-content/50"
+  defp chip_class(:missing), do: "border-dashed border-base-content/30 text-base-content/70"
   defp chip_class(:published), do: "border-success/40 bg-success/10"
-  defp chip_class(:archived), do: "border-base-content/20 text-base-content/50"
+  defp chip_class(:archived), do: "border-base-content/20 text-base-content/70"
   defp chip_class(_draftish), do: "border-warning/40 bg-warning/10"
 
   defp status_label(:missing), do: gettext("missing")
@@ -414,11 +414,11 @@ defmodule KilnCMSWeb.TranslationsLive do
           </p>
         </div>
 
-        <p :if={length(@locales) < 2} class="text-sm text-base-content/60">
+        <p :if={length(@locales) < 2} class="text-sm text-base-content/70">
           {gettext("Only one locale is configured — add locales to config :kiln_cms, :i18n.")}
         </p>
 
-        <p :if={@rows == [] and length(@locales) > 1} class="text-sm text-base-content/60">
+        <p :if={@rows == [] and length(@locales) > 1} class="text-sm text-base-content/70">
           {gettext("No content yet.")}
         </p>
 
@@ -442,7 +442,7 @@ defmodule KilnCMSWeb.TranslationsLive do
             <form id="xliff-locale" phx-change="select_vendor_locale">
               <label
                 for="xliff-target"
-                class="block text-xs uppercase tracking-wide text-base-content/60"
+                class="block text-xs uppercase tracking-wide text-base-content/70"
               >
                 {gettext("Target locale")}
               </label>
@@ -471,7 +471,7 @@ defmodule KilnCMSWeb.TranslationsLive do
               >
                 {gettext("Export %{count} selected", count: length(@export_keys))}
               </.link>
-              <span :if={@export_keys == []} class="text-sm text-base-content/60">
+              <span :if={@export_keys == []} class="text-sm text-base-content/70">
                 {gettext("Tick a row to export.")}
               </span>
               <button
@@ -558,7 +558,7 @@ defmodule KilnCMSWeb.TranslationsLive do
                     n: length(report.unchanged)
                   )}<span :if={report.created?}>, {gettext("draft created")}</span>
                 </span>
-                <span :if={report.untranslated != []} class="text-base-content/60">
+                <span :if={report.untranslated != []} class="text-base-content/70">
                   — {gettext("%{n} left untranslated", n: length(report.untranslated))}
                 </span>
                 <span :if={report.unknown != []} class="text-warning">
@@ -615,7 +615,7 @@ defmodule KilnCMSWeb.TranslationsLive do
                   />
                 </td>
                 <th scope="row" class="max-w-64 truncate font-medium">{row.title}</th>
-                <td class="text-xs uppercase tracking-wide text-base-content/60">
+                <td class="text-xs uppercase tracking-wide text-base-content/70">
                   {row.label}
                 </td>
                 <td :for={cell <- row.cells}>

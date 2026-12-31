@@ -1072,7 +1072,7 @@ defmodule KilnCMSWeb.AccountsLive do
         </div>
       </form>
 
-      <p :if={@accounts == []} class="text-sm text-base-content/60">
+      <p :if={@accounts == []} class="text-sm text-base-content/70">
         {gettext("No accounts match that.")}
       </p>
 
@@ -1112,7 +1112,7 @@ defmodule KilnCMSWeb.AccountsLive do
         >
           {gettext("Previous")}
         </button>
-        <span class="text-sm text-base-content/60">{gettext("Page %{page}", page: @page)}</span>
+        <span class="text-sm text-base-content/70">{gettext("Page %{page}", page: @page)}</span>
         <button
           type="button"
           phx-click="page"
@@ -1131,7 +1131,7 @@ defmodule KilnCMSWeb.AccountsLive do
     ~H"""
     <div class="space-y-8">
       <div>
-        <.link navigate={~p"/editor/accounts"} class="text-sm text-base-content/60 hover:underline">
+        <.link navigate={~p"/editor/accounts"} class="text-sm text-base-content/70 hover:underline">
           &larr; {gettext("All accounts")}
         </.link>
         <h1 class="mt-1 text-2xl font-semibold break-all">{@account.email}</h1>
@@ -1185,7 +1185,7 @@ defmodule KilnCMSWeb.AccountsLive do
   defp fact(assigns) do
     ~H"""
     <div>
-      <dt class="text-base-content/60">{@label}</dt>
+      <dt class="text-base-content/70">{@label}</dt>
       <dd>{@value}</dd>
     </div>
     """
@@ -1422,7 +1422,7 @@ defmodule KilnCMSWeb.AccountsLive do
 
       <p
         :if={not live_grant?(@account) and grantable_roles(@account) == []}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
       >
         {gettext("This account already holds the highest role — there is nothing to grant above it.")}
       </p>
@@ -1456,7 +1456,7 @@ defmodule KilnCMSWeb.AccountsLive do
             type="datetime-local"
             label={gettext("Or until (UTC)")}
           />
-          <p class="mt-1 text-xs text-base-content/60">
+          <p class="mt-1 text-xs text-base-content/70">
             {gettext("Leave blank to use the duration above.")}
           </p>
         </div>
@@ -1489,7 +1489,7 @@ defmodule KilnCMSWeb.AccountsLive do
           label={gettext("On the default site:")}
           access={@default_site_access}
         />
-        <p class="text-xs text-base-content/60">
+        <p class="text-xs text-base-content/70">
           <%= if @account.anonymized_at do %>
             {gettext("No memberships. This account was erased, so it has no access to any site.")}
           <% else %>
@@ -1513,7 +1513,7 @@ defmodule KilnCMSWeb.AccountsLive do
                 )}
               </:note>
             </.role_summary>
-            <p :if={membership.custom_role} class="text-xs text-base-content/60">
+            <p :if={membership.custom_role} class="text-xs text-base-content/70">
               {gettext("Custom role:")}
               <.badge variant="outline">{membership.custom_role.name}</.badge>
             </p>
@@ -1559,7 +1559,7 @@ defmodule KilnCMSWeb.AccountsLive do
         <.badge :if={@user.anonymized_at} variant="error">{gettext("erased")}</.badge>
         <.badge :if={@you?} variant="info">{gettext("this is you")}</.badge>
       </p>
-      <p :if={@explain and is_nil(@user.confirmed_at)} class="text-xs text-base-content/60">
+      <p :if={@explain and is_nil(@user.confirmed_at)} class="text-xs text-base-content/70">
         {gettext(
           "Email not confirmed doesn't affect the role or password sign-in. A site's own single sign-on won't sign in to this account until the email is confirmed."
         )}
@@ -1689,7 +1689,7 @@ defmodule KilnCMSWeb.AccountsLive do
         </.link>
       </p>
 
-      <p :if={@account.anonymized_at} class="text-sm text-base-content/60">
+      <p :if={@account.anonymized_at} class="text-sm text-base-content/70">
         {gettext("This account was erased on %{when}. Nothing personal remains on it.",
           when: format_datetime(@account.anonymized_at)
         )}
@@ -1803,7 +1803,7 @@ defmodule KilnCMSWeb.AccountsLive do
       </div>
 
       <div :if={@removing.counts != []} class="text-sm">
-        <p class="text-base-content/60">{gettext("This account authored:")}</p>
+        <p class="text-base-content/70">{gettext("This account authored:")}</p>
         <ul class="mt-1 list-inside list-disc">
           <li :for={{label, count} <- @removing.counts}>{label}: {count}</li>
         </ul>
@@ -1816,7 +1816,7 @@ defmodule KilnCMSWeb.AccountsLive do
       </p>
       <p
         :if={@removing.counts == [] and @removing.unreadable == []}
-        class="text-sm text-base-content/60"
+        class="text-sm text-base-content/70"
       >
         {gettext("This account has authored nothing.")}
       </p>
@@ -1853,7 +1853,7 @@ defmodule KilnCMSWeb.AccountsLive do
           {gettext("Cancel")}
         </button>
       </div>
-      <p class="text-xs text-base-content/60">
+      <p class="text-xs text-base-content/70">
         {gettext(
           "Archived content can be sent back to draft by an editor; trashed content can be restored from the trash. Neither is a permanent delete."
         )}

@@ -106,6 +106,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.CMS.WebhookEndpoint, :secret_encrypted},
       {KilnCMS.Federation.SiteFederation, :private_key_encrypted},
       {KilnCMS.Mail.Settings, :dkim_private_key_encrypted},
+      {KilnCMS.Mail.Settings, :sealed_dkim_source},
       {KilnCMS.Provenance.Settings, :private_key_encrypted},
       {KilnCMS.Provenance.Settings, :sealed_private_key},
       {KilnCMS.Provenance.SigningKey, :private_key_encrypted},

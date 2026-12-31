@@ -753,7 +753,7 @@ defmodule KilnCMSWeb.SettingsLive do
               updates `@current_user` so both redraw together. --%>
             <section id="settings-sidebar" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Sidebar")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Every screen stays in search (⌘K) either way; this only decides what the sidebar lists."
                 )}
@@ -779,7 +779,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   {label}
                 </button>
               </div>
-              <p class="mt-3 text-xs text-base-content/60">
+              <p class="mt-3 text-xs text-base-content/70">
                 {if nav_preset_value(@current_user) == "essentials",
                   do:
                     gettext(
@@ -793,7 +793,7 @@ defmodule KilnCMSWeb.SettingsLive do
               the trigram glyph is kept for the people who read it. --%>
             <section id="settings-status-marks" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Content list")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "How each item in the content list shows whether it is published, translated and scheduled."
                 )}
@@ -816,7 +816,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   {label}
                 </button>
               </div>
-              <p class="mt-3 text-xs text-base-content/60">
+              <p class="mt-3 text-xs text-base-content/70">
                 {if status_marks(@current_user) == :trigrams,
                   do:
                     gettext(
@@ -831,7 +831,7 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-profile" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Profile")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext("How your name appears to readers and to the people you work with.")}
               </p>
 
@@ -846,7 +846,7 @@ defmodule KilnCMSWeb.SettingsLive do
                 </.role_summary>
                 <p
                   :if={RoleDisplay.console_access_ends_at(@access)}
-                  class="text-xs text-base-content/60"
+                  class="text-xs text-base-content/70"
                 >
                   {gettext("Your access to this console ends at %{when}.",
                     when: KilnCMSWeb.RoleGrantForm.format(RoleDisplay.console_access_ends_at(@access))
@@ -889,7 +889,7 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-password" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Password")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Enter your current password, then choose a new one (at least 8 characters)."
                 )}
@@ -939,7 +939,7 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-two-factor" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Two-factor authentication")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Require a time-based code from an authenticator app (Google Authenticator, 1Password, …) as a second factor when you sign in."
                 )}
@@ -1058,7 +1058,7 @@ defmodule KilnCMSWeb.SettingsLive do
               phx-hook="PasskeyEnroll"
             >
               <h2 class="mb-1 text-lg font-medium">{gettext("Passkeys")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Sign in with your device's fingerprint, face, or PIN instead of a password. A passkey verifies you on the device, so it counts as two factors on its own."
                 )}
@@ -1104,7 +1104,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   >
                     <div class="min-w-0">
                       <p class="truncate text-sm font-medium">{passkey.name}</p>
-                      <p class="text-xs text-base-content/60">
+                      <p class="text-xs text-base-content/70">
                         {gettext("Added %{date}",
                           date: Calendar.strftime(passkey.inserted_at, "%Y-%m-%d")
                         )}
@@ -1127,7 +1127,7 @@ defmodule KilnCMSWeb.SettingsLive do
                         gettext("Remove this passkey? You can no longer sign in with it.")
                       }
                       aria-label={gettext("Remove passkey")}
-                      class="btn btn-sm btn-ghost text-base-content/60 hover:text-error"
+                      class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                     >
                       <.icon name="hero-trash" class="size-4" />
                     </button>
@@ -1233,7 +1233,7 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-sessions" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Active sessions")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "The browsers and devices signed in to your account. If you don't recognize one, sign it out and change your password."
                 )}
@@ -1272,7 +1272,7 @@ defmodule KilnCMSWeb.SettingsLive do
                             {gettext("This session")}
                           </.badge>
                         </p>
-                        <p class="text-xs text-base-content/60">
+                        <p class="text-xs text-base-content/70">
                           {session_activity(session, @current_session_jti)} · {gettext(
                             "signed in %{date}",
                             date: Calendar.strftime(session.created_at, "%Y-%m-%d")
@@ -1456,13 +1456,13 @@ defmodule KilnCMSWeb.SettingsLive do
               class="card card-pad max-w-xl scroll-mt-24"
             >
               <h2 class="mb-1 text-lg font-medium">{gettext("Push notifications")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Get a notification on this device when something needs your review. Install KilnCMS to your home screen first — on iPhone and iPad, notifications only work for the installed app."
                 )}
               </p>
 
-              <p class="mb-3 text-xs text-base-content/60">
+              <p class="mb-3 text-xs text-base-content/70">
                 {if Payload.mode() == :minimal,
                   do:
                     gettext(
@@ -1492,7 +1492,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   else: gettext("Turn on for this device")}
               </button>
 
-              <p :if={not @push_supported?} class="mt-2 text-sm text-base-content/60">
+              <p :if={not @push_supported?} class="mt-2 text-sm text-base-content/70">
                 {gettext(
                   "This browser can't receive push notifications. On iPhone and iPad they need iOS 16.4 or later and the app added to your home screen."
                 )}
@@ -1509,7 +1509,7 @@ defmodule KilnCMSWeb.SettingsLive do
                   >
                     <span>
                       {device.label}
-                      <span class="ml-2 text-xs text-base-content/50">
+                      <span class="ml-2 text-xs text-base-content/70">
                         {if device.last_delivered_at,
                           do: gettext("last used %{ago} ago", ago: ago(device.last_delivered_at)),
                           else: gettext("not used yet")}
@@ -1531,7 +1531,7 @@ defmodule KilnCMSWeb.SettingsLive do
 
             <section id="settings-data" class="card card-pad max-w-xl scroll-mt-24">
               <h2 class="mb-1 text-lg font-medium">{gettext("Your data")}</h2>
-              <p class="mb-4 text-sm text-base-content/60">
+              <p class="mb-4 text-sm text-base-content/70">
                 {gettext(
                   "Download a copy of your account profile and notification preferences as JSON."
                 )}

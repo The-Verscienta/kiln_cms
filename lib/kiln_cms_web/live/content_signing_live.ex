@@ -268,6 +268,9 @@ defmodule KilnCMSWeb.ContentSigningLive do
 
   defp rsa_text(:unverified, _enabled?), do: ContentSigningPhrases.rsa_unverified()
 
+  defp rsa_text(:unconfirmed_mail_key, _enabled?),
+    do: ContentSigningPhrases.mail_key_unconfirmed()
+
   # Generating is refused while signing is off, so it isn't offered then.
   defp rsa_text(:missing, true),
     do:

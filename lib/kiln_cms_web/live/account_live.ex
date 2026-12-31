@@ -6,7 +6,8 @@ defmodule KilnCMSWeb.AccountLive do
   draws on a site's host can be read by that site's injected code. The
   registrations it lists are therefore that site's only; the account's
   registrations on every site are listed on a console host
-  (`visible_memberships/1`), and nowhere when `KILN_CONSOLE_HOST` is unset.
+  (`visible_memberships/1`), and nowhere when `KILN_CONSOLE_HOST` is unset. The data
+  export it links to follows the same rule (`KilnCMSWeb.AccountController`).
 
   **The first signed-in-but-not-editor LiveView in the codebase.** Every
   `/editor/*` screen gates on an editorial tier, so before this a `:viewer` — the
@@ -655,7 +656,7 @@ defmodule KilnCMSWeb.AccountLive do
                     <p class="font-medium">
                       {(membership.tier && membership.tier.name) || gettext("Membership")}
                     </p>
-                    <p :if={period_line(membership)} class="text-sm text-base-content/60">
+                    <p :if={period_line(membership)} class="text-sm text-base-content/70">
                       {period_line(membership)}
                     </p>
                   </div>

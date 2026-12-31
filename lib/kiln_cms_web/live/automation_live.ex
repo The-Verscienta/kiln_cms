@@ -545,7 +545,7 @@ defmodule KilnCMSWeb.AutomationLive do
                     <span class="font-medium">{rule.name}</span>
                   </div>
                   <p :if={sentence} class="text-sm text-base-content/70">{sentence}</p>
-                  <p :if={rule.description} class="text-xs text-base-content/60">
+                  <p :if={rule.description} class="text-xs text-base-content/70">
                     {rule.description}
                   </p>
                 </div>
@@ -666,7 +666,7 @@ defmodule KilnCMSWeb.AutomationLive do
           </span>
           <span class="min-w-0">
             <span class="block text-sm font-medium">{recipe.title}</span>
-            <span class="block text-xs text-base-content/60">{recipe.description}</span>
+            <span class="block text-xs text-base-content/70">{recipe.description}</span>
           </span>
         </button>
       </div>
@@ -813,7 +813,7 @@ defmodule KilnCMSWeb.AutomationLive do
         >
           <.icon name="hero-eye" class="size-4" /> {gettext("Try it on real content")}
         </button>
-        <span class="text-xs text-base-content/60">
+        <span class="text-xs text-base-content/70">
           {gettext("See what this rule would do. Nothing is sent or saved.")}
         </span>
       </div>
@@ -845,12 +845,12 @@ defmodule KilnCMSWeb.AutomationLive do
             id={"#{@form.id}_preview_effects"}
             class="rounded-md bg-base-200/40 p-3"
           >
-            <p class="mb-2 text-xs font-medium text-base-content/60">
+            <p class="mb-2 text-xs font-medium text-base-content/70">
               {gettext("This rule would:")}
             </p>
             <Preview.effects effects={@preview.effects} names={@names} />
           </div>
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/70">
             {gettext("A preview. Nothing is sent, posted or saved.")}
           </p>
         </div>
@@ -891,7 +891,7 @@ defmodule KilnCMSWeb.AutomationLive do
     <fieldset class="space-y-4">
       <legend class="sr-only">{gettext("Do this")}</legend>
       <div :for={{group, cards} <- Wording.action_groups()} class="space-y-2">
-        <p class="text-xs font-medium text-base-content/60">{group}</p>
+        <p class="text-xs font-medium text-base-content/70">{group}</p>
         <div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           <label
             :for={{action, card} <- cards}
@@ -920,7 +920,7 @@ defmodule KilnCMSWeb.AutomationLive do
             </span>
             <span class="min-w-0">
               <span class="block text-sm font-medium">{card.label}</span>
-              <span :if={card.description} class="block text-xs text-base-content/60">
+              <span :if={card.description} class="block text-xs text-base-content/70">
                 {card.description}
               </span>
             </span>

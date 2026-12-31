@@ -369,6 +369,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
     socket
     |> assign(:settings, settings)
     |> assign(:selected_provider, settings.dkim_key_provider)
+    |> assign(:key_status, Mail.KeySource.status(settings))
     |> assign(:records, DnsCheck.expected_records(settings))
     |> assign(:results, settings.verification_results || %{})
   end
@@ -448,6 +449,38 @@ defmodule KilnCMSWeb.MailSettingsLive do
         "Zero-ops default: generate a key right here. Encrypted with a key derived from SECRET_KEY_BASE — rotate that secret only as the secrets rotation guide describes, or the key is lost."
       )
 
+  # A file or a variable signs mail as it is, so it is only said when it should sign
+  # content.
+  defp key_notice(:undecryptable, _settings),
+    do:
+      gettext(
+        "The stored key can't be decrypted, so mail goes out unsigned. SECRET_KEY_BASE has changed since the key was generated. Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt. If it is lost, rotate the key and publish the new DNS record."
+      )
+
+  defp key_notice(:unconfirmed, %{dkim_key_provider: :database}),
+    do:
+      gettext(
+        "Kiln can't confirm that it stored this key. A key from version 1.19.0 or earlier has to be replaced once. Otherwise its row was changed outside Kiln. Once every server runs the new version, rotate the key and publish the new DNS record. To keep the key instead, accept it on the server (KilnCMS.Release.trust_dkim_key). Until then, mail is still signed with it, and content is not."
+      )
+
+  # Kiln takes the seal away when it saves another source, so one that is there and says
+  # something else is a changed row, or a lost SECRET_KEY_BASE.
+  defp key_notice(:unconfirmed, %{sealed_dkim_source: seal}) when not is_nil(seal),
+    do:
+      gettext(
+        "The source below isn't the one that was accepted, or SECRET_KEY_BASE has changed since. Check it before you publish the DNS record. If it isn't the one you set, the row was changed outside Kiln. Mail is signed with it, and content is not."
+      )
+
+  defp key_notice(:unconfirmed, _env_or_file) do
+    if Keys.content_signed_with_mail_key?(),
+      do:
+        gettext(
+          "Content is set to be signed with this key, and isn't until you accept the key on the server (KilnCMS.Release.trust_dkim_key). Mail is signed with it. If the source below isn't the one you set, its row was changed outside Kiln."
+        )
+  end
+
+  defp key_notice(_confirmed_or_none, _settings), do: nil
+
   defp pointer_value(%{dkim_key_provider: :env, dkim_key_provider_config: config}, :env),
     do: config["var"]
 
@@ -491,7 +524,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
               <h2 class="text-lg font-medium">{gettext("Status")}</h2>
               <dl class="mt-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
                 <div class="flex justify-between gap-4 sm:block">
-                  <dt class="text-base-content/60">{gettext("Delivery mode")}</dt>
+                  <dt class="text-base-content/70">{gettext("Delivery mode")}</dt>
                   <dd class="font-medium">
                     <%= case @mode do %>
                       <% :direct -> %>
@@ -506,7 +539,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                   </dd>
                 </div>
                 <div class="flex justify-between gap-4 sm:block">
-                  <dt class="text-base-content/60">{gettext("From address")}</dt>
+                  <dt class="text-base-content/70">{gettext("From address")}</dt>
                   <dd class="font-medium">
                     <%= if @from do %>
                       {elem(@from, 1)}
@@ -516,13 +549,13 @@ defmodule KilnCMSWeb.MailSettingsLive do
                   </dd>
                 </div>
                 <div class="flex justify-between gap-4 sm:block">
-                  <dt class="text-base-content/60">{gettext("HELO host")}</dt>
+                  <dt class="text-base-content/70">{gettext("HELO host")}</dt>
                   <dd class="font-medium">{@helo_host || gettext("not configured")}</dd>
                 </div>
                 <div class="flex justify-between gap-4 sm:block">
-                  <dt class="text-base-content/60">{gettext("DKIM signing")}</dt>
+                  <dt class="text-base-content/70">{gettext("DKIM signing")}</dt>
                   <dd class="font-medium">
-                    <%= if @settings.dkim_public_key do %>
+                    <%= if @key_status != :none do %>
                       {gettext("configured (selector %{selector})", selector: @settings.dkim_selector)}
                     <% else %>
                       {gettext("no key — mail goes out unsigned")}
@@ -539,6 +572,13 @@ defmodule KilnCMSWeb.MailSettingsLive do
 
             <section id="mail-dkim" class="space-y-4 scroll-mt-24">
               <h2 class="text-lg font-medium">{gettext("DKIM key")}</h2>
+              <p
+                :if={notice = key_notice(@key_status, @settings)}
+                id="mail-dkim-notice"
+                class="rounded border border-warning/40 bg-warning/10 p-3 text-sm"
+              >
+                {notice}
+              </p>
               <div class="space-y-2">
                 <label
                   :for={provider <- Keys.provider_names()}
@@ -557,7 +597,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     <span class="flex items-center gap-2 font-medium">
                       {provider_label(provider)}
                       <span
-                        :if={@settings.dkim_key_provider == provider and @settings.dkim_public_key}
+                        :if={@settings.dkim_key_provider == provider and @key_status != :none}
                         class="rounded bg-success/20 px-1.5 py-0.5 text-xs text-success"
                       >
                         {gettext("active")}
@@ -569,7 +609,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
               </div>
 
               <div :if={Keys.writable?(@selected_provider)} class="flex items-center gap-3">
-                <%= if @settings.dkim_key_provider == @selected_provider and @settings.dkim_public_key do %>
+                <%= if @settings.dkim_key_provider == @selected_provider and @key_status != :none do %>
                   <.button
                     type="button"
                     phx-click="rotate"
@@ -627,7 +667,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <h2 class="text-lg font-medium">{gettext("DNS records")}</h2>
                 <div class="flex items-center gap-3">
-                  <span :if={@settings.last_verified_at} class="text-xs text-base-content/60">
+                  <span :if={@settings.last_verified_at} class="text-xs text-base-content/70">
                     {gettext("last checked")} {Calendar.strftime(
                       @settings.last_verified_at,
                       "%Y-%m-%d %H:%M UTC"
@@ -675,7 +715,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                 >
                   <div class="flex flex-wrap items-center gap-2">
                     <.status_badge result={result_for(@results, record.check)} />
-                    <span class="font-mono text-xs text-base-content/60">{record.type}</span>
+                    <span class="font-mono text-xs text-base-content/70">{record.type}</span>
                     <code class="break-all text-sm font-medium">{record.host}</code>
                     <button
                       type="button"
@@ -696,7 +736,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                   >
                     {result_for(@results, record.check)["detail"]}
                   </p>
-                  <p :if={record.check == :ptr} class="mt-1 text-xs text-base-content/50">
+                  <p :if={record.check == :ptr} class="mt-1 text-xs text-base-content/70">
                     {gettext(
                       "Reverse DNS is set in your hosting provider's panel, not in your DNS zone."
                     )}
@@ -753,7 +793,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                 <.status_badge result={@test_result} />
                 <span role="status">{@test_result["message"]}</span>
               </div>
-              <p class="text-xs text-base-content/50">
+              <p class="text-xs text-base-content/70">
                 {gettext(
                   "For an outside opinion on deliverability (SPF/DKIM/DMARC scoring), send a test to a service like mail-tester.com."
                 )}
@@ -774,7 +814,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                 <h3 class="text-sm font-medium text-base-content/80">
                   {gettext("Recent failures")}
                 </h3>
-                <p :if={@failures == []} class="text-sm text-base-content/60">
+                <p :if={@failures == []} class="text-sm text-base-content/70">
                   {gettext("No recent delivery failures.")}
                 </p>
                 <ul :if={@failures != []} class="space-y-2">
@@ -793,13 +833,13 @@ defmodule KilnCMSWeb.MailSettingsLive do
                         {failure_label(failure)}
                       </span>
                       <code class="font-medium">{failure.domain}</code>
-                      <span :if={failure.at} class="ml-auto text-xs text-base-content/50">
+                      <span :if={failure.at} class="ml-auto text-xs text-base-content/70">
                         {Calendar.strftime(failure.at, "%Y-%m-%d %H:%M UTC")}
                       </span>
                     </div>
                     <code
                       :if={failure.reason}
-                      class="mt-1 block break-all text-xs text-base-content/60"
+                      class="mt-1 block break-all text-xs text-base-content/70"
                     >
                       {failure.reason}
                     </code>
@@ -811,12 +851,12 @@ defmodule KilnCMSWeb.MailSettingsLive do
                 <h3 class="text-sm font-medium text-base-content/80">
                   {gettext("Suppressed addresses")}
                 </h3>
-                <p class="text-xs text-base-content/50">
+                <p class="text-xs text-base-content/70">
                   {gettext(
                     "These addresses hard-bounced and are skipped on future sends. Remove one to let it receive mail again."
                   )}
                 </p>
-                <p :if={@suppressed == []} class="text-sm text-base-content/60">
+                <p :if={@suppressed == []} class="text-sm text-base-content/70">
                   {gettext("No suppressed addresses.")}
                 </p>
                 <ul :if={@suppressed != []} class="space-y-2">
@@ -825,7 +865,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
                     class="flex flex-wrap items-center gap-2 rounded border border-base-content/10 p-3 text-sm"
                   >
                     <code class="font-medium">{entry.email}</code>
-                    <span :if={entry.last_failure_at} class="text-xs text-base-content/50">
+                    <span :if={entry.last_failure_at} class="text-xs text-base-content/70">
                       {gettext("since")} {Calendar.strftime(entry.last_failure_at, "%Y-%m-%d")}
                     </span>
                     <.button
@@ -875,7 +915,7 @@ defmodule KilnCMSWeb.MailSettingsLive do
   defp badge_class("ok"), do: "bg-success/20 text-success"
   defp badge_class("warn"), do: "bg-warning/20 text-warning"
   defp badge_class("fail"), do: "bg-error/20 text-error"
-  defp badge_class(_unchecked), do: "bg-base-content/10 text-base-content/60"
+  defp badge_class(_unchecked), do: "bg-base-content/10 text-base-content/70"
 
   defp badge_text("ok"), do: gettext("ok")
   defp badge_text("warn"), do: gettext("check")

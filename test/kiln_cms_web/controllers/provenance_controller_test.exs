@@ -46,15 +46,16 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
     })
   end
 
-  defp published_page do
+  defp published_page(attrs \\ %{}) do
     actor = admin()
-    slug = "provc-#{System.unique_integer([:positive])}"
+    slug = attrs[:slug] || "provc-#{System.unique_integer([:positive])}"
 
     page =
       CMS.create_page!(
         %{
           title: "Trusted",
           slug: slug,
+          locale: attrs[:locale] || KilnCMS.I18n.default_locale(),
           blocks:
             typed_blocks([%{type: :heading, content: "Signed", data: %{"level" => 1}, order: 0}])
         },
@@ -585,6 +586,230 @@ defmodule KilnCMSWeb.ProvenanceControllerTest do
 
       assert %{"errors" => [%{"code" => "provenance_disabled"}]} =
                conn |> status(slug) |> json_response(404)
+    end
+  end
+
+  describe "a manifest made for something else" do
+    @surfaces ~w(web json json_ld llm)
+
+    # What a database writer can do without a key: another row's body and
+    # manifest, both as they are.
+    defp copy!({from, from_surface}, {to, to_surface}) do
+      KilnCMS.Repo.query!(
+        """
+        UPDATE published_artifacts a
+        SET body = b.body, manifest = b.manifest, manifest_key_ids = b.manifest_key_ids
+        FROM published_artifacts b, pages p, pages q
+        WHERE a.document_id = p.id AND p.slug = $1 AND p.locale = $2 AND a.surface = $3
+          AND b.document_id = q.id AND q.slug = $4 AND q.locale = $5 AND b.surface = $6
+        """,
+        [to.slug, to.locale, to_surface, from.slug, from.locale, from_surface]
+      )
+      |> then(&assert &1.num_rows == 1)
+
+      KilnCMS.Firing.Cache.clear()
+    end
+
+    # The manifests as 1.19.0 made them: signed, and naming no id or locale.
+    defp as_1_19!(page) do
+      for surface <- @surfaces do
+        where =
+          "FROM pages p WHERE a.document_id = p.id AND p.slug = $1 AND p.locale = $2 " <>
+            "AND a.surface = $3"
+
+        args = [page.slug, page.locale, surface]
+
+        %{rows: [[manifest]]} =
+          KilnCMS.Repo.query!(
+            "SELECT a.manifest FROM published_artifacts a, pages p " <>
+              String.replace_prefix(where, "FROM pages p ", ""),
+            args
+          )
+
+        unsigned =
+          manifest
+          |> Map.delete("signature")
+          |> Map.update!("artifact", &Map.drop(&1, ["id", "locale"]))
+
+        {:ok, value} =
+          unsigned |> KilnCMS.Provenance.Canonical.encode() |> KilnCMS.Provenance.Signer.sign()
+
+        signature = %{manifest["signature"] | "value" => value}
+
+        KilnCMS.Repo.query!(
+          "UPDATE published_artifacts a SET manifest = $4 " <> where,
+          args ++ [Map.put(unsigned, "signature", signature)]
+        )
+      end
+
+      KilnCMS.Firing.Cache.clear()
+      page
+    end
+
+    defp page(attrs \\ %{}) do
+      %{slug: published_page(attrs), locale: attrs[:locale] || KilnCMS.I18n.default_locale()}
+    end
+
+    defp verdict(conn, page, surface) do
+      query = "?surface=#{surface}&locale=#{page.locale}"
+
+      short =
+        conn |> get("/api/provenance/page/#{page.slug}/verify#{query}") |> json_response(200)
+
+      body = conn |> get("/api/provenance/verify/page/#{page.slug}#{query}") |> json_response(200)
+
+      assert short["verified"] == (body["status"] == "verified")
+      for field <- ["unaltered", "authentic"], do: assert(short[field] == body[field])
+      {body["status"], body["reason"], body["unaltered"]}
+    end
+
+    @verified {"verified", nil, true}
+    @other {"unverifiable", "other_document", nil}
+
+    test "names the document it is for", %{conn: conn} do
+      page = page()
+      row = KilnCMS.Repo.get_by!(KilnCMS.CMS.Page, slug: page.slug)
+      manifest = conn |> get("/api/provenance/page/#{page.slug}") |> json_response(200)
+      assert %{"id" => id, "locale" => locale} = manifest["artifact"]
+      assert {id, locale} == {row.id, row.locale}
+    end
+
+    test "copied from another page is not verified, on any surface", %{conn: conn} do
+      {one, two} = {page(), page()}
+
+      for surface <- @surfaces do
+        assert verdict(conn, two, surface) == @verified
+        copy!({one, surface}, {two, surface})
+        assert verdict(conn, two, surface) == @other
+        assert verdict(conn, one, surface) == @verified
+      end
+    end
+
+    test "copied from the same page in another language is not verified", %{conn: conn} do
+      one = page()
+      two = page(%{slug: one.slug, locale: "fr"})
+      assert verdict(conn, two, "web") == @verified
+      copy!({one, "web"}, {two, "web"})
+      assert verdict(conn, two, "web") == @other
+    end
+
+    test "copied from another surface of the page is not verified", %{conn: conn} do
+      page = page()
+      copy!({page, "json"}, {page, "web"})
+      assert verdict(conn, page, "web") == @other
+    end
+
+    test "from before manifests named an id goes by its slug and type", %{conn: conn} do
+      {one, two} = {as_1_19!(page()), as_1_19!(page())}
+      for surface <- @surfaces, do: assert(verdict(conn, one, surface) == @verified)
+
+      for surface <- @surfaces do
+        copy!({one, surface}, {two, surface})
+        assert verdict(conn, two, surface) == @other
+      end
+
+      # Same slug and type in another language: only the JSON body, which carries the
+      # document's id, tells such old ones apart.
+      three = as_1_19!(page(%{slug: one.slug, locale: "fr"}))
+      copy!({one, "json"}, {three, "json"})
+      assert verdict(conn, three, "json") == @other
+
+      # What docs/provenance.md says about the others.
+      copy!({one, "web"}, {three, "web"})
+      assert verdict(conn, three, "web") == @verified
+    end
+
+    # The document's own row moved to another address, its artifacts left as they are.
+    test "is not verified at another address until it is fired there", %{conn: conn} do
+      for {column, value} <- [{"slug", "moved"}, {"locale", "fr"}] do
+        page = page()
+        value = if column == "slug", do: "moved-#{page.slug}", else: value
+        row = KilnCMS.Repo.get_by!(KilnCMS.CMS.Page, slug: page.slug)
+        KilnCMS.Repo.query!("UPDATE pages SET #{column} = $1 WHERE slug = $2", [value, page.slug])
+        moved = Map.put(page, String.to_existing_atom(column), value)
+        for surface <- @surfaces, do: assert(verdict(conn, moved, surface) == @other)
+
+        {:ok, 1} =
+          KilnCMS.Firing.refire("page", [row.id],
+            actor: KilnCMS.SystemActor.new(:overlay),
+            tenant: KilnCMS.Accounts.default_org_id()
+          )
+
+        KilnCMS.DataCase.drain_oban()
+        for surface <- @surfaces, do: assert(verdict(conn, moved, surface) == @verified)
+      end
+    end
+
+    test "whose type name is unknown is not cached", %{conn: conn} do
+      page = page()
+      row = KilnCMS.Repo.get_by!(KilnCMS.CMS.Page, slug: page.slug)
+
+      {:ok, artifact} =
+        KilnCMS.Firing.get_artifact(:page, row.id, :web, authorize?: false, tenant: row.org_id)
+
+      entry =
+        struct(
+          KilnCMS.CMS.Entry,
+          Map.merge(Map.take(row, [:id, :slug, :locale, :org_id]), %{
+            type_definition_id: Ash.UUID.generate()
+          })
+        )
+
+      {:ok, nameless} = KilnCMS.Provenance.manifest_for(artifact, entry)
+
+      KilnCMS.Repo.query!(
+        "UPDATE published_artifacts SET manifest = $1 WHERE document_id = $2 AND surface = 'web'",
+        [nameless, Ecto.UUID.dump!(row.id)]
+      )
+
+      KilnCMS.Firing.Cache.clear()
+
+      conn = get(conn, "/api/provenance/verify/page/#{page.slug}?surface=web")
+      assert %{"status" => "unverifiable", "reason" => nil} = json_response(conn, 200)
+      assert get_resp_header(conn, "cache-control") == ["no-store"]
+    end
+
+    test "for a document of another type with the same id is not verified" do
+      slug = page().slug
+      row = KilnCMS.Repo.get_by!(KilnCMS.CMS.Page, slug: slug)
+
+      {:ok, artifact} =
+        KilnCMS.Firing.get_artifact(:page, row.id, :web, authorize?: false, tenant: row.org_id)
+
+      post = struct(KilnCMS.CMS.Post, Map.take(row, [:id, :slug, :locale, :org_id]))
+      assert {:verified, _} = KilnCMS.Provenance.verdict(artifact, row)
+
+      assert {:unverifiable, %{"reason" => "other_document"}} =
+               KilnCMS.Provenance.verdict(artifact, post)
+
+      # A dynamic type whose name can't be read says nothing either way.
+      entry =
+        struct(
+          KilnCMS.CMS.Entry,
+          Map.merge(Map.take(row, [:id, :slug, :locale, :org_id]), %{
+            type_definition_id: Ash.UUID.generate()
+          })
+        )
+
+      assert {:unverifiable, %{"reason" => nil}} = KilnCMS.Provenance.verdict(artifact, entry)
+
+      # Nor does a manifest made while it couldn't, not even to itself.
+      {:ok, nameless} = KilnCMS.Provenance.manifest_for(artifact, entry)
+      assert nameless["artifact"]["type"] == "entry"
+      artifact = %{artifact | manifest: nameless}
+
+      for document <- [entry, row] do
+        assert {:unverifiable, %{"reason" => nil}} =
+                 KilnCMS.Provenance.verdict(artifact, document)
+      end
+    end
+
+    test "that was changed as well is tampered", %{conn: conn} do
+      {one, two} = {page(), page()}
+      copy!({one, "json"}, {two, "json"})
+      artifact = "body = jsonb_set(a.body, '{title}', '\"Forged\"')"
+      artifact_sql!(artifact, two.slug)
+      assert {"tampered", nil, false} = verdict(conn, two, "json")
     end
   end
 

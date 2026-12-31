@@ -685,7 +685,7 @@ defmodule KilnCMSWeb.CoreComponents do
             <a
               href={"#" <> anchor}
               class={[
-                "block rounded-full border border-base-content/15 px-2.5 py-0.5 text-sm text-base-content/70",
+                "block rounded-full border border-base-content/15 px-2.5 py-0.5 text-sm text-base-content/70 pointer-coarse:py-2.5",
                 "transition-colors hover:bg-base-200 hover:text-base-content",
                 "lg:-ml-px lg:rounded-none lg:border-0 lg:border-l-2 lg:border-transparent lg:px-3 lg:py-1",
                 "lg:hover:border-base-content/30 lg:hover:bg-transparent"

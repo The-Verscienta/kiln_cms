@@ -1351,7 +1351,7 @@ defmodule KilnCMSWeb.WebhookLive do
 
         <section class="space-y-4">
           <h2 class="text-lg font-medium">{gettext("Recent deliveries")}</h2>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext(
               "Every delivery attempt is recorded; failures retry with backoff, and %{count} exhausted deliveries in a row disable an endpoint. History is kept for %{days} days.",
               count: Webhooks.auto_disable_after(),

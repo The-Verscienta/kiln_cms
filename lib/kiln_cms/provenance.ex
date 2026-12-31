@@ -184,6 +184,33 @@ defmodule KilnCMS.Provenance do
     :ok
   end
 
+  @doc false
+  # For `KilnCMS.Keys`, which refuses the key.
+  def warn_mail_key_once(reason) do
+    unless :persistent_term.get({__MODULE__, :mail_key_logged}, false) do
+      :persistent_term.put({__MODULE__, :mail_key_logged}, true)
+
+      Logger.warning(
+        "Provenance: content is set to be signed with the mail key, and it is refused: " <>
+          Keys.describe_error(reason) <>
+          ". New fires are served unsigned, and what the key signed can't be verified. See " <>
+          "\"If Kiln refuses the mail key\" in docs/direct-email-delivery.md."
+      )
+    end
+
+    :ok
+  end
+
+  @doc false
+  # Read first: erasing a term that is there costs every process a scan, and this
+  # runs at each signature.
+  def forget_mail_key_logged do
+    if :persistent_term.get({__MODULE__, :mail_key_logged}, false),
+      do: :persistent_term.erase({__MODULE__, :mail_key_logged})
+
+    :ok
+  end
+
   # The console strip (`KilnCMSWeb.OverviewLive`) says the same, translated.
   defp undecryptable_recovery do
     "Set PREVIOUS_SECRET_KEY_BASE to the old secret and run mix kiln.vault.reencrypt, " <>
@@ -204,6 +231,7 @@ defmodule KilnCMS.Provenance do
     :persistent_term.erase(@rsa_alone_logged)
     :persistent_term.erase({__MODULE__, :undecryptable_logged})
     :persistent_term.erase({__MODULE__, :unverified_logged})
+    :persistent_term.erase({__MODULE__, :mail_key_logged})
     :persistent_term.erase({__MODULE__, :stored_key})
   end
 
@@ -219,13 +247,20 @@ defmodule KilnCMS.Provenance do
   nothing signs until a new key is mounted; `:undecryptable` when nothing is
   mounted and the generated key is stored but no configured
   `SECRET_KEY_BASE` opens it (#3699); `:unverified` when it opens and is not
-  known to be Kiln's (`KilnCMS.Provenance.StoredRsaKey`); or `:missing` when no key resolves, or the
-  one that does can't sign.
+  known to be Kiln's (`KilnCMS.Provenance.StoredRsaKey`); `:unconfirmed_mail_key` when the
+  mail key is to sign (`signing_key: :dkim`) and isn't confirmed or can't be decrypted
+  (`KilnCMS.Mail.KeySource`);
+  or `:missing` when no key resolves, or the one that does can't sign.
   Generating a key only helps when it is `:missing`: the generated key's row
   is a singleton and is never replaced.
   """
   @spec key_status() ::
-          :available | {:revoked, String.t()} | :undecryptable | :unverified | :missing
+          :available
+          | {:revoked, String.t()}
+          | :undecryptable
+          | :unverified
+          | :unconfirmed_mail_key
+          | :missing
   def key_status do
     # The key as it would sign, so one that loads and can't is not `:available`.
     case Signer.signing_key() do
@@ -239,6 +274,11 @@ defmodule KilnCMS.Provenance do
       # be read is that file's problem.
       {:error, :unverified_stored_key} ->
         :unverified
+
+      # `signing_key: :dkim`. The other sources never answer these two, and the Mail
+      # page tells them apart.
+      {:error, reason} when reason in [:unconfirmed_mail_key, :decrypt_failed] ->
+        :unconfirmed_mail_key
 
       {:error, _none} ->
         if stored_key() == {:error, :decrypt_failed}, do: :undecryptable, else: :missing
@@ -257,7 +297,8 @@ defmodule KilnCMS.Provenance do
   the fix is a mounted key, not a generated one. `{:error,
   :stored_key_undecryptable}` when the generated key is stored but cannot be
   decrypted (#3699), and `{:error, :unverified_stored_key}` when it is refused: a
-  second row would only fail on the singleton identity.
+  second row would only fail on the singleton identity. `{:error, :unconfirmed_mail_key}`
+  when the mail key is to sign and isn't confirmed: a generated key would not be used.
   """
   @spec ensure_key(term()) :: {:ok, :exists | :generated} | {:error, term()}
   def ensure_key(actor) do
@@ -282,10 +323,8 @@ defmodule KilnCMS.Provenance do
   defp ensure_rsa_key(actor) do
     case enabled?() && key_status() do
       :missing ->
-        case KilnCMS.Firing.generate_provenance_key(actor: actor) do
-          {:ok, _settings} -> {:ok, :generated}
-          {:error, error} -> {:error, error}
-        end
+        with {:ok, _settings} <- KilnCMS.Firing.generate_provenance_key(actor: actor),
+             do: {:ok, :generated}
 
       {:revoked, key_id} ->
         {:error, {:revoked_key_id, key_id}}
@@ -295,6 +334,9 @@ defmodule KilnCMS.Provenance do
 
       :unverified ->
         {:error, :unverified_stored_key}
+
+      :unconfirmed_mail_key ->
+        {:error, :unconfirmed_mail_key}
 
       _off_or_available ->
         {:ok, :exists}
@@ -364,8 +406,15 @@ defmodule KilnCMS.Provenance do
       result is `%{"reason" => reason, "signatures" => signatures}`, the reason
       being `"unknown_key"`, `"revoked_key"`, `"signature_required"`,
       `"signature_not_checked"`, or `nil` when a key could not be read.
+
+  With only the artifact, it can't say what the manifest was made for: one copied
+  from another page is `:verified` here. To answer for a document, ask `verdict/2`.
   """
-  @spec verdict(%{manifest: map() | nil, body: map()}) ::
+  @spec verdict(%{
+          required(:manifest) => map() | nil,
+          required(:body) => map(),
+          optional(atom()) => term()
+        }) ::
           {:verified | :tampered | :unsigned | :unverifiable, map() | nil}
   def verdict(%{manifest: nil}), do: {:unsigned, nil}
 
@@ -379,6 +428,68 @@ defmodule KilnCMS.Provenance do
 
       {:error, reason, signatures} ->
         {:unverifiable, %{"reason" => reason_code(reason), "signatures" => signatures}}
+    end
+  end
+
+  @doc """
+  `verdict/1` for the artifact served as `document`: a manifest that verifies and was
+  made for something else is `:unverifiable` with the reason `"other_document"`.
+
+  The surface, type, slug, id and language it names all have to be the document's. One
+  made by 1.19.0 or earlier names no id or language; the id its `:json` body carries is
+  compared instead. Not `:tampered`, because a slug changed a moment ago looks the same
+  until the document has been fired again.
+  """
+  @spec verdict(
+          %{
+            required(:manifest) => map() | nil,
+            required(:body) => map(),
+            required(:surface) => atom(),
+            optional(atom()) => term()
+          },
+          struct()
+        ) ::
+          {:verified | :tampered | :unsigned | :unverifiable, map() | nil}
+  def verdict(artifact, document) do
+    with {:verified, result} <- verdict(artifact) do
+      artifact |> made_for(document) |> subject_verdict(result)
+    end
+  end
+
+  defp subject_verdict(:this, result), do: {:verified, result}
+  defp subject_verdict(:another, result), do: not_its_own("other_document", result)
+  defp subject_verdict(:unknown, result), do: not_its_own(nil, result)
+
+  defp not_its_own(reason, result),
+    do: {:unverifiable, %{"reason" => reason, "signatures" => result["signatures"]}}
+
+  defp made_for(%{manifest: %{"artifact" => %{} = named}} = artifact, document) do
+    same? =
+      named["surface"] == to_string(artifact.surface) and named["slug"] == document.slug and
+        same_document?(named, artifact, document)
+
+    if same?, do: same_type(named["type"], document), else: :another
+  end
+
+  defp made_for(_artifact, _document), do: :another
+
+  defp same_document?(%{"id" => id} = named, _artifact, document),
+    do: id == document.id and named["locale"] == document.locale
+
+  defp same_document?(_made_before_ids, %{surface: :json, body: body}, document),
+    do: body["id"] == document.id
+
+  defp same_document?(_made_before_ids, _artifact, _document), do: true
+
+  # `Engine.public_type/1` answers "entry" when it can't read a dynamic type's name. That
+  # is no type's name, so it proves nothing on either side, also not when both say it.
+  defp same_type("entry", _document), do: :unknown
+
+  defp same_type(type, document) do
+    case Engine.public_type(document) do
+      "entry" -> :unknown
+      ^type -> :this
+      _another -> :another
     end
   end
 
@@ -527,6 +638,10 @@ defmodule KilnCMS.Provenance do
     unsigned = %{
       "kiln_provenance" => @manifest_version,
       "artifact" => %{
+        # Which document this is. The type and slug alone name one in each language
+        # and on each site, and one key signs for them all.
+        "id" => Map.get(document, :id),
+        "locale" => Map.get(document, :locale),
         "type" => Engine.public_type(document),
         "slug" => Map.get(document, :slug),
         "surface" => surface,

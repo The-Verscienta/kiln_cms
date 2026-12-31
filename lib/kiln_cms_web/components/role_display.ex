@@ -201,7 +201,7 @@ defmodule KilnCMSWeb.RoleDisplay do
             {access_label(@access)}
           </.badge>
         </span>
-        <span :if={@note != []} class="text-xs text-base-content/60">{render_slot(@note)}</span>
+        <span :if={@note != []} class="text-xs text-base-content/70">{render_slot(@note)}</span>
       </p>
       <p :if={@grant_text} id={"#{@id}-grant"} class="text-xs text-warning-ink">
         {@grant_text}

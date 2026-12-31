@@ -166,6 +166,12 @@ defmodule KilnCMSWeb.OverviewLive do
            )
          )}
 
+      {:error, :unconfirmed_mail_key} ->
+        {:noreply,
+         socket
+         |> assign_provenance_warning()
+         |> put_flash(:error, KilnCMSWeb.ContentSigningPhrases.mail_key_unconfirmed())}
+
       # The button is not rendered for a revoked key; an event that arrives
       # anyway is declined before anything is written.
       {:error, {:revoked_key_id, _key_id}} ->
@@ -409,7 +415,7 @@ defmodule KilnCMSWeb.OverviewLive do
       </span>
       <div class="min-w-0">
         <p>{render_slot(@title)}</p>
-        <p class="text-xs text-base-content/60">{render_slot(@inner_block)}</p>
+        <p class="text-xs text-base-content/70">{render_slot(@inner_block)}</p>
       </div>
     </li>
     """
@@ -433,7 +439,7 @@ defmodule KilnCMSWeb.OverviewLive do
           <%!-- A status line, not a tagline: what the site holds right now, in
                 numbers every reader of this page may see (content the actor
                 can read, and the media library — never the admin-only tiles). --%>
-          <p id="overview-summary" class="text-sm text-base-content/60">
+          <p id="overview-summary" class="text-sm text-base-content/70">
             {summary_line(@by_state, @total, @media_count)}
           </p>
         </div>
@@ -452,7 +458,7 @@ defmodule KilnCMSWeb.OverviewLive do
             <h2 id="overview-publishing-choice-heading" class="text-sm font-semibold">
               {gettext("How do you publish?")}
             </h2>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext(
                 "Right now editors submit their work for review and only an admin can publish. Pick what fits this site."
               )}
@@ -481,7 +487,7 @@ defmodule KilnCMSWeb.OverviewLive do
           <%!-- Team is a platform-admin screen, so an admin of one site is
                 told who can change it rather than linked to a page that turns
                 them away. --%>
-          <p :if={@platform_admin?} class="text-xs text-base-content/60">
+          <p :if={@platform_admin?} class="text-xs text-base-content/70">
             {gettext("Either way, you can change it later on the Team page.")}
             <.link
               id="overview-publishing-team-link"
@@ -491,7 +497,7 @@ defmodule KilnCMSWeb.OverviewLive do
               {gettext("Open Team")} <span aria-hidden="true">→</span>
             </.link>
           </p>
-          <p :if={!@platform_admin?} class="text-xs text-base-content/60">
+          <p :if={!@platform_admin?} class="text-xs text-base-content/70">
             {gettext("Either way, a platform admin can change it later on the Team page.")}
           </p>
         </section>
@@ -534,7 +540,7 @@ defmodule KilnCMSWeb.OverviewLive do
           id="overview-backup-setup"
           tone_class="border-base-content/20 bg-base-200/40"
           icon="hero-information-circle"
-          icon_class="text-base-content/60"
+          icon_class="text-base-content/70"
         >
           <span class="block text-sm font-medium">
             {gettext("Backups aren't set up yet — turn them on before you go live.")}
@@ -657,7 +663,16 @@ defmodule KilnCMSWeb.OverviewLive do
               )}
             </span>
           <% end %>
-          <%= if not @provenance_undecryptable? and not @provenance_unverified? do %>
+          <%= if @provenance_mail_key? do %>
+            <span class="block text-sm font-medium">
+              {gettext("Published content is served unsigned: the mail signing key is refused.")}
+            </span>
+            <span id="overview-provenance-mail-key" class="block text-xs text-base-content/70">
+              {KilnCMSWeb.ContentSigningPhrases.mail_key_unconfirmed()}
+            </span>
+          <% end %>
+          <%= if not @provenance_undecryptable? and not @provenance_unverified? and
+                not @provenance_mail_key? do %>
             <span class="block text-sm font-medium">
               {gettext("Published content is served unsigned: there is no provenance signing key.")}
             </span>
@@ -671,7 +686,7 @@ defmodule KilnCMSWeb.OverviewLive do
             <button
               :if={
                 is_nil(@origin_refusal) and not @provenance_undecryptable? and
-                  not @provenance_unverified?
+                  not @provenance_unverified? and not @provenance_mail_key?
               }
               type="button"
               id="overview-provenance-generate"
@@ -824,7 +839,7 @@ defmodule KilnCMSWeb.OverviewLive do
             <h2 id="overview-getting-started-heading" class="text-sm font-semibold">
               {gettext("Get your site live")}
             </h2>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext("Nothing is published yet. Four steps put your home page on the web.")}
             </p>
           </div>
@@ -900,14 +915,14 @@ defmodule KilnCMSWeb.OverviewLive do
             id="overview-center"
             class="card card-pad flex flex-col gap-2 border-primary/30 bg-primary/5 lg:col-start-2 lg:row-start-2"
           >
-            <div class="text-base-content/50">
+            <div class="text-base-content/70">
               <.icon name="hero-document-text" class="h-3.5 w-3.5" />
             </div>
             <p class="text-xs font-medium uppercase tracking-wide text-base-content/70">
               {gettext("Content")}
             </p>
             <p id="overview-total" class="text-3xl font-semibold tabular-nums">{@total}</p>
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/70">
               {gettext("%{published} published · %{in_review} in review · %{draft} drafts",
                 published: Map.get(@by_state, :published, 0),
                 in_review: Map.get(@by_state, :in_review, 0),
@@ -941,7 +956,7 @@ defmodule KilnCMSWeb.OverviewLive do
               <%!-- No link: an unresolved thread is reached through the block
                     it annotates, and there is no list of threads to send
                     anyone to. The number is the signal. --%>
-              <li :if={@unresolved_threads > 0} class="text-base-content/60">
+              <li :if={@unresolved_threads > 0} class="text-base-content/70">
                 {ngettext(
                   "%{count} block with an unresolved discussion",
                   "%{count} blocks with unresolved discussions",
@@ -999,7 +1014,7 @@ defmodule KilnCMSWeb.OverviewLive do
                     @stale == 0 and @upcoming == 0 and
                     (is_nil(@webhooks) or @webhooks.failed_24h == 0)
                 }
-                class="text-base-content/50"
+                class="text-base-content/70"
               >
                 {gettext("All quiet.")}
               </li>
@@ -1063,7 +1078,7 @@ defmodule KilnCMSWeb.OverviewLive do
   defp tile(assigns) do
     ~H"""
     <div id={"overview-#{@tile.key}"} class={["card card-pad flex flex-col gap-2", @tile.pos]}>
-      <div class="text-base-content/50">
+      <div class="text-base-content/70">
         <.icon name={@tile.icon} class="h-3.5 w-3.5" />
       </div>
       <p class="text-xs font-medium uppercase tracking-wide text-base-content/70">{@tile.title}</p>
@@ -1072,12 +1087,12 @@ defmodule KilnCMSWeb.OverviewLive do
           <%!-- An admin-only feature seen by an editor (#1825): say what it
                 is and who runs it, rather than a bare "—" under an icon. --%>
           <p class="text-sm text-base-content/80">{@tile.description}</p>
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             {gettext("Admins manage this. Ask one if you need a change.")}
           </p>
         <% tile_state(@tile) == :empty -> %>
           <p class="text-sm font-medium">{@tile.empty}</p>
-          <p class="text-xs text-base-content/60">{@tile.description}</p>
+          <p class="text-xs text-base-content/70">{@tile.description}</p>
           <.link
             navigate={@tile.path}
             class="mt-auto pt-1 text-xs font-medium text-primary-ink hover:underline"
@@ -1087,12 +1102,12 @@ defmodule KilnCMSWeb.OverviewLive do
         <% true -> %>
           <%!-- One line on purpose: the tests match the number as `>N<`. --%>
           <p :if={number?(@tile)} class="text-3xl font-semibold tabular-nums">{@tile.value || "—"}</p>
-          <p :if={@tile.subtitle} class="text-xs text-base-content/60">{@tile.subtitle}</p>
+          <p :if={@tile.subtitle} class="text-xs text-base-content/70">{@tile.subtitle}</p>
           <p
             :if={@tile[:description]}
             class={[
               if(@tile.value,
-                do: "text-xs text-base-content/60",
+                do: "text-xs text-base-content/70",
                 else: "text-sm text-base-content/80"
               )
             ]}
@@ -1375,9 +1390,13 @@ defmodule KilnCMSWeb.OverviewLive do
       end
 
     socket
-    |> assign(:provenance_unsigned?, status in [:missing, :undecryptable, :unverified])
+    |> assign(
+      :provenance_unsigned?,
+      status in [:missing, :undecryptable, :unverified, :unconfirmed_mail_key]
+    )
     |> assign(:provenance_undecryptable?, status == :undecryptable)
     |> assign(:provenance_unverified?, status == :unverified)
+    |> assign(:provenance_mail_key?, status == :unconfirmed_mail_key)
     |> assign(:provenance_revoked_key, revoked_key)
     |> assign(
       :provenance_both_advice,

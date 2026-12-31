@@ -507,7 +507,7 @@ defmodule KilnCMSWeb.SiteMailLive do
 
           <div id="site-mail-recent-failures" class="space-y-2 scroll-mt-24">
             <h3 class="text-sm font-medium text-base-content/80">{gettext("Recent failures")}</h3>
-            <p :if={@failures == []} class="text-sm text-base-content/60">
+            <p :if={@failures == []} class="text-sm text-base-content/70">
               {gettext("No recent delivery failures.")}
             </p>
             <ul :if={@failures != []} id="site-mail-failures" class="space-y-2">
@@ -526,11 +526,11 @@ defmodule KilnCMSWeb.SiteMailLive do
                     {failure_label(failure)}
                   </span>
                   <code class="font-medium">{failure.domain}</code>
-                  <span :if={failure.at} class="ml-auto text-xs text-base-content/50">
+                  <span :if={failure.at} class="ml-auto text-xs text-base-content/70">
                     {Calendar.strftime(failure.at, "%Y-%m-%d %H:%M UTC")}
                   </span>
                 </div>
-                <code :if={failure.reason} class="mt-1 block break-all text-xs text-base-content/60">
+                <code :if={failure.reason} class="mt-1 block break-all text-xs text-base-content/70">
                   {failure.reason}
                 </code>
               </li>
@@ -541,12 +541,12 @@ defmodule KilnCMSWeb.SiteMailLive do
             <h3 class="text-sm font-medium text-base-content/80">
               {gettext("Suppressed addresses")}
             </h3>
-            <p class="text-xs text-base-content/50">
+            <p class="text-xs text-base-content/70">
               {gettext(
                 "This site's relay said these addresses don't exist, so this site's mail skips them. It stops only this site's mail: other sites, and sign-in and password-reset mail, still reach them. Remove one to let this site mail it again."
               )}
             </p>
-            <p :if={@suppressed == []} class="text-sm text-base-content/60">
+            <p :if={@suppressed == []} class="text-sm text-base-content/70">
               {gettext("No suppressed addresses.")}
             </p>
             <ul :if={@suppressed != []} id="site-mail-suppressed" class="space-y-2">
@@ -556,7 +556,7 @@ defmodule KilnCMSWeb.SiteMailLive do
                 class="flex flex-wrap items-center gap-2 rounded border border-base-content/10 p-3 text-sm"
               >
                 <code class="font-medium">{entry.email}</code>
-                <span :if={entry.last_failure_at} class="text-xs text-base-content/50">
+                <span :if={entry.last_failure_at} class="text-xs text-base-content/70">
                   {gettext("since")} {Calendar.strftime(entry.last_failure_at, "%Y-%m-%d")}
                 </span>
                 <.button

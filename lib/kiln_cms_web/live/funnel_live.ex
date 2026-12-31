@@ -143,12 +143,12 @@ defmodule KilnCMSWeb.FunnelLive do
                 class="min-w-0 flex-1 text-left hover:underline"
               >
                 <span class="font-medium">{funnel.name}</span>
-                <code class="ml-2 text-xs text-base-content/60">{funnel.slug}</code>
+                <code class="ml-2 text-xs text-base-content/70">{funnel.slug}</code>
               </.link>
               <span :if={!funnel.active} class="rounded bg-base-200 px-1.5 py-0.5 text-xs">
                 {gettext("Inactive")}
               </span>
-              <span class="text-xs text-base-content/60">
+              <span class="text-xs text-base-content/70">
                 {gettext("%{count} steps", count: length(funnel.steps))}
               </span>
               <button

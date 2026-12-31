@@ -135,7 +135,7 @@ defmodule KilnCMSWeb.LinkReportLive do
             "Turning this on makes the server request every third-party URL your published content links to, on a schedule. Requests are paced per domain and identify themselves as Kiln. Nothing here has been checked until you switch it on."
           )}
         </p>
-        <p :if={not @admin?} class="mt-3 text-sm text-base-content/60">
+        <p :if={not @admin?} class="mt-3 text-sm text-base-content/70">
           {gettext("An administrator can switch it on.")}
         </p>
         <.button
@@ -203,7 +203,7 @@ defmodule KilnCMSWeb.LinkReportLive do
                 >
                   {entry.url}
                 </a>
-                <p class="mt-1 text-xs text-base-content/60">
+                <p class="mt-1 text-xs text-base-content/70">
                   <span :if={entry.reason}>{entry.reason}</span>
                   <span :if={entry.first_failed_at}>
                     · {gettext("failing since %{at}", at: when_str(entry.first_failed_at))}
@@ -226,8 +226,8 @@ defmodule KilnCMSWeb.LinkReportLive do
                 <.link navigate={editor_path(document)} class="underline">
                   {document.title || gettext("(untitled)")}
                 </.link>
-                <span class="text-xs text-base-content/50">{document.type}</span>
-                <span :if={document.block_index} class="text-xs text-base-content/50">
+                <span class="text-xs text-base-content/70">{document.type}</span>
+                <span :if={document.block_index} class="text-xs text-base-content/70">
                   {gettext("block %{index}", index: document.block_index + 1)}
                 </span>
               </li>
@@ -235,7 +235,7 @@ defmodule KilnCMSWeb.LinkReportLive do
           </li>
         </ul>
 
-        <p class="text-xs text-base-content/50">
+        <p class="text-xs text-base-content/70">
           {gettext(
             "A link is only listed after it fails %{count} checks in a row, so a brief outage at a busy host never reaches this page.",
             count: CheckWorker.failures_before_broken()
