@@ -258,8 +258,21 @@ mix kiln.export.content --out content.json
 mix kiln.export.content --type post --state published --out published-posts.json
 ```
 
-With no `--state`, the export holds **every** record: draft, in review,
-published and archived. Name one or more `--state`s to narrow it; an unknown
+With no `--state`, the export holds every draft, in-review, published and
+archived record. A record in a state this release of Kiln doesn't know is left
+out. That happens only after Kiln was rolled back from a newer release that added
+the state. The task then prints a warning on stderr with the count per type, and
+the JSON header carries the same counts:
+
+```json
+"kiln_export": { "version": 1, "left_out_unknown_state": { "page": 2 } }
+```
+
+The key is there only when something was left out, and the importer ignores it. A
+CSV has no header, so for CSV the warning is the only notice. To export those
+records, run the export on the newer release.
+
+Name one or more `--state`s to narrow it; an unknown
 `--state` is refused rather than exporting nothing.
 
 **Each record imports in the state it was exported in.** Published records go

@@ -14,6 +14,7 @@ defmodule KilnCMS.CMS.UnknownStateAndAudienceTest do
   alias KilnCMS.Accounts.OrgMembership
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Audiences
+  alias KilnCMS.GuardedPage
   alias KilnCMS.NewerReleaseRows
   alias KilnCMS.Types.UnknownAtom
 
@@ -222,6 +223,73 @@ defmodule KilnCMS.CMS.UnknownStateAndAudienceTest do
       end
     end
 
+    # An atomic write has no loaded record to look at, so the guard is in the
+    # statement (#4084). `to_draft` sets a state this release knows, and must
+    # not pass by doing so; the struct claims one, as a stale one would.
+    test "the guard's atomic form reads the stored column", ctx do
+      known = CMS.create_page!(%{title: "Known", slug: "usa-#{uniq()}"}, actor: ctx.admin)
+      known = Ash.Seed.update!(known, %{state: :archived})
+      before = NewerReleaseRows.stored_row("pages", ctx.page.id)
+      only = fn page -> Ash.Query.do_filter(GuardedPage, id: page.id) end
+      atomic = [strategy: :atomic, return_errors?: true]
+
+      assert %{status: :error, errors: [error | _]} =
+               Ash.bulk_update(only.(ctx.page), :to_draft, %{title: "Moved"}, atomic)
+
+      assert Exception.message(error) =~ "this release of Kiln does not know"
+      assert %{status: :error} = Ash.bulk_destroy(only.(ctx.page), :destroy, %{}, atomic)
+
+      stale = struct(GuardedPage, id: ctx.page.id, title: "Held", state: :draft)
+      stale = put_in(stale.__meta__.state, :loaded)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               stale |> Ash.Changeset.for_update(:to_draft, %{title: "Moved"}) |> Ash.update()
+
+      assert NewerReleaseRows.stored_row("pages", ctx.page.id) == before
+
+      assert %{status: :success} =
+               Ash.bulk_update(only.(known), :to_draft, %{title: "Moved"}, atomic)
+
+      assert %{"state" => "draft", "title" => "Moved"} =
+               NewerReleaseRows.stored_row("pages", known.id)
+    end
+
+    # What keeps the above from changing how a content write runs: an action
+    # that is not wholly atomic takes the path that loads the record.
+    test "no guarded content action runs as one atomic statement", _ctx do
+      for resource <- [CMS.Page, CMS.Post, CMS.Entry],
+          %{type: type, name: name} <- Ash.Resource.Info.actions(resource),
+          type in [:update, :destroy],
+          name not in CMS.Content.unknown_state_writes() do
+        assert {:not_atomic, _reason} =
+                 Ash.Changeset.fully_atomic_changeset(resource, name, %{}, authorize?: false),
+               "#{inspect(resource)}.#{name}"
+      end
+    end
+
+    test "a bulk update and a bulk delete refuse it, and say why", ctx do
+      query = Ash.Query.do_filter(CMS.Page, id: ctx.page.id)
+
+      opts = [
+        authorize?: false,
+        strategy: [:atomic, :atomic_batches, :stream],
+        return_errors?: true
+      ]
+
+      for result <- [
+            Ash.bulk_update(query, :update, %{title: "Edited"}, opts),
+            Ash.bulk_destroy(query, :destroy, %{}, opts)
+          ] do
+        assert %{status: :error, errors: [error | _]} = result
+        assert Exception.message(error) =~ "this release of Kiln does not know"
+      end
+
+      row = NewerReleaseRows.stored_row("pages", ctx.page.id)
+      assert row["title"] == "Held"
+      assert row["state"] == unknown()
+      assert row["archived_at"] == nil
+    end
+
     test "it can't be trashed, restored or purged by a person", ctx do
       assert {:error, _} = CMS.destroy_page(ctx.page, actor: ctx.admin)
       assert {:error, _} = CMS.purge_page(ctx.page, actor: ctx.admin)
@@ -391,6 +459,31 @@ defmodule KilnCMS.CMS.UnknownStateAndAudienceTest do
 
         assert %{"data" => []} =
                  build_conn() |> json_api(page) |> response(200) |> Jason.decode!()
+      end
+    end
+
+    defp graphql(conn, query) do
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/gql", Jason.encode!(%{query: query}))
+      |> response(200)
+      |> Jason.decode!()
+    end
+
+    # #4084. A list, since the by-slug query answers published records only.
+    test "GraphQL answers the stored text to staff, and nothing to a visitor", ctx do
+      for column <- ["state", "audience"] do
+        page = published!(ctx.admin, column)
+        query = ~s|{ searchPages(query: "Held") { id state audience } }|
+
+        assert %{"data" => %{"searchPages" => rows}} =
+                 body = ctx.key |> authed() |> graphql(query)
+
+        refute body["errors"], inspect(body)
+        assert Enum.find(rows, &(&1["id"] == page.id))[column] == unknown(), inspect(body)
+
+        visitor = graphql(build_conn(), query)
+        refute page.id in Enum.map(visitor["data"]["searchPages"], & &1["id"]), inspect(visitor)
       end
     end
 
