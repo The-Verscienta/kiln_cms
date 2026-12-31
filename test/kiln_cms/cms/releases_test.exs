@@ -706,6 +706,46 @@ defmodule KilnCMS.CMS.ReleasesTest do
       KilnCMS.DataCase.drain_oban()
     end
 
+    # The struct each start is handed knows of no failure, as one read before
+    # it would not: a plain change to `nil` would then be dropped.
+    test "a new attempt, and an abandon, never keep an earlier attempt's failure" do
+      admin = user(:admin)
+      past = DateTime.add(DateTime.utc_now(), -60)
+
+      leave_failure = fn rel ->
+        KilnCMS.Repo.query!(
+          "UPDATE content_releases SET failure_reason = 'old', failed_item_id = $1 WHERE id = $2",
+          [Ecto.UUID.bingenerate(), Ecto.UUID.dump!(rel.id)]
+        )
+      end
+
+      starts = [
+        open: &CMS.start_release!(&1, %{}, actor: admin),
+        scheduled: fn rel ->
+          rel
+          |> Ash.Changeset.for_update(:start_scheduled, %{}, authorize?: false)
+          |> Ash.update!()
+        end,
+        published: &CMS.start_release_rollback!(&1, %{}, actor: admin)
+      ]
+
+      for {state, start} <- starts do
+        rel = Ash.Seed.update!(release(admin), %{state: state, scheduled_at: past})
+        leave_failure.(rel)
+
+        claimed = start.(rel)
+        assert %{failure_reason: nil, failed_item_id: nil} = reload(claimed), "#{state}"
+
+        leave_failure.(rel)
+        CMS.abandon_release!(claimed, %{}, actor: admin)
+
+        assert %{failure_reason: "Abandoned: " <> _, failed_item_id: nil} = reload(rel),
+               "#{state}"
+      end
+
+      KilnCMS.DataCase.drain_oban()
+    end
+
     test "only admins may release a stuck claim" do
       admin = user(:admin)
       editor = user(:editor)
