@@ -48,6 +48,7 @@ defmodule KilnCMSWeb.SecondFactorGate do
   use KilnCMSWeb, :verified_routes
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.OperatorSso
   alias KilnCMS.Accounts.Scoping.LookupError
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Security.AuthEvents
@@ -224,12 +225,20 @@ defmodule KilnCMSWeb.SecondFactorGate do
   Whether the session's current token passed a second factor at sign-in (a
   code, a passkey step-up, or a passkey sign-in). A stale or absent marker
   is not.
+
+  So does a second step at the operator's provider that Kiln took in place of
+  its own prompt (ADR 0125), but only while `OIDC_MFA_MAX_AGE` is set: turning
+  it off withdraws that credit from open sessions on their next request. Asked
+  here, the question is whether the sign-in passed a second step at all; the
+  actions that want one in the last 15 minutes read Kiln's own
+  (`KilnCMSWeb.SignInMarker`'s `second_factor_at`) and never this.
   """
   @spec session_verified?(Plug.Conn.t() | map()) :: boolean()
   def session_verified?(session) do
     case KilnCMSWeb.SignInMarker.read(session) do
       %{second_factor_at: %DateTime{}} -> true
       %{method: "passkey"} -> true
+      %{provider: "operator", sso_second_factor_at: %DateTime{}} -> OperatorSso.accept_mfa?()
       _password_only -> false
     end
   end

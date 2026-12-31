@@ -15,6 +15,10 @@ import Config
 # signed with: RS256 (the default) or ML-DSA-65. Any other value raises; a
 # runtime that can't verify ML-DSA-65 is refused when the application starts
 # (`KilnCMS.Accounts.OperatorSso.check_boot!/2`).
+# OIDC_MFA_MAX_AGE (optional, ADR 0125): whole seconds, 1 to 86400. When set,
+# a sign-in whose ID token has "mfa" in `amr` and an `auth_time` no older than
+# this is not asked for Kiln's own code. Unset, Kiln always asks. Anything else
+# raises.
 if Application.get_env(:kiln_cms, :sso_oidc, [])[:enabled] do
   config :kiln_cms, :sso_oidc,
     enabled: true,
@@ -24,5 +28,6 @@ if Application.get_env(:kiln_cms, :sso_oidc, [])[:enabled] do
     redirect_uri: System.get_env("OIDC_REDIRECT_URI"),
     label: System.get_env("OIDC_LABEL"),
     id_token_alg:
-      KilnCMS.Accounts.OperatorSso.env_id_token_alg!(System.get_env("OIDC_ID_TOKEN_ALG"))
+      KilnCMS.Accounts.OperatorSso.env_id_token_alg!(System.get_env("OIDC_ID_TOKEN_ALG")),
+    mfa_max_age: KilnCMS.Accounts.OperatorSso.env_mfa_max_age!(System.get_env("OIDC_MFA_MAX_AGE"))
 end

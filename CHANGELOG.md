@@ -61,6 +61,12 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Added
+
+- **`OIDC_MFA_MAX_AGE` lets a second step at the operator's single sign-on provider stand in for Kiln's own code. Off unless set.**
+  Whole seconds, 1 to 86400; Kiln skips its code only when the verified ID token has `mfa` in `amr` and a recent `auth_time`. A restart turns it on or off.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-mfa))
+
 ### Changed
 
 - **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**
@@ -76,6 +82,12 @@ Every summary line below that was shortened links to its own entry there.
 - **Secondary text across the console was too faint in the light theme.**
   It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
   ([long form](docs/changelog/unreleased.md#console-muted-text))
+
+### Security
+
+- **With `OIDC_MFA_MAX_AGE` set, the provider's second step never counts for the actions that want one in the last 15 minutes, and a session it signed in proves its email before it adds a factor.**
+  Every refusal stays, and a site's own provider never gets it. Off, nothing changes.
+  ([#PRNUM](https://github.com/The-Verscienta/kiln_cms/pull/PRNUM) · [long form](docs/changelog/unreleased.md#operator-sso-mfa-limits))
 
 ## [1.19.1] - 2026-12-30
 

@@ -46,7 +46,19 @@ defmodule KilnCMSWeb.AuthController do
     # auth token, already minted + stored) and divert to the prompt. Who owes
     # one is `SecondFactorStepUp`'s decision, shared with the headless door.
     # Everything else completes the sign-in immediately.
-    case SecondFactorStepUp.decide(conn, user) do
+    case conn |> SecondFactorStepUp.decide(user) |> provider_second_step(activity, user) do
+      {:provider_second_step, at} ->
+        # The operator's provider vouched for a second step there, recently
+        # enough (ADR 0125): it stands in for the prompt, and for nothing else.
+        complete_sign_in(
+          conn,
+          Ash.Resource.put_metadata(user, :second_factor_method, :sso),
+          message_for(activity),
+          AuthEvents.method(activity),
+          operator_sso?: true,
+          sso_second_factor_at: at
+        )
+
       :prompt ->
         # Read before withholding: deleting a cookie *adds* a `resp_cookies`
         # entry, so the check has to happen first.
@@ -73,9 +85,27 @@ defmodule KilnCMSWeb.AuthController do
         refuse_first_factor(conn, user, token, reason)
 
       :none ->
-        complete_sign_in(conn, user, message_for(activity), AuthEvents.method(activity))
+        complete_sign_in(conn, user, message_for(activity), AuthEvents.method(activity),
+          operator_sso?: operator_sso?(activity)
+        )
     end
   end
+
+  # Only a prompt is replaced, and only for the operator's own provider (the
+  # `:sso` strategy), whose `RegisterWithSso` alone stamps the verdict it read
+  # from this sign-in's verified ID token. Every refusal, a site's own provider
+  # and every other first factor go on as before.
+  defp provider_second_step(:prompt, {:sso, _phase}, user) do
+    case Ash.Resource.get_metadata(user, :sso_second_factor_at) do
+      %DateTime{} = at -> {:provider_second_step, at}
+      _none -> :prompt
+    end
+  end
+
+  defp provider_second_step(decision, _activity, _user), do: decision
+
+  defp operator_sso?({:sso, _phase}), do: true
+  defp operator_sso?(_activity), do: false
 
   # A passkey-only account its site holds (#2247), on a host where the
   # passkey cannot run: the password alone must not sign it in, and there is
@@ -241,7 +271,10 @@ defmodule KilnCMSWeb.AuthController do
   Options:
 
     * `:second_factor?` — a second factor was verified for this sign-in (the
-      code prompt or the passkey step-up).
+      code prompt or the passkey step-up);
+    * `:operator_sso?`, `:sso_second_factor_at` — the operator's provider
+      signed it in, and when it vouched for a second step that stood in for
+      Kiln's (`KilnCMSWeb.SignInMarker.put/3`).
   """
   def complete_sign_in(conn, user, message, method, opts \\ []) do
     {conn, return_to} = establish_session(conn, user, message, method, opts)
@@ -271,7 +304,10 @@ defmodule KilnCMSWeb.AuthController do
       |> delete_session(:pending_2fa)
       |> store_in_session(user)
       # After the store: the marker is keyed to the token just stored.
-      |> SignInMarker.put(method, second_factor?: Keyword.get(opts, :second_factor?, false))
+      |> SignInMarker.put(
+        method,
+        Keyword.take(opts, [:second_factor?, :operator_sso?, :sso_second_factor_at])
+      )
       # Every factor is passed here, so this browser has now signed in to
       # this account; a first factor still waiting for its second never
       # reaches this function.

@@ -29,7 +29,15 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   account has already proved the mailbox (`"magic_link_session"`); one that
   signed in through an identity provider (`"sso"`, the site's SSO or the
   operator's OIDC) or with a passkey is not asked (`"not_required"`, decision
-  1b). Anything else is not asked either (`"not_required"`): in the grace
+  1b).
+
+  Except the operator's provider while `OIDC_MFA_MAX_AGE` is set (ADR 0125).
+  Kiln then takes that provider's second step in place of its own, so a
+  session from it is asked like a password session: someone holding only the
+  person's session at the provider must not add a factor of their own here.
+  The marker says which provider signed the session in
+  (`KilnCMSWeb.SignInMarker`'s `provider`); a site's own provider stays
+  unasked. Anything else is not asked either (`"not_required"`): in the grace
   period, a password session from before the deadline, an account the site does
   not hold.
 
@@ -94,6 +102,7 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   import Swoosh.Email
 
   alias KilnCMS.Accounts.AccountThrottle
+  alias KilnCMS.Accounts.OperatorSso
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Mail
 
@@ -103,9 +112,10 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
   unknown.
   """
   @type session :: %{
-          jti: String.t() | nil,
-          method: String.t() | nil,
-          signed_in_at: DateTime.t() | nil
+          required(:jti) => String.t() | nil,
+          required(:method) => String.t() | nil,
+          required(:signed_in_at) => DateTime.t() | nil,
+          optional(:provider) => String.t() | nil
         }
 
   @typedoc "What `send_code/4` hands the caller to keep: never the code."
@@ -159,6 +169,14 @@ defmodule KilnCMS.Accounts.EnrolmentProof do
 
   defp by_session(%{method: method}, _deadline) when method in @mailbox_methods,
     do: {:not_needed, "magic_link_session"}
+
+  # The operator's provider, while its second step stands in for Kiln's: asked
+  # like a password session, grace included.
+  defp by_session(%{method: "sso", provider: "operator"} = session, deadline) do
+    if OperatorSso.accept_mfa?(),
+      do: by_session(%{session | method: "password"}, deadline),
+      else: {:not_needed, "not_required"}
+  end
 
   defp by_session(%{method: method}, _deadline) when method in @unasked_methods,
     do: {:not_needed, "not_required"}

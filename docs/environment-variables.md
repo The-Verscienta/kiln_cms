@@ -552,7 +552,7 @@ Kiln neither reads nor checks them. The name `kiln_offsite` is reserved
 
 Only read when SSO was compiled in (`config :kiln_cms, :sso_oidc, enabled:
 true` — see docs/sso.md). The first four are then required for the flow to
-work; `OIDC_LABEL` and `OIDC_ID_TOKEN_ALG` are optional.
+work; `OIDC_LABEL`, `OIDC_ID_TOKEN_ALG` and `OIDC_MFA_MAX_AGE` are optional.
 
 **Where to get them.** Register a confidential (server-side web) application at
 your identity provider — Entra ID, Okta, Keycloak, Auth0, Google Workspace, any
@@ -570,7 +570,8 @@ so there are no other endpoints to copy across.
 | `OIDC_ISSUER` | Provider base URL (OIDC discovery) | `config/runtime.exs` |
 | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` | `config/runtime.exs` |
 | `OIDC_LABEL` | The provider's name on the sign-in page's button: "Sign in with *label*". Unset or blank: "Sign in with single sign-on" | `config/runtime.exs` |
-| `OIDC_ID_TOKEN_ALG` | The one algorithm the provider's ID tokens must be signed with: `RS256` (unset or blank) or `ML-DSA-65`, spelled exactly so. A token signed with the other is refused. Any other value stops the boot, and `bin/kiln_cms eval` commands too. `ML-DSA-65` needs an OTP compiled against OpenSSL 3.5 or later, as the official image is; without it the application refuses to start. Change it together with the provider: see [sso.md](sso.md#accept-id-tokens-signed-with-ml-dsa-65). A site's own provider is always `RS256` | [`config/runtime/prod/sso.exs:27`](../config/runtime/prod/sso.exs#L27) |
+| `OIDC_ID_TOKEN_ALG` | The one algorithm the provider's ID tokens must be signed with: `RS256` (unset or blank) or `ML-DSA-65`, spelled exactly so. A token signed with the other is refused. Any other value stops the boot, and `bin/kiln_cms eval` commands too. `ML-DSA-65` needs an OTP compiled against OpenSSL 3.5 or later, as the official image is; without it the application refuses to start. Change it together with the provider: see [sso.md](sso.md#accept-id-tokens-signed-with-ml-dsa-65). A site's own provider is always `RS256` | [`config/runtime/prod/sso.exs:31`](../config/runtime/prod/sso.exs#L31) |
+| `OIDC_MFA_MAX_AGE` | Off when unset or blank. Whole seconds, 1 to 86400: how long a second step at the provider counts in place of Kiln's own code. A sign-in whose ID token has `mfa` in `amr` and an `auth_time` no older than this isn't asked for Kiln's code (ADR 0125). `43200` is 12 hours. Any other value (`0`, `12h`, `86401`) stops the boot. Read at start-up: a restart, never a rebuild, turns it on or off. See [A second step at the provider](sso.md#a-second-step-at-the-provider). | [`config/runtime/prod/sso.exs:33`](../config/runtime/prod/sso.exs#L33) |
 
 ### outbound email
 

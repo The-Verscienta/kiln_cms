@@ -72,7 +72,8 @@ defmodule KilnCMS.Security.AuthEvents do
   A sign-in completed (every factor). `source` is the conn it completed on.
 
   When the verified record carries a `:second_factor_method` (stamped by
-  `KilnCMS.Accounts.SecondFactor` — `:totp`, `:passkey` or `:recovery`),
+  `KilnCMS.Accounts.SecondFactor` — `:totp`, `:passkey` or `:recovery` — or
+  `:sso` by `KilnCMSWeb.AuthController` for the operator provider's own step),
   the exact factor is recorded under the `second_factor` metadata key (#2826).
   A one-factor sign-in has no such metadata, so the key is absent. Labeling is a
   property of this function, so all three second-factor doors get it with no
@@ -92,7 +93,9 @@ defmodule KilnCMS.Security.AuthEvents do
     base = %{"method" => method}
 
     case Ash.Resource.get_metadata(user, :second_factor_method) do
-      factor when factor in [:totp, :passkey, :recovery] ->
+      # `:sso`: the operator's provider vouched for a second step there, and
+      # Kiln took it in place of its own prompt (ADR 0125).
+      factor when factor in [:totp, :passkey, :recovery, :sso] ->
         Map.put(base, "second_factor", to_string(factor))
 
       _none ->

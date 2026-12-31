@@ -22,6 +22,7 @@ OAuth routes.
    | `OIDC_REDIRECT_URI` | This site's callback base, e.g. `https://cms.example.com/auth` |
    | `OIDC_LABEL` | Optional. The provider's name on the sign-in button ([below](#button-label)) |
    | `OIDC_ID_TOKEN_ALG` | Optional. The algorithm the provider signs ID tokens with: `RS256` (the default) or `ML-DSA-65` ([below](#accept-id-tokens-signed-with-ml-dsa-65)) |
+   | `OIDC_MFA_MAX_AGE` | Optional, off when unset. Seconds a second step at the provider counts in place of Kiln's own code ([below](#a-second-step-at-the-provider)) |
 
 3. Register the callback URL `<OIDC_REDIRECT_URI>/user/sso/callback` at the IdP.
 
@@ -136,6 +137,87 @@ starting `Operator SSO refused an ID token:`.
 | `the JWK contains a private key` | The provider is publishing its private key. Replace that key at the provider: anyone could have copied it |
 | `the signature does not match` | The token was altered, or signed with a different key from the one published under its `kid` |
 
+## A second step at the provider
+
+By default, someone whose Kiln account has a second factor is asked for Kiln's
+code after the provider has let them in, even when the provider asked them for
+a second step a moment ago. If your provider asks for one, Kiln can take its
+word for it instead: one code per sign-in. This is off unless you turn it on.
+[ADR 0125](decisions/0125-the-operators-single-sign-on-provider-may-stand-in-for-kilns-second-step-off-by-default-and-never-for-the-recent-second-step-actions.md)
+has the reasoning.
+
+**What it costs.** Someone holding a person's open session at the provider
+then gets into Kiln with that person's role, without anything Kiln checks
+itself, for as long as the provider's step counts. Keep the time short, and
+keep the provider's own sessions safe.
+
+### Turning it on
+
+1. Check that the provider puts `amr` and `auth_time` in its ID tokens, with
+   `mfa` in `amr` when the person passed a second step, and `auth_time` the
+   moment they last proved who they are there. Many providers send both only
+   when asked, or only to a client set up for it.
+2. Set `OIDC_MFA_MAX_AGE` to how long that step may count, in whole seconds
+   from 1 to 86400 (a day). For 12 hours:
+
+   ```sh
+   OIDC_MFA_MAX_AGE=43200
+   ```
+
+   Any other value (`0`, `12h`, `86401`) stops Kiln at start-up with a message
+   naming the variable.
+3. Restart. No rebuild is needed to turn it on or off.
+
+### What Kiln checks
+
+A sign-in through this provider skips Kiln's code only when its ID token, the
+one Kiln has just verified for this sign-in:
+
+- has `amr`, a list of strings, containing `mfa`; **and**
+- has an `auth_time` no older than `OIDC_MFA_MAX_AGE`, and no more than a
+  minute ahead of Kiln's clock.
+
+Anything else, a token without either claim included, is asked for Kiln's code
+as before. Nothing else is read: not the userinfo endpoint, not the claims the
+sign-in stores, and nothing the browser sends.
+
+### What it doesn't change
+
+- **Only the prompt.** An account held after a restore is still refused, and a
+  passkey-only account is still refused on a site's own host, where the
+  passkey can't run. An account Kiln wouldn't have asked for a code signs in as
+  before.
+- **Not for the 15-minute actions.** Resetting a colleague's two-step sign-in,
+  changing a site's two-step requirement and removing a passkey want a second
+  step in the last 15 minutes. The provider's never counts for those, however
+  recent: Kiln asks for its own code. A passkey-only person signs in again with
+  the passkey for them.
+- **Adding a factor needs the emailed code.** While this is on, a session the
+  operator's provider signed in proves it can read the account's email before
+  it adds a second factor, as a password session does
+  ([When the emailed code is asked for](two-factor-auth.md#when-the-emailed-code-is-asked-for)).
+- **A site's own provider never gets it.** Only the operator's provider
+  (`OIDC_*`) can stand in for Kiln's code.
+- **Don't remove people's authenticator apps or passkeys.** Kiln still needs a
+  way in when the provider is down, and an account with no factor is sent to
+  set one up wherever a site requires one.
+
+### What you see
+
+The security log's sign-in event reads **Second step at the single sign-on
+provider** (`second_factor` is `sso`). A passkey-only person isn't sent through
+the passkey again after such a sign-in.
+
+### Turning it off
+
+Unset `OIDC_MFA_MAX_AGE` and restart. Sign-ins ask for Kiln's code again. An
+open passkey-only session goes through the passkey on its next page. An open
+session of someone with the authenticator app carries on until it ends; use
+**Sign out everyone** to end it sooner.
+
+Signing out at the provider doesn't end a Kiln session, with or without this:
+Kiln can't be told. Kiln's idle limit ends it.
+
 ## Going back to the page asked for
 
 Someone who opens a console page while signed out, from a link in an email say,
@@ -229,7 +311,8 @@ browser, "Remember me", the operator's single sign-on and a site's own.
   `:viewer` and the invitation stays for the link.
 - **No password backdoor.** SSO-provisioned accounts store an unguessable
   random hash; password sign-in works only after an explicit password reset.
-- **2FA still applies.** SSO completes through the same
+- **2FA still applies**, unless you let the provider's second step stand in
+  for Kiln's ([A second step at the provider](#a-second-step-at-the-provider)). SSO completes through the same
   `AuthController.success/4`, so a TOTP-enrolled account still hits the
   second-factor gate ([Two-factor authentication](two-factor-auth.md)), and
   can answer it with a passkey on the main or console host
@@ -241,7 +324,9 @@ browser, "Remember me", the operator's single sign-on and a site's own.
   own host. An SSO session is not asked for the
   [emailed code](two-factor-auth.md#when-the-emailed-code-is-asked-for)
   before adding a factor; the enrollment is recorded with `proof`
-  `not_required`.
+  `not_required`. The exception is the operator's provider while
+  `OIDC_MFA_MAX_AGE` is set, whose sessions are asked like a password's
+  ([A second step at the provider](#a-second-step-at-the-provider)).
 - SSO users are auto-confirmed (the IdP verified the email) — no second
   confirmation loop.
 - **Held accounts stay out.** After a database restore with

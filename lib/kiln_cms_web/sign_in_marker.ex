@@ -11,9 +11,25 @@ defmodule KilnCMSWeb.SignInMarker do
       `"magic_link"`, `"sso"`, `"password_reset"`, …), `"passkey"` for a
       passkey sign-in, or `"remember_me"` for a session the remember-me cookie
       restored;
-    * `"second_factor_at"` — Unix seconds when a second factor was verified
-      for this sign-in (the code prompt, the passkey step-up, or a passkey
-      sign-in, which is both factors at once); absent otherwise.
+    * `"second_factor_at"` — Unix seconds when **Kiln** verified a second
+      factor for this sign-in (the code prompt, the passkey step-up, or a
+      passkey sign-in, which is both factors at once); absent otherwise;
+    * `"provider"` — `"operator"` when the first factor was the operator's own
+      provider (`OIDC_*`); absent for a site's own provider and every other
+      method, which share or have no `"method"` of their own;
+    * `"sso_second_factor_at"` — the provider's `auth_time` (Unix seconds),
+      when the operator's provider vouched for a second step there and Kiln
+      took it in place of its own prompt (ADR 0125); absent otherwise.
+
+  ## Kiln's second step and the provider's are kept apart
+
+  `second_factor_at` is what the actions that want a second step in the last
+  15 minutes read (resetting a colleague's factor, changing the two-step
+  policy, removing a passkey, `KilnCMS.CMS.Changes.SaverVerifiedSecondFactor`).
+  The provider's step never counts for those, however recent: it is a separate
+  key, and they don't read it. It counts only where the question is "did this
+  sign-in pass a second step at all" (`KilnCMSWeb.SecondFactorGate.session_verified?/1`),
+  and only while `OIDC_MFA_MAX_AGE` is set.
 
   When the session signed in is not stored: it is the session token's own
   `iat`, which `read/1` returns as `signed_in_at`.
@@ -42,8 +58,10 @@ defmodule KilnCMSWeb.SignInMarker do
   @typedoc "What `read/1` returns for a session whose marker is current."
   @type t :: %{
           method: String.t(),
+          provider: String.t() | nil,
           signed_in_at: DateTime.t() | nil,
-          second_factor_at: DateTime.t() | nil
+          second_factor_at: DateTime.t() | nil,
+          sso_second_factor_at: DateTime.t() | nil
         }
 
   @doc """
@@ -54,7 +72,10 @@ defmodule KilnCMSWeb.SignInMarker do
 
   Options:
 
-    * `:second_factor?` — a second factor was verified for this sign-in.
+    * `:second_factor?` — Kiln verified a second factor for this sign-in;
+    * `:operator_sso?` — the first factor was the operator's provider;
+    * `:sso_second_factor_at` — the provider's `auth_time`, when its second
+      step stood in for Kiln's (only with `:operator_sso?`).
   """
   @spec put(Plug.Conn.t(), String.t(), keyword()) :: Plug.Conn.t()
   def put(conn, method, opts \\ []) when is_binary(method) do
@@ -63,6 +84,10 @@ defmodule KilnCMSWeb.SignInMarker do
         marker =
           %{"jti" => jti, "method" => method}
           |> put_second_factor(Keyword.get(opts, :second_factor?, false))
+          |> put_operator_sso(
+            Keyword.get(opts, :operator_sso?, false),
+            Keyword.get(opts, :sso_second_factor_at)
+          )
 
         put_session(conn, @key, marker)
 
@@ -76,6 +101,16 @@ defmodule KilnCMSWeb.SignInMarker do
 
   defp put_second_factor(marker, false), do: marker
 
+  defp put_operator_sso(marker, true, %DateTime{} = at),
+    do:
+      Map.merge(marker, %{
+        "provider" => "operator",
+        "sso_second_factor_at" => DateTime.to_unix(at)
+      })
+
+  defp put_operator_sso(marker, true, nil), do: Map.put(marker, "provider", "operator")
+  defp put_operator_sso(marker, false, _at), do: marker
+
   @doc """
   The marker of the session `source` carries — a conn, or a session map as a
   LiveView's `mount/3` receives it — or `nil` when it has none that belongs to
@@ -87,10 +122,14 @@ defmodule KilnCMSWeb.SignInMarker do
   def read(%{} = session) do
     with %{"jti" => jti, "method" => method} when is_binary(method) <- Map.get(session, @key),
          %{"jti" => ^jti} = claims <- claims(Map.get(session, "user_token")) do
+      marker = Map.get(session, @key)
+
       %{
         method: method,
+        provider: provider(marker["provider"]),
         signed_in_at: from_unix(claims["iat"]),
-        second_factor_at: from_unix(Map.get(session, @key)["second_factor_at"])
+        second_factor_at: from_unix(marker["second_factor_at"]),
+        sso_second_factor_at: from_unix(marker["sso_second_factor_at"])
       }
     else
       _stale_or_absent -> nil
@@ -105,6 +144,8 @@ defmodule KilnCMSWeb.SignInMarker do
   how and when it signed in. `method` and `signed_in_at` are `nil` when the
   marker is stale or absent, which the proof reads as the weakest case.
   """
+  #
+  # `provider` says whether the operator's provider signed it in (ADR 0125).
   @spec enrolment_session(map()) :: KilnCMS.Accounts.EnrolmentProof.session()
   def enrolment_session(%{} = session) do
     jti =
@@ -114,8 +155,11 @@ defmodule KilnCMSWeb.SignInMarker do
       end
 
     case read(session) do
-      %{method: method, signed_in_at: at} -> %{jti: jti, method: method, signed_in_at: at}
-      nil -> %{jti: jti, method: nil, signed_in_at: nil}
+      %{method: method, provider: provider, signed_in_at: at} ->
+        %{jti: jti, method: method, provider: provider, signed_in_at: at}
+
+      nil ->
+        %{jti: jti, method: nil, provider: nil, signed_in_at: nil}
     end
   end
 
@@ -133,6 +177,9 @@ defmodule KilnCMSWeb.SignInMarker do
   end
 
   defp claims(_token), do: nil
+
+  defp provider("operator"), do: "operator"
+  defp provider(_none), do: nil
 
   defp from_unix(seconds) when is_integer(seconds) do
     case DateTime.from_unix(seconds) do
