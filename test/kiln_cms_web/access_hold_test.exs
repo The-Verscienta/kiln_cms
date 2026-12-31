@@ -674,6 +674,21 @@ defmodule KilnCMSWeb.AccessHoldTest do
       assert saved(ctx).title == "Typed"
     end
 
+    # The page's timer stands for the end it noted. Then the end is brought forward,
+    # so nothing here has to be done before it comes.
+    defp assert_ends_by_itself(view, ctx) do
+      assert [{ends_at, :judge_again}] = ends(view)
+      timer = socket(view).private.kiln_role_expiry.timer
+      left = Process.read_timer(timer)
+      assert_in_delta left, DateTime.diff(ends_at, DateTime.utc_now(), :millisecond), 60_000
+
+      count_decisions(view)
+      end_role(%{membership: membership(ctx), view: view})
+      assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
+      render(view)
+      assert ends(view) == []
+    end
+
     # How often the page has been asked what the person may still do.
     defp count_decisions(view) do
       :erlang.trace_pattern({KilnCMSWeb.RoleExpiry, :page_decision, 1}, true, [:local])
@@ -683,26 +698,20 @@ defmodule KilnCMSWeb.AccessHoldTest do
     test "granted meanwhile, it is timed", ctx do
       view = editor!(ctx)
       assert ends(view) == []
-      ends_at = changed_meanwhile(view, ctx, fn -> grant!(ctx, :admin, 2) end)
+      ends_at = changed_meanwhile(view, ctx, fn -> grant!(ctx, :admin, 1800) end)
       assert ends(view) == [{ends_at, :judge_again}]
 
-      count_decisions(view)
-      assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
-      render(view)
-      assert ends(view) == []
+      assert_ends_by_itself(view, ctx)
       typing_saved(view, ctx)
     end
 
     test "shortened, it ends at the new time", ctx do
       grant!(ctx, :admin, 3600)
       view = editor!(ctx)
-      ends_at = changed_meanwhile(view, ctx, fn -> grant!(ctx, :admin, 2) end)
+      ends_at = changed_meanwhile(view, ctx, fn -> grant!(ctx, :admin, 1800) end)
       assert ends(view) == [{ends_at, :judge_again}]
 
-      count_decisions(view)
-      assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
-      render(view)
-      assert ends(view) == []
+      assert_ends_by_itself(view, ctx)
       typing_saved(view, ctx)
     end
 
@@ -767,33 +776,70 @@ defmodule KilnCMSWeb.AccessHoldTest do
       unreadable(fn -> send(view.pid, :kiln_role_expiry) && assert_redirect(view, 5_000) end)
     end
 
+    # The end has to be noted before the page is asked and come before it has answered,
+    # and only a real one does both. On a machine too slow for that the page finds the
+    # role ended at once, which is another test's matter: then again, with more time.
     test "ending while the page is being judged, it is judged once more", ctx do
       view = editor!(ctx)
-      unreadable(fn -> type_title(view, "Typed") end)
-      ends_at = grant!(ctx, :admin, 2)
       count_decisions(view)
-      look_again(view)
-      assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
-      # Judged to go on, and asked to send again.
-      asked = fn -> flush_decisions() end
-      asked.()
 
-      # The answer takes until the role has ended.
-      outlast = fn ->
-        if in_function?("role_ended") do
-          ms = DateTime.diff(ends_at, DateTime.utc_now(), :millisecond)
-          if ms >= 0, do: Process.sleep(ms + 20)
-        end
+      assert Enum.any?([1, 5, 25], &ends_while_judged?(view, ctx, &1)),
+             "the role never ended while the page was being judged"
 
-        false
-      end
-
-      unreadable(fn -> send_again(view, ctx, "Typed") end, if: outlast)
       assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
       assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
       render(view)
       assert ends(view) == []
       typing_saved(view, ctx)
+    end
+
+    # Whether the role, cut to `seconds` as the browser answers, was still there
+    # when the page was asked. The page's answer takes until it has ended.
+    defp ends_while_judged?(view, ctx, seconds) do
+      unreadable(fn -> type_title(view, "Typed") end)
+      grant!(ctx, :admin, 1800)
+      look_again(view)
+      # Judged to go on, and asked to send again.
+      assert_receive {:trace, _pid, :call, {_module, :page_decision, _args}}, 5_000
+      flush_decisions()
+
+      membership = membership(ctx)
+      test = self()
+
+      # Runs in the page's process, before each read of a membership.
+      grant_and_outlast = fn ->
+        ends_at = Process.get(:granted_until) || grant_now(membership, seconds)
+
+        if in_function?("role_ended"), do: outlast(ends_at, test)
+        false
+      end
+
+      unreadable(fn -> send_again(view, ctx, "Typed") end, if: grant_and_outlast)
+      :sys.replace_state(view.pid, fn state -> Process.delete(:granted_until) && state end)
+      assert_receive {:asked, in_time?}, 5_000
+      flush_asked()
+      in_time?
+    end
+
+    defp grant_now(membership, seconds) do
+      ends_at = DateTime.add(DateTime.utc_now(), seconds, :second)
+      grant!(membership, ends_at)
+      Process.put(:granted_until, ends_at)
+      ends_at
+    end
+
+    defp outlast(ends_at, test) do
+      left = DateTime.diff(ends_at, DateTime.utc_now(), :millisecond)
+      send(test, {:asked, left > 0})
+      if left >= 0, do: Process.sleep(left + 20)
+    end
+
+    defp flush_asked do
+      receive do
+        {:asked, _in_time?} -> flush_asked()
+      after
+        0 -> :ok
+      end
     end
 
     defp flush_decisions do
