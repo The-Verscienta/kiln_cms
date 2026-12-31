@@ -57,8 +57,9 @@ defmodule KilnCMSWeb.TotpEnrolment do
     socket
     |> assign(:totp_enabled?, Accounts.totp_enabled?(socket.assigns.current_user))
     # Whether THIS session signed in with a recovery code (#786), bound to its
-    # token (`SignInMarker.recovery_login?/1`). Set by the 2FA gate; read here so re-enrolling over a live secret can waive the
-    # current-code proof for someone who lost their authenticator.
+    # token (`SignInMarker.recovery_login?/1`). Set by the 2FA gate; read here
+    # so re-enrolling over a live secret can waive the current-code proof for
+    # someone who lost their authenticator.
     |> assign(:recovery_login?, KilnCMSWeb.SignInMarker.recovery_login?(session))
     # Transient enrolment state (secret + provisioning URI + QR) while confirming.
     |> assign(:enrolling, nil)
