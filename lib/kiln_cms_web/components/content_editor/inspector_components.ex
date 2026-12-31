@@ -1243,6 +1243,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     assigns =
       assigns
       |> assign(:parts, parts)
+      |> assign(:summary, BusinessHours.Summary.line(assigns.value))
       |> assign(:days, for(day <- BusinessHours.days(), do: hours_day(day, assigns.value, parts)))
       |> assign(
         :target,
@@ -1257,6 +1258,13 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       class={["@container min-w-0", @cell && "sm:col-span-2"]}
     >
       <legend class="mb-1 block text-sm font-medium">{@definition.label}</legend>
+      <p
+        :if={@summary}
+        id={"#{cf_id(@definition)}-summary"}
+        class="mb-1.5 text-sm text-base-content/70"
+      >
+        {@summary}
+      </p>
       <div class="divide-y divide-base-content/10 rounded-lg border border-base-content/10">
         <div
           :for={day <- @days}
