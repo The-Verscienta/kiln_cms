@@ -31,8 +31,8 @@ defmodule KilnCMS.Keys.Vault do
   ## Which columns hold vault ciphertext
 
   Every attribute of type `KilnCMS.Keys.Vault.Ciphertext` (ciphertext in memory),
-  `KilnCMS.Keys.Vault.EncryptedBinary` (plaintext in memory) or
-  `KilnCMS.Keys.Vault.Seal`, discovered by
+  `KilnCMS.Keys.Vault.EncryptedBinary` or `KilnCMS.Keys.Vault.EncryptedString`
+  (plaintext in memory) or `KilnCMS.Keys.Vault.Seal`, discovered by
   `encrypted_attributes/0` rather than listed, so the re-encryption walk cannot
   miss a column somebody adds later.
   """
@@ -154,8 +154,8 @@ defmodule KilnCMS.Keys.Vault do
 
   @doc """
   Every `{resource, attribute}` stored as vault ciphertext — each attribute of
-  type `KilnCMS.Keys.Vault.Ciphertext`, `KilnCMS.Keys.Vault.EncryptedBinary` or
-  `KilnCMS.Keys.Vault.Seal`,
+  type `KilnCMS.Keys.Vault.Ciphertext`, `KilnCMS.Keys.Vault.EncryptedBinary`,
+  `KilnCMS.Keys.Vault.EncryptedString` or `KilnCMS.Keys.Vault.Seal`,
   across every domain in `:ash_domains`.
   """
   @spec encrypted_attributes() :: [{module(), atom()}]
@@ -166,7 +166,12 @@ defmodule KilnCMS.Keys.Vault do
     |> Enum.uniq()
     |> Enum.flat_map(fn resource ->
       for %{type: type, name: name} <- Ash.Resource.Info.attributes(resource),
-          type in [__MODULE__.Ciphertext, __MODULE__.EncryptedBinary, __MODULE__.Seal],
+          type in [
+            __MODULE__.Ciphertext,
+            __MODULE__.EncryptedBinary,
+            __MODULE__.EncryptedString,
+            __MODULE__.Seal
+          ],
           do: {resource, name}
     end)
     |> Enum.sort()

@@ -10,6 +10,11 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
   it out of logs and inspected changesets, but not out of a database dump, a
   backup or a read replica, and anyone holding it can sign deliveries a
   receiver will accept as Kiln's.
+
+  The URL is encrypted too (#2794): an incoming webhook's URL is its credential.
+  The struct holds it decrypted, but read it with `url/1`, never as
+  `endpoint.url`: until a later release drops the plaintext column, that one may
+  hold a newer URL.
   """
   require Logger
 
@@ -305,6 +310,9 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       # it, so a different format is a new endpoint. `:update` keeps
       # `default_accept`, which leaves `format` out.
       accept [:url, :events, :active, :format]
+      # Not `allow_nil? false` on the attribute: the column stays nullable while
+      # nodes of the previous release insert without it (#2794).
+      require_attributes [:url]
 
       # No `events` given: subscribe to the defaults for THIS tenant's types.
       # The attribute default can only see the default org's (see
@@ -342,6 +350,8 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
       require_atomic? false
       # Only an endpoint of the request's org (#2385).
       validate KilnCMS.CMS.Validations.WebhookEndpointInRequestOrg
+      # A submitted URL replaces both columns; none submitted touches neither.
+      change KilnCMS.CMS.Changes.StoreWebhookUrl
       validate KilnCMS.CMS.Validations.WebhookUrl
       validate KilnCMS.CMS.Validations.WebhookFormatEvents
       # Any edit gives the endpoint a clean failure count. The auto-disable
@@ -534,11 +544,30 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
     # `sensitive?` (#2245): kept out of `inspect`, changeset logs and error
     # reports. An incoming-webhook URL (Slack, Teams, Discord) carries its own
     # token, so for those receivers the URL is the credential.
-    attribute :url, :string,
-      allow_nil?: false,
+    #
+    # Stored as vault ciphertext in `url_encrypted` (#2794); the struct holds
+    # the plaintext. Read it through `url/1`. `nil` when it does not decrypt.
+    # Not filterable or sortable: ciphertext compares equal to nothing, so a
+    # filter would quietly match no endpoint instead of failing.
+    attribute :url, KilnCMS.Keys.Vault.EncryptedString,
+      source: :url_encrypted,
       public?: true,
       sensitive?: true,
+      filterable?: false,
+      sortable?: false,
       constraints: [max_length: KilnCMS.Limits.url()]
+
+    # The plaintext column the URL lived in before (#2794). Expand/contract:
+    # every URL this release writes clears it, `KilnCMS.Webhooks.UrlBackfill`
+    # moves what is left, and a later release drops it. Never set it to anything
+    # but `nil`.
+    attribute :legacy_url, :string,
+      source: :url,
+      public?: false,
+      sensitive?: true,
+      writable?: false,
+      filterable?: false,
+      sortable?: false
 
     # The body a delivery is rendered as (#2245): `:kiln`, the signed JSON
     # envelope, or `:slack`, an incoming-webhook message. Set at create only.
@@ -604,6 +633,37 @@ defmodule KilnCMS.CMS.WebhookEndpoint do
 
   @doc false
   def generate_encrypted_secret, do: KilnCMS.Keys.Vault.encrypt(generate_secret())
+
+  @doc """
+  The fields `url/1` reads. A query that selects its fields must select these.
+  """
+  @spec url_fields() :: [atom()]
+  def url_fields, do: [:url, :legacy_url]
+
+  @doc """
+  The URL deliveries go to, or `nil` when it can't be read (the
+  `SECRET_KEY_BASE` it was encrypted under is gone). The one place that decides
+  between the two columns (#2794).
+
+  The plaintext column wins when it holds something. Every URL this release
+  writes clears it, so what is there is either a row
+  `KilnCMS.Webhooks.UrlBackfill` has not reached, equal to the ciphertext, or one
+  a node of the previous release wrote since, newer than it.
+
+  Raises when either field was not selected (`url_fields/0`): the ciphertext
+  alone may be a URL the endpoint no longer has.
+  """
+  @spec url(struct()) :: String.t() | nil
+  def url(%{legacy_url: %Ash.NotLoaded{}}), do: raise_not_loaded()
+  def url(%{url: %Ash.NotLoaded{}}), do: raise_not_loaded()
+  def url(%{legacy_url: legacy}) when is_binary(legacy), do: legacy
+  def url(%{legacy_url: nil, url: url}), do: url
+
+  defp raise_not_loaded do
+    raise ArgumentError,
+          "a webhook endpoint's URL needs #{inspect(url_fields())} selected " <>
+            "(KilnCMS.CMS.WebhookEndpoint.url_fields/0)"
+  end
 
   @doc """
   The endpoint's signing secret, decrypted — or `nil` when there is none, or

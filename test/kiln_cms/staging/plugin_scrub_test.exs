@@ -302,8 +302,7 @@ defmodule KilnCMS.Staging.PluginScrubTest do
       refute Map.has_key?(dispositions, "psf_venues")
       assert Scrub.plugin_kept(opts([F.DeclaringPlugin]))["psf_venues"] =~ "opening hours"
 
-      from_dispositions =
-        dispositions |> Map.values() |> MapSet.new(fn {_kind, key} -> key end)
+      from_dispositions = Scrub.summary_keys(opts([F.DeclaringPlugin]))
 
       from_summary =
         opts([F.DeclaringPlugin])

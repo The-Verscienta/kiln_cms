@@ -383,6 +383,7 @@ defmodule KilnCMS.Application do
       enqueue_stranded_release_item_sweep()
       enqueue_ml_dsa_key_generation()
       enqueue_formatted_values_repair()
+      enqueue_webhook_url_backfill()
       {:ok, pid}
     end
   end
@@ -440,6 +441,15 @@ defmodule KilnCMS.Application do
   defp enqueue_totp_secret_backfill do
     if Application.get_env(:kiln_cms, :totp_secret_backfill_on_boot, true) do
       KilnCMS.Accounts.TotpSecretBackfill.enqueue()
+    end
+  end
+
+  # Webhook URLs still stored in plaintext are cleared, and full ones in the
+  # delivery log masked (#2794): see `KilnCMS.Webhooks.UrlBackfill`. Off in
+  # `:test` and `:e2e` for the committed-`oban_jobs` reason above.
+  defp enqueue_webhook_url_backfill do
+    if Application.get_env(:kiln_cms, :webhook_url_backfill_on_boot, true) do
+      KilnCMS.Webhooks.UrlBackfill.enqueue()
     end
   end
 

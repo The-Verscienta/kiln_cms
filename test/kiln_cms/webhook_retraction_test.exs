@@ -540,8 +540,8 @@ defmodule KilnCMS.WebhookRetractionTest do
     assert is_nil(lost.endpoint_id)
 
     failed = CMS.get_webhook_delivery!(lost.id, authorize?: false)
-    # The ledger keeps the real URL (#2245): masking is for display.
-    assert failed.endpoint_url == endpoint.url
+    # The ledger holds it masked too (#2794).
+    assert failed.endpoint_url == @masked_url
     assert Webhooks.redeliver(failed) == {:error, :endpoint_deleted}
   end
 

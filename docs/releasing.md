@@ -3001,6 +3001,70 @@ default, which an earlier release can write beside.
   once you upgrade. Put the addresses back then. Don't roll back the migration
   if you want to keep the choices: its `down` deletes them.
 
+### Rolling back past encrypted webhook URLs
+
+From the release after v1.19.1 (#2794), a webhook endpoint's URL is stored
+encrypted, in `webhook_endpoints.url_encrypted`. An earlier release reads only
+the plaintext column, `webhook_endpoints.url`. The
+`encrypt_webhook_endpoint_urls` migration fills the new column and leaves the
+old one, and `KilnCMS.Webhooks.UrlBackfill` empties the old one about ten
+minutes after the first new node boots. After that an earlier release finds no
+URL: every delivery fails with "blocked webhook URL: must be a valid URL with a
+host", and after 10 exhausted deliveries in a row the endpoint is
+[auto-disabled](webhooks.md#auto-disable). So **switching the image back is not
+enough: run `revert/0` first.**
+
+- **During a rolling deploy**, don't add an endpoint or change one's URL until
+  every node runs the new release. A URL saved on a new node is one the old
+  nodes can't read. An attempt that runs on an old node fails, and a delivery
+  that uses up its attempts there counts toward auto-disable. An endpoint
+  saved on an old node works on both. A test ping that a new node queued and an
+  old node sends carries a masked `endpoint_url`.
+- **When the rolling deploy takes longer than ten minutes**, set
+  `config :kiln_cms, :webhook_url_backfill_on_boot, false` in your overlay's
+  `config/project.exs` for that release; it is read from the built image, and there is
+  no environment variable. Once the last old node has stopped, run the pass
+  yourself:
+
+  ```bash
+  bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.UrlBackfill.run())'
+  ```
+
+  It prints how many rows it changed, such as
+  `%{encrypted: 3, ledger_masked: 0}`, and a second run prints zeros. Until you
+  run it, the URLs stay readable in the database. Remove the setting in the next
+  build.
+- **Before rolling back**, on a node still on the new release, as the last thing
+  before you switch the image:
+
+  ```bash
+  bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.UrlBackfill.revert())'
+  ```
+
+  It writes each URL back in plaintext, takes the boot job out of the queue and
+  prints, say, `%{restored: 3, unreadable: 0}`. An endpoint counted as
+  `unreadable` was encrypted under a `SECRET_KEY_BASE` that is gone: enter its
+  URL again on the earlier release. Run it also when you roll back within the
+  first ten minutes: a URL saved on the new release is already encrypted only.
+- **After `revert/0`, save no endpoint's URL and boot no node on the new
+  release.** Saving a URL clears that endpoint's plaintext again, and a boot
+  queues the job that clears them all ten minutes later. If either happened, run
+  `revert/0` again.
+- **Leave the migrations in place.** The earlier release ignores the new column.
+- **After rolling back**, the delivery log stays masked. The full URLs in it are
+  gone, and no release needs them to deliver: a redelivery goes to the endpoint's
+  own URL. If you rolled back without `revert/0`, enter each URL again on the earlier
+  release and tick **Active**, or roll forward, run it, and roll back again.
+  Then [send what was missed](webhooks.md#recover-after-an-auto-disable).
+- **After rolling forward**, nothing needs doing. A URL changed on the earlier
+  release is the one that counts, and the first boot queues the job again.
+
+**Backups and dumps taken before the upgrade still hold every URL in full**, in
+the endpoints and in the delivery log. Encrypting the database doesn't change
+them. Where the URL is the credential and one of them may have been read,
+regenerate the URL at the provider and save it on the endpoint
+([See or change an endpoint URL](webhooks.md#see-or-change-an-endpoint-url)).
+
 ### Account mail that names its account
 
 From v1.11.0 (#3035), account mail
