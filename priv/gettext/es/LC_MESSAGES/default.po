@@ -21377,6 +21377,11 @@ msgstr "Solo el contenido publicado se puede leer sin clave"
 msgid "Only published posts can be sent."
 msgstr "Solo se pueden enviar entradas publicadas."
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only published with unpublished changes"
+msgstr "Solo publicados con cambios sin publicar"
+
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only published, public pages that are not hidden from search engines (noindex) are submitted. Drafts, members-only and passphrase-locked pages never are."
@@ -23295,6 +23300,11 @@ msgstr "Entrada publicada"
 #, elixir-autogen, elixir-format
 msgid "Published to the witness"
 msgstr "Publicado en el testigo"
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published with unpublished changes"
+msgstr "Publicados con cambios sin publicar"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -35179,6 +35189,11 @@ msgstr "Despublicar el"
 #, elixir-autogen, elixir-format
 msgid "Unpublish on go-live"
 msgstr "Despublicar al lanzarse"
+
+#: lib/kiln_cms_web/live/editor_live/filters.ex
+#, elixir-autogen, elixir-format
+msgid "Unpublished changes"
+msgstr "Cambios sin publicar"
 
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format

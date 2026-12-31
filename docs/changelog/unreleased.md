@@ -23,6 +23,13 @@ carries the reasoning.
 - **A repeating group's rows and a flexible field's items take every field type that holds a value of its own.** Sub-fields used to be plain values only, so a list of locations could not have an address, or hours, per location. They can now be any built-in or plugin `Kiln.FieldType` except `:computed` and `:recurrence`, which speak about the whole record. A plugin type keeps its editor input there, its client hook included: the hook's `data-field` is the address of its cell, which a hook that sends it back unchanged does not notice.
   - **A removed plugin's values stay in their rows.** A sub-field whose type is no longer registered is hidden from the editor. A save used to drop its value from each row; now it is kept, and a save that would lose it is refused with the reason.
 
+<a id="unpublished-changes-filter"></a>
+
+- **The content list can show only published content that has unpublished changes.** A live document edited since it was published was marked *edited since publishing* on its row, but nothing gathered those rows, so an editor had to page through the list to find changes still waiting for **Publish changes**.
+  - **Unpublished changes** is a new built-in view above the list, and **Only published with unpublished changes** a checkbox under **More filters**, which combines with type, author, tag and the rest. In the URL it is `/editor?unpublished_changes=1`. It can be saved as a view, and the CSV and JSON export follows it.
+  - It covers every content type. A row leaves the list once its changes are published or discarded. No migration.
+  - See [The working copy of a live document](../working-copy.md#using-it).
+
 ## Changed
 
 <a id="touch-targets"></a>

@@ -175,6 +175,59 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
       assert visible_ids(html) == [due.id]
     end
 
+    test "unpublished changes lists live content whose working copy runs ahead, of every type",
+         %{conn: conn} do
+      editor = authed_user(:editor)
+      p = prefix()
+      now = DateTime.utc_now()
+      live_row = %{state: :published, published_at: now}
+
+      post = a_post(p, live_row)
+      page = a_page(p, live_row)
+
+      CMS.save_post_working_copy!(post, %{title: "#{p} held"}, authorize?: false)
+      CMS.save_page_working_copy!(page, %{title: "#{p} held"}, authorize?: false)
+
+      # Live with nothing held, and a draft: neither has changes waiting. Nor
+      # does a row that is not published, whatever its stamp says.
+      a_post(p, live_row)
+      a_post(p)
+      a_post(p, %{state: :archived, working_copy_at: now})
+
+      conn = log_in(conn, editor)
+      {:ok, lv, html} = live(conn, ~p"/editor?q=#{p}&unpublished_changes=1")
+      assert Enum.sort(visible_ids(html)) == Enum.sort([post.id, page.id])
+
+      lv
+      |> element("button[aria-label='Remove filter: Published with unpublished changes']")
+      |> render_click()
+
+      assert assert_patch(lv) == ~p"/editor?q=#{p}"
+
+      # Publishing the changes takes the row off the list.
+      post.id
+      |> CMS.get_post!(authorize?: false)
+      |> CMS.publish_post_changes!(%{}, authorize?: false)
+
+      {:ok, _lv, html} = live(conn, ~p"/editor?q=#{p}&unpublished_changes=1")
+      assert visible_ids(html) == [page.id]
+    end
+
+    test "the unpublished-changes checkbox patches the URL both ways", %{conn: conn} do
+      editor = authed_user(:editor)
+      a_post("uc")
+      {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor")
+
+      lv |> element("#toggle-filters") |> render_click()
+      lv |> form("#content-filter", %{unpublished_changes: "1"}) |> render_change()
+      assert assert_patch(lv) == ~p"/editor?unpublished_changes=1"
+      assert has_element?(lv, "#content-unpublished-changes-filter[checked]")
+      assert has_element?(lv, "#view-unpublished-changes[aria-current=page]")
+
+      lv |> form("#content-filter", %{unpublished_changes: ""}) |> render_change()
+      assert assert_patch(lv) == ~p"/editor"
+    end
+
     test "never reviewed and missing consent narrow the list", %{conn: conn} do
       editor = authed_user(:editor)
       p = prefix()
@@ -228,7 +281,7 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
         conn
         |> log_in(editor)
         |> live(
-          ~p"/editor?q=#{p}&author=nobody&category=x&tag[]=1&locale=xx&from=soon&health=bad&sort=random&scheduled=yes"
+          ~p"/editor?q=#{p}&author=nobody&category=x&tag[]=1&locale=xx&from=soon&health=bad&sort=random&scheduled=yes&unpublished_changes=yes"
         )
 
       assert visible_ids(html) == [row.id]
@@ -338,7 +391,14 @@ defmodule KilnCMSWeb.EditorLiveViewsTest do
       a_post("dv")
       {:ok, lv, _html} = conn |> log_in(editor) |> live(~p"/editor?status=draft&author=me")
 
-      for name <- ["All content", "My drafts", "Needs review", "Scheduled", "Review due"] do
+      for name <- [
+            "All content",
+            "My drafts",
+            "Needs review",
+            "Scheduled",
+            "Unpublished changes",
+            "Review due"
+          ] do
         assert has_element?(lv, "#content-views a", name)
       end
 

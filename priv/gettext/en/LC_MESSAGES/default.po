@@ -21377,6 +21377,11 @@ msgstr ""
 msgid "Only published posts can be sent."
 msgstr ""
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only published with unpublished changes"
+msgstr ""
+
 #: lib/kiln_cms_web/live/index_now_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only published, public pages that are not hidden from search engines (noindex) are submitted. Drafts, members-only and passphrase-locked pages never are."
@@ -23294,6 +23299,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published to the witness"
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Published with unpublished changes"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -35178,6 +35188,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Unpublish on go-live"
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live/filters.ex
+#, elixir-autogen, elixir-format
+msgid "Unpublished changes"
 msgstr ""
 
 #: lib/kiln_cms_web/security_log.ex

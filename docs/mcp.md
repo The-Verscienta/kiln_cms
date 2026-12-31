@@ -346,7 +346,8 @@ reviews the edit afterwards.
    and description.
 
 3. **Review and publish it.** In the editor, open the page from the content
-   list (it is marked *edited since publishing*) or at
+   list (it is marked *edited since publishing*, and the **Unpublished
+   changes** view lists every such page) or at
    `/editor/content/page/<page id>`. Its state pill reads **Live · draft**.
    Read the changes, then click **Publish changes**, or choose **Discard the
    changes** from the menu beside it. *Publish changes* needs an editor or
