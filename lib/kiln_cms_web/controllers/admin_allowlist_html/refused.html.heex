@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
     <title>
-      {if @reason == :unavailable,
-        do: gettext("Temporarily unavailable"),
-        else: gettext("Not available from this network")}
+      {case @reason do
+        :unavailable -> gettext("Temporarily unavailable")
+        :connection_unchecked -> gettext("Kiln can't check this connection right now")
+        _refused -> gettext("Not available from this network")
+      end}
     </title>
     <link rel="stylesheet" href={~p"/assets/css/app.css"} />
   </head>
@@ -18,7 +20,7 @@
         role="alert"
         class="w-full rounded-2xl border border-base-content/10 bg-base-200/40 p-6 sm:p-10"
       >
-        <%= if @reason == :live_connection do %>
+        <%= if @reason == :collaboration do %>
           <p class="text-sm font-medium uppercase tracking-[0.2em] text-base-content/70">
             {gettext("Network not allowed")}
           </p>
@@ -37,6 +39,39 @@
               class="font-medium underline underline-offset-4"
             >
               {gettext("Back to the console")}
+            </a>
+          </p>
+        <% end %>
+        <%= if @reason in [:connection, :connection_unchecked] do %>
+          <%= if @reason == :connection do %>
+            <p class="text-sm font-medium uppercase tracking-[0.2em] text-base-content/70">
+              {gettext("Network not allowed")}
+            </p>
+            <h1 class="mt-3 text-2xl font-semibold tracking-tight text-balance">
+              {gettext("The console can't connect from this network")}
+            </h1>
+            <p class="mt-3 text-base leading-7 text-base-content/70">
+              {gettext(
+                "This page loaded, but its live connection comes from an address this site's administrators haven't approved. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
+              )}
+            </p>
+          <% else %>
+            <h1 class="text-2xl font-semibold tracking-tight text-balance">
+              {gettext("Kiln can't check this connection right now")}
+            </h1>
+            <p class="mt-3 text-base leading-7 text-base-content/70">
+              {gettext(
+                "This site only allows its console from approved networks, and Kiln couldn't check where this page's live connection comes from. Try again in a minute. If it keeps happening, tell a site administrator."
+              )}
+            </p>
+          <% end %>
+          <p class="mt-6 text-sm">
+            <a
+              id="connection-refused-retry"
+              href={~p"/editor"}
+              class="font-medium underline underline-offset-4"
+            >
+              {gettext("Try again")}
             </a>
           </p>
         <% end %>

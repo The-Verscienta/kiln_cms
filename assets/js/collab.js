@@ -42,7 +42,7 @@ import {
 import {awaitJoin} from "./collab_join.js"
 import {lastingStorage, refusalHandler, REFUSED_PAGE, trackedUpdates} from "./collab_refusal.js"
 import {hasUnsaved} from "./form_unsaved.js"
-import {letGoWhen} from "./leaving.js"
+import {countUnshared, freeze, letGoWhen, pageHeld} from "./leaving.js"
 
 // Re-exported for debugging/verification consoles (a second in-page client
 // can build its own Y.Doc + awareness against the same channel protocol).
@@ -97,24 +97,10 @@ const detach = () => {
 
 const editorForms = () => Array.from(document.querySelectorAll("form[data-dirty]"))
 
-// Keep typing out of a page that is on its way out: nothing would save it.
-// Keys pressed elsewhere, and the browser's own shortcuts, go on working: a
-// slow server can take a while.
-const EDITABLE = "input, textarea, select, [contenteditable]"
-const swallow = event => {
-  if (event.type === "keydown") {
-    if (event.metaKey || event.ctrlKey || !event.target.closest?.(EDITABLE)) return
-  }
-  event.preventDefault()
-}
 let leaving = false
-const freeze = on => {
+const leave = on => {
   leaving = on
-  ;["beforeinput", "keydown", "cut", "paste", "drop"].forEach(type =>
-    on
-      ? document.addEventListener(type, swallow, {capture: true})
-      : document.removeEventListener(type, swallow, {capture: true})
-  )
+  freeze(on)
 }
 
 // Calls back when the browser asks the person whether to leave. Added when the
@@ -129,6 +115,7 @@ const onAsked = callback => {
 }
 
 const unshared = () => Object.values(docs).some(({updates}) => updates.any())
+countUnshared(unshared)
 // Not `data-synced`, which stays dirty for as long as another editor saves this
 // page's text for it: waiting would change nothing.
 const unsaved = () =>
@@ -147,11 +134,12 @@ const refusal = refusalHandler({
   leave: () => window.location.replace(REFUSED_PAGE),
   unshared,
   detach,
-  freeze,
+  freeze: leave,
   onAsked,
   stop: () => window.stop(),
   unsaved,
   held,
+  paused: pageHeld,
 })
 
 const toBase64 = bytes => {

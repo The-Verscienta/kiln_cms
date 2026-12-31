@@ -927,6 +927,15 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   socket cannot see its client, the page's allowlist stamp vouches for it from
   inside that token: same site, five minutes, and never over an address the
   socket does see.
+- **A refused live connection is told why, and gets nothing else (#4093).** The
+  join of a gated LiveView from outside the list is answered with a redirect to
+  `/editor/connection-refused` before the view's `mount` runs, so it is served
+  nothing. The page sits behind the same HTTP gate, is static, and names no
+  address, entry or person. Its `reason` says only that the list couldn't be read
+  or the client couldn't be seen, and is never echoed. A browser holding unsaved
+  text stays on its page and connects again; each attempt is judged, counted
+  against the join budget and recorded (sampled) like the first. What the
+  browser does with the answer decides nothing.
 - **The block list wins.** `KilnCMSWeb.Plugs.IpBlock` runs at the endpoint
   before any gated pipeline.
 - **No platform-admin exemption.** The gate runs before anyone is known, so

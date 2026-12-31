@@ -332,3 +332,24 @@ test("an input typed into counts until the person goes to another page", () => {
   typing.left()
   assert.equal(typing.typedInto(), false)
 })
+
+test("a page that was never joined keeps all of its typing, however old", () => {
+  const settings = form("settings")
+  const head = input(settings, "site[head]", "")
+  type(head, "<meta>")
+  clock += 60_000
+  typing.undecided({all: true})
+  head.value = ""
+  typing.rejoined()
+  assert.equal(head.value, "<meta>")
+  assert.equal(sent.length, 1)
+})
+
+test("what is typed to search with need not count", () => {
+  const f = form("filter")
+  type(input(f, "q", "", {type: "search"}), "kiln")
+  assert.equal(typing.typedInto(), true)
+  assert.equal(typing.typedInto({search: false}), false)
+  type(input(f, "name", ""), "Kiln")
+  assert.equal(typing.typedInto({search: false}), true)
+})

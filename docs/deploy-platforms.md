@@ -275,8 +275,8 @@ How the header is used:
   console page's live connection is judged on your own address as well as
   the page load's. On a dual-stack network the page may load over IPv4 and
   connect over IPv6, so list both your IPv4 and your IPv6 ranges, or a
-  console page loads and then turns into an "Access denied" (Error 403) page
-  as its live connection is refused.
+  console page loads and then turns into a page titled "The console can't
+  connect from this network" as its live connection is refused.
   See "On Fly.io and DigitalOcean App Platform" in
   [Restricting sign-in to your networks](admin-allowlist.md).
 

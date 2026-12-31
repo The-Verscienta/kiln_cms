@@ -37,7 +37,7 @@ import {
   noteRendered,
   trackText,
 } from "./form_unsaved"
-import {mayGo} from "./leaving"
+import {freeze, hasUnshared, holdPage, mayGo} from "./leaving"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -54,6 +54,8 @@ import {PersonFilter} from "./person_filter"
 import {FieldConditions} from "./field_conditions"
 import {BodyImageUploader} from "./body_image_uploader"
 import {keepUnsavedLine} from "./kept_line"
+import {lastingStorage} from "./collab_refusal"
+import {watchRefusals, watchTyping} from "./live_refusal"
 import {watchLiveness} from "./liveness"
 import {watchConnectionNotices} from "./connection_notice"
 import {watchHeldTyping} from "./held_typing"
@@ -1390,18 +1392,39 @@ window.addEventListener("phx:kiln:focus-field", ({detail}) => {
 // the browser refuses a save over it — see assets/js/reveal_invalid_field.js.
 initRevealInvalidField(liveSocket)
 
+// A live connection the site's admin allowlist refuses (#4093). Before the first
+// view is made; what it asks about is only there further down.
+const plainTyping = watchTyping()
+const refusals = watchRefusals(liveSocket, {
+  // What is typed to sign in or to search is not text to keep.
+  hasUnsaved: () =>
+    !document.querySelector("main[data-credentials]") && (pageHasUnsaved({search: false}) || plainTyping.any()),
+  storage: lastingStorage(),
+  notify: cause => {
+    if (cause) topbar.hide()
+    if (cause) plainTyping.refused()
+    // Nothing typed so far has gone out, however long ago it was.
+    if (cause && !plainTyping.joined()) heldTyping.undecided({all: true})
+    window.dispatchEvent(new CustomEvent("kiln:live-refused", {detail: {cause}}))
+    return !!document.getElementById("refused-notice")
+  },
+  hold: holdPage,
+  freeze,
+})
+document.addEventListener("click", e => e.target.closest?.("[data-refused-leave]") && refusals.leave())
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 // Before a held page is given back, what was typed meanwhile.
 const heldTyping = watchHeldTyping(liveSocket)
 // In the content editor, a page edited in place, or any other form.
-const pageHasUnsaved = () => {
+const pageHasUnsaved = which => {
   const form = document.querySelector("form[phx-hook=UnsavedGuard]")
   const dirty = !!form && (form.dataset.dirty === "true" || hasUnsaved(form))
-  return dirty || inlineUnsaved() || heldTyping.typedInto()
+  return dirty || inlineUnsaved() || heldTyping.typedInto(which) || hasUnshared()
 }
 // Unsaved text outlives the server closing the line, and a page it can't open.
-keepUnsavedLine(liveSocket, pageHasUnsaved)
+keepUnsavedLine(liveSocket, () => pageHasUnsaved())
 // A line that is cut without a goodbye looks exactly like a working one; this
 // asks for itself while the page is in front and rebuilds a quiet line.
 watchLiveness(liveSocket)

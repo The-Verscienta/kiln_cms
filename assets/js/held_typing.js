@@ -171,13 +171,14 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
     },
     // The same for one that waited for the input to be left.
     blurred: el => !putBack.has(el) && !(held?.has(el) && writesAtOnce(el)),
-    undecided() {
+    // `all`: nothing went out yet, since the page was never joined (./live_refusal.js).
+    undecided({all = false} = {}) {
       drafts = !!document.querySelector("[data-drafts=true]")
       if (held) return
       held = new Map()
       for (const [el, at] of recent) {
         // One still being typed into may not have gone out at all.
-        const open = now() - at < RECENT_MS || el === document.activeElement
+        const open = all || now() - at < RECENT_MS || el === document.activeElement
         if (el.isConnected && open) keep(el)
         else recent.delete(el)
       }
@@ -185,7 +186,9 @@ export function heldTyping({push, lost, now = () => Date.now()}) {
     decided: () => giveBack(false),
     rejoined: () => giveBack(true),
     // Whether a page loaded again might lack something typed into this one.
-    typedInto: () => [...touched].some(el => el.isConnected),
+    // `search`: whether what is typed to search with counts.
+    typedInto: ({search = true} = {}) =>
+      [...touched].some(el => el.isConnected && (search || el.type !== "search")),
     left() {
       held = null
       touched.clear()
