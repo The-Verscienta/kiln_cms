@@ -314,6 +314,23 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     defp over_project(project, vars),
       do: Config.Reader.merge([kiln_cms: project], eval(vars))[:kiln_cms]
 
+    # The fix `mix kiln.crypto.check` gives for a Postgres that leaves out TLS
+    # 1.3's middlebox message (#4075).
+    test "KilnCMS.Repo's middlebox_comp_mode survives the runtime ssl options" do
+      project = [{KilnCMS.Repo, [ssl: [middlebox_comp_mode: false]]}]
+
+      ssl = over_project(project, %{})[KilnCMS.Repo][:ssl]
+      assert Enum.sort(ssl) == [middlebox_comp_mode: false, verify: :verify_none]
+
+      strict =
+        over_project(project, %{"KILN_CRYPTO_PROFILE" => "pq_required"})[KilnCMS.Repo][:ssl]
+
+      assert strict[:middlebox_comp_mode] == false
+      assert Keyword.take(strict, [:versions, :supported_groups]) == @strict_tls
+
+      assert over_project(project, %{"DATABASE_SSL" => "false"})[KilnCMS.Repo][:ssl] == false
+    end
+
     # #4074: the override that breaks every send, as a release would load it.
     test "a mailer limited to TLS 1.2 there is warned about at boot" do
       project = [{KilnCMS.Mailer, [tls_options: [versions: [:"tlsv1.2"]]]}]

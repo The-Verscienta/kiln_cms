@@ -12,9 +12,9 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
       :ssl.connect(~c"127.0.0.1", server.port, [cacerts: server.cacerts, ...])
 
   The certificate is for `hostname/0`, signed by a throwaway CA that
-  `start!/1` returns as `cacerts`. `starttls_front!/1` puts an SMTP
-  `STARTTLS` conversation in front of a server, for a client that upgrades a
-  plain connection.
+  `start!/1` returns as `cacerts`. `starttls_front!/1` and `postgres_front!/1`
+  put an SMTP `STARTTLS` conversation or Postgres's TLS request in front of a
+  server, for a client that upgrades a plain connection.
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
@@ -113,7 +113,31 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
   in the clear, then passes every byte to and from the TLS server. Returns
   its port. One connection.
   """
-  def starttls_front!(%{port: backend}) do
+  def starttls_front!(server) do
+    front!(server, fn client ->
+      :ok = :inet.setopts(client, packet: :line)
+      :ok = :gen_tcp.send(client, "220 relay ESMTP\r\n")
+      {:ok, "EHLO " <> _} = :gen_tcp.recv(client, 0, 5_000)
+      :ok = :gen_tcp.send(client, "250-relay\r\n250-STARTTLS\r\n250 SIZE 1000\r\n")
+      {:ok, "STARTTLS\r\n"} = :gen_tcp.recv(client, 0, 5_000)
+      :ok = :gen_tcp.send(client, "220 go ahead\r\n")
+    end)
+  end
+
+  @doc """
+  Puts Postgres's TLS request in front of `server`: it answers `S` (yes) to an
+  `SSLRequest`, then passes every byte to and from the TLS server. Returns its
+  port. One connection.
+  """
+  def postgres_front!(server) do
+    front!(server, fn client ->
+      {:ok, <<8::32, 1234::16, 5679::16>>} = :gen_tcp.recv(client, 8, 5_000)
+      :ok = :gen_tcp.send(client, "S")
+    end)
+  end
+
+  # `speak` holds the conversation in the clear that comes before TLS.
+  defp front!(%{port: backend}, speak) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listen)
 
@@ -121,12 +145,7 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
       {Task,
        fn ->
          {:ok, client} = :gen_tcp.accept(listen)
-         :ok = :inet.setopts(client, packet: :line)
-         :ok = :gen_tcp.send(client, "220 relay ESMTP\r\n")
-         {:ok, "EHLO " <> _} = :gen_tcp.recv(client, 0, 5_000)
-         :ok = :gen_tcp.send(client, "250-relay\r\n250-STARTTLS\r\n250 SIZE 1000\r\n")
-         {:ok, "STARTTLS\r\n"} = :gen_tcp.recv(client, 0, 5_000)
-         :ok = :gen_tcp.send(client, "220 go ahead\r\n")
+         :ok = speak.(client)
 
          {:ok, server} = :gen_tcp.connect(~c"127.0.0.1", backend, [:binary, active: false])
          :ok = :inet.setopts(client, packet: :raw, active: true)
