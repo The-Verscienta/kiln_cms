@@ -89,10 +89,14 @@ defmodule KilnCMS.CMS.EditorSave do
       Enum.any?(flatten(error), &match?(%Ash.Error.Forbidden.Policy{}, &1))
   end
 
-  defp stale?(%Ash.Error.Changes.StaleRecord{}), do: true
-  defp stale?(%KilnCMS.CMS.Errors.PreconditionFailed{}), do: true
-  defp stale?(_error), do: false
+  @doc "Whether one of the `flatten/1`ed errors says the row changed since it was read."
+  @spec stale?(term()) :: boolean()
+  def stale?(%Ash.Error.Changes.StaleRecord{}), do: true
+  def stale?(%KilnCMS.CMS.Errors.PreconditionFailed{}), do: true
+  def stale?(_error), do: false
 
-  defp flatten(%{errors: errors}) when is_list(errors), do: Enum.flat_map(errors, &flatten/1)
-  defp flatten(error), do: [error]
+  @doc "The errors an error class holds, at any depth, as a flat list."
+  @spec flatten(term()) :: [term()]
+  def flatten(%{errors: errors}) when is_list(errors), do: Enum.flat_map(errors, &flatten/1)
+  def flatten(error), do: [error]
 end

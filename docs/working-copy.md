@@ -144,6 +144,8 @@ Everywhere else, nobody is asked:
   Open it in the editor to publish and say how much it matters.*; a bulk
   publish adds *N of them touch a safety field — open each in the editor to
   publish and say how much the change matters.* to its count.
+  The list's bulk **Publish changes** lists the record among the refused ones,
+  with the same reason.
 - The API, MCP, GraphQL, a release, a restore and every other automated writer
   record **notable** when they don't say, never *routine* and never nothing.
   `PATCH` and `publish` take an optional `change_severity`; see
@@ -154,6 +156,55 @@ Everywhere else, nobody is asked:
 In code, the rule is `KilnCMS.CMS.Severity`, the list is
 `KilnCMS.CMS.SiteSafetyFields`, and the write is
 `KilnCMS.CMS.Changes.RecordChangeSeverity`.
+
+## Publish the changes of many records at once
+
+The content list (`/editor`) publishes the working copies of many live records
+in one go, for example after
+[adding a public holiday to every location](extending-content.md#add-one-special-date-to-many-locations).
+
+1. Tick the records. The **Unpublished changes** view above the list shows only
+   published content that has changes waiting.
+2. Click **Publish changes**. The button is there once a ticked record is live
+   with unpublished changes. **Publish**, next to it, is for drafts and leaves
+   these changes alone.
+3. Check the count and click **Publish changes** again to confirm. Everything
+   waiting on each record goes live, including what other people saved.
+
+It is offered to whoever may **Publish**: admins, and editors where
+**Team → Publishing** lets them. Other editors publish changes one record at a
+time, in the editor.
+
+Each record is published on its own, as you, through the same
+`:publish_changes` action as in the editor, so one refusal stops none of the
+others. The message counts each result:
+
+| Result | When |
+| --- | --- |
+| Published | The record's changes are on the site. |
+| Skipped | It has no unpublished changes, or it is not published. |
+| Refused | See below. Its changes are still waiting. |
+| No longer exists | Someone moved it to the trash or deleted it. |
+
+Refused records are listed above the content list, each with a link and the
+reason:
+
+- **It was changed after you chose Publish changes.** Someone saved it while you
+  were confirming. Check it, then publish again.
+- **The change touches a safety field.** The list cannot ask how much the change
+  matters. Open the record and publish it there.
+- **The site asks why for every change to this type.** Open it and give a
+  reason.
+- **The live page was changed after the draft was saved.** Open it to choose
+  which version to keep
+  ([When the live page changes under a draft](#when-the-live-page-changes-under-a-draft)).
+- **You may not change it, or something on it needs fixing first.** The message
+  says which.
+
+There is no bulk endpoint in the API, and the working copy is not part of it. To
+publish changes together, all or nothing, use a
+[content release](content-releases.md). In code, this is
+`KilnCMS.CMS.BulkPublishChanges`.
 
 ## When the live page changes under a draft
 

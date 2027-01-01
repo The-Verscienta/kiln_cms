@@ -97,6 +97,9 @@ Every summary line below that was shortened links to its own entry there.
 - **The content list has an Unpublished changes view: published content edited since and not yet republished.**
   Also a checkbox under **More filters**, to combine with the others.
   ([long form](docs/changelog/unreleased.md#unpublished-changes-filter))
+- **Publish the unpublished changes of many live records at once, with Publish changes on the content list's bulk bar.**
+  For whoever may publish. It reports what was published, skipped and refused, and refuses a change to a safety field.
+  ([long form](docs/changelog/unreleased.md#bulk-publish-changes))
 
 - **Kiln warns at boot when the mailer's TLS options can't work together: TLS 1.2 only, next to an option that needs TLS 1.3.**
   Every email sent with STARTTLS then fails with `tls_failed`.

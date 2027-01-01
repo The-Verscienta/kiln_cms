@@ -1966,7 +1966,8 @@ never a field of the record.
 
 A site can make the editor ask for one on chosen content types (**Ask why on
 every change** on `/editor/safety-fields`): the editor then refuses a draft's
-Save and a **Publish changes** without a note. The API never refuses a write
+Save and a **Publish changes** without a note, and the content list's bulk
+**Publish changes** refuses such a record. The API never refuses a write
 for leaving the note out; send one when your integration knows why.
 
 ### Retrying a write safely

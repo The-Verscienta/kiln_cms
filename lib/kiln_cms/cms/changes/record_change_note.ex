@@ -18,7 +18,8 @@ defmodule KilnCMS.CMS.Changes.RecordChangeNote do
   A missing note is an error on `:change_note` only when the changeset carries
   the `require_change_note` context marker **and** the site asks for a note on
   the record's type (`ChangeNotes.required?/2`). The editor sets the marker on
-  a draft's Save and on Publish changes, where it shows the input. Every other
+  a draft's Save and on Publish changes, where it shows the input, and the
+  content list on its bulk Publish changes, which points at the editor. Every other
   writer — the API, MCP, the reverse field, a scheduled publish, an internal
   job — may send a note and is never refused for leaving it out, the same
   posture `RecordChangeSeverity` takes with the severity.

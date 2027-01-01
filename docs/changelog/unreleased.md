@@ -78,6 +78,15 @@ carries the reasoning.
   - It covers every content type. A row leaves the list once its changes are published or discarded. No migration.
   - See [The working copy of a live document](../working-copy.md#using-it).
 
+<a id="bulk-publish-changes"></a>
+
+- **The unpublished changes of many live records can be published at once.** The content list's **Publish** only takes drafts and content in review, so after a change to many live records, such as a public holiday in the hours of 40 locations, each one had to be opened to publish it. **Publish changes** on the bulk bar now does it for every ticked record that is live with changes waiting.
+  - It is its own action, so **Publish** still means "make this draft live". It is offered to whoever may **Publish**; other editors still publish changes one record at a time in the editor.
+  - Each record goes through its own `:publish_changes` as the person doing it, so policies, validations, version history and the stale check apply. Only the version that was confirmed is published: a record saved in the meantime is refused.
+  - Records with nothing to publish are skipped. Refused records are listed with a link and the reason: a safety field that needs a severity, a change note the site asks for, a conflict with a newer live edit, a permission, or something that needs fixing.
+  - Pressing a bulk action's confirm button twice no longer crashes the content list.
+  - No migration, and no new API. See [Publish the changes of many records at once](../working-copy.md#publish-the-changes-of-many-records-at-once).
+
 <a id="mailer-tls-options-warning"></a>
 
 - **A boot warning for mailer TLS options that can't work together (#4074).** Since v1.19.0 Kiln sets `middlebox_comp_mode: false` on the operator's SMTP relay. Erlang refuses that option when TLS 1.3 is not among the `versions`, so a deployment that still forces TLS 1.2 in `config/project.exs` has every email sent with STARTTLS fail with `tls_failed`, which names neither option. Kiln now logs a warning at boot that names both and says what to change: remove `versions`, or add TLS 1.3 to it, and rebuild. It changes no option itself and never prints their values. See [Troubleshooting](../direct-email-delivery.md#mail-fails-with-tls_failed) and the [v1.19.0 upgrade note](v1.19.0.md#smtp-tls-override-upgrade).
