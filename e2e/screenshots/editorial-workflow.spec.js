@@ -29,6 +29,7 @@ const {
   addBlock,
   deleteContentByTitle,
   deleteContentById,
+  acceptConfirm,
 } = require("../tests/fixtures");
 const { annotate } = require("./annotate");
 
@@ -70,8 +71,8 @@ async function removeDraft(page) {
   await page.goto("/editor/trash");
   const rows = page.locator('li[id^="trash-page-"]').filter({ hasText: `/${SLUG}` });
   for (let n = await rows.count(); n > 0; n--) {
-    page.once("dialog", dialog => dialog.accept());
     await rows.first().getByRole("button", { name: "Delete permanently" }).click();
+    await acceptConfirm(page);
     await expect(rows).toHaveCount(n - 1);
   }
 }

@@ -12,7 +12,7 @@
 // broadcast rather than needing to be closed and reopened.
 const fs = require("fs");
 const path = require("path");
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 // A real PNG the repo already ships (278×379). Big enough that a click a
 // quarter of the way across is unambiguous once rendered.
@@ -33,12 +33,8 @@ async function deleteMedia(page, id, { optional = false } = {}) {
   const card = page.locator(`li[id="media-${id}"]`);
   if (optional && (await card.count()) === 0) return null;
   await expect(card).toBeVisible();
-  let message = null;
-  page.once("dialog", dialog => {
-    message = dialog.message();
-    return dialog.accept();
-  });
   await card.getByRole("button", { name: "Delete", exact: true }).click();
+  const message = await acceptConfirm(page);
   await expect(card).toHaveCount(0);
   return message;
 }

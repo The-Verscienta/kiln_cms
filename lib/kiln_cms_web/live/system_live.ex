@@ -630,6 +630,7 @@ defmodule KilnCMSWeb.SystemLive do
                   "Flush the delivery cache for every organization on every node? Reads will hit the database until it warms again."
                 )
               }
+              data-confirm-action={gettext("Flush delivery cache")}
               disabled={@origin_refusal != nil}
               class="btn btn-sm btn-default disabled:opacity-40"
             >

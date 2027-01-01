@@ -5,7 +5,7 @@
 // into another field brings — the toggle is a `JS` command, kept across
 // patches, which `FieldSectionsTest` cannot see (it reads the server's render
 // only). Expand all / Collapse all act on every section at once.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("custom field sections", () => {
   /** @type {string} */
@@ -32,8 +32,8 @@ test.describe("custom field sections", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

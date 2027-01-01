@@ -3663,6 +3663,8 @@ defmodule KilnCMSWeb.EditorLive do
                     phx-value-kind={kind}
                     phx-value-id={record.id}
                     data-confirm={ContentTrash.confirm(record)}
+                    data-confirm-action={gettext("Move to trash")}
+                    data-confirm-danger
                     class="row-menu-item text-error"
                   >
                     <.icon name="hero-trash" class="size-4" />

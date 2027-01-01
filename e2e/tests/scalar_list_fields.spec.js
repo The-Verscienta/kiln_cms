@@ -6,7 +6,7 @@
 // the items drag to reorder through the shared `Sortable` hook.
 // `ScalarListFieldEditorTest` pushes `list_item_add` itself, which proves what
 // the server does with the event and nothing about whether the hook sends it.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross, acceptConfirm } = require("./fixtures");
 
 test.describe("scalar list fields", () => {
   /** @type {string} */
@@ -33,8 +33,8 @@ test.describe("scalar list fields", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

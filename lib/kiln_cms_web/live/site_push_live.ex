@@ -274,6 +274,8 @@ defmodule KilnCMSWeb.SitePushLive do
             variant="danger"
             class="mt-3"
             data-confirm={rotate_confirmation(@bound_count)}
+            data-confirm-action={gettext("Rotate key")}
+            data-confirm-danger
           >
             {gettext("Rotate key")}
           </.button>

@@ -629,6 +629,8 @@ defmodule KilnCMSWeb.NewsletterLive do
                       "Delete this segment? Campaigns can no longer target it; its subscribers stay subscribed. A campaign queued to it that hasn't gone out yet won't be sent."
                     )
                   }
+                  data-confirm-action={gettext("Delete segment")}
+                  data-confirm-danger
                   aria-label={gettext("Delete segment %{name}", name: segment.name)}
                   class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >
@@ -712,6 +714,8 @@ defmodule KilnCMSWeb.NewsletterLive do
                     phx-click="remove_subscriber"
                     phx-value-id={subscriber.id}
                     data-confirm={remove_confirm(subscriber)}
+                    data-confirm-action={gettext("Remove subscriber")}
+                    data-confirm-danger
                     aria-label={
                       gettext("Remove subscriber %{email}", email: to_string(subscriber.email))
                     }

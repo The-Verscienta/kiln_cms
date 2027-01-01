@@ -8,7 +8,7 @@
 // that is connected over an actual WebSocket, and the browser following the
 // redirect it sends.
 const config = require("../playwright.config");
-const { test, expect, EDITOR, waitForLiveConnected } = require("./fixtures");
+const { test, expect, EDITOR, waitForLiveConnected, acceptConfirm } = require("./fixtures");
 
 const FIREFOX_LINUX = "Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0";
 
@@ -42,8 +42,8 @@ test.describe("active sessions", () => {
       await expect(list).toContainText("Firefox on Linux");
 
       // "Sign out of all other sessions" asks first.
-      page.once("dialog", dialog => dialog.accept());
       await page.locator("#sign-out-other-sessions").click();
+      await acceptConfirm(page);
 
       await expect(page.locator("#sessions-only-this")).toBeVisible();
       await expect(list).not.toContainText("Firefox on Linux");

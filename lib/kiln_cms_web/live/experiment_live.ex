@@ -557,6 +557,7 @@ defmodule KilnCMSWeb.ExperimentLive do
                 "Write the winning variant into the document? This edits the live content like a normal save."
               )
             }
+            data-confirm-action={gettext("Promote winner")}
           >
             {gettext("Promote winner into document")}
           </.button>
@@ -565,6 +566,7 @@ defmodule KilnCMSWeb.ExperimentLive do
             type="button"
             phx-click="archive"
             data-confirm={gettext("Archive this experiment?")}
+            data-confirm-action={gettext("Archive")}
             class="btn btn-ghost btn-sm"
           >
             {gettext("Archive")}
@@ -574,6 +576,8 @@ defmodule KilnCMSWeb.ExperimentLive do
             type="button"
             phx-click="delete"
             data-confirm={gettext("Delete this draft experiment and its variants?")}
+            data-confirm-action={gettext("Delete experiment")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm text-error"
           >
             {gettext("Delete")}
@@ -722,6 +726,8 @@ defmodule KilnCMSWeb.ExperimentLive do
                   phx-click="delete_variant"
                   phx-value-id={variant.id}
                   data-confirm={gettext("Remove this variant?")}
+                  data-confirm-action={gettext("Remove variant")}
+                  data-confirm-danger
                   class="btn btn-ghost btn-sm text-error"
                 >
                   {gettext("Remove")}

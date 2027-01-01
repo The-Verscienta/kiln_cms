@@ -15,6 +15,7 @@ const {
   fillSlug,
   addBlock,
   deleteContentById,
+  acceptConfirm,
 } = require("./fixtures");
 
 const centre = async locator => {
@@ -179,8 +180,8 @@ test("a menu item keeps its new place across a patch", async ({ page }) => {
   } finally {
     await page.mouse.up();
     await page.goto("/editor/menus");
-    page.once("dialog", dialog => dialog.accept());
     await menu.getByRole("button", { name: "Delete menu" }).click();
+    await acceptConfirm(page);
     await expect(menu).toHaveCount(0);
   }
 });

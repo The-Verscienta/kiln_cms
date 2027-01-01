@@ -1721,6 +1721,8 @@ defmodule KilnCMSWeb.BackupDestinationsLive do
           phx-value-id={@row.id}
           data-role="delete"
           data-confirm={delete_confirm(@row)}
+          data-confirm-action={gettext("Delete destination")}
+          data-confirm-danger
           class="btn btn-sm btn-danger ml-auto"
         >
           <.icon name="hero-trash" class="mr-1 size-4" />

@@ -582,6 +582,8 @@ defmodule KilnCMSWeb.TwoFactorSetupLive do
                 phx-click="remove_passkey"
                 phx-value-id={passkey.id}
                 data-confirm={gettext("Remove this passkey? You can no longer sign in with it.")}
+                data-confirm-action={gettext("Remove passkey")}
+                data-confirm-danger
                 aria-label={gettext("Remove passkey")}
                 class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
               >

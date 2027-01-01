@@ -12,7 +12,7 @@
 // Chrome build, so there they are asserted when present and ignored otherwise.
 const fs = require("fs");
 const path = require("path");
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 const PNG_PATH = path.join(__dirname, "../../priv/static/images/logo-mark.png");
 
@@ -68,8 +68,8 @@ test.describe("media library DevTools issues", () => {
     await page.goto("/media");
     const card = page.locator(`li[id="media-${mediaId}"]`);
     if ((await card.count()) === 0) return;
-    page.once("dialog", dialog => dialog.accept());
     await card.getByRole("button", { name: "Delete", exact: true }).click();
+    await acceptConfirm(page);
     await expect(card).toHaveCount(0);
     mediaId = null;
   });

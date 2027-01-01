@@ -117,6 +117,8 @@ defmodule KilnCMSWeb.ContentEditor.CardNotice do
         type="button"
         phx-click="discard_notice_cards"
         data-confirm={gettext("Discard the unsaved changes to those related records?")}
+        data-confirm-action={gettext("Discard changes")}
+        data-confirm-danger
         class="btn btn-sm btn-warning-fill"
       >
         {gettext("Discard those changes")}
