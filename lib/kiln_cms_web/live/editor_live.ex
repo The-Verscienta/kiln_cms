@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.EditorLive do
   alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.ListFields
   alias KilnCMS.CMS.SavedView
+  alias KilnCMS.CMS.SpecialDates
   alias KilnCMS.Compliance
   alias KilnCMS.Compliance.Settings
   alias KilnCMS.I18n
@@ -29,6 +30,7 @@ defmodule KilnCMSWeb.EditorLive do
   alias KilnCMSWeb.EditorLive.Filters
   alias KilnCMSWeb.EditorLive.ListScope
   alias KilnCMSWeb.EditorLive.PersonFilter
+  alias KilnCMSWeb.Presence
 
   import KilnCMSWeb.ComplianceComponents, only: [compliance_grade_badge: 1]
 
@@ -68,6 +70,10 @@ defmodule KilnCMSWeb.EditorLive do
      |> assign(:selected, MapSet.new())
      |> assign(:confirming_bulk, nil)
      |> assign(:bulk_expiring, [])
+     # The ticked rows one special date goes to (`SpecialDateDialog`), or nil,
+     # and which types have business hours, learnt as rows of them are ticked.
+     |> assign(:special_date, nil)
+     |> assign(:hours_kinds, %{})
      # The Export disclosure (#2293): the matching count is read when it opens
      # (`:unknown` until then), never with the list; the private-fields
      # opt-in rewrites the download links.
@@ -1015,7 +1021,7 @@ defmodule KilnCMSWeb.EditorLive do
         do: MapSet.delete(selected, key),
         else: MapSet.put(selected, key)
 
-    {:noreply, assign(socket, :selected, selected)}
+    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds()}
   end
 
   def handle_event("toggle_select_all", _params, socket) do
@@ -1027,7 +1033,7 @@ defmodule KilnCMSWeb.EditorLive do
         do: MapSet.difference(socket.assigns.selected, keys),
         else: MapSet.union(socket.assigns.selected, keys)
 
-    {:noreply, assign(socket, :selected, selected)}
+    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds()}
   end
 
   # Every bulk verb goes through the same two-step confirmation (audit
@@ -1056,6 +1062,18 @@ defmodule KilnCMSWeb.EditorLive do
 
   def handle_event("cancel_bulk", _params, socket),
     do: {:noreply, assign(socket, :confirming_bulk, nil)}
+
+  # One special date for the business hours in every ticked row. It takes the
+  # edit permission, not the publish one, so it is no `bulk_actions/2` verb:
+  # each record's own write decides who may.
+  def handle_event("special_date_open", _params, socket) do
+    keys = hours_keys(socket.assigns)
+    state = if keys != [], do: %{keys: keys, results: nil}
+    {:noreply, assign(socket, special_date: state, confirming_bulk: nil)}
+  end
+
+  def handle_event("special_date_close", _params, socket),
+    do: {:noreply, assign(socket, :special_date, nil)}
 
   # "Add to release" (#500) is a bulk verb with an argument — which release, and
   # whether the release publishes or unpublishes the selection — so it opens its
@@ -1333,6 +1351,51 @@ defmodule KilnCMSWeb.EditorLive do
 
   defp scheduled?(%{state: :published} = r), do: not is_nil(r.unpublish_at)
   defp scheduled?(_record), do: false
+
+  # One special date for the ticked rows, each through its own write as the
+  # actor (`SpecialDates.add_to_record/4`). The list is read again in a message
+  # of its own: `AccessHold` repeats one that failed for want of a membership,
+  # and the writes must not run twice for one click.
+  @impl true
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, {:apply, entry, _every_place, replace?}},
+        %{assigns: %{special_date: %{keys: keys, results: nil}}} = socket
+      ) do
+    opts = [actor: socket.assigns.actor, tenant: socket.assigns.current_org, replace?: replace?]
+
+    results =
+      for key <- keys do
+        [kind, id] = String.split(key, ":", parts: 2)
+        result = SpecialDates.add_to_record(kind, id, entry, opts)
+        if result.record, do: broadcast_saved(result)
+        # The dialog needs no record; a page of them is a lot to keep.
+        %{result | record: nil}
+      end
+
+    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
+    {:noreply, update(socket, :special_date, &%{&1 | results: results})}
+  end
+
+  def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket),
+    do: {:noreply, refresh(socket)}
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :again},
+        %{assigns: %{special_date: %{}}} = socket
+      ),
+      do: {:noreply, update(socket, :special_date, &%{&1 | results: nil})}
+
+  def handle_info({KilnCMSWeb.SpecialDateDialog, _closed}, socket), do: {:noreply, socket}
+
+  # As the SEO bulk editor does: an open editor of the record re-reads it, or
+  # says it changed when it has edits of its own.
+  defp broadcast_saved(%{kind: kind, id: id}) do
+    Phoenix.PubSub.broadcast(
+      KilnCMS.PubSub,
+      Presence.topic(kind, id),
+      {:record_saved, self()}
+    )
+  end
 
   @impl true
   def handle_params(params, _uri, socket) do
@@ -1662,6 +1725,20 @@ defmodule KilnCMSWeb.EditorLive do
     end
   end
 
+  # Rows of a type without business hours are not offered the action, nor
+  # counted in it. A type is looked up once, when its first row is ticked.
+  defp learn_hours_kinds(socket) do
+    %{selected: selected, hours_kinds: known, current_org: org} = socket.assigns
+    new = Enum.uniq(Enum.map(selected, &selected_kind/1)) -- Map.keys(known)
+    learnt = Map.new(new, &{&1, SpecialDates.kind_has_hours?(&1, org)})
+    assign(socket, :hours_kinds, Map.merge(known, learnt))
+  end
+
+  defp hours_keys(%{selected: selected, hours_kinds: kinds}),
+    do: Enum.filter(selected, &(&1 =~ ":" and kinds[selected_kind(&1)] == true))
+
+  defp selected_kind(key), do: key |> String.split(":", parts: 2) |> hd()
+
   # The selected drafts a bulk Publish would put up with a takedown already
   # set (#2892): the confirm names them, since the publisher approves the date
   # with the page and never opens the editor that shows it. Rows on screen are
@@ -1953,6 +2030,7 @@ defmodule KilnCMSWeb.EditorLive do
       |> assign(:filtering?, Filters.active?(assigns.filters))
       |> assign_views()
       |> assign(:selected_count, MapSet.size(assigns.selected))
+      |> assign(:hours_count, length(hours_keys(assigns)))
       |> assign_export()
       |> assign(:compiled_types, Enum.filter(assigns.content_types, &(&1.source == :compiled)))
       |> assign(:dynamic_types, Enum.filter(assigns.content_types, &(&1.source == :dynamic)))
@@ -2754,6 +2832,15 @@ defmodule KilnCMSWeb.EditorLive do
                 {gettext("Add to release")}
               </button>
               <button
+                :if={@hours_count > 0}
+                type="button"
+                id="bulk-special-date"
+                phx-click="special_date_open"
+                class="btn btn-sm btn-default"
+              >
+                {gettext("Add a special date")}
+              </button>
+              <button
                 :if={@tier == :admin}
                 type="button"
                 phx-click="bulk"
@@ -3379,6 +3466,14 @@ defmodule KilnCMSWeb.EditorLive do
           </button>
         </div>
       </div>
+
+      <.live_component
+        :if={@special_date}
+        module={KilnCMSWeb.SpecialDateDialog}
+        id="special-date"
+        count={length(@special_date.keys)}
+        results={@special_date.results}
+      />
     </Layouts.console>
     """
   end

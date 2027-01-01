@@ -173,6 +173,22 @@ defmodule KilnCMSWeb.ContentEditor.Shared do
   def changeset_errors(%Ash.Changeset{errors: errors}), do: errors
   def changeset_errors(_other), do: []
 
+  @doc """
+  A failed write's error as `{field, message}`, worded like the editor's form
+  errors; `field` is nil where the error names none.
+  """
+  def write_error(error) do
+    if AshPhoenix.FormData.Error.impl_for(error) do
+      case AshPhoenix.FormData.Error.to_form_error(error) do
+        [{field, message, vars} | _more] -> {field, translate_error({message, vars})}
+        {field, message, vars} -> {field, translate_error({message, vars})}
+        _none -> {nil, Exception.message(error)}
+      end
+    else
+      {nil, Exception.message(error)}
+    end
+  end
+
   # Which fields the current draft actually proposes, in display order.
   def suggested_fields(nil), do: []
 

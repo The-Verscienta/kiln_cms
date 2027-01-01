@@ -1,0 +1,335 @@
+defmodule KilnCMSWeb.SpecialDateDialogTest do
+  @moduledoc """
+  Adding one special date to many locations: to the rows of the record open in
+  the content editor, and to the records ticked in the content list.
+  """
+  use KilnCMSWeb.ConnCase, async: true
+
+  @moduletag :capture_log
+
+  import Phoenix.LiveViewTest
+
+  alias KilnCMS.Accounts.User
+  alias KilnCMS.CMS
+  alias KilnCMS.CMS.WorkingCopy
+
+  @password "password123456"
+  @week %{"mon_opens" => "09:00", "mon_closes" => "17:00"}
+  @christmas %{"date" => "2026-12-25", "closed" => true, "note" => "Christmas Day"}
+
+  defp authed_user(role, extra \\ %{}) do
+    email = "sdd-#{System.unique_integer([:positive])}@example.com"
+
+    Ash.Seed.seed!(
+      User,
+      Map.merge(
+        %{
+          email: email,
+          hashed_password: Bcrypt.hash_pwd_salt(@password),
+          confirmed_at: DateTime.utc_now(),
+          role: role
+        },
+        extra
+      )
+    )
+
+    {:ok, user} =
+      AshAuthentication.Strategy.action(
+        AshAuthentication.Info.strategy!(User, :password),
+        :sign_in,
+        %{"email" => email, "password" => @password},
+        []
+      )
+
+    user
+  end
+
+  defp open(conn, user, path) do
+    {:ok, lv, _html} =
+      conn
+      |> Phoenix.ConnTest.init_test_session(%{})
+      |> AshAuthentication.Plug.Helpers.store_in_session(user)
+      |> live(path)
+
+    lv
+  end
+
+  defp field!(admin, attrs) do
+    attrs = Map.put_new(attrs, :label, String.capitalize(attrs.name))
+    CMS.create_field_definition!(attrs, actor: admin)
+  end
+
+  defp page!(admin, title, rows) do
+    CMS.create_page!(
+      %{
+        title: title,
+        slug: "sdd-#{System.unique_integer([:positive])}",
+        custom_fields: %{"sdd_places" => rows}
+      },
+      actor: admin
+    )
+  end
+
+  defp click(lv, selector), do: lv |> element(selector) |> render_click()
+
+  defp add(lv, params),
+    do: lv |> form("#special-date-form", %{"special_date" => params}) |> render_submit()
+
+  defp stored(page, admin), do: CMS.get_page!(page.id, actor: admin)
+
+  setup do
+    admin = authed_user(:admin)
+
+    group =
+      field!(admin, %{
+        content_type: :page,
+        name: "sdd_places",
+        label: "Locations",
+        field_type: :group,
+        multiple: true
+      })
+
+    field!(admin, %{group_of_id: group.id, name: "city", field_type: :string, position: 0})
+    field!(admin, %{group_of_id: group.id, name: "hours", field_type: :business_hours})
+
+    page =
+      page!(admin, "Shops", [
+        %{"city" => "Leeds", "hours" => @week},
+        %{"city" => "York", "hours" => @week},
+        %{
+          "city" => "Hull",
+          "hours" => Map.put(@week, "special", [%{@christmas | "note" => "Ours"}])
+        },
+        %{"city" => "Ripon"}
+      ])
+
+    %{admin: admin, page: page}
+  end
+
+  describe "in the content editor" do
+    setup ctx do
+      %{lv: open(ctx.conn, ctx.admin, ~p"/editor/content/page/#{ctx.page.id}")}
+    end
+
+    test "adds the date to the ticked rows, says what it skipped, and saves with the page", ctx do
+      click(ctx.lv, "#special-date-open")
+      assert has_element?(ctx.lv, "#special-date-places", "Locations: Leeds")
+      assert has_element?(ctx.lv, "#special-date-place-3[disabled]")
+
+      add(ctx.lv, %{
+        "date" => "2026-12-25",
+        "note" => "Christmas Day",
+        "places" => %{"sdd_places/1/hours" => "false"}
+      })
+
+      report = ctx.lv |> element("#special-date") |> render()
+      assert report =~ "1 location changed."
+      assert report =~ "1 location skipped."
+      assert report =~ "Skipped: already has this date"
+      refute has_element?(ctx.lv, "#special-date-report", "York")
+
+      # An edit of the form: nothing is stored before the save.
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+      click(ctx.lv, "#special-date-report ~ div button[phx-click=special_date_close]")
+      refute has_element?(ctx.lv, "#special-date")
+      ctx.lv |> form("#page-editor") |> render_submit()
+
+      assert [leeds, york, hull, ripon] = stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+      assert leeds["hours"]["special"] == [@christmas]
+      assert york["hours"] == @week
+      assert [%{"note" => "Ours"}] = hull["hours"]["special"]
+      refute Map.has_key?(ripon, "hours")
+    end
+
+    test "replaces an entry when asked, with hours and a break of its own", ctx do
+      click(ctx.lv, "#special-date-open")
+
+      ctx.lv
+      |> form("#special-date-form", %{"special_date" => %{"closed" => "false"}})
+      |> render_change()
+
+      click(ctx.lv, "#special-date-add-break")
+
+      add(ctx.lv, %{
+        "date" => "2026-12-25",
+        "opens" => "09:00",
+        "closes" => "15:00",
+        "break_2_from" => "12:00",
+        "break_2_to" => "12:30",
+        "replace" => "true"
+      })
+
+      assert has_element?(ctx.lv, "#special-date-summary", "3 locations changed.")
+      assert has_element?(ctx.lv, "#special-date-report", "Entry replaced")
+      ctx.lv |> form("#page-editor") |> render_submit()
+
+      entry = %{
+        "date" => "2026-12-25",
+        "opens" => "09:00",
+        "closes" => "15:00",
+        "break_from" => "12:00",
+        "break_to" => "12:30"
+      }
+
+      assert [^entry] = hull_special(ctx)
+    end
+
+    test "says what is wrong with the date and changes nothing", ctx do
+      click(ctx.lv, "#special-date-open")
+      add(ctx.lv, %{"date" => ""})
+      assert has_element?(ctx.lv, "#special-date-error", "Choose a date.")
+
+      ctx.lv
+      |> form("#special-date-form", %{"special_date" => %{"closed" => "false"}})
+      |> render_change()
+
+      add(ctx.lv, %{"date" => "2026-12-25"})
+      assert has_element?(ctx.lv, "#special-date-error", "needs an opening and a closing time")
+
+      none = Map.new(0..2, &{"sdd_places/#{&1}/hours", "false"})
+      add(ctx.lv, %{"date" => "2026-12-25", "closed" => "true", "places" => none})
+      assert has_element?(ctx.lv, "#special-date-error", "Choose at least one location.")
+      refute has_element?(ctx.lv, "#special-date-report")
+    end
+
+    test "a list that moved under the dialog changes nothing", ctx do
+      click(ctx.lv, "#special-date-open")
+
+      render_hook(ctx.lv, "group_row_move", %{
+        "field" => "sdd_places",
+        "index" => "0",
+        "dir" => "down"
+      })
+
+      add(ctx.lv, %{"date" => "2026-12-25"})
+      assert has_element?(ctx.lv, "#special-date [role=alert]", "The locations changed")
+      refute has_element?(ctx.lv, "#special-date-report")
+    end
+
+    test "a field this person may not change still shows and hides the others", ctx do
+      toggle = %{content_type: :page, name: "sdd_late", label: "Late", field_type: :boolean}
+      CMS.create_field_definition!(toggle, actor: ctx.admin)
+
+      for {name, value} <- [{"sdd_night", true}, {"sdd_day", false}] do
+        CMS.create_field_definition!(
+          %{
+            content_type: :page,
+            name: name,
+            label: name,
+            field_type: :business_hours,
+            visible_when: %{"field" => "sdd_late", "op" => "eq", "value" => value}
+          },
+          actor: ctx.admin
+        )
+      end
+
+      fields = Map.put(ctx.page.custom_fields, "sdd_late", true)
+      CMS.update_page!(ctx.page, %{custom_fields: fields}, actor: ctx.admin)
+      grants = ~w(custom_fields.sdd_places custom_fields.sdd_night custom_fields.sdd_day)
+      editor = authed_user(:editor, %{field_grants: %{"page" => grants}})
+
+      lv = open(ctx.conn, editor, ~p"/editor/content/page/#{ctx.page.id}")
+      click(lv, "#special-date-open")
+      assert has_element?(lv, "#special-date-places", "sdd_night")
+      refute has_element?(lv, "#special-date-places", "sdd_day")
+    end
+
+    test "is not offered for one location, nor to a role that may not change the field", ctx do
+      one = page!(ctx.admin, "One", [%{"city" => "Leeds", "hours" => @week}])
+
+      refute ctx.conn
+             |> open(ctx.admin, ~p"/editor/content/page/#{one.id}")
+             |> has_element?("#special-date-open")
+
+      editor = authed_user(:editor, %{field_grants: %{"page" => ["title"]}})
+      lv = open(ctx.conn, editor, ~p"/editor/content/page/#{ctx.page.id}")
+      refute has_element?(lv, "#special-date-open")
+      render_hook(lv, "special_date_open", %{})
+      refute has_element?(lv, "#special-date")
+    end
+  end
+
+  defp hull_special(ctx) do
+    [_leeds, _york, hull, _ripon] = stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+    hull["hours"]["special"]
+  end
+
+  describe "in the content list" do
+    defp tick(lv, page),
+      do: lv |> element(~s(input[phx-value-key="page:#{page.id}"])) |> render_click()
+
+    test "adds the date to every location of the ticked records", ctx do
+      live = page!(ctx.admin, "Live shops", [%{"city" => "Bath", "hours" => @week}])
+      CMS.publish_page!(live, %{}, actor: ctx.admin)
+      gone = page!(ctx.admin, "Gone shops", [%{"city" => "Deal", "hours" => @week}])
+      editor = authed_user(:editor)
+
+      lv = open(ctx.conn, editor, ~p"/editor")
+      refute has_element?(lv, "#bulk-special-date")
+      for page <- [ctx.page, live, gone], do: tick(lv, page)
+      :ok = CMS.destroy_page(gone, actor: ctx.admin)
+
+      click(lv, "#bulk-special-date")
+      refute has_element?(lv, "#special-date-places")
+      add(lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
+
+      report = lv |> element("#special-date") |> render()
+      assert report =~ "3 locations changed."
+      assert report =~ "2 locations skipped."
+      assert report =~ "1 item could not be changed."
+      assert report =~ "1 published item has the date as an unpublished change."
+      assert has_element?(lv, "#special-date-result-#{live.id}", "Locations: Bath")
+      assert has_element?(lv, "#special-date-result-#{gone.id}", "no longer exists")
+
+      assert [%{"hours" => %{"special" => [@christmas]}} | _rest] =
+               stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+
+      live = stored(live, ctx.admin)
+      assert [%{"hours" => @week}] = live.custom_fields["sdd_places"]
+
+      assert [%{"hours" => %{"special" => [@christmas]}}] =
+               WorkingCopy.view(live).custom_fields["sdd_places"]
+    end
+
+    test "reports a record the editor may not change, and leaves it alone", ctx do
+      editor = authed_user(:editor, %{editable_types: ["post"]})
+      lv = open(ctx.conn, editor, ~p"/editor")
+      # The list does not show them the row; the events can still name it.
+      render_hook(lv, "toggle_select", %{"key" => "page:#{ctx.page.id}"})
+      render_hook(lv, "special_date_open", %{})
+      add(lv, %{"date" => "2026-12-25"})
+
+      assert has_element?(lv, "#special-date-summary", "0 locations changed.")
+      assert has_element?(lv, "#special-date-result-#{ctx.page.id}", "permission")
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "a second press keeps the first report, and a forged key is left out", ctx do
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      tick(lv, ctx.page)
+      render_hook(lv, "toggle_select", %{"key" => "page"})
+      click(lv, "#bulk-special-date")
+
+      again = {KilnCMSWeb.SpecialDateDialog, {:apply, @christmas, :all, false}}
+      add(lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
+      send(lv.pid, again)
+
+      assert has_element?(lv, "#special-date-summary", "2 locations changed.")
+      assert has_element?(lv, "#special-date-summary", "2 locations skipped.")
+    end
+
+    test "is not offered for rows whose type has no business hours", ctx do
+      post =
+        CMS.create_post!(
+          %{title: "Plain", slug: "sdd-post-#{System.unique_integer([:positive])}"},
+          actor: ctx.admin
+        )
+
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      lv |> element(~s(input[phx-value-key="post:#{post.id}"])) |> render_click()
+      refute has_element?(lv, "#bulk-special-date")
+      render_hook(lv, "special_date_open", %{})
+      refute has_element?(lv, "#special-date")
+    end
+  end
+end

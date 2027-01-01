@@ -39,6 +39,7 @@ defmodule KilnCMS.Seo.Bulk do
   alias Kiln.Advisory.Body
   alias KilnCMS.Accounts.Scoping
   alias KilnCMS.CMS.ContentTypes
+  alias KilnCMS.CMS.EditorSave
   alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.I18n.FieldLocalization
   alias KilnCMS.Seo.Analyzer
@@ -330,7 +331,7 @@ defmodule KilnCMS.Seo.Bulk do
     case reload(descriptor, loaded.id, actor: actor, tenant: tenant) do
       {:ok, current} ->
         if snapshot(current) == snapshot(loaded),
-          do: write(descriptor, current, changes, actor),
+          do: EditorSave.save(descriptor, current, changes, actor),
           else: {:error, :stale}
 
       {:error, error} ->
@@ -338,54 +339,9 @@ defmodule KilnCMS.Seo.Bulk do
     end
   end
 
-  defp write(descriptor, %{state: :published} = record, changes, actor) do
-    descriptor
-    |> ContentTypes.save_working_copy(record, %{fields: changes},
-      actor: actor,
-      tenant: record.org_id
-    )
-    |> result(:held)
-  end
-
-  defp write(descriptor, record, changes, actor) do
-    descriptor
-    |> ContentTypes.update(record, changes,
-      actor: actor,
-      tenant: record.org_id,
-      context: %{kiln_if_match: [{record.lock_version, to_string(record.state)}]}
-    )
-    |> result(:saved)
-  end
-
-  defp result({:ok, record}, how), do: {:ok, record, how}
-  defp result({:error, error}, _how), do: {:error, classify(error)}
-
-  defp classify(error) do
-    errors = flatten(error)
-
-    cond do
-      Enum.any?(errors, &stale?/1) -> :stale
-      Enum.any?(errors, &match?(%Ash.Error.Forbidden.Policy{}, &1)) -> :forbidden
-      match?(%Ash.Error.Forbidden{}, error) -> :forbidden
-      true -> errors
-    end
-  end
-
-  defp stale?(%Ash.Error.Changes.StaleRecord{}), do: true
-  defp stale?(%KilnCMS.CMS.Errors.PreconditionFailed{}), do: true
-  defp stale?(_error), do: false
-
   defp read_error(error) do
-    errors = flatten(error)
-
-    if Enum.any?(errors, &match?(%Ash.Error.Forbidden.Policy{}, &1)) or
-         match?(%Ash.Error.Forbidden{}, error),
-       do: :forbidden,
-       else: :gone
+    if EditorSave.forbidden?(error), do: :forbidden, else: :gone
   end
-
-  defp flatten(%{errors: errors}) when is_list(errors), do: Enum.flat_map(errors, &flatten/1)
-  defp flatten(error), do: [error]
 
   @doc """
   Re-read one document of `descriptor` by id as the actor — what a row is

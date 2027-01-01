@@ -59,6 +59,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.ReverseFields
   alias KilnCMS.CMS.ScalarLists
   alias KilnCMS.CMS.Severity
+  alias KilnCMS.CMS.SpecialDates
   alias KilnCMS.CMS.VersionDiff
   alias KilnCMS.CMS.VersionSnapshot
   alias KilnCMS.CMS.WorkingCopy
@@ -75,6 +76,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.CardNotice
   alias KilnCMSWeb.ContentEditor.CompositeParams
   alias KilnCMSWeb.ContentEditor.Conditional
+  alias KilnCMSWeb.ContentEditor.CustomFieldsPanel
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
@@ -844,6 +846,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
     # the drawer closed (or was reopened, maybe for another target) is told
     # apart from one for the drawer still on screen (#2784).
     |> assign(:picker_session, 0)
+    # The dialog that adds one special date to several business hours, or nil.
+    |> assign(:special_date, nil)
     |> assign(:file_picking, nil)
     |> assign(:picker_files, nil)
     |> assign(:file_query, "")
@@ -1249,6 +1253,43 @@ defmodule KilnCMSWeb.ContentEditorLive do
         socket
       ),
       do: {:noreply, socket}
+
+  # One special date for the places ticked in the dialog. A group's row is
+  # named by its position, so if the places are no longer the ones on the
+  # dialog's list (a co-editor's save came in), nothing is changed.
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, {:apply, entry, keys, replace?}},
+        %{assigns: %{special_date: %{places: shown, results: nil}}} = socket
+      ) do
+    {values, definitions, places} = special_date_places(socket)
+
+    if Enum.map(places, &Map.delete(&1, :hours?)) == Enum.map(shown, &Map.delete(&1, :hours?)) do
+      {changed, results} =
+        SpecialDates.add(values, definitions, entry, only: keys, replace?: replace?)
+
+      socket =
+        for {name, value} <- changed, value != values[name], reduce: socket do
+          socket -> put_custom_field_param(socket, name, value)
+        end
+
+      record = socket.assigns.record
+      result = %{id: record.id, title: nil, status: :edited, places: results}
+      {:noreply, update(socket, :special_date, &%{&1 | results: [result], notice: nil})}
+    else
+      notice = gettext("The locations changed while this was open. Check them and try again.")
+
+      {:noreply,
+       socket |> open_special_date(places) |> update(:special_date, &%{&1 | notice: notice})}
+    end
+  end
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :again},
+        %{assigns: %{special_date: %{}}} = socket
+      ) do
+    {_values, _definitions, places} = special_date_places(socket)
+    {:noreply, open_special_date(socket, places)}
+  end
 
   # An upload that finished after a temporary role had ended (`hold_upload/2`).
   def handle_info({:upload_done, upload, ref}, socket) do
@@ -3950,6 +3991,19 @@ defmodule KilnCMSWeb.ContentEditorLive do
      |> focus_hours_part(target, "special-add")}
   end
 
+  # One special date for several of the record's business hours at once. The
+  # dialog checks the date and sends it back (`handle_info/2`); the change is an
+  # edit of the form like any other, stored by the next save.
+  def handle_event("special_date_open", _params, socket) do
+    case special_date_places(socket) do
+      {_values, _definitions, []} -> {:noreply, socket}
+      {_values, _definitions, places} -> {:noreply, open_special_date(socket, places)}
+    end
+  end
+
+  def handle_event("special_date_close", _params, socket),
+    do: {:noreply, assign(socket, :special_date, nil)}
+
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
   # the shared `Sortable` hook): server-side edits of the form params, as a
@@ -5924,6 +5978,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
       %{field_type: :business_hours}, now -> hours_value(now, op)
       _definition, _now -> :error
     end)
+  end
+
+  defp open_special_date(socket, places),
+    do: assign(socket, :special_date, %{places: places, results: nil, notice: nil})
+
+  # The business hours this view may change, as the form holds them now. Every
+  # field is looked at: one that can't be changed may still show or hide another.
+  defp special_date_places(socket) do
+    definitions = socket.assigns.field_definitions
+    {values, places} = CustomFieldsPanel.hours_places(socket.assigns.form, definitions)
+    editable? = &custom_field_editable?(socket, &1.field, fn _definition -> true end)
+    {values, definitions, Enum.filter(places, editable?)}
   end
 
   # A Monday with no times is not copied: that would only clear the other days.
@@ -11774,6 +11840,16 @@ defmodule KilnCMSWeb.ContentEditorLive do
         pending={@markdown_import}
         existing={blocks_count(@form)}
         may_write?={@may_write?}
+      />
+
+      <%!-- Outside the form for the same reason. --%>
+      <.live_component
+        :if={@special_date}
+        module={KilnCMSWeb.SpecialDateDialog}
+        id="special-date"
+        places={@special_date.places}
+        results={@special_date.results}
+        notice={@special_date.notice}
       />
 
       <.image_picker
