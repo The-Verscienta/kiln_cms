@@ -80,6 +80,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.HoursPaste
   alias KilnCMSWeb.ContentEditor.InlineLifecycle
   alias KilnCMSWeb.ContentEditor.InlineTerms
   alias KilnCMSWeb.ContentEditor.NewDraft
@@ -1226,6 +1227,12 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_info({:new_draft_title, title}, socket),
     do: handle_event("validate", title_change(title), socket)
 
+  # "Paste opening hours" asks for the week it read to be filled in, and for
+  # the days in `replace` to be written over. It goes through the same gate as
+  # the field's other buttons.
+  def handle_info({HoursPaste, {target, read, replace}}, socket),
+    do: {:noreply, put_hours(socket, slider_target(target), {:paste, read, replace})}
+
   # A reference field's picker (R9) asks for a pick, a removal or a reorder;
   # the value lives in the form, so the edit is made here, through the same
   # params-then-validate path as every other list edit.
@@ -1530,6 +1537,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # on that or the first autosave would write the published text back over
   # the draft.
   defp assign_record(socket, record) do
+    previous = socket.assigns[:form]
+    socket = adopt_record(socket, record)
+    if previous, do: reset_shifted_hours_pastes(socket, previous)
+    socket
+  end
+
+  # `assign_record/2` for an autosave, which puts the blank rows a save drops
+  # back (`keep_blank_group_rows/2`), so no row changes places.
+  defp adopt_record(socket, record) do
     socket = assign(socket, :record, record)
     view = WorkingCopy.view(record)
 
@@ -4072,12 +4088,18 @@ defmodule KilnCMSWeb.ContentEditorLive do
 
   def handle_event("group_row_remove", %{"field" => name, "index" => index}, socket)
       when is_binary(name) and is_binary(index) do
-    {:noreply, update_group_rows(socket, name, index, &GroupRows.remove(&1, &2))}
+    {:noreply,
+     socket
+     |> reset_hours_pastes(name)
+     |> update_group_rows(name, index, &GroupRows.remove(&1, &2))}
   end
 
   def handle_event("group_row_move", %{"field" => name, "index" => index, "dir" => dir}, socket)
       when is_binary(name) and is_binary(index) and dir in ["up", "down"] do
-    {:noreply, update_group_rows(socket, name, index, &GroupRows.move(&1, &2, dir))}
+    {:noreply,
+     socket
+     |> reset_hours_pastes(name)
+     |> update_group_rows(name, index, &GroupRows.move(&1, &2, dir))}
   end
 
   # Pushed by the `Sortable` hook (`data-sort-event`) with the rows' old
@@ -4085,7 +4107,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("group_row_reorder", %{"field" => name, "order" => order}, socket)
       when is_binary(name) and is_list(order) do
     {:noreply,
-     update_group_rows(socket, name, fn rows, _def -> GroupRows.reorder(rows, order) end)}
+     socket
+     |> reset_hours_pastes(name)
+     |> update_group_rows(name, fn rows, _def -> GroupRows.reorder(rows, order) end)}
   end
 
   # A flexible field's items (`FlexibleItems`, #2282): add, remove, move,
@@ -6047,6 +6071,15 @@ defmodule KilnCMSWeb.ContentEditorLive do
       else: :error
   end
 
+  # Text that says nothing new changes nothing, and leaves the draft clean.
+  defp hours_value(now, {:paste, read, replace}) do
+    case BusinessHours.Parser.fill(now, read, replace) do
+      {^now, _kept} -> :error
+      {value, _kept} when value == %{} -> :error
+      {value, _kept} -> {:ok, value}
+    end
+  end
+
   defp hours_value(now, :add_special), do: BusinessHours.add_special(now)
 
   defp hours_value(now, {:remove_special, entry}) do
@@ -6348,6 +6381,39 @@ defmodule KilnCMSWeb.ContentEditorLive do
       put_custom_field_param(socket, name, fun.(rows, definition))
     else
       socket
+    end
+  end
+
+  # The rows of `name` are about to change places. An open "Paste opening hours"
+  # is named by its row's position, so it would stay behind with another
+  # location's text and another location's times to replace.
+  defp reset_hours_pastes(socket, name) do
+    definition = Enum.find(socket.assigns.field_definitions, &(&1.name == name))
+    reset_hours_pastes(definition, name, posted_rows(socket.assigns.form, name))
+    socket
+  end
+
+  # A save drops the blank rows, and the ones after them move up. The form of a
+  # new draft nobody has saved yet holds a title and no rows.
+  defp reset_shifted_hours_pastes(socket, %{source: %AshPhoenix.Form{}} = previous) do
+    for %{field_type: :group, name: name} = definition <- socket.assigns.field_definitions,
+        rows = posted_rows(previous, name),
+        length(rows) != length(posted_rows(socket.assigns.form, name)),
+        do: reset_hours_pastes(definition, name, rows)
+  end
+
+  defp reset_shifted_hours_pastes(_socket, _new_draft), do: []
+
+  defp posted_rows(form, name), do: form |> GroupRows.posted(name) |> GroupRows.rows()
+
+  defp reset_hours_pastes(definition, name, rows) do
+    for %{field_type: :group} <- [definition],
+        %{field_type: :business_hours, name: sub} <- FieldDefinition.group_fields(definition),
+        {_row, index} <- Enum.with_index(rows) do
+      send_update(HoursPaste,
+        id: HoursPaste.id("custom-field-#{name}-#{index}-#{sub}"),
+        reset: true
+      )
     end
   end
 
@@ -8191,7 +8257,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
           do: adopt_saved_over(socket, record, reloaded),
           else:
             socket
-            |> assign_record(reloaded)
+            |> adopt_record(reloaded)
             |> keep_blank_group_rows(socket.assigns.form)
             |> broadcast_saved()
             |> mark_saved()

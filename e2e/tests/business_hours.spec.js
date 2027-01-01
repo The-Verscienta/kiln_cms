@@ -108,8 +108,32 @@ test.describe("business hours in a repeating group", () => {
     await id(1, "hours-special-0-closed").check();
     await expect(id(1, "hours-special-0")).toContainText("Closed");
     await expect(id(1, "hours-summary")).toHaveText(
-      "Closed Mon–Thu, Fri 6 pm–2 am (closed 10–10:30 pm), closed Sat–Sun, 1 special date"
+      "Closed Mon–Thu, Fri 6 pm–2 am (closed 10 pm–10:30 pm), closed Sat–Sun, 1 special date"
     );
+
+    // Pasted text fills in the blank days, keeps Friday's times and says what
+    // it could not read.
+    await id(1, "hours-paste-toggle").click();
+    await expect(id(1, "hours-paste-text")).toBeFocused();
+    await expect(id(1, "hours-paste-fill")).toBeDisabled();
+    await id(1, "hours-paste-text").fill("Mon-Tue 9-12, 1-5\nFri 9-5\nSat by chance");
+    await id(1, "hours-paste-fill").click();
+    await expect(id(1, "hours-tue_closes")).toHaveValue("17:00");
+    await expect(id(1, "hours-mon_break_from")).toHaveValue("12:00");
+    await expect(id(1, "hours-fri_opens")).toHaveValue("18:00");
+    await expect(id(1, "hours-sat_opens")).toHaveValue("");
+    await expect(id(1, "hours-paste-kept")).toContainText("Fri 9–5");
+    await expect(id(1, "hours-paste-unread")).toContainText("Sat by chance");
+
+    // Hours under a heading wait until they are said to be the regular week's.
+    await id(1, "hours-paste-text").fill("Christmas week:\nThu 10-2");
+    await id(1, "hours-paste-fill").click();
+    await expect(id(1, "hours-paste-held-0")).toContainText("Christmas week");
+    await expect(id(1, "hours-thu_opens")).toHaveValue("");
+    await id(1, "hours-paste-held-0-use").click();
+    await expect(id(1, "hours-thu_opens")).toHaveValue("10:00");
+    await expect(id(1, "hours-paste-held-0")).toHaveCount(0);
+    await expect(id(1, "hours-paste-text")).toBeFocused();
 
     await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
     await page.reload();
@@ -121,7 +145,9 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(0, "hours-sat")).toContainText("Closed");
     await expect(id(1, "hours-fri_opens")).toHaveValue("18:00");
     await expect(id(1, "hours-fri_closes")).toHaveValue("02:00");
-    await expect(id(1, "hours-mon")).toContainText("Closed");
+    await expect(id(1, "hours-tue_opens")).toHaveValue("09:00");
+    await expect(id(1, "hours-mon_break_to")).toHaveValue("13:00");
+    await expect(id(1, "hours-wed")).toContainText("Closed");
     await expect(id(1, "hours-fri_break_from")).toHaveValue("22:00");
     await expect(id(1, "hours-special-0-date")).toHaveValue("2030-12-25");
     await expect(id(1, "hours-special-0-closed")).toBeChecked();

@@ -657,6 +657,297 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
     end
   end
 
+  describe "pasted hours" do
+    defp paste(lv, id, text) do
+      box = "#custom-field-#{id}-paste"
+      unless has_element?(lv, "#{box}-text"), do: click(lv, "#{box}-toggle")
+
+      lv
+      |> element("#{box}-text")
+      |> render_change(%{"_kiln_hours_paste" => %{"custom-field-#{id}-paste" => text}})
+
+      click(lv, "#{box}-fill")
+      # The filling is asked of the editor, whose answer is the next render.
+      render(lv)
+    end
+
+    test "fill the week in, and replace a day only when asked, wherever the field is", ctx do
+      for {id, _fields} <- places(ctx.item) do
+        box = "#custom-field-#{id}-paste"
+        refute has_element?(ctx.lv, "#{box}-text")
+        # Monday has 9 to 5.
+        paste(ctx.lv, id, "Mon-Fri 10-4 (closed 12-1), Sat 10am-2pm, closed Sunday")
+
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_opens[value="09:00"]))
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-tue_opens[value="10:00"]))
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-fri_break_to[value="13:00"]))
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-sat_closes[value="14:00"]))
+
+        assert has_element?(ctx.lv, "#{box}-read", "Tuesday, Wednesday, Thursday")
+        refute has_element?(ctx.lv, "#{box}-read", "Monday")
+
+        assert has_element?(
+                 ctx.lv,
+                 "#{box}-kept li",
+                 "Mon 9–5. The text says: Mon 10–4 (closed 12–1 pm)."
+               )
+
+        refute has_element?(ctx.lv, "#{box}-unread")
+        refute has_element?(ctx.lv, "#{box}-unmentioned")
+      end
+
+      stored = save(ctx)
+      assert %{"mon_opens" => "09:00", "tue_opens" => "10:00"} = hours = stored["bhe_hours"]
+      refute Map.has_key?(hours, "mon_break_from")
+      refute Map.has_key?(hours, "sun_opens")
+
+      assert [%{"city" => "Leeds", "hours" => ^hours}, %{"city" => "York"} = york] =
+               stored["bhe_places"]
+
+      refute Map.has_key?(york, "hours")
+      assert [%{"hours" => ^hours}] = stored["bhe_flex"]
+
+      for {id, _fields} <- places(ctx.item) do
+        click(ctx.lv, "#custom-field-#{id}-paste-replace")
+        focus = "#{id}-paste-text"
+        assert_push_event(ctx.lv, "kiln:focus-field", %{field: ^focus})
+        render(ctx.lv)
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_opens[value="10:00"]))
+        refute has_element?(ctx.lv, "#custom-field-#{id}-paste-kept")
+      end
+
+      replaced =
+        Map.merge(hours, %{
+          "mon_opens" => "10:00",
+          "mon_closes" => "16:00",
+          "mon_break_from" => "12:00",
+          "mon_break_to" => "13:00"
+        })
+
+      stored = save(ctx)
+      assert stored["bhe_hours"] == replaced
+      assert [%{"hours" => ^replaced}, _york] = stored["bhe_places"]
+      assert [%{"hours" => ^replaced}] = stored["bhe_flex"]
+    end
+
+    test "what cannot be read is listed and left blank", ctx do
+      paste(ctx.lv, "bhe_places-1-hours", "Tue 9-12, Wed by chance, Thu 9-5")
+      box = "#custom-field-bhe_places-1-hours-paste"
+
+      assert has_element?(ctx.lv, "#{box}-unread li:nth-child(1)", "Tue 9-12")
+      assert has_element?(ctx.lv, "#{box}-unread li:nth-child(1)", "could be morning or evening")
+      assert has_element?(ctx.lv, "#{box}-unread li:nth-child(2)", "Wed by chance")
+      assert has_element?(ctx.lv, "#{box}-unmentioned", "Monday, Friday, Saturday, Sunday")
+
+      assert [_leeds, %{"hours" => hours}] = save(ctx)["bhe_places"]
+      assert hours == %{"thu_opens" => "09:00", "thu_closes" => "17:00"}
+
+      # New text is a new question.
+      ctx.lv
+      |> element("#{box}-text")
+      |> render_change(%{"_kiln_hours_paste" => %{String.trim_leading(box, "#") => "<b>x</b>"}})
+
+      refute has_element?(ctx.lv, "#{box}-unread")
+      click(ctx.lv, "#{box}-fill")
+      assert has_element?(ctx.lv, "#{box}-nothing")
+      assert has_element?(ctx.lv, "#{box}-other q", "<b>x</b>")
+    end
+
+    test "hours under a heading wait for the editor, wherever the field is", ctx do
+      for {id, _fields} <- places(ctx.item) do
+        box = "#custom-field-#{id}-paste"
+        # Monday has 9 to 5.
+        paste(ctx.lv, id, "Wed 9-5\nChristmas week:\nMon-Tue 10-2\nWinter: Tue 11-3")
+
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-wed_opens[value="09:00"]))
+        refute has_element?(ctx.lv, ~s(#custom-field-#{id}-tue_opens[value="10:00"]))
+        assert has_element?(ctx.lv, "#{box}-read", "Wednesday")
+        assert has_element?(ctx.lv, "#{box}-held-0-why q", "Christmas week")
+        assert has_element?(ctx.lv, "#{box}-held-0 li", "Mon 10–2")
+        assert has_element?(ctx.lv, "#{box}-held-1-why q", "Winter")
+        refute has_element?(ctx.lv, "#{box}-kept")
+        refute has_element?(ctx.lv, "#{box}-other")
+        assert has_element?(ctx.lv, "#{box}-unmentioned", "Thursday, Friday, Saturday, Sunday")
+      end
+
+      week = Map.merge(@weekday, %{"wed_opens" => "09:00", "wed_closes" => "17:00"})
+      stored = save(ctx)
+      assert stored["bhe_hours"] == week
+      assert [%{"hours" => ^week}, _york] = stored["bhe_places"]
+      assert [%{"hours" => ^week}] = stored["bhe_flex"]
+
+      for {id, _fields} <- places(ctx.item) do
+        box = "#custom-field-#{id}-paste"
+        click(ctx.lv, "#{box}-held-0-use")
+        focus = "#{id}-paste-text"
+        assert_push_event(ctx.lv, "kiln:focus-field", %{field: ^focus})
+        render(ctx.lv)
+
+        # Tuesday was blank. Monday was not, and keeps its times as ever.
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-tue_opens[value="10:00"]))
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_opens[value="09:00"]))
+        assert has_element?(ctx.lv, "#{box}-kept li", "Mon 9–5. The text says: Mon 10–2.")
+        refute has_element?(ctx.lv, "#{box}-held-0")
+
+        # A second click that was on its way does not use the next one.
+        ctx.lv |> with_target(box) |> render_click("use", %{"held" => "0"})
+        render(ctx.lv)
+        assert has_element?(ctx.lv, "#{box}-held-1")
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-tue_opens[value="10:00"]))
+
+        click(ctx.lv, "#{box}-replace")
+        render(ctx.lv)
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-mon_opens[value="10:00"]))
+
+        # The other heading's Tuesday does not write over this one's.
+        click(ctx.lv, "#{box}-held-1-use")
+        render(ctx.lv)
+        assert has_element?(ctx.lv, "#{box}-kept li", "Tue 10–2. The text says: Tue 11–3.")
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-tue_opens[value="10:00"]))
+      end
+    end
+
+    test "a heading over the whole text is no text without hours", ctx do
+      paste(ctx.lv, "bhe_places-1-hours", "Summer hours\nby appointment only")
+      box = "#custom-field-bhe_places-1-hours-paste"
+      refute has_element?(ctx.lv, "#{box}-nothing")
+      refute has_element?(ctx.lv, "#page-editor[data-dirty=true]")
+      assert has_element?(ctx.lv, "#{box}-held-0 li", "By appointment only")
+
+      for forged <- [%{}, %{"held" => "9"}, %{"held" => %{}}],
+          do: ctx.lv |> with_target(box) |> render_click("use", forged)
+
+      refute has_element?(ctx.lv, "#page-editor[data-dirty=true]")
+      click(ctx.lv, "#{box}-held-0-use")
+      assert [_leeds, %{"hours" => %{"by_appointment" => true}}] = save(ctx)["bhe_places"]
+    end
+
+    test "leave the time zone, the special dates and the note alone", ctx do
+      hours =
+        Map.merge(@weekday, %{
+          "time_zone" => "Europe/London",
+          "note" => "Ring the bell",
+          "special" => [%{"date" => "2030-08-02", "through" => "2030-08-15", "closed" => true}]
+        })
+
+      page =
+        CMS.create_page!(
+          %{
+            title: "Zone",
+            slug: "bhe-zone-#{System.unique_integer([:positive])}",
+            custom_fields: %{
+              "bhe_hours" => hours,
+              "bhe_places" => [%{"city" => "Leeds", "hours" => hours}],
+              "bhe_flex" => [%{"_type" => "place", "hours" => hours}]
+            }
+          },
+          actor: ctx.admin
+        )
+
+      {:ok, lv, _html} =
+        ctx.conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> AshAuthentication.Plug.Helpers.store_in_session(ctx.admin)
+        |> live(~p"/editor/content/page/#{page.id}")
+
+      [%{"_id" => item}] = page.custom_fields["bhe_flex"]
+
+      for {id, _fields} <- places(item) do
+        paste(lv, id, "Mon 10-4, Tue 9-5\nChristmas week: Wed 10-2")
+        click(lv, "#custom-field-#{id}-paste-replace")
+        click(lv, "#custom-field-#{id}-paste-held-0-use")
+        render(lv)
+      end
+
+      expected =
+        Map.merge(hours, %{
+          "mon_opens" => "10:00",
+          "mon_closes" => "16:00",
+          "tue_opens" => "09:00",
+          "tue_closes" => "17:00",
+          "wed_opens" => "10:00",
+          "wed_closes" => "14:00"
+        })
+
+      stored = save(%{ctx | lv: lv, page: page})
+      assert stored["bhe_hours"] == expected
+      assert [%{"hours" => ^expected}] = stored["bhe_places"]
+      assert [%{"hours" => ^expected}] = stored["bhe_flex"]
+    end
+
+    test "pasting, and text that adds nothing, leave the record as it was", ctx do
+      paste(ctx.lv, "bhe_hours", "Mon 9am-5pm, closed Tuesday")
+      assert has_element?(ctx.lv, "#custom-field-bhe_hours-paste-read", "Monday, Tuesday")
+      refute has_element?(ctx.lv, "#page-editor[data-dirty=true]")
+      paste(ctx.lv, "bhe_hours", "Tue 9am-5pm")
+      assert has_element?(ctx.lv, "#page-editor[data-dirty=true]")
+    end
+
+    test "a day changed since it was listed is not replaced", ctx do
+      paste(ctx.lv, "bhe_hours", "Mon 10-4")
+      type(ctx.lv, %{"bhe_hours" => %{"mon_opens" => "08:00"}})
+      refute has_element?(ctx.lv, "#custom-field-bhe_hours-paste-kept")
+      assert %{"mon_opens" => "08:00"} = save(ctx)["bhe_hours"]
+    end
+
+    test "does not follow a row's place to another location", ctx do
+      paste(ctx.lv, "bhe_places-0-hours", "Mon 10-4")
+      assert has_element?(ctx.lv, "#custom-field-bhe_places-0-hours-paste-kept")
+
+      render_hook(ctx.lv, "group_row_move", %{
+        "field" => "bhe_places",
+        "index" => "0",
+        "dir" => "down"
+      })
+
+      render(ctx.lv)
+      refute has_element?(ctx.lv, "#custom-field-bhe_places-0-hours-paste-text")
+      assert has_element?(ctx.lv, ~s(#custom-field-bhe_places-1-hours-mon_opens[value="09:00"]))
+    end
+
+    test "a save that drops a blank row does not leave it with the next location", ctx do
+      click(ctx.lv, "#custom-field-bhe_places-add")
+
+      # The new row is last; the one before it is emptied.
+      type(ctx.lv, %{"bhe_places" => %{"1" => %{"city" => ""}, "2" => %{"city" => "Hull"}}})
+      paste(ctx.lv, "bhe_places-1-hours", "no hours here")
+      send(ctx.lv.pid, :autosave)
+      render(ctx.lv)
+      assert has_element?(ctx.lv, "#custom-field-bhe_places-1-hours-paste-other")
+
+      assert [_leeds, %{"city" => "Hull"}] = save(ctx)["bhe_places"]
+      render(ctx.lv)
+      refute has_element?(ctx.lv, "#custom-field-bhe_places-1-hours-paste-text")
+    end
+
+    test "the first save of a new draft, whose form has no rows yet, opens the editor", ctx do
+      {:ok, lv, _html} =
+        ctx.conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> AshAuthentication.Plug.Helpers.store_in_session(ctx.admin)
+        |> live(~p"/editor/content/page/new")
+
+      lv |> form("#page-editor") |> render_submit()
+
+      assert assert_patch(lv) =~ ~r"/editor/content/page/[0-9a-f-]{36}$"
+      assert has_element?(lv, "#inspector-tabs")
+    end
+
+    test "a field that is not there, or is no business hours, is not filled", ctx do
+      read = KilnCMS.CMS.FieldTypes.BusinessHours.Parser.parse("Tue 9-5")
+
+      for target <- [
+            %{"field" => "title"},
+            %{"field" => "bhe_places", "sub" => "city", "index" => "0"},
+            %{"field" => "bhe_places", "sub" => "hours", "index" => "9"},
+            %{}
+          ],
+          do: send(ctx.lv.pid, {KilnCMSWeb.ContentEditor.HoursPaste, {target, read, %{}}})
+
+      assert save(ctx) == ctx.page.custom_fields
+    end
+  end
+
   test "a hooked type in a row or an item is asked by its address", ctx do
     for {id, address} <- [
           {"bhe_places-1-ref", "bhe_places/1/ref"},

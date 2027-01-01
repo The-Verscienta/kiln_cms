@@ -24,6 +24,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.HoursPaste
   alias KilnCMSWeb.ContentEditor.StringParams
 
   # The scalar lists that render one input per item (#2289); a multiple
@@ -1273,6 +1274,12 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
       >
         {@summary}
       </p>
+      <.live_component
+        module={HoursPaste}
+        id={HoursPaste.id(cf_id(@definition))}
+        value={@value}
+        target={Map.new(@target, fn {"phx-value-" <> key, value} -> {key, to_string(value)} end)}
+      />
       <div class="divide-y divide-base-content/10 rounded-lg border border-base-content/10">
         <div
           :for={day <- @days}

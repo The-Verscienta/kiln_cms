@@ -1265,6 +1265,42 @@ closed Sat–Sun*. The version history shows the same line for a saved value, an
 a comparison adds each special date that changed. For hours in a repeating group
 or a flexible field it shows only how many special dates there are.
 
+**Fill the week in from text.** When the hours are already written somewhere, an
+email or a listing, paste them instead of typing them:
+
+1. Click **Paste opening hours** above the days, and paste the text:
+   `Mon-Fri 9-5, Sat 10am-2pm, closed Sunday`. A day per line works too.
+2. Click **Fill in the week**. The days that were blank are filled in.
+3. If hours are listed under a heading such as *Christmas week*, click **Use as
+   the regular week** only when they are this location's normal hours.
+4. Read what is listed under the button, and check the times before you save.
+
+The text may be in English, Spanish or French, and may hold day names, lists and
+ranges (`Mon, Wed-Fri`), 12- and 24-hour times, hours in parts (`9-12, 1-5`),
+breaks (`9-5 (closed 12-1)`), `closed`, `24 hours` and `by appointment only`. The
+line above the days can be pasted into another location's field; its special
+dates have to be added by hand, as it only counts them.
+
+- **Nothing is guessed.** Text that cannot be read for certain is quoted with the
+  reason, and no day named in it is filled in. `9-5` runs from the morning to
+  the afternoon, but `9-12`, `1-5` and `6-2` could each be a morning or an
+  evening: write `9am-12pm`, `1-5pm` or `18:00-02:00`. In `Mon-Fri 9-5, except
+  Wed`, Wednesday is left for you. A day given two different sets of hours, and text with the hours before the
+  days (`9-5 Mon-Fri`), are not read.
+- **Hours under a heading wait for you.** *Christmas week: Mon-Fri 10-2* is not
+  the regular week, and Kiln can't tell such a heading from any other words it
+  doesn't know, a business name included. So it fills in nothing under them. It
+  shows the heading with its hours and a **Use as the regular week** button. This
+  covers a heading on its own line or before the days, and words at the end of a
+  line (`Sat 10-2, every other week`). It lasts until the next heading. Hours
+  above the heading, and under a plain one such as *Opening hours*, *Horario* or
+  *Horaires d'ouverture*, are filled in as usual. A plain heading directly below
+  another one, with no hours between them, counts as part of it.
+- **Times already there are kept.** A day that has other times is listed with
+  both, and **Replace them with the text's** writes over those days only.
+- A day the text does not mention is left as it was. Special dates and the note
+  are never changed.
+
 ```json
 {
   "mon_opens": "09:00", "mon_closes": "17:00",

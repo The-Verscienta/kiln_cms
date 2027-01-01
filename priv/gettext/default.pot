@@ -1695,6 +1695,11 @@ msgstr ""
 msgid "%{name}: the test passed (on %{node})."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "%{now}. The text says: %{said}."
+msgstr ""
+
 #: lib/kiln_cms_web/live/translations_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{n} applied"
@@ -4992,6 +4997,11 @@ msgstr ""
 msgid "Also delivered as plain text (custom_fields_plain)"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Also in the text, and not taken into account. If it changes when the hours apply, correct the days above:"
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
 #, elixir-autogen, elixir-format
 msgid "Also included"
@@ -6983,6 +6993,7 @@ msgid "By %{author}"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
 #, elixir-autogen, elixir-format
 msgid "By appointment only"
 msgstr ""
@@ -13903,6 +13914,11 @@ msgstr ""
 msgid "Files sent under a field name this entry no longer has"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Fill in the week"
+msgstr ""
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Fill in what to compare with."
@@ -14253,6 +14269,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "For example: Christmas Day"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "For example: Mon-Fri 9-5, Sat 10am-2pm, closed Sunday. Days that already have times keep them."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -17541,6 +17562,11 @@ msgstr ""
 msgid "Leave without saving"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Left as they are: %{days}."
+msgstr ""
+
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Less than"
@@ -19685,6 +19711,11 @@ msgstr ""
 msgid "No database connection is configured for backups."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "No day's hours could be read from the text."
+msgstr ""
+
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "No deliveries yet."
@@ -20645,6 +20676,11 @@ msgstr ""
 msgid "Not every part of this server is scheduled yet: %{parts}."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not filled in, because this may limit when the hours apply:"
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "Not found on this site"
@@ -20663,6 +20699,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not in the file (kept)"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not in the text, so left as they are: %{days}."
 msgstr ""
 
 #: lib/kiln_cms_web/live/image_backend_live.ex
@@ -20718,6 +20759,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/image_backend_live.ex
 #, elixir-autogen, elixir-format
 msgid "Not reachable"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not read, so not filled in:"
 msgstr ""
 
 #: lib/kiln_cms_web/components/version_diff_components.ex
@@ -22113,6 +22159,11 @@ msgstr ""
 msgid "Opening and closing times for each day of the week, with breaks, special dates such as public holidays, a note and a by-appointment mark. For a shop, an office or a clinic, or for each location in a repeating group. Cannot be filtered or sorted."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Opening hours as text"
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -22688,6 +22739,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Paste one recipient at a time."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Paste opening hours"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/markdown_mode.ex
@@ -24044,6 +24100,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Read by a formula in %{fields}. Once this field holds a list, sum, min and max use every item and text joins them with commas. Stored values are recomputed on each record's next save."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Read from the text: %{days}. Check the times before you save."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/page_html/home.html.heex
@@ -25441,6 +25502,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Replace the current recipient with this one, on every node, then restart each. In a routine rotation the old one may stay listed beside it for a while; after a compromise, remove it now."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Replace them with the text's"
 msgstr ""
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
@@ -33102,6 +33168,11 @@ msgstr ""
 msgid "The text in lower case."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "The text is too long (at most %{max} characters)."
+msgstr ""
+
 #: lib/kiln_cms/cms/computed.ex
 #, elixir-autogen, elixir-format
 msgid "The text with every occurrence of find replaced."
@@ -33340,6 +33411,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #, elixir-autogen, elixir-format
 msgid "These custom fields will be discarded"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "These days keep the times they had:"
 msgstr ""
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
@@ -36432,6 +36508,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use an app such as Google Authenticator or 1Password to make a new code every 30 seconds. It comes with recovery codes in case you lose it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Use as the regular week"
 msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex
@@ -39669,6 +39750,16 @@ msgstr ""
 msgid "control"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "could be about more than one of the days before it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "could be morning or evening. Add am or pm, or use a 24-hour time such as 13:00."
+msgstr ""
+
 #: lib/kiln_cms/cms/field_schema.ex
 #, elixir-autogen, elixir-format
 msgid "could not be checked against the schema"
@@ -40160,6 +40251,11 @@ msgstr ""
 msgid "given up"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "gives a day other hours than the rest of the text does."
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
 #, elixir-autogen, elixir-format
 msgid "goes live when “%{title}” is published"
@@ -40196,9 +40292,34 @@ msgstr ""
 msgid "has expired"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "has hours before their days. Put the day first: Mon-Fri 9-5."
+msgstr ""
+
 #: lib/kiln_cms/cms/field_schema.ex
 #, elixir-autogen, elixir-format
 msgid "has more than %{max} values"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "has no hours with it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "has something in it that is not a day or a time."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "has times that do not add up."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "has to be added under Special dates."
 msgstr ""
 
 #: lib/kiln_cms_web/live/backup_live.ex

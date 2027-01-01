@@ -82,6 +82,17 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
     if has_element?(lv, "#special-date-apply"), do: click(lv, "#special-date-apply")
   end
 
+  # "Paste opening hours" in the location at `index`.
+  defp paste(lv, index, text) do
+    id = "custom-field-sdd_places-#{index}-hours-paste"
+    unless has_element?(lv, "##{id}-text"), do: click(lv, "##{id}-toggle")
+
+    lv |> element("##{id}-text") |> render_change(%{"_kiln_hours_paste" => %{id => text}})
+    click(lv, "##{id}-fill")
+    # The filling is asked of the editor, whose answer is the next render.
+    render(lv)
+  end
+
   defp stored(page, admin), do: CMS.get_page!(page.id, actor: admin)
 
   setup do
@@ -293,6 +304,44 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       click(ctx.lv, "#special-date-undone")
       ctx.lv |> form("#page-editor") |> render_submit()
       assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "hours pasted before, between and after stay, and so does the date", ctx do
+      # Ripon gives no hours until some are pasted.
+      paste(ctx.lv, 3, "Tue 10am-2pm")
+      click(ctx.lv, "#special-date-open")
+      refute has_element?(ctx.lv, "#special-date-place-3[disabled]")
+      add(ctx.lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
+
+      paste(ctx.lv, 0, "Mon 10am-2pm, Sat 10am-2pm")
+      paste(ctx.lv, 3, "Wed 10am-2pm")
+      ctx.lv |> form("#page-editor") |> render_submit()
+
+      sat = %{"sat_opens" => "10:00", "sat_closes" => "14:00"}
+      tue_wed = Map.new(~w(tue wed), &{&1 <> "_opens", "10:00"})
+      tue_wed = Map.merge(tue_wed, Map.new(~w(tue wed), &{&1 <> "_closes", "14:00"}))
+
+      assert [leeds, _york, _hull, ripon] =
+               stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+
+      # Leeds keeps the Monday it had.
+      assert leeds["hours"] == @week |> Map.merge(sat) |> Map.put("special", [@christmas])
+      assert ripon["hours"] == Map.put(tue_wed, "special", [@christmas])
+    end
+
+    test "undo takes the date out and leaves the hours pasted since", ctx do
+      click(ctx.lv, "#special-date-open")
+      add(ctx.lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
+      paste(ctx.lv, 0, "Sat 10am-2pm")
+      click(ctx.lv, "#special-date-undo")
+      ctx.lv |> form("#page-editor") |> render_submit()
+
+      assert [leeds, york | _rest] = stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+
+      assert leeds["hours"] ==
+               Map.merge(@week, %{"sat_opens" => "10:00", "sat_closes" => "14:00"})
+
+      assert york["hours"] == @week
     end
 
     test "undo gives no location the entry of one that took its place", ctx do

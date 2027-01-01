@@ -6,8 +6,12 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
 
   Days that follow each other with the same hours are read together. English
   uses a 12-hour clock and leaves out "am" and "pm" only for a day that runs
-  from morning to an earlier-looking afternoon hour ("9–5"), where nothing else
-  can be meant; other languages use the 24-hour clock.
+  from morning, 7 or later, to an earlier-looking afternoon hour ("9–5"), where
+  nothing else can be meant ("6–2" could be a bar's evening), and says them once
+  for hours in one half of the day ("1–5 pm") unless they start at 7 pm or later
+  ("8–10 pm" could open in the morning); other languages use
+  the 24-hour clock. `BusinessHours.Parser` reads these lines back, so the two
+  keep the same rule.
 
   It reads whatever it is given, a half-typed value included: a day whose times
   do not add up reads "check Tue".
@@ -28,6 +32,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   end
 
   def line(_value), do: nil
+
+  @doc "What `value` says of `day` alone, worded as in the line: `closed Mon`."
+  @spec day_line(map(), String.t()) :: String.t()
+  def day_line(value, day), do: phrase(day_hours(value, day), short(day))
 
   # `String.capitalize/1` would lower the rest, day names included.
   defp capitalize(line) do
@@ -140,10 +148,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   defp period(from, to) do
     if twelve_hour?() do
       case {half(from), half(to)} do
-        {:am, :pm} when rem(to, 720) < from and from >= 60 and to >= 780 ->
+        {:am, :pm} when rem(to, 720) < from and from >= 420 and to >= 780 ->
           "#{clock(from)}–#{clock(to)}"
 
-        {same, same} when from < to ->
+        {same, same} when from < to and (same == :am or from < 1140) ->
           "#{clock(from)}–#{clock(to)} #{same}"
 
         {first, last} ->
