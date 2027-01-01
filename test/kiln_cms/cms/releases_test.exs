@@ -8,6 +8,8 @@ defmodule KilnCMS.CMS.ReleasesTest do
 
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Releases
+  alias KilnCMS.NewerReleaseRows
+  alias KilnCMS.Types.UnknownAtom
 
   defp user(role, extra \\ %{}) do
     Ash.Seed.seed!(
@@ -700,6 +702,46 @@ defmodule KilnCMS.CMS.ReleasesTest do
       {:ok, abandoned} = CMS.abandon_release(claimed, %{}, actor: admin)
       # The site is still live, so `:published` is what remains true of it.
       assert abandoned.state == :published
+
+      KilnCMS.DataCase.drain_oban()
+    end
+
+    # The struct each start is handed knows of no failure, as one read before
+    # it would not: a plain change to `nil` would then be dropped.
+    test "a new attempt, and an abandon, never keep an earlier attempt's failure" do
+      admin = user(:admin)
+      past = DateTime.add(DateTime.utc_now(), -60)
+
+      leave_failure = fn rel ->
+        KilnCMS.Repo.query!(
+          "UPDATE content_releases SET failure_reason = 'old', failed_item_id = $1 WHERE id = $2",
+          [Ecto.UUID.bingenerate(), Ecto.UUID.dump!(rel.id)]
+        )
+      end
+
+      starts = [
+        open: &CMS.start_release!(&1, %{}, actor: admin),
+        scheduled: fn rel ->
+          rel
+          |> Ash.Changeset.for_update(:start_scheduled, %{}, authorize?: false)
+          |> Ash.update!()
+        end,
+        published: &CMS.start_release_rollback!(&1, %{}, actor: admin)
+      ]
+
+      for {state, start} <- starts do
+        rel = Ash.Seed.update!(release(admin), %{state: state, scheduled_at: past})
+        leave_failure.(rel)
+
+        claimed = start.(rel)
+        assert %{failure_reason: nil, failed_item_id: nil} = reload(claimed), "#{state}"
+
+        leave_failure.(rel)
+        CMS.abandon_release!(claimed, %{}, actor: admin)
+
+        assert %{failure_reason: "Abandoned: " <> _, failed_item_id: nil} = reload(rel),
+               "#{state}"
+      end
 
       KilnCMS.DataCase.drain_oban()
     end
@@ -1492,6 +1534,140 @@ defmodule KilnCMS.CMS.ReleasesTest do
       # and, for content whose history predates version tracking, could fail
       # outright and abort a rollback with nothing to reconstruct.
       assert CMS.list_page_versions!(authorize?: false) |> Enum.count() == before + 1
+    end
+
+    # A prior state a newer release recorded (#4083): this one can't tell
+    # whether the record was live, so it guesses neither way.
+    test "an item with an unknown prior state refuses the whole rollback" do
+      admin = user(:admin)
+
+      for action <- [:publish, :unpublish] do
+        rel = release(admin)
+        # On both sides of the held item: rollback walks them in reverse.
+        first = page()
+        held = page()
+        last = page()
+
+        if action == :unpublish do
+          {:ok, _} = CMS.publish_page(held, %{}, actor: admin)
+          KilnCMS.DataCase.drain_oban()
+        end
+
+        {:ok, _} = add(rel, first, admin)
+        {:ok, item} = add(rel, reload_page(held), admin, action)
+        {:ok, _} = add(rel, last, admin)
+        {:ok, published} = go_live(rel, admin)
+        assert published.state == :published
+
+        NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state")
+        unknown = NewerReleaseRows.unknown()
+
+        assert CMS.get_release_item!(item.id, authorize?: false).prior_state ==
+                 %UnknownAtom{value: unknown}
+
+        before = reload_page(held)
+
+        {:ok, _} = CMS.start_release_rollback(published, %{}, actor: admin)
+        KilnCMS.DataCase.drain_oban()
+
+        after_attempt = reload(rel)
+        assert after_attempt.state == :published
+        assert after_attempt.failed_item_id == item.id
+        assert after_attempt.failure_reason =~ unknown
+
+        assert reload_page(held).state == before.state
+        assert reload_page(held).lock_version == before.lock_version
+        assert reload_page(first).state == :published
+        assert reload_page(last).state == :published
+
+        assert [_, _, _] =
+                 CMS.list_release_items_with_status!(rel.id, :applied, authorize?: false)
+
+        # The refusal is about the value, not the item: with one this release
+        # knows, the same rollback runs.
+        known = if action == :publish, do: "draft", else: "published"
+        NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state", known)
+
+        {:ok, _} = CMS.start_release_rollback(after_attempt, %{}, actor: admin)
+        KilnCMS.DataCase.drain_oban()
+
+        assert reload(rel).state == :rolled_back
+        assert to_string(reload_page(held).state) == known
+        assert reload_page(first).state == :draft
+        assert reload_page(last).state == :draft
+      end
+    end
+
+    test "a deleted item with an unknown prior state is still recorded as undone" do
+      admin = user(:admin)
+      rel = release(admin)
+      survivor = page()
+      doomed = page()
+      {:ok, _} = add(rel, survivor, admin)
+      {:ok, item} = add(rel, doomed, admin)
+      {:ok, published} = go_live(rel, admin)
+
+      NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state")
+      :ok = CMS.destroy_page(reload_page(doomed), authorize?: false)
+      :ok = CMS.purge_page(doomed, authorize?: false)
+
+      {:ok, _} = CMS.start_release_rollback(published, %{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+
+      assert reload(rel).state == :rolled_back
+      assert CMS.get_release_item!(item.id, authorize?: false).status == :rolled_back
+      assert reload_page(survivor).state == :draft
+    end
+
+    # A newer release that added a state may have added the type as well. The
+    # record is there, possibly live, and this release can't see it.
+    test "an item whose type does not resolve is undone only if its prior state is known" do
+      admin = user(:admin)
+      rel = release(admin)
+      survivor = page()
+      {:ok, _} = add(rel, survivor, admin)
+      {:ok, item} = add(rel, page(), admin)
+      {:ok, published} = go_live(rel, admin)
+
+      KilnCMS.Repo.query!(
+        "UPDATE release_items SET content_type = 'zz_type_of_a_newer_release' WHERE id = $1",
+        [Ecto.UUID.dump!(item.id)]
+      )
+
+      NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state")
+      {:ok, _} = CMS.start_release_rollback(published, %{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+
+      refused = reload(rel)
+      assert refused.state == :published
+      assert refused.failure_reason =~ NewerReleaseRows.unknown()
+      assert reload_page(survivor).state == :published
+      assert CMS.get_release_item!(item.id, authorize?: false).status == :applied
+
+      NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state", "draft")
+      {:ok, _} = CMS.start_release_rollback(refused, %{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+
+      assert reload(rel).state == :rolled_back
+      assert reload_page(survivor).state == :draft
+    end
+
+    test "an item with no recorded prior state is taken down, as before" do
+      admin = user(:admin)
+      rel = release(admin)
+      p = page()
+      {:ok, item} = add(rel, p, admin)
+      {:ok, published} = go_live(rel, admin)
+
+      KilnCMS.Repo.query!("UPDATE release_items SET prior_state = NULL WHERE id = $1", [
+        Ecto.UUID.dump!(item.id)
+      ])
+
+      {:ok, _} = CMS.start_release_rollback(published, %{}, actor: admin)
+      KilnCMS.DataCase.drain_oban()
+
+      assert reload(rel).state == :rolled_back
+      assert reload_page(p).state == :draft
     end
 
     test "a rollback that cannot complete leaves the release published" do

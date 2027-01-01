@@ -64,7 +64,7 @@ test.describe("body image upload", () => {
     await page.keyboard.type("Typed and saved at once");
     // No wait for the 300 ms debounce: the mousedown on Save flushes it.
     await page.getByRole("button", {name: "Save draft", exact: true}).click();
-    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
 
     await page.reload();
     await expect(page.locator('[phx-hook="RichText"] .ProseMirror').first()).toContainText(

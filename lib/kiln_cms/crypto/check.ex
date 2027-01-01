@@ -14,11 +14,20 @@ defmodule KilnCMS.Crypto.Check do
     * **Site (inbound)**: TLS 1.3 to the site's own host on 443, offering only
       `x25519mlkem768`. This tests whatever terminates TLS in front of Kiln
       (a load balancer, a CDN, a reverse proxy), which is what visitors reach.
+      Like a browser, it does not ask for TLS 1.3's optional
+      middlebox-compatibility message, which some servers leave out (#4075).
     * **Postgres**: Postgres's own TLS request, then the same TLS handshake.
+      It waits for that message exactly when Kiln's own connection does: by
+      default, unless `config :kiln_cms, KilnCMS.Repo, ssl:` sets
+      `middlebox_comp_mode: false`. So a server that accepts the hybrid but
+      leaves the message out fails, and the row says that this is why. It also
+      fails when the repo's own `versions` or `supported_groups` keep Kiln's
+      connection off the hybrid. As with every probe, the certificate is not
+      checked.
     * **SMTP relay**: `EHLO` and `STARTTLS` (or TLS at once, for a relay on
       implicit TLS), then the same TLS handshake. Like Kiln's own relay
-      connection, it does not ask for TLS 1.3's optional
-      middlebox-compatibility message, which some relays leave out (#4053).
+      connection, it does not ask for the middlebox-compatibility message
+      (#4053).
     * **Each enabled SFTP backup destination**: an SSH connection offering
       only the `mlkem768x25519-sha256` key exchange. OTP checks the host key
       after the key exchange, and the probe stops there by refusing every
@@ -54,12 +63,17 @@ defmodule KilnCMS.Crypto.Check do
 
   @timeout :timer.seconds(10)
 
-  # What the SMTP probe adds to the handshake, the same as Kiln's own relay
-  # connection (`config/runtime/prod/mailer.exs`, #4053). A relay that leaves
-  # out TLS 1.3's optional middlebox-compatibility message would otherwise
-  # end the probe with an alert, and be reported as refusing the hybrid group
-  # it accepts.
-  @smtp_tls [middlebox_comp_mode: false]
+  # What the site and SMTP probes add to the handshake. A server that leaves
+  # out TLS 1.3's optional middlebox-compatibility message would otherwise end
+  # the probe with an alert, and be reported as refusing the hybrid group it
+  # accepts. Browsers don't wait for the message (#4075), and neither does
+  # Kiln's own relay connection (`config/runtime/prod/mailer.exs`, #4053).
+  # Kiln's Postgres connection does, so that probe follows the repo's setting.
+  @no_middlebox [middlebox_comp_mode: false]
+
+  # The repo's TLS options that decide whether its own handshake can use the
+  # hybrid with a server that accepts it.
+  @repo_tls [:middlebox_comp_mode, :versions, :supported_groups]
 
   defmodule Row do
     @moduledoc """
@@ -83,11 +97,13 @@ defmodule KilnCMS.Crypto.Check do
 
   @typedoc """
   What to probe. `:plain` says Kiln itself connects without TLS, so the link
-  fails whatever the server accepts.
+  fails whatever the server accepts. Postgres's `{:tls, options}` carries the
+  repo's own `:middlebox_comp_mode`, `:versions` and `:supported_groups`,
+  where it sets them.
   """
   @type target ::
           {:tls, String.t(), String.t(), :inet.port_number()}
-          | {:postgres, String.t(), String.t(), :inet.port_number(), :tls | :plain}
+          | {:postgres, String.t(), String.t(), :inet.port_number(), {:tls, keyword()} | :plain}
           | {:smtp, String.t(), String.t(), :inet.port_number(), :starttls | :implicit | :plain}
           | {:ssh, String.t(), SftpTarget.t()}
           | Row.t()
@@ -235,7 +251,12 @@ defmodule KilnCMS.Crypto.Check do
   defp postgres(config), do: postgres(config, config[:socket] || config[:socket_dir])
 
   defp postgres(config, nil) do
-    mode = if config[:ssl] in [nil, false], do: :plain, else: :tls
+    mode =
+      case config[:ssl] do
+        off when off in [nil, false] -> :plain
+        options when is_list(options) -> {:tls, Keyword.take(options, @repo_tls)}
+        true -> {:tls, []}
+      end
 
     {:postgres, "Postgres", to_string(config[:hostname] || "localhost"), config[:port] || 5432,
      mode}
@@ -365,7 +386,9 @@ defmodule KilnCMS.Crypto.Check do
   def probe(%Row{} = row, _timeout), do: row
 
   def probe({:tls, _check, host, port} = target, timeout) do
-    with_tcp(target, host, port, timeout, fn socket -> tls(target, socket, host, timeout) end)
+    with_tcp(target, host, port, timeout, fn socket ->
+      tls(target, socket, host, timeout, @no_middlebox)
+    end)
   end
 
   def probe({:postgres, _check, host, port, mode} = target, timeout) do
@@ -373,7 +396,10 @@ defmodule KilnCMS.Crypto.Check do
       # SSLRequest: length 8, code 80877103.
       with :ok <- :gen_tcp.send(socket, <<8::32, 1234::16, 5679::16>>),
            {:ok, "S"} <- :gen_tcp.recv(socket, 1, timeout) do
-        target |> tls(socket, host, timeout) |> plain(mode, "DATABASE_SSL=false")
+        target
+        |> tls(socket, host, timeout, repo_middlebox(mode))
+        |> repo_own_limit(mode)
+        |> plain(mode, "DATABASE_SSL=false")
       else
         {:ok, "N"} ->
           row(target, :fail, "the server does not offer TLS at all",
@@ -395,7 +421,7 @@ defmodule KilnCMS.Crypto.Check do
     with_tcp(target, host, port, timeout, fn socket ->
       result =
         if mode == :implicit,
-          do: tls(target, socket, host, timeout, @smtp_tls),
+          do: tls(target, socket, host, timeout, @no_middlebox),
           else: starttls(target, socket, host, timeout)
 
       plain(result, mode, "SMTP_TLS=false")
@@ -469,10 +495,9 @@ defmodule KilnCMS.Crypto.Check do
   # Verification is off on purpose: see the moduledoc. Only the hybrid group
   # is offered, so a finished handshake used it.
   #
-  # `extra` is the SMTP probe's `@smtp_tls`. The site and Postgres probes
-  # pass nothing, so they keep OTP's default as Kiln's own connections to
-  # them do.
-  defp tls(target, socket, host, timeout, extra \\ []) do
+  # `extra` says whether to wait for the middlebox-compatibility message:
+  # `@no_middlebox`, or the repo's own setting for Postgres.
+  defp tls(target, socket, host, timeout, extra) do
     options =
       [
         versions: [:"tlsv1.3"],
@@ -486,8 +511,10 @@ defmodule KilnCMS.Crypto.Check do
         _ = :ssl.close(tls)
         row(target, :pass, "accepts #{Capabilities.hybrid_tls_group()}")
 
-      {:error, {:tls_alert, {alert, _description}}} ->
-        refused(target, "refuses #{Capabilities.hybrid_tls_group()} (TLS alert #{alert})")
+      {:error, {:tls_alert, {alert, description}}} ->
+        if alert == :unexpected_message and to_string(description) =~ "middlebox_assert",
+          do: no_middlebox_message(target),
+          else: refused(target, "refuses #{Capabilities.hybrid_tls_group()} (TLS alert #{alert})")
 
       {:error, :closed} ->
         refused(
@@ -501,6 +528,80 @@ defmodule KilnCMS.Crypto.Check do
     end
   end
 
+  # OTP names the state it was in, `hello_middlebox_assert`, in the alert's
+  # description. It gets there only after the server's hello has chosen the one
+  # group offered, so the server does accept the hybrid. Only the Postgres
+  # probe can end here: the others don't wait for the message.
+  defp no_middlebox_message(target) do
+    row(
+      target,
+      :fail,
+      "accepts #{Capabilities.hybrid_tls_group()}, but leaves out TLS 1.3's optional " <>
+        "middlebox-compatibility message, which Kiln's Postgres connection waits for",
+      fix:
+        "Set config :kiln_cms, KilnCMS.Repo, ssl: [middlebox_comp_mode: false] for " <>
+          "production in config/project.exs, then rebuild. It loosens no security setting."
+    )
+  end
+
+  # Waiting for the message only makes sense where Kiln's connection does.
+  # Where that has no TLS, or can't use the hybrid at all, the row should name
+  # that cause alone.
+  defp repo_middlebox(:plain), do: @no_middlebox
+
+  defp repo_middlebox({:tls, options}) do
+    if repo_limit(options),
+      do: @no_middlebox,
+      else: Keyword.take(options, [:middlebox_comp_mode])
+  end
+
+  # The repo's own options keep its connection off the hybrid: the link fails
+  # whatever the server accepts.
+  defp repo_own_limit(%Row{status: status} = row, {:tls, options})
+       when status in [:pass, :fail] do
+    case repo_limit(options) do
+      nil ->
+        row
+
+      {limit, fix} ->
+        %{
+          row
+          | status: :fail,
+            detail: row.detail <> "; Kiln's Postgres connection leaves out #{limit}",
+            fix: join_fixes([row.fix, fix])
+        }
+    end
+  end
+
+  defp repo_own_limit(row, _mode), do: row
+
+  # Erlang also refuses `versions` without TLS 1.3 next to
+  # `middlebox_comp_mode`, so such a repo may not connect at all.
+  defp repo_limit(options) do
+    cond do
+      leaves_out?(options, :versions, :"tlsv1.3") ->
+        {"TLS 1.3 (versions)",
+         "Remove versions from KilnCMS.Repo's ssl options, or add :\"tlsv1.3\" to it."}
+
+      leaves_out?(options, :supported_groups, Capabilities.hybrid_tls_group()) ->
+        {"#{Capabilities.hybrid_tls_group()} (supported_groups)",
+         "Remove supported_groups from KilnCMS.Repo's ssl options, or add " <>
+           ":#{Capabilities.hybrid_tls_group()} to it."}
+
+      true ->
+        nil
+    end
+  end
+
+  defp leaves_out?(options, key, value) do
+    case Keyword.fetch(options, key) do
+      {:ok, values} -> value not in List.wrap(values)
+      :error -> false
+    end
+  end
+
+  defp join_fixes(fixes), do: fixes |> Enum.reject(&is_nil/1) |> Enum.join(" ")
+
   defp starttls(target, socket, host, timeout) do
     :ok = :inet.setopts(socket, packet: :line)
 
@@ -511,7 +612,7 @@ defmodule KilnCMS.Crypto.Check do
          :ok <- :gen_tcp.send(socket, "STARTTLS\r\n"),
          {:ok, 220, _ready} <- reply(socket, timeout) do
       :ok = :inet.setopts(socket, packet: :raw)
-      tls(target, socket, host, timeout, @smtp_tls)
+      tls(target, socket, host, timeout, @no_middlebox)
     else
       :no_starttls ->
         row(target, :fail, "the relay does not offer STARTTLS",
@@ -564,8 +665,7 @@ defmodule KilnCMS.Crypto.Check do
       row
       | status: :fail,
         detail: row.detail <> "; " <> accepts <> "Kiln connects without TLS (#{setting})",
-        fix:
-          Enum.join(Enum.reject([row.fix, "Remove #{setting} so Kiln uses TLS."], &is_nil/1), " ")
+        fix: join_fixes([row.fix, "Remove #{setting} so Kiln uses TLS."])
     }
   end
 

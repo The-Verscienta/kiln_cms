@@ -181,9 +181,9 @@ defmodule KilnCMS.Webhooks do
   those receivers the URL is the credential. The same rule applies to every
   endpoint, whatever its format, so no surface has to remember which.
 
-  The delivery ledger keeps the real URL (`WebhookDelivery.endpoint_url`):
-  this is applied where it is shown, exported or logged. It is idempotent,
-  so a value that has already been through it comes back unchanged.
+  The delivery ledger stores a URL in this form too
+  (`WebhookDelivery.endpoint_url`, #2794). It is idempotent, so a value that
+  has already been through it comes back unchanged.
   """
   @spec display_url(String.t() | nil) :: String.t()
   def display_url(url) when is_binary(url) do
@@ -198,6 +198,22 @@ defmodule KilnCMS.Webhooks do
   end
 
   def display_url(_url), do: @masked_url
+
+  @doc """
+  What to call the endpoint of a ledger row or a read-back check wherever a
+  person reads it: its URL now, else the copy on the delivery, both through
+  `display_url/1`. An endpoint that is there but whose URL can't be read
+  (#2794), with no copy either, is `"••••"`. `nil` when there is neither an
+  endpoint nor a copy.
+
+  `endpoint` must have been read with `KilnCMS.CMS.WebhookEndpoint.url_fields/0`.
+  """
+  @spec endpoint_label(term(), String.t() | nil) :: String.t() | nil
+  def endpoint_label(%CMS.WebhookEndpoint{} = endpoint, snapshot),
+    do: display_url(CMS.WebhookEndpoint.url(endpoint) || snapshot)
+
+  def endpoint_label(_none, snapshot) when is_binary(snapshot), do: display_url(snapshot)
+  def endpoint_label(_none, _snapshot), do: nil
 
   defp origin(%URI{scheme: scheme, host: host, port: port}) do
     host = if String.contains?(host, ":"), do: "[#{host}]", else: host
@@ -394,7 +410,7 @@ defmodule KilnCMS.Webhooks do
 
   def redeliver(delivery, opts) do
     enqueue(
-      %{id: delivery.endpoint_id, url: delivery.endpoint_url},
+      {delivery.endpoint_id, delivery.endpoint_url},
       delivery.event,
       delivery.payload,
       delivery.org_id,
@@ -432,7 +448,9 @@ defmodule KilnCMS.Webhooks do
   a receiver can be verified before enabling). Admin-triggered.
 
   A Kiln-format endpoint's ping carries `endpoint_url`, the full URL, as it
-  always has (webhook payloads are additive-only under 1.x). A Slack-format
+  always has (webhook payloads are additive-only under 1.x). The ledger stores
+  it masked, and `KilnCMS.Webhooks.DeliveryWorker` puts the endpoint's URL in
+  when it sends (#2794). A Slack-format
   one's carries the site's name instead and no URL (#2245): the message is
   posted into a channel, and for an incoming webhook the URL is the
   credential (`KilnCMS.Webhooks.SlackFormat`).
@@ -453,7 +471,7 @@ defmodule KilnCMS.Webhooks do
   defp ping_payload(endpoint) do
     %{
       message: "KilnCMS webhook test",
-      endpoint_url: endpoint.url,
+      endpoint_url: display_url(CMS.WebhookEndpoint.url(endpoint)),
       sent_at: DateTime.to_iso8601(DateTime.utc_now())
     }
   end
@@ -510,7 +528,9 @@ defmodule KilnCMS.Webhooks do
       )
   end
 
-  defp enqueue(endpoint, event, payload, org, withdraws?, propagation_id \\ nil, job_opts \\ []) do
+  defp enqueue(target, event, payload, org, withdraws?, propagation_id \\ nil, job_opts \\ []) do
+    {endpoint_id, url} = target(target)
+
     # The delivery lands in the endpoint's site, and its org rides into the job
     # args so the worker settles it under the same tenant (epic #336). Written
     # as `system/0` (#1659): `WebhookDelivery` admits it for `create`. A refused
@@ -519,10 +539,11 @@ defmodule KilnCMS.Webhooks do
     delivery =
       CMS.create_webhook_delivery!(
         %{
-          endpoint_id: endpoint.id,
-          endpoint_url: endpoint.url,
+          endpoint_id: endpoint_id,
+          # Masked (#2794). No URL recorded stays that, rather than a mask.
+          endpoint_url: url && display_url(url),
           event: event,
-          payload: payload,
+          payload: ledger_payload(event, payload),
           withdraws: withdraws?,
           propagation_id: propagation_id
         },
@@ -537,6 +558,27 @@ defmodule KilnCMS.Webhooks do
 
     delivery
   end
+
+  # A ping's payload names the endpoint's URL, masked in the ledger (#2794). Here
+  # too, not only in `ping/1`: a ping a node of the previous release recorded
+  # holds the full URL, and `redeliver/2` writes its payload to a new row.
+  defp ledger_payload("ping", payload) when is_map(payload) do
+    Map.new(payload, fn
+      {key, url} when key in ["endpoint_url", :endpoint_url] and is_binary(url) ->
+        {key, display_url(url)}
+
+      entry ->
+        entry
+    end)
+  end
+
+  defp ledger_payload(_event, payload), do: payload
+
+  # An endpoint, or a ledger row's own `{id, URL snapshot}`.
+  defp target(%CMS.WebhookEndpoint{} = endpoint),
+    do: {endpoint.id, CMS.WebhookEndpoint.url(endpoint)}
+
+  defp target({_id, _url} = target), do: target
 
   # A retraction's job says so in its args, so `DeliveryWorker.backoff/1` can
   # pick the schedule without reading the ledger row, and carries its own
@@ -587,7 +629,8 @@ defmodule KilnCMS.Webhooks do
         event: row.event,
         endpoint_id: row.endpoint_id,
         # Masked (#2245): the trail is shown, exported as JSON and CSV, and
-        # read by every admin of the site. The ledger keeps the real URL.
+        # read by every admin of the site. A row a node of the previous release
+        # wrote may hold the full URL until it is masked (#2794).
         endpoint_url: row.endpoint_url && display_url(row.endpoint_url),
         attempts: row.attempts,
         last_error: row.last_error,

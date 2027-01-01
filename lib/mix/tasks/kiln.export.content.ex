@@ -29,10 +29,16 @@ defmodule Mix.Tasks.Kiln.Export.Content do
   Reads run under the actor's own policies, so the envelope contains exactly
   what that user could have read through the UI — an export is not a way around
   authorization.
+
+  With no `--state`, a record in a state this release does not know (a newer
+  release wrote it) is left out, and the task prints a warning on stderr with
+  the count per type. The JSON header carries the same counts
+  (`kiln_export.left_out_unknown_state`).
   """
 
   use Mix.Task
 
+  alias KilnCMS.CMS.Content
   alias KilnCMS.Portability.CLI
   alias KilnCMS.Portability.CSV
   alias KilnCMS.Portability.Export
@@ -68,14 +74,17 @@ defmodule Mix.Tasks.Kiln.Export.Content do
 
     export_opts =
       scope ++
-        [states: states(opts)] ++
+        maybe(:states, states(opts)) ++
         maybe(:locale, opts[:locale]) ++
         maybe(:limit, opts[:limit])
 
     case format(opts) do
       :json ->
-        case Export.to_json(types, export_opts) do
-          {:ok, json} -> emit(json, opts[:out])
+        with {:ok, envelope} <- Export.run(types, export_opts),
+             {:ok, json} <- Export.encode(envelope) do
+          emit(json, opts[:out])
+          warn_left_out(envelope)
+        else
           {:error, reason} -> Mix.raise("Export failed: #{inspect(reason)}")
         end
 
@@ -101,6 +110,7 @@ defmodule Mix.Tasks.Kiln.Export.Content do
     case CSV.encode(envelope["records"], type, export_opts) do
       {:ok, csv} ->
         emit(csv, out)
+        warn_left_out(envelope)
 
       {:error, {:has_blocks, slugs}} ->
         Mix.raise("""
@@ -118,24 +128,39 @@ defmodule Mix.Tasks.Kiln.Export.Content do
     Mix.raise("--format csv needs exactly one --type (a CSV has one header row)")
   end
 
-  # Every workflow state a record can be in (`KilnCMS.CMS.Content`'s state
-  # machine). Matched as strings rather than `String.to_existing_atom/1`: that
+  # Stderr, since the JSON or CSV may be going to stdout. For a CSV, which has no
+  # header to carry the counts, it is the only word of it.
+  defp warn_left_out(envelope) do
+    counts = Export.left_out_unknown_state(envelope)
+
+    if counts != %{} do
+      total = counts |> Map.values() |> Enum.sum()
+      per_type = Enum.map_join(Enum.sort(counts), ", ", fn {type, n} -> "#{type}: #{n}" end)
+
+      Mix.shell().error(
+        "Warning: left out #{total} record(s) in a state this release of Kiln does not know " <>
+          "(#{per_type}). A newer release wrote them; export them with that release."
+      )
+    end
+  end
+
+  # Matched as strings rather than `String.to_existing_atom/1`: that
   # raised a bare ArgumentError on a typo, and — worse — let any word that
   # happened to be an atom elsewhere (`--state admin`) through to the filter,
   # where it matched nothing and the task wrote an empty export and exited 0.
-  @states ~w(draft in_review published archived)
-
   defp states(opts) do
     case Keyword.get_values(opts, :state) do
-      [] -> Enum.map(@states, &String.to_existing_atom/1)
+      # Not named, so `Export` takes every state and counts what it can't carry.
+      [] -> nil
       list -> Enum.map(list, &state!/1)
     end
   end
 
-  defp state!(state) when state in @states, do: String.to_existing_atom(state)
+  defp state!(name) do
+    states = Content.states()
 
-  defp state!(other) do
-    Mix.raise("unknown --state #{inspect(other)} (expected one of: #{Enum.join(@states, ", ")})")
+    Enum.find(states, &(Atom.to_string(&1) == name)) ||
+      Mix.raise("unknown --state #{inspect(name)} (expected one of: #{Enum.join(states, ", ")})")
   end
 
   defp emit(json, nil), do: IO.puts(json)

@@ -14762,6 +14762,12 @@
               "prior_state": {
                 "anyOf": [
                   {
+                    "enum": [
+                      "draft",
+                      "in_review",
+                      "published",
+                      "archived"
+                    ],
                     "nullable": true,
                     "type": "string"
                   },
@@ -15154,12 +15160,30 @@
         "additionalProperties": false,
         "properties": {
           "eq": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           },
           "greater_than": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           },
           "greater_than_or_equal": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           },
           "in": {
@@ -15178,12 +15202,30 @@
             "type": "string"
           },
           "less_than": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           },
           "less_than_or_equal": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           },
           "not_eq": {
+            "enum": [
+              "draft",
+              "in_review",
+              "published",
+              "archived"
+            ],
             "type": "string"
           }
         },

@@ -453,6 +453,39 @@ defmodule KilnCMSWeb.ReleaseLiveTest do
     refute html =~ "Go live at"
   end
 
+  # #4083. A failed rollback returns the release to published, so the state
+  # alone would not say that it was tried.
+  test "a rollback that was refused says so, and why", %{conn: conn} do
+    admin = authed_user(:admin)
+    rel = release(admin)
+    page = CMS.create_page!(%{title: "Held", slug: slug()}, actor: admin)
+    item = add_page!(rel, page, admin)
+    CMS.start_release!(rel, %{}, actor: admin)
+    KilnCMS.DataCase.drain_oban()
+
+    {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor/releases/#{rel.id}")
+    refute has_element?(view, "#release-rollback-failed")
+
+    KilnCMS.NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state")
+    CMS.start_release_rollback!(CMS.get_release!(rel.id, actor: admin), %{}, actor: admin)
+    KilnCMS.DataCase.drain_oban()
+
+    {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor/releases/#{rel.id}")
+    assert has_element?(view, "#release-rollback-failed", KilnCMS.NewerReleaseRows.unknown())
+    assert has_element?(view, "#release-rollback-failed", "Held:")
+    refute render(view) =~ "did not ship"
+
+    # A retry whose worker dies says nothing about that document. Started from
+    # a struct read before the failure, as a page left open would.
+    stale = %{CMS.get_release!(rel.id, actor: admin) | failure_reason: nil, failed_item_id: nil}
+    claimed = CMS.start_release_rollback!(stale, %{}, actor: admin)
+    CMS.abandon_release!(claimed, %{}, actor: admin)
+
+    {:ok, view, _html} = conn |> log_in(admin) |> live(~p"/editor/releases/#{rel.id}")
+    assert has_element?(view, "#release-rollback-failed", "Abandoned: the rollback worker")
+    refute has_element?(view, "#release-rollback-failed", "Held")
+  end
+
   test "add to release from the content list", %{conn: conn} do
     admin = authed_user(:admin)
     rel = release(admin, "Bulk target")

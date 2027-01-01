@@ -64,12 +64,14 @@ defmodule KilnCMS.Accounts.SiteAudiences do
   alias KilnCMS.Accounts
   alias KilnCMS.Accounts.LegacyAffiliation
   alias KilnCMS.CMS.Audiences
+  alias KilnCMS.Types.UnknownAtom
 
   @typedoc """
   Where the account's audiences on a site come from — the three affiliation branches of
   `KilnCMS.Accounts.Scoping.audiences/2`.
   """
-  @type source :: :membership | :legacy | :none | :pending | :rejected
+  @type source ::
+          :membership | :legacy | :none | :pending | :rejected | {:unknown_status, String.t()}
 
   @doc """
   The audiences `user` reads on `org_id`, and which branch they come from, given
@@ -85,14 +87,17 @@ defmodule KilnCMS.Accounts.SiteAudiences do
 
   A membership that is not `:active` — a registration awaiting approval or
   rejected (#2251) — answers `{:pending, []}` or `{:rejected, []}`: `Scoping`
-  grants nothing through it, whatever audiences the row holds. What the row
-  holds, which a save edits, is `stored/3`.
+  grants nothing through it, whatever audiences the row holds. One in a status
+  this release does not know (#3508) answers `{{:unknown_status, text}, []}`
+  with the stored text: it isn't active either, and "awaiting approval" would be
+  a guess (#4084). What the row holds, which a save edits, is `stored/3`.
   """
   @spec for_site(map(), [map()], String.t()) :: {source(), [atom()]}
   def for_site(user, memberships, org_id) when is_list(memberships) do
     case Enum.find(memberships, &(&1.organization_id == org_id)) do
       %{status: :active} = membership -> {:membership, list(membership.audiences)}
       %{status: :rejected} -> {:rejected, []}
+      %{status: %UnknownAtom{value: status}} -> {{:unknown_status, status}, []}
       %{} -> {:pending, []}
       nil when memberships == [] -> {:legacy, list(Map.get(user, :audiences))}
       nil -> {:none, []}

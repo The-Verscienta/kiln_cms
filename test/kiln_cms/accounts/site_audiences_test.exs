@@ -132,6 +132,20 @@ defmodule KilnCMS.Accounts.SiteAudiencesTest do
       end
     end
 
+    # Not "awaiting approval" (#4084): nobody can approve it here.
+    test "a membership in a status this release does not know reads nothing, and is named" do
+      account = user()
+      row = membership(account, default_org_id(), %{audiences: [@gated]})
+      unknown = KilnCMS.NewerReleaseRows.unknown()
+      KilnCMS.NewerReleaseRows.triggered_column!("org_memberships", row.id, "status")
+
+      assert {{:unknown_status, unknown}, []} ==
+               SiteAudiences.for_site(account, memberships(account), default_org_id())
+
+      assert Scoping.audiences(account, default_org_id()) == []
+      assert SiteAudiences.stored(account, memberships(account), default_org_id()) == [@gated]
+    end
+
     test "no membership anywhere answers the account's column, which the first save carries" do
       legacy = user(%{audiences: [@gated]})
 

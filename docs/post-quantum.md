@@ -110,10 +110,40 @@ dumps backups make
 
 **Managed Postgres** (RDS, Cloud SQL, Neon, Supabase, Fly Postgres and
 others) decides its own build and groups. Run `mix kiln.crypto.check` against
-it and read the **Postgres** row; if it fails, ask the provider, or use the
-next option.
+it and read the **Postgres** row; if it fails, ask the provider, or
+[reach it over a private network](#a-private-network-is-as-good).
 
-**A private network is as good.** When Postgres is on the same host or
+### A database proxy that leaves out the middlebox message
+
+TLS 1.3 has an optional message that helps old network equipment. Postgres
+itself sends it when it runs on OpenSSL. A proxy in front of Postgres that uses
+another TLS library may leave it out, and Kiln's database connection then ends
+during the handshake. `mix kiln.crypto.check` reports it on the **Postgres**
+row: "accepts x25519mlkem768, but leaves out TLS 1.3's optional
+middlebox-compatibility message, which Kiln's Postgres connection waits for".
+
+Tell Kiln not to wait for the message, in your deployment's
+`config/project.exs`, and rebuild:
+
+```elixir
+if config_env() == :prod do
+  config :kiln_cms, KilnCMS.Repo, ssl: [middlebox_comp_mode: false]
+end
+```
+
+- **Keep the `if`.** Any `ssl` list turns TLS on, and a development Postgres
+  usually has none.
+- **Nothing else changes.** Kiln adds its own options (`DATABASE_SSL_CACERTFILE`,
+  `KILN_CRYPTO_PROFILE`) to this list when it starts. The TLS version, the
+  certificate check and the key exchange stay as they are, and
+  `DATABASE_SSL=false` still turns TLS off.
+- **It works with every server,** whether it sends the message or not.
+
+Then run the check again: the row must read **PASS**.
+
+### A private network is as good
+
+When Postgres is on the same host or
 reachable only over a private network you control, as in the default
 `docker-compose.prod.yml` setup, no one can record the traffic on the way.
 Under `KILN_CRYPTO_PROFILE=pq_required`, an unencrypted database connection

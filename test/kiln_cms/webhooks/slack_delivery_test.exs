@@ -3,7 +3,7 @@ defmodule KilnCMS.Webhooks.SlackDeliveryTest do
   Delivering to a Slack-format endpoint (#2245), and what a delivery keeps of
   an endpoint's URL: the Slack body is what is signed and sent, a ping to
   Slack carries no URL while a Kiln ping is unchanged, the ledger keeps the
-  real URL, content never goes to a Slack endpoint, and Slack's refusals fail
+  URL masked, content never goes to a Slack endpoint, and Slack's refusals fail
   a delivery like any other.
 
   `async: false`: the auto-disable threshold is an `Application.put_env`.
@@ -199,7 +199,7 @@ defmodule KilnCMS.Webhooks.SlackDeliveryTest do
     refute body =~ "`-`"
   end
 
-  test "the ledger keeps the real URL, and a redelivery posts to it" do
+  test "the ledger keeps the URL masked, and a redelivery posts to the real one" do
     stub(500)
     endpoint = kiln!(%{events: ["page.published"]})
 
@@ -207,7 +207,8 @@ defmodule KilnCMS.Webhooks.SlackDeliveryTest do
     drain()
 
     assert [failed] = deliveries()
-    assert failed.endpoint_url == endpoint.url
+    assert failed.endpoint_url == Webhooks.display_url(endpoint.url)
+    refute failed.endpoint_url =~ "T0SECRET"
 
     stub(200)
     Webhooks.redeliver(failed)

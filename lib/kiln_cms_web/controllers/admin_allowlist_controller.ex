@@ -23,6 +23,10 @@ defmodule KilnCMSWeb.AdminAllowlistController do
   settles on when its collaboration connection is refused by the allowlist again
   after a reload (`assets/js/collab_refusal.js`). It changes nothing and says
   nothing about the site or the person.
+
+  `GET /editor/connection-refused` (#4093) is the same for a page whose live
+  connection is refused (`KilnCMSWeb.AdminAllowlist`, "A refused join"). `reason`
+  picks one of two texts and is never shown.
   """
   use KilnCMSWeb, :controller
 
@@ -82,7 +86,17 @@ defmodule KilnCMSWeb.AdminAllowlistController do
 
   @doc "Where a tab refused collaboration by the allowlist settles (`GET`)."
   def collaboration_refused(conn, _params),
-    do: KilnCMSWeb.Plugs.AdminAllowlist.send_live_connection_refused(conn)
+    do: KilnCMSWeb.Plugs.AdminAllowlist.send_live_connection_refused(conn, :collaboration)
+
+  @doc "Where a page whose live connection is refused by the allowlist settles (`GET`)."
+  def connection_refused(conn, params) do
+    page =
+      if params["reason"] in ["unavailable", "stale"],
+        do: :connection_unchecked,
+        else: :connection
+
+    KilnCMSWeb.Plugs.AdminAllowlist.send_live_connection_refused(conn, page)
+  end
 
   # Left out when the token is missing, expired, forged or someone else's: the
   # action refuses a confirm that does not say (#3941).

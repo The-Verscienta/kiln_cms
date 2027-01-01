@@ -99,6 +99,21 @@ defmodule KilnCMSWeb.ReleasesApiTest do
       end
     end
 
+    # A newer release's row (#4083): the read used to fail as a whole.
+    test "an item with an unknown prior state answers the stored text, and filters by it",
+         %{item: item} do
+      key = mint(user(:editor), :read)
+      unknown = KilnCMS.NewerReleaseRows.unknown()
+      KilnCMS.NewerReleaseRows.triggered_column!("release_items", item.id, "prior_state")
+
+      assert {200, %{"data" => data}} = req(:get, "/api/json/release-items", key: key)
+      row = Enum.find(data, &(&1["id"] == item.id))
+      assert row["attributes"]["prior_state"] == unknown
+
+      path = "/api/json/release-items?filter[prior_state]=#{unknown}"
+      assert ids(req(:get, path, key: key)) == [item.id]
+    end
+
     test "an anonymous caller gets an empty list and a 404 on the record",
          %{release: release, item: item} do
       assert {200, %{"data" => []}} = req(:get, "/api/json/releases")

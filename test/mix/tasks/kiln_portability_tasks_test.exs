@@ -19,6 +19,7 @@ defmodule Mix.Tasks.Kiln.PortabilityTasksTest do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.GhostFixture
+  alias KilnCMS.NewerReleaseRows
   alias KilnCMS.OrgFixtures
   alias KilnCMS.WXRFixture
   alias Mix.Tasks.Kiln.Export.Content, as: ExportContent
@@ -121,6 +122,37 @@ defmodule Mix.Tasks.Kiln.PortabilityTasksTest do
     end
   end
 
+  # #4084. The mix shell's `error` is stderr, so a piped export stays valid.
+  describe "kiln.export.content with records in an unknown state" do
+    setup ctx do
+      post = post!(ctx.actor, "held")
+      NewerReleaseRows.triggered_column!("posts", post.id, "state")
+      :ok
+    end
+
+    test "warns apart from the JSON, whether that goes to stdout or a file", ctx do
+      json = capture_io(fn -> ExportContent.run(["--type", "post"]) end)
+
+      assert %{
+               "records" => [],
+               "kiln_export" => %{"left_out_unknown_state" => %{"post" => 1}}
+             } = Jason.decode!(json)
+
+      assert_received {:mix_shell, :error, [warning]}
+      assert warning =~ "left out 1 record(s)"
+      assert warning =~ "post: 1"
+
+      ExportContent.run(["--out", Path.join(ctx.dir, "all.json")])
+      assert_received {:mix_shell, :error, [_warning]}
+    end
+
+    test "says nothing when --state was given, or nothing was left out", _ctx do
+      capture_io(fn -> ExportContent.run(["--type", "post", "--state", "draft"]) end)
+      capture_io(fn -> ExportContent.run(["--type", "page"]) end)
+      refute_received {:mix_shell, :error, _}
+    end
+  end
+
   describe "kiln.export.content refusals" do
     test "an unknown --format is refused by name" do
       assert_raise Mix.Error, ~s[unknown --format "xml" (expected json or csv)], fn ->
@@ -219,6 +251,23 @@ defmodule Mix.Tasks.Kiln.PortabilityTasksTest do
 
       assert [%{slug: "leeds", custom_fields: %{"city" => "Leeds"}}] =
                ContentTypes.list!(ctx.name, actor: ctx.actor, tenant: org.id)
+    end
+
+    # A CSV has no header to carry the count, so the warning is all there is.
+    test "a CSV export warns about a record in an unknown state", ctx do
+      entry =
+        ContentTypes.create!(ctx.name, %{title: "Held", slug: "held-office", blocks: []},
+          actor: ctx.actor
+        )
+
+      NewerReleaseRows.triggered_column!("entries", entry.id, "state")
+
+      csv = capture_io(fn -> ExportContent.run(["--format", "csv", "--type", ctx.name]) end)
+
+      refute csv =~ "held-office"
+      refute csv =~ "Warning"
+      assert_received {:mix_shell, :error, [warning]}
+      assert warning =~ "#{ctx.name}: 1"
     end
 
     test "a CSV import without --type is refused before the file is read", ctx do
