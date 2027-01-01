@@ -5473,6 +5473,11 @@ msgstr "Approuver et publier"
 
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
+msgid "Approve and email"
+msgstr "Approuver et envoyer l'e-mail"
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
 msgid "Approve and email a password link"
 msgstr "Approuver et envoyer un lien de mot de passe"
 
@@ -5529,6 +5534,7 @@ msgstr "avril"
 #: lib/kiln_cms_web/live/editor_live.ex
 #: lib/kiln_cms_web/live/experiment_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
+#: lib/kiln_cms_web/live/type_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Archive"
 msgstr "Archiver"
@@ -6939,6 +6945,7 @@ msgstr "Vérification impossible"
 #: lib/kiln_cms_web/components/content_editor/media_picker_components.ex
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/components/content_editor/reverse_field.ex
+#: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/accounts_live.ex
 #: lib/kiln_cms_web/live/automation_live.ex
@@ -6970,6 +6977,16 @@ msgstr "Vérification impossible"
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr "Annuler"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel backup"
+msgstr "Annuler la sauvegarde"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel resume"
+msgstr "Annuler la reprise"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -8713,6 +8730,7 @@ msgid "Contents"
 msgstr "Contenu"
 
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
+#: lib/kiln_cms_web/components/layouts.ex
 #: lib/kiln_cms_web/controllers/form_controller.ex
 #: lib/kiln_cms_web/controllers/form_html.ex
 #: lib/kiln_cms_web/live/backup_setup_live.ex
@@ -10375,9 +10393,11 @@ msgstr "Types définis"
 #: lib/kiln_cms_web/live/experiment_live.ex
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #: lib/kiln_cms_web/live/field_sync_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/live/search_synonym_live.ex
+#: lib/kiln_cms_web/live/taxonomy_live.ex
 #: lib/kiln_cms_web/live/webhook_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete"
@@ -10419,6 +10439,16 @@ msgstr "Supprimer %{name} ? Elle est utilisée par %{count} document(s) publié(
 msgid "Delete account…"
 msgstr "Supprimer le compte…"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete block"
+msgstr "Supprimer le bloc"
+
+#: lib/kiln_cms_web/live/backup_destinations_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete destination"
+msgstr "Supprimer la destination"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete detail %{label}"
@@ -10444,6 +10474,11 @@ msgstr "Supprimer toutes les réponses de ce site qui contiennent cette adresse 
 msgid "Delete everything"
 msgstr "Tout supprimer"
 
+#: lib/kiln_cms_web/live/experiment_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete experiment"
+msgstr "Supprimer l'expérience"
+
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete field"
@@ -10464,6 +10499,11 @@ msgstr "Supprimer le champ %{name}"
 #, elixir-autogen, elixir-format
 msgid "Delete fields this file does not list"
 msgstr "Supprimer les champs absents de ce fichier"
+
+#: lib/kiln_cms_web/live/form_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete form"
+msgstr "Supprimer le formulaire"
 
 #: lib/kiln_cms_web/live/funnel_live.ex
 #, elixir-autogen, elixir-format
@@ -10507,6 +10547,7 @@ msgid "Delete permanently"
 msgstr "Supprimer définitivement"
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
+#: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete redirect"
 msgstr "Supprimer la redirection"
@@ -10515,6 +10556,16 @@ msgstr "Supprimer la redirection"
 #, elixir-autogen, elixir-format
 msgid "Delete redirect from %{path}"
 msgstr "Supprimer la redirection depuis %{path}"
+
+#: lib/kiln_cms_web/live/release_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete release"
+msgstr "Supprimer le lancement"
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete role"
+msgstr "Supprimer le rôle"
 
 #: lib/kiln_cms_web/live/team_live.ex
 #, elixir-autogen, elixir-format
@@ -10526,6 +10577,16 @@ msgstr "Supprimer le rôle %{name}"
 #, elixir-autogen, elixir-format
 msgid "Delete rule"
 msgstr "Supprimer la règle"
+
+#: lib/kiln_cms_web/live/backup_schedule_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete schedule"
+msgstr "Supprimer la planification"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete segment"
+msgstr "Supprimer le segment"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -10686,6 +10747,11 @@ msgstr "Supprimer ce niveau ? Le retirer est généralement plus sûr que le sup
 #, elixir-autogen, elixir-format
 msgid "Delete this webhook? Queued deliveries, including retractions, won't be sent. Delivery history is kept."
 msgstr "Supprimer ce webhook ? Les envois en attente, y compris les retraits, ne seront pas effectués. L'historique des envois est conservé."
+
+#: lib/kiln_cms_web/live/billing_live.ex
+#, elixir-autogen, elixir-format
+msgid "Delete tier"
+msgstr "Supprimer le niveau"
 
 #: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -11084,7 +11150,9 @@ msgstr "Interdire les robots qui collectent des pages pour entraîner des modèl
 msgid "Discard"
 msgstr "Abandonner"
 
+#: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/components/content_editor/reference_inline.ex
+#: lib/kiln_cms_web/live/content_editor/card_notice.ex
 #: lib/kiln_cms_web/live/seo_bulk_live.ex
 #, elixir-autogen, elixir-format
 msgid "Discard changes"
@@ -14023,6 +14091,11 @@ msgstr "Oublier"
 
 #: lib/kiln_cms_web/live/content_signing_live.ex
 #, elixir-autogen, elixir-format
+msgid "Forget key"
+msgstr "Oublier la clé"
+
+#: lib/kiln_cms_web/live/content_signing_live.ex
+#, elixir-autogen, elixir-format
 msgid "Forget the key %{key_id}"
 msgstr "Oublier la clé %{key_id}"
 
@@ -16479,6 +16552,12 @@ msgstr "Jours à conserver après"
 msgid "Keep days before"
 msgstr "Jours à conserver avant"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Keep editing"
+msgstr "Continuer la modification"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Keep entries"
@@ -16518,6 +16597,11 @@ msgstr "Rester connecté sur ce navigateur"
 #, elixir-autogen, elixir-format
 msgid "Keep paragraph breaks"
 msgstr "Conserver les sauts de paragraphe"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Keep running"
+msgstr "Laisser continuer"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -17235,6 +17319,12 @@ msgstr "Laissez ce champ vide"
 msgid "Leave this page"
 msgstr "Quitter cette page"
 
+#: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Leave without saving"
+msgstr "Quitter sans enregistrer"
+
 #: lib/kiln_cms_web/components/content_editor/hours_paste.ex
 #, elixir-autogen, elixir-format
 msgid "Left as they are: %{days}."
@@ -17647,6 +17737,11 @@ msgstr "Logo"
 #, elixir-autogen, elixir-format
 msgid "Long slug — search engines and shared links favor short URLs (≤ 6 words)."
 msgstr "Slug long — les moteurs de recherche et les liens partagés privilégient les URL courtes (≤ 6 mots)."
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Look for backups"
+msgstr "Rechercher des sauvegardes"
 
 #: lib/kiln_cms_web/live/backup_live.ex
 #, elixir-autogen, elixir-format
@@ -18419,6 +18514,7 @@ msgstr "Remonter au premier niveau"
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
 #: lib/kiln_cms_web/live/editor_live.ex
+#: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "Move to trash"
 msgstr "Placer dans la corbeille"
@@ -18427,6 +18523,11 @@ msgstr "Placer dans la corbeille"
 #, elixir-autogen, elixir-format
 msgid "Move up in %{title}"
 msgstr "Monter dans %{title}"
+
+#: lib/kiln_cms_web/live/form_builder_live.ex
+#, elixir-autogen, elixir-format
+msgid "Move values"
+msgstr "Déplacer les valeurs"
 
 #: lib/kiln_cms_web/content_trash.ex
 #, elixir-autogen, elixir-format
@@ -23187,6 +23288,11 @@ msgstr "Profil mis à jour."
 
 #: lib/kiln_cms_web/live/experiment_live.ex
 #, elixir-autogen, elixir-format
+msgid "Promote winner"
+msgstr "Promouvoir la gagnante"
+
+#: lib/kiln_cms_web/live/experiment_live.ex
+#, elixir-autogen, elixir-format
 msgid "Promote winner into document"
 msgstr "Promouvoir la gagnante dans le document"
 
@@ -24347,6 +24453,11 @@ msgstr "Lancement archivé."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
+msgid "Release claim"
+msgstr "Libérer la réservation"
+
+#: lib/kiln_cms_web/live/release_live.ex
+#, elixir-autogen, elixir-format
 msgid "Release deleted."
 msgstr "Lancement supprimé."
 
@@ -24359,6 +24470,11 @@ msgstr "Livraison échouée"
 #, elixir-autogen, elixir-format
 msgid "Release go-live"
 msgstr "Mise en ligne du lancement"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Release hold"
+msgstr "Lever la rétention"
 
 #: lib/kiln_cms_web/live/release_preview_live.ex
 #, elixir-autogen, elixir-format
@@ -24541,6 +24657,11 @@ msgstr "Retirer %{term}"
 msgid "Remove %{title}"
 msgstr "Retirer %{title}"
 
+#: lib/kiln_cms_web/live/social_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove account"
+msgstr "Supprimer le compte"
+
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -24551,6 +24672,11 @@ msgstr "Supprimer le bloc"
 #, elixir-autogen, elixir-format
 msgid "Remove break %{number} of %{day}"
 msgstr "Supprimer la pause %{number} : %{day}"
+
+#: lib/kiln_cms_web/live/code_injection_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove code"
+msgstr "Supprimer le code"
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
@@ -24568,6 +24694,16 @@ msgstr "Supprimer la condition"
 msgid "Remove condition %{n}"
 msgstr "Retirer la condition %{n}"
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove device"
+msgstr "Retirer l'appareil"
+
+#: lib/kiln_cms_web/live/site_sso_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove domain"
+msgstr "Retirer le domaine"
+
 #: lib/kiln_cms_web/live/robots_txt_live.ex
 #, elixir-autogen, elixir-format
 msgid "Remove every rule and preset? Every crawler will be allowed."
@@ -24577,6 +24713,11 @@ msgstr "Supprimer toutes les règles et tous les préréglages ? Tous les robots
 #, elixir-autogen, elixir-format
 msgid "Remove filter: %{filter}"
 msgstr "Retirer le filtre : %{filter}"
+
+#: lib/kiln_cms_web/live/federation_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove follower"
+msgstr "Supprimer l'abonné"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/release_live.ex
@@ -24599,11 +24740,21 @@ msgstr "Retirer l’image %{position}"
 msgid "Remove it from them"
 msgstr "Le retirer d’eux"
 
+#: lib/kiln_cms_web/live/release_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove item"
+msgstr "Retirer l'élément"
+
 #: lib/kiln_cms_web/components/content_editor/flexible_components.ex
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Remove item %{position}"
 msgstr "Retirer l’élément %{position}"
+
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove member"
+msgstr "Retirer le membre"
 
 #: lib/kiln_cms_web/live/settings_live.ex
 #: lib/kiln_cms_web/live/totp_enrolment.ex
@@ -24611,6 +24762,22 @@ msgstr "Retirer l’élément %{position}"
 #, elixir-autogen, elixir-format
 msgid "Remove passkey"
 msgstr "Supprimer la clé d'accès"
+
+#: lib/kiln_cms_web/live/redirect_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove path"
+msgstr "Retirer le chemin"
+
+#: lib/kiln_cms_web/live/site_ai_live.ex
+#: lib/kiln_cms_web/live/site_sso_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove provider"
+msgstr "Supprimer le fournisseur"
+
+#: lib/kiln_cms_web/live/site_mail_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove relay"
+msgstr "Supprimer le relais"
 
 #: lib/kiln_cms_web/components/content_editor/block_canvas_components.ex
 #, elixir-autogen, elixir-format
@@ -24632,6 +24799,14 @@ msgstr "Supprimer la planification"
 msgid "Remove security.txt"
 msgstr "Supprimer security.txt"
 
+#: lib/kiln_cms_web/live/compliance_live.ex
+#: lib/kiln_cms_web/live/feed_settings_live.ex
+#: lib/kiln_cms_web/live/locale_settings_live.ex
+#: lib/kiln_cms_web/live/site_challenge_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove settings"
+msgstr "Supprimer les réglages"
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Remove special date %{position}"
@@ -24639,8 +24814,18 @@ msgstr "Retirer la date particulière %{position}"
 
 #: lib/kiln_cms_web/live/funnel_builder_live.ex
 #, elixir-autogen, elixir-format
+msgid "Remove step"
+msgstr "Retirer l'étape"
+
+#: lib/kiln_cms_web/live/funnel_builder_live.ex
+#, elixir-autogen, elixir-format
 msgid "Remove step %{title}"
 msgstr "Supprimer l'étape %{title}"
+
+#: lib/kiln_cms_web/live/newsletter_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove subscriber"
+msgstr "Supprimer l'abonné"
 
 #: lib/kiln_cms_web/live/newsletter_live.ex
 #, elixir-autogen, elixir-format
@@ -24803,6 +24988,11 @@ msgstr "Supprimer cet abonné ? Il ne recevra plus d'e-mails et devrait se réin
 msgid "Remove this variant?"
 msgstr "Retirer cette variante ?"
 
+#: lib/kiln_cms_web/live/experiment_live.ex
+#, elixir-autogen, elixir-format
+msgid "Remove variant"
+msgstr "Retirer la variante"
+
 #: lib/kiln_cms_web/components/version_diff_components.ex
 #: lib/kiln_cms_web/live/release_live.ex
 #: lib/kiln_cms_web/security_log.ex
@@ -24872,6 +25062,11 @@ msgstr "Suppression…"
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr "Renommer"
+
+#: lib/kiln_cms_web/live/slug_regen_live.ex
+#, elixir-autogen, elixir-format
+msgid "Rename slugs"
+msgstr "Renommer les slugs"
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -25037,6 +25232,11 @@ msgstr "Rapport sur les %{count} premiers termes par nom."
 #, elixir-autogen, elixir-format
 msgid "Reprocess every image in the library? Originals are untouched — this rebuilds the responsive and modern-format variants in the background."
 msgstr "Retraiter toutes les images de la bibliothèque ? Les originaux ne sont pas modifiés — cela reconstruit en arrière-plan les variantes adaptatives et aux formats modernes."
+
+#: lib/kiln_cms_web/live/media_live.ex
+#, elixir-autogen, elixir-format
+msgid "Reprocess images"
+msgstr "Retraiter les images"
 
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -25587,6 +25787,17 @@ msgstr "Les relecteurs activent les notifications pour chaque appareil dans Vos 
 #, elixir-autogen, elixir-format
 msgid "Revoke"
 msgstr "Révoquer"
+
+#: lib/kiln_cms_web/live/registrations_live.ex
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "Revoke invitation"
+msgstr "Révoquer l'invitation"
+
+#: lib/kiln_cms_web/live/api_key_live.ex
+#, elixir-autogen, elixir-format
+msgid "Revoke key"
+msgstr "Révoquer la clé"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #: lib/kiln_cms_web/live/team_live.ex
@@ -26503,6 +26714,11 @@ msgstr "Programmez une publication, fixez une fin d'embargo ou donnez au contenu
 #, elixir-autogen, elixir-format
 msgid "Schedule added."
 msgstr "Planification ajoutée."
+
+#: lib/kiln_cms_web/live/release_live.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule anyway"
+msgstr "Planifier quand même"
 
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
@@ -28018,6 +28234,11 @@ msgstr "Déconnectez les navigateurs inactifs, ou tous ceux connectés à ce sit
 msgid "Sign out of all other sessions"
 msgstr "Fermer toutes les autres sessions"
 
+#: lib/kiln_cms_web/live/settings_live.ex
+#, elixir-autogen, elixir-format
+msgid "Sign out others"
+msgstr "Fermer les autres sessions"
+
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "Sign out when idle"
@@ -29093,6 +29314,11 @@ msgstr "Liens d'origine (Blog, Rechercher)"
 
 #: lib/kiln_cms_web/live/ip_block_live.ex
 #, elixir-autogen, elixir-format
+msgid "Stop blocking"
+msgstr "Ne plus bloquer"
+
+#: lib/kiln_cms_web/live/ip_block_live.ex
+#, elixir-autogen, elixir-format
 msgid "Stop blocking %{cidr}?"
 msgstr "Arrêter de bloquer %{cidr} ?"
 
@@ -29100,6 +29326,11 @@ msgstr "Arrêter de bloquer %{cidr} ?"
 #, elixir-autogen, elixir-format
 msgid "Stop checking outbound links for this site?"
 msgstr "Arrêter de vérifier les liens sortants de ce site ?"
+
+#: lib/kiln_cms_web/live/backup_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stop re-send"
+msgstr "Arrêter le renvoi"
 
 #: lib/kiln_cms_web/controllers/newsletter_controller.ex
 #, elixir-autogen, elixir-format
@@ -29120,6 +29351,11 @@ msgstr "Arrêter ce renvoi ? Ce qui a déjà été envoyé reste enregistré."
 #, elixir-autogen, elixir-format
 msgid "Stop this re-send? What was already sent stays recorded. A queued backup will start next."
 msgstr "Arrêter ce renvoi ? Ce qui a déjà été envoyé reste enregistré. Une sauvegarde en file d’attente démarrera ensuite."
+
+#: lib/kiln_cms_web/live/site_storage_live.ex
+#, elixir-autogen, elixir-format
+msgid "Stop using bucket"
+msgstr "Ne plus utiliser le bucket"
 
 #: lib/kiln_cms_web/live/site_storage_live.ex
 #, elixir-autogen, elixir-format
@@ -33166,6 +33402,11 @@ msgstr "La cryptographie de ce build n'a pas ML-KEM (elle s'exécute sur %{opens
 #, elixir-autogen, elixir-format
 msgid "This change touches a safety field. Open it in the editor to publish and say how much it matters."
 msgstr "Cette modification touche un champ de sécurité. Ouvrez-la dans l'éditeur pour la publier et indiquer son importance."
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "This changed while you were deciding, so nothing was done. Check it and try again."
+msgstr "Ceci a changé pendant que vous décidiez : rien n'a été fait. Vérifiez et réessayez."
 
 #: lib/kiln_cms_web/live/security_posture_live.ex
 #, elixir-autogen, elixir-format

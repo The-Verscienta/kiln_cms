@@ -472,6 +472,8 @@ defmodule KilnCMSWeb.TypeDefinitionLive do
                         "Archive this content type? Its entries stop being served but are kept, and you can restore it later."
                       )
                     }
+                    data-confirm-action={gettext("Archive")}
+                    data-confirm-danger
                     aria-label={gettext("Archive content type")}
                     class="btn btn-sm btn-ghost hover:text-error"
                   >

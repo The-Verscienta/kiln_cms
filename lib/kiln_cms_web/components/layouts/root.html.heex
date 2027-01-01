@@ -243,6 +243,7 @@
       {gettext("Skip to main content")}
     </a>
     {@inner_content}
+    <Layouts.confirm_dialog :if={Layouts.app_js?(assigns)} />
     <%!-- The footer half of #490 — last in <body>, so a widget that appends to
           the DOM finds the page already built. Same delivery-only contract as
           the head snippet above. --%>

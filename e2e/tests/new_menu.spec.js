@@ -9,7 +9,7 @@
 //
 // The demo seeds define only page and post, so the spec defines two types of
 // its own to cross the threshold, and archives them again afterwards.
-const { test, expect, signInAsAdmin, waitForLiveConnected, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, waitForLiveConnected, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("content list New menu", () => {
   /** @type {string[]} */
@@ -36,8 +36,8 @@ test.describe("content list New menu", () => {
       await page.goto("/editor/types");
       const type = page.locator("li[id^='type-']").filter({ hasText: name });
       if (await type.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await type.getByRole("button", { name: "Archive content type" }).click();
+        await acceptConfirm(page);
         await expect(type).toHaveCount(0);
       }
     }
@@ -190,8 +190,8 @@ test.describe("content list New menu", () => {
       await page.goto("/editor/fields");
       const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${fieldName}")`) });
       if (await field.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await field.getByRole("button", { name: "Delete field" }).click();
+        await acceptConfirm(page);
         await expect(field).toHaveCount(0);
       }
     }

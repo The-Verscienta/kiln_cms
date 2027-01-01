@@ -358,6 +358,8 @@ defmodule KilnCMSWeb.SiteSearchLive do
                 "Remove this site's instance? Nothing more is sent to it, and what is already there stays until you delete it."
               )
             }
+            data-confirm-action={gettext("Remove")}
+            data-confirm-danger
           >
             {gettext("Remove")}
           </.button>

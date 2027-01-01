@@ -438,6 +438,8 @@ defmodule KilnCMSWeb.SiteStorageLive do
                 "Stop using this bucket for new uploads? Files already in it stay there and are still read from it."
               )
             }
+            data-confirm-action={gettext("Stop using bucket")}
+            data-confirm-danger
           >
             {gettext("Remove")}
           </.button>

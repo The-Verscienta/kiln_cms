@@ -619,6 +619,8 @@ defmodule KilnCMSWeb.MailSettingsLive do
                         "Rotate the DKIM key? You must publish the new DNS record before signed mail verifies again."
                       )
                     }
+                    data-confirm-action={gettext("Rotate key")}
+                    data-confirm-danger
                   >
                     {gettext("Rotate key")}
                   </.button>

@@ -15,7 +15,7 @@
 // does with an `_id` path, and nothing about whether a click or a drag
 // produces one, whether a collapsed card survives a patch, or whether a
 // setting nobody can see still posts.
-const { test, expect, signInAsAdmin, newDraftContent, newDraftPage, saveDraft, holdsAcross } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, newDraftPage, saveDraft, holdsAcross, acceptConfirm } = require("./fixtures");
 
 // A minimal valid 1x1 PNG (the same bytes the Elixir tests upload).
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP6zwAAAAcAAQL+pTXmAAAAAElFTkSuQmCC";
@@ -58,8 +58,8 @@ test.describe("flexible field items", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

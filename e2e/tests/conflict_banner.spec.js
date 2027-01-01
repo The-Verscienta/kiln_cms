@@ -11,6 +11,7 @@ const {
   save,
   saveDraft,
   deleteContentById,
+  acceptConfirm,
 } = require("./fixtures");
 
 const TITLE = 'input[name="form[title]"]';
@@ -77,8 +78,8 @@ test.describe("a message beside a conflict banner", () => {
       await expect(page.locator("#flash-error")).toBeVisible();
       expect(await covered(page, "#edit-conflict")).toEqual([]);
 
-      page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", { name: "Reload latest" }).click();
+      await acceptConfirm(page);
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
       await expect(page.locator(TITLE)).toHaveValue("By B");
       await expect(page.locator("#flash-error")).toHaveCount(0);

@@ -641,6 +641,8 @@ defmodule KilnCMSWeb.TaxonomyLive do
             phx-value-type={@kind.key}
             phx-value-id={@record.id}
             data-confirm={delete_confirm(@kind, @record)}
+            data-confirm-action={gettext("Delete")}
+            data-confirm-danger
             aria-label={gettext("Delete %{name}", name: @record.name)}
             class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
           >

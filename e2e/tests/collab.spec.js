@@ -30,6 +30,7 @@ const {
   save,
   newGuardedContext,
   deleteContentById,
+  confirmDialog,
 } = require("./fixtures");
 
 const EDITOR_SELECTOR = '[phx-hook="RichText"] .ProseMirror';
@@ -501,14 +502,17 @@ test.describe("live collaborative editing", () => {
       await expect(other.form).toHaveAttribute("data-dirty", "true");
 
       // A person who leaves by themselves is still asked.
-      const dialogs = answerDialogs(other.page, "dismiss");
+      const dialogs = answerDialogs(other.page, "accept");
       await other.page.locator("a[data-phx-link][href='/editor']").first().click();
-      await expect.poll(() => dialogs).toEqual(["confirm"]);
+      const asked = confirmDialog(other.page);
+      await expect(asked).toContainText("Leave without saving?");
+      await asked.getByRole("button", {name: "Keep editing"}).click();
+      await expect(asked).toHaveCount(0);
       expect(new URL(other.page.url()).pathname).toBe(document);
 
       await other.cut();
       await expect(other.page).toHaveURL(REFUSED_PAGE, {timeout: 20_000});
-      expect(dialogs).toEqual(["confirm"]);
+      expect(dialogs).toEqual([]);
       await expectDocText(saver.editor, "Alpha and more");
     });
   });

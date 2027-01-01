@@ -137,6 +137,8 @@ defmodule KilnCMSWeb.WebhookLive.ReadbackTargets do
                     "Remove this page address? Kiln stops requesting it, and checks still running end. Past results are kept."
                   )
                 }
+                data-confirm-action={gettext("Remove")}
+                data-confirm-danger
                 aria-label={
                   gettext("Remove the page address for %{type} at %{url}",
                     type: type_label(target.document_type, @types),

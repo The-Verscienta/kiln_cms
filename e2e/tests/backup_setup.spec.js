@@ -13,7 +13,7 @@
 // (backup_scheduler_cron: false), so a schedule can't fire there and the step
 // rightly stays open.
 const fs = require("fs");
-const {test, expect, signInAsAdmin} = require("./fixtures");
+const {test, expect, signInAsAdmin, acceptConfirm} = require("./fixtures");
 
 const SETUP = "/editor/backups/setup";
 const SCHEDULES = "/editor/backups/schedules";
@@ -123,8 +123,8 @@ test("an admin walks through backup setup up to the first backup", async ({page}
       await page.goto(SCHEDULES);
       const del = page.locator(`#${id} [data-role=delete]`);
       if ((await del.count()) === 0) continue;
-      page.once("dialog", dialog => dialog.accept());
       await del.click();
+      await acceptConfirm(page);
       await expect(page.locator(`#${id}`)).toHaveCount(0);
     }
   }

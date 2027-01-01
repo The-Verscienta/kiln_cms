@@ -280,6 +280,8 @@ defmodule KilnCMSWeb.FunnelBuilderLive do
                 type="button"
                 phx-click="remove_step"
                 data-confirm={gettext("Remove this step from the funnel?")}
+                data-confirm-action={gettext("Remove step")}
+                data-confirm-danger
                 phx-value-id={step.id}
                 aria-label={
                   gettext("Remove step %{title}", title: step_title(step, @titles, @current_org))

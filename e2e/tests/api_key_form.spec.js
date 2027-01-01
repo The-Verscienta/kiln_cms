@@ -7,7 +7,7 @@
 // shows it: LiveViewTest has no DOM to patch.
 const http = require("http");
 const net = require("net");
-const { test: base, expect, signInAsAdmin, waitForLiveConnected } = require("./fixtures");
+const { test: base, expect, signInAsAdmin, waitForLiveConnected, acceptConfirm } = require("./fixtures");
 
 // A reverse proxy nobody configured, in front of the server: it adds a
 // forwarding header, which brings the warning up. A real one, because
@@ -114,7 +114,7 @@ test("the API key form keeps every field while the warning and options come and 
   await expect(owner).toHaveValue(admin);
   await expect(warning).toHaveCount(0);
 
-  page.once("dialog", dialog => dialog.accept());
   await row.getByRole("button", { name: "Revoke" }).click();
+  await acceptConfirm(page);
   await expect(row).toContainText("Revoked");
 });

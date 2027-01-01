@@ -594,6 +594,8 @@ defmodule KilnCMSWeb.ContentSigningLive do
               phx-disable-with={gettext("Rotating…")}
               variant="danger"
               data-confirm={rotate_confirmation(@ml_dsa_verifies)}
+              data-confirm-action={gettext("Rotate key")}
+              data-confirm-danger
             >
               {gettext("Rotate key")}
             </.button>
@@ -654,6 +656,8 @@ defmodule KilnCMSWeb.ContentSigningLive do
                       size="sm"
                       aria-label={gettext("Forget the key %{key_id}", key_id: key.key_id)}
                       data-confirm={forget_confirmation(key)}
+                      data-confirm-action={gettext("Forget key")}
+                      data-confirm-danger
                     >
                       {gettext("Forget")}
                     </.button>

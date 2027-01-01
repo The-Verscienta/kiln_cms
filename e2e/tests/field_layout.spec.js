@@ -13,7 +13,7 @@
 //
 // It also runs in WebKit (the `webkit-field-layout` project in
 // playwright.config.js, #2654).
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross, acceptConfirm } = require("./fixtures");
 
 test.describe("custom field layout", () => {
   /** @type {string} */
@@ -43,8 +43,8 @@ test.describe("custom field layout", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });
