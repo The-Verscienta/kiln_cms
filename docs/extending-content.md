@@ -1374,6 +1374,61 @@ special dates*; *time zone must be a known name such as Europe/London*; *note is
 too long (at most 200)*;
 *may only have opens, closes and up to three breaks …* (an unknown key).
 
+### Add one special date to many locations
+
+A public holiday usually closes every location. Enter it once instead of opening
+each one's hours.
+
+**In one record**, such as a page with a repeating group of locations:
+
+1. Open the record and click **Add a date to several locations** at the top of
+   **Custom fields**. The button is there when the record has business hours in
+   at least two places you may change: fields, rows or items.
+2. Pick the **Date**. Keep **Closed all day** ticked, or untick it and give
+   opening and closing times and up to three breaks. A **Note** is optional.
+3. Under **Locations**, untick the ones to leave out. Each is called by its
+   row's name field, or else by the first line of text in the row.
+4. Click **Preview**. The dialog lists what each location would get, which ones
+   stay as they are, and every entry that would be overwritten. Nothing has
+   changed yet; **Back** returns to the form as you left it.
+5. Click **Add the date**. The dialog lists what happened at each location.
+6. Save the record. A draft saves by itself moments later, like any other edit;
+   a published record waits for **Save**.
+
+**In many records:** tick them in the content list (`/editor`), click **Add a
+special date** and fill in the same dialog. The date goes to every location with
+business hours in each ticked record, and each record is saved as you. A draft
+is changed at once. A published record keeps the date as an unpublished change,
+which whoever may publish puts on the site by opening the record and choosing
+**Publish changes**. The list's own **Publish** is for drafts and skips it.
+
+Locations answer one by one, and the dialog says which were:
+
+| Result | When |
+| --- | --- |
+| Changed | The date was added, or replaced an entry for the same date. |
+| Skipped | It already has the date, holds 60 dates already, or has no business hours. |
+| Refused | Your role may not change the field, or the record is a translation and the field is shared from the source language. |
+
+- **A location that already has the date** keeps its own entry. Tick **Replace
+  existing entries for this date** to overwrite it, note included.
+- **A record that could not be saved** is listed with the reason, and none of
+  its locations change: you may not edit it, someone else changed it at that
+  moment, or something else in it needs fixing first.
+
+**Undo.** After adding, **Undo** in the dialog puts every location back as it
+was: an overwritten entry returns, an added one goes. It is there until you close
+the dialog or start on another date. In the content list each record is undone by
+a save of its own, as you, and one that someone changed since is left alone and
+said so. Press **Undo** again for one that could not be read at that moment. A published record with no other unpublished change has none again. Once
+the dialog is closed, restore an earlier version from a record's history.
+
+A location or record that changed between the preview and **Add the date** is
+not touched, so nothing is overwritten that the preview did not show.
+
+There is no bulk endpoint in the API. A client sends each record's
+`custom_fields` in a `PATCH`, with the new entry in `special`.
+
 ### Make a field hold a list of values
 
 A number, date, date-time, time, link, email, phone, colour or slug field can

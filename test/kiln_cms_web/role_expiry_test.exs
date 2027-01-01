@@ -917,7 +917,8 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     # component is a decision to review: `ReferencePicker`, `ReferenceInline`,
     # `ReverseField` and `NavBadge` read again; `NotificationBell` reads the
     # person's own rows; the inspector's tabs keep nothing; `HoursPaste` reads
-    # no record and keeps the text typed into it.
+    # no record and keeps the text typed into it; `SpecialDateDialog` reads
+    # nothing, and its page judges what it asks for when it asks.
     test "holds no component that has not been looked at" do
       {:ok, modules} = :application.get_key(:kiln_cms, :modules)
 
@@ -939,7 +940,8 @@ defmodule KilnCMSWeb.RoleExpiryTest do
                "KilnCMSWeb.ContentEditor.ReferencePicker",
                "KilnCMSWeb.ContentEditor.ReverseField",
                "KilnCMSWeb.NavBadge",
-               "KilnCMSWeb.NotificationBell"
+               "KilnCMSWeb.NotificationBell",
+               "KilnCMSWeb.SpecialDateDialog"
              ]
     end
   end

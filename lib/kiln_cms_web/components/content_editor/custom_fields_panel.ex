@@ -27,6 +27,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   alias KilnCMS.CMS.FieldTypes.DatetimeRange
   alias KilnCMS.CMS.FieldTypes.Recurrence
   alias KilnCMS.CMS.FieldWidgets
+  alias KilnCMS.CMS.SpecialDates
   alias KilnCMS.Events.Occurrences
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FlexibleComponents
@@ -36,6 +37,30 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   alias KilnCMSWeb.ContentEditor.StringParams
 
   @list_input_types KilnCMS.CMS.ScalarLists.types() -- [:select]
+
+  @doc """
+  The business hours in `form` under `definitions` (`SpecialDates.places/2`),
+  with the values they were found in: what the form holds now, saved or not.
+  """
+  @spec hours_places(Phoenix.HTML.Form.t(), [map()]) :: {map(), [SpecialDates.place()]}
+  def hours_places(form, definitions) do
+    if SpecialDates.hours?(definitions) do
+      values = Map.new(definitions, &{&1.name, GroupRows.posted(form, &1.name)})
+      {values, SpecialDates.places(values, definitions)}
+    else
+      {%{}, []}
+    end
+  end
+
+  # One date for several places needs several this person may change.
+  defp several_hours?(assigns) do
+    {_values, places} = hours_places(assigns.form, assigns.field_definitions)
+
+    Enum.count(places, fn %{field: name, hours?: hours?} ->
+      hours? and name not in assigns.read_only and
+        not Localization.locked?(assigns.localization, {:custom, name})
+    end) > 1
+  end
 
   attr :form, :any, required: true
   attr :field_definitions, :list, required: true
@@ -90,6 +115,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
       )
       |> assign(:recurrence_notes, recurrence_notes(assigns.form, assigns.field_definitions))
       |> assign(:inline_open, inline_open(assigns.inline_open, assigns.field_definitions))
+      |> assign(:several_hours?, several_hours?(assigns))
 
     ~H"""
     <section
@@ -104,6 +130,16 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
           {gettext("Custom fields")}
         </h2>
         <div class="flex items-center gap-3">
+          <button
+            :if={@several_hours?}
+            type="button"
+            id="special-date-open"
+            phx-click="special_date_open"
+            class="btn btn-sm btn-default"
+          >
+            <.icon name="hero-calendar-days" class="size-4" />
+            {gettext("Add a date to several locations")}
+          </button>
           <span
             :if={any_errors?(@form, @field_definitions)}
             class="inline-flex items-center gap-1 text-xs text-error"
