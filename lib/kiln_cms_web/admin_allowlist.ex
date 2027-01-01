@@ -57,16 +57,33 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
   Where the socket cannot see the client, the stamp is all there is, so it
   vouches only while it is fresh (`stamp_max_age_seconds/0`, five minutes).
-  After that a reconnect or a live navigation reloads the page over HTTP,
-  which the gate judges and re-stamps. A session token carried to another
+  After that a reconnect or a live navigation reloads the page over HTTP, once,
+  which the gate judges and re-stamps (a page holding unsaved text says so
+  instead, see "A refused join"). A session token carried to another
   network, or scraped from a sign-in page, stops admitting a join within that
   window rather than for the token's two weeks.
 
-  A refused join raises `RefusedError` (`plug_status: 403`): the channel answers
-  with a `reload`, and the reload's HTTP request meets the gate's 403 page.
-
   It fails closed: a host whose site cannot be resolved, or a list that cannot
   be read, refuses the join.
+
+  ## A refused join
+
+  Is halted before the view mounts, with a redirect to `refused_path/1` (#4093):
+  `/editor/connection-refused`, a static page behind the same HTTP gate that
+  names the cause and connects to nothing, so a page admitted over HTTP whose
+  socket is not settles there. Its three causes are an address that isn't
+  listed, a list that couldn't be read, and a page whose stamp is what failed
+  (it ran out where the socket can't see the client, or it is for another site or
+  an address no longer listed): loading that page again mends it, or meets the
+  HTTP gate.
+
+  The redirect is also how `assets/js/live_refusal.js` tells this refusal from
+  others. It keeps a page that holds unsaved text where it is and connects
+  again, and loads a page with a stale stamp once more. That is about what the
+  person sees: every join is judged here, whatever the browser does.
+
+  A host that names no site raises `RefusedError` (`plug_status: 403`), which
+  LiveView turns into its own error page.
 
   ## Pages already open
 
@@ -103,10 +120,8 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
   defmodule RefusedError do
     @moduledoc """
-    Raised when a gated `/live` root join comes from outside the site's admin
-    allowlist, or the list cannot be read (#2248). `plug_status: 403` is what
-    the channel turns into a `reload`; the reload's HTTP request gets the
-    gate's page (or its 503).
+    Raised when a gated `/live` root join names a host that is no site (#2248).
+    `plug_status: 403` is what the channel turns into a `reload`.
     """
     defexception message: "LiveView root join refused by the admin allowlist", plug_status: 403
   end
@@ -265,7 +280,11 @@ defmodule KilnCMSWeb.AdminAllowlist do
 
       # Unlike the block list, a host that names no site, or a site that cannot
       # be looked up, refuses: this is the console and sign-in.
-      _error_or_unavailable ->
+      :unavailable ->
+        count_refusal(:live, :unavailable)
+        refuse(socket, :unavailable)
+
+      :error ->
         count_refusal(:live, :unavailable)
         raise RefusedError
     end
@@ -274,8 +293,9 @@ defmodule KilnCMSWeb.AdminAllowlist do
   defp judge(socket, session, org_id, surface) do
     access = ClientIp.socket_access_from(socket)
     ips = join_ips(access, session, org_id)
+    policy = AdminAllowlist.policy(org_id, surface)
 
-    case AdminAllowlist.verdict(AdminAllowlist.policy(org_id, surface), ips) do
+    case AdminAllowlist.verdict(policy, ips) do
       :allowed ->
         {:cont, watch(socket, org_id, ips, surface)}
 
@@ -287,9 +307,35 @@ defmodule KilnCMSWeb.AdminAllowlist do
           record_refusal(org_id, ip, request, :live)
         end
 
-        raise RefusedError
+        refuse(socket, cause(reason, policy, access, session, org_id))
     end
   end
+
+  defp refuse(socket, cause),
+    do: {:halt, Phoenix.LiveView.redirect(socket, to: refused_path(cause))}
+
+  # Whether the page's stamp is what failed, which loading the page again mends or
+  # has the HTTP gate settle: the stamp ran out, or is for another site or an
+  # address no longer listed, and the socket's own address is not to blame.
+  defp cause(:not_listed, _policy, :unseen, session, org_id) do
+    if fresh_ip(stamp(session), org_id), do: :not_listed, else: :stale
+  end
+
+  defp cause(:not_listed, policy, {:ok, ip}, _session, _org_id) do
+    if AdminAllowlist.verdict(policy, [ip]) == :allowed, do: :stale, else: :not_listed
+  end
+
+  defp cause(reason, _policy, _access, _session, _org_id), do: reason
+
+  @doc """
+  Where a refused join sends the page, by cause (see "A refused join").
+  `assets/js/live_refusal.js` reads the cause back from it.
+  """
+  @spec refused_path(:not_listed | :unavailable | :stale) :: String.t()
+  def refused_path(:not_listed), do: "/editor/connection-refused"
+
+  def refused_path(cause) when cause in [:unavailable, :stale],
+    do: "/editor/connection-refused?reason=#{cause}"
 
   # Every address a join is judged on; a `nil` is never on a list. Where the
   # socket saw the client, the stamp counts at any age (both are checked). Where

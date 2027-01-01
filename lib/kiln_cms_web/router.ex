@@ -895,6 +895,10 @@ defmodule KilnCMSWeb.Router do
     # connection again after a reload (#3941). A static 403 page.
     get "/editor/collaboration-refused", AdminAllowlistController, :collaboration_refused
 
+    # The same for its live connection (#4093), where the socket gate's redirect
+    # goes. A static 403 page.
+    get "/editor/connection-refused", AdminAllowlistController, :connection_refused
+
     # Self-service data export (#212). Controller route (file download), gated by
     # the signed-in user loaded in `:browser`; the controller scopes the payload
     # to `current_user`.
@@ -1748,6 +1752,11 @@ defmodule KilnCMSWeb.Router do
       # block cases of that spec; the site configures none otherwise.
       # Same gating and :prod refusal.
       forward "/e2e-block-fields", KilnCMSWeb.Plugs.E2EBlockFields
+
+      # Puts the admin allowlist and the trusted proxies in force for the one
+      # spec that is refused by it (e2e/tests/refused_live_connection.spec.js).
+      # Same gating and :prod refusal.
+      forward "/e2e-allowlist", KilnCMSWeb.Plugs.E2EAllowlist
     end
   end
 

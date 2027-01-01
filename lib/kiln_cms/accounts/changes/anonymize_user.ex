@@ -60,7 +60,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
   all of them did.
 
   Account mail still waiting to run is withheld (#3035,
-  `KilnCMS.Mail.withhold_pending/2`): it loses its address and message and is
+  `KilnCMS.Mail.withhold_pending/1`): it loses its address and message and is
   completed unsent, and a job queued with the old address after this ran is
   caught when it runs (`KilnCMS.Mail.DeliveryWorker` checks the account
   again). Finished jobs on the `mail` queue lose the address they were sent
@@ -361,7 +361,7 @@ defmodule KilnCMS.Accounts.Changes.AnonymizeUser do
 
   defp forget_mail(changeset, user) do
     address = changeset.context[:erased_address]
-    :ok = KilnCMS.Mail.withhold_pending(address, user.id)
+    :ok = KilnCMS.Mail.withhold_pending(user.id)
     :ok = KilnCMS.Mail.forget_recipient(address, user.id)
     # The address, off every suppression list (#3036).
     KilnCMS.Mail.forget_suppressions(address, Accounts.list_org_ids())

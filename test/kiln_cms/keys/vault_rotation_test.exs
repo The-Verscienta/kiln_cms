@@ -12,6 +12,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
   alias KilnCMS.Keys.Vault
   alias KilnCMS.Keys.Vault.Ciphertext
   alias KilnCMS.Keys.Vault.EncryptedBinary
+  alias KilnCMS.Keys.Vault.EncryptedString
   alias KilnCMS.Keys.Vault.Seal
 
   @old "old-secret-key-base-" <> String.duplicate("o", 64)
@@ -114,7 +115,9 @@ defmodule KilnCMS.Keys.VaultRotationTest do
       {KilnCMS.Social.Account, :credential_encrypted},
       # `Vault.EncryptedBinary`: plaintext in memory, ciphertext in the column.
       {KilnCMS.Accounts.User, :totp_secret},
-      {KilnCMS.Accounts.User, :totp_pending_secret}
+      {KilnCMS.Accounts.User, :totp_pending_secret},
+      # `Vault.EncryptedString`, the same for text (#2794).
+      {KilnCMS.CMS.WebhookEndpoint, :url}
     ]
 
     test "discovery finds every column the vault writes" do
@@ -154,7 +157,7 @@ defmodule KilnCMS.Keys.VaultRotationTest do
 
       unaccounted =
         for {resource, name, type} <- binary_attributes,
-            type not in [Ciphertext, EncryptedBinary, Seal],
+            type not in [Ciphertext, EncryptedBinary, EncryptedString, Seal],
             not Map.has_key?(@not_vault, {resource, name}),
             do: {resource, name}
 

@@ -11,6 +11,7 @@ defmodule KilnCMS.Portability.ExportTest do
   require Ash.Query
 
   alias KilnCMS.CMS
+  alias KilnCMS.NewerReleaseRows
   alias KilnCMS.Portability.Export
   alias KilnCMS.Portability.Import
 
@@ -439,6 +440,94 @@ defmodule KilnCMS.Portability.ExportTest do
                version_source_id == ^draft.id and version_action_name == :restore_imported_state
              )
              |> Ash.count!(authorize?: false) == 1
+    end
+  end
+
+  # A record a newer release put in a state this one doesn't know (#4084).
+  describe "records in an unknown state" do
+    setup %{actor: actor} do
+      held =
+        for {title, locale} <- [{"held-one", "en"}, {"held-two", "en"}, {"held-three", "es"}] do
+          page = CMS.create_page!(%{title: title, slug: title, locale: locale}, actor: actor)
+          NewerReleaseRows.triggered_column!("pages", page.id, "state")
+          page
+        end
+
+      %{held: held}
+    end
+
+    defp left_out(envelope), do: envelope["kiln_export"]["left_out_unknown_state"]
+
+    test "are left out, and the header says how many, per type", %{actor: actor} do
+      {:ok, envelope} = Export.run(:all, actor: actor)
+
+      refute record(envelope, "held-one")
+      assert record(envelope, "a-draft")
+      # Only the type that left something out is named.
+      assert left_out(envelope) == %{"page" => 3}
+      assert Export.left_out_unknown_state(envelope) == %{"page" => 3}
+    end
+
+    test "the count follows the types and the locale, and no limit caps it", %{actor: actor} do
+      {:ok, posts} = Export.run([:post], actor: actor)
+      refute Map.has_key?(posts["kiln_export"], "left_out_unknown_state")
+      assert Export.left_out_unknown_state(posts) == %{}
+
+      {:ok, spanish} = Export.run(:all, actor: actor, locale: "es")
+      assert left_out(spanish) == %{"page" => 1}
+
+      {:ok, limited} = Export.run([:page], actor: actor, limit: 1)
+      assert length(limited["records"]) == 1
+      assert left_out(limited) == %{"page" => 3}
+    end
+
+    test "nothing is said when the caller named the states", %{actor: actor} do
+      for states <- [[:draft], KilnCMS.CMS.Content.states()] do
+        {:ok, envelope} = Export.run(:all, actor: actor, states: states)
+        refute Map.has_key?(envelope["kiln_export"], "left_out_unknown_state")
+      end
+    end
+
+    test "a dynamic type's are counted under its own name", %{actor: actor} do
+      name = "held#{System.unique_integer([:positive])}"
+      CMS.create_type_definition!(%{name: name, label: "Held"}, actor: actor)
+
+      entry =
+        KilnCMS.CMS.ContentTypes.create!(name, %{title: "E", slug: "e-#{name}"}, actor: actor)
+
+      NewerReleaseRows.triggered_column!("entries", entry.id, "state")
+
+      {:ok, envelope} = Export.run(:all, actor: actor)
+      assert left_out(envelope) == %{"page" => 3, name => 1}
+    end
+
+    # The count must not tell a caller about rows it can't read.
+    test "a caller who can't read them is told of none", _ctx do
+      for actor <- [user(:viewer), nil] do
+        {:ok, envelope} = Export.run(:all, actor: actor)
+        refute Map.has_key?(envelope["kiln_export"], "left_out_unknown_state")
+      end
+    end
+
+    test "another site's are not counted", %{actor: actor} do
+      other = KilnCMS.OrgFixtures.org("left-out")
+      {:ok, envelope} = Export.run(:all, actor: actor, tenant: other.id)
+      refute Map.has_key?(envelope["kiln_export"], "left_out_unknown_state")
+    end
+
+    test "the importer ignores the count", %{actor: actor} do
+      {:ok, envelope} = Export.run([:page], actor: actor)
+      assert left_out(envelope)
+      target = KilnCMS.OrgFixtures.org("left-out-import")
+
+      assert {:ok, report} = Import.run_envelope(envelope, actor: actor, tenant: target.id)
+      assert [%{slug: "a-draft"}] = CMS.list_pages!(actor: actor, tenant: target.id)
+
+      plain = update_in(envelope["kiln_export"], &Map.delete(&1, "left_out_unknown_state"))
+      again = KilnCMS.OrgFixtures.org("left-out-import-plain")
+      assert {:ok, same} = Import.run_envelope(plain, actor: actor, tenant: again.id)
+      kept = &Enum.map(&1.created, fn row -> Map.delete(row, :id) end)
+      assert kept.(report) == kept.(same)
     end
   end
 

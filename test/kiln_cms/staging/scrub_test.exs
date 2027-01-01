@@ -10,6 +10,7 @@ defmodule KilnCMS.Staging.ScrubTest do
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.WebhookEndpoint
   alias KilnCMS.Repo
   alias KilnCMS.Staging
   alias KilnCMS.Staging.Scrub
@@ -158,6 +159,50 @@ defmodule KilnCMS.Staging.ScrubTest do
       assert summary.webhooks_deactivated >= 1
       reloaded = CMS.get_webhook_endpoint!(endpoint.id, authorize?: false)
       refute reloaded.active
+    end
+
+    # #2794. Inactive ones too, and also one whose plaintext column is still set.
+    test "replaces every webhook URL and signing secret, once" do
+      admin = admin()
+
+      endpoints =
+        for active <- [true, false] do
+          CMS.create_webhook_endpoint!(
+            %{url: "https://hooks.example.test/T0/SECRET-token-Zq9x", active: active},
+            actor: admin
+          )
+        end
+
+      Repo.query!(
+        "UPDATE webhook_endpoints SET url = 'https://old.example.test/SECRET' WHERE id = $1",
+        [
+          Ecto.UUID.dump!(hd(endpoints).id)
+        ]
+      )
+
+      assert Scrub.run([]).webhook_urls_replaced == 2
+
+      for endpoint <- endpoints do
+        scrubbed = CMS.get_webhook_endpoint!(endpoint.id, authorize?: false)
+        assert WebhookEndpoint.url(scrubbed) == "https://webhook-#{endpoint.id}.invalid/"
+        assert is_nil(scrubbed.legacy_url)
+        assert is_binary(WebhookEndpoint.secret(scrubbed))
+        refute WebhookEndpoint.secret(scrubbed) == WebhookEndpoint.secret(endpoint)
+      end
+
+      assert Scrub.run([]).webhook_urls_replaced == 0
+    end
+
+    test "replaces a webhook URL that does not decrypt on the clone" do
+      endpoint =
+        CMS.create_webhook_endpoint!(%{url: "https://example.test/hook"}, actor: admin())
+
+      Repo.query!("UPDATE webhook_endpoints SET url_encrypted = 'x', secret_encrypted = 'x'")
+
+      assert Scrub.run([]).webhook_urls_replaced == 1
+      scrubbed = CMS.get_webhook_endpoint!(endpoint.id, authorize?: false)
+      assert WebhookEndpoint.url(scrubbed) =~ ".invalid/"
+      assert is_binary(WebhookEndpoint.secret(scrubbed))
     end
 
     test "switches read-back targets off, so a clone never fetches production's pages" do

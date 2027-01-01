@@ -227,8 +227,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
       ash_domains: PluginScrub.core_domains()
     ]
 
-    from_dispositions =
-      opts |> Scrub.dispositions() |> Map.values() |> MapSet.new(fn {_kind, key} -> key end)
+    from_dispositions = Scrub.summary_keys(opts)
 
     from_summary =
       opts |> Scrub.run() |> Map.delete(:admin_provisioned) |> Map.keys() |> MapSet.new()
@@ -238,8 +237,7 @@ defmodule KilnCMS.Staging.ScrubCoverageTest do
   end
 
   test "dispositions name exactly the summary's counts" do
-    from_dispositions =
-      Scrub.dispositions() |> Map.values() |> MapSet.new(fn {_kind, key} -> key end)
+    from_dispositions = Scrub.summary_keys()
 
     from_summary = Scrub.run([]) |> Map.delete(:admin_provisioned) |> Map.keys() |> MapSet.new()
 

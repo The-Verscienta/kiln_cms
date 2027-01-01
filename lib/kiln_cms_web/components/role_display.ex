@@ -30,6 +30,7 @@ defmodule KilnCMSWeb.RoleDisplay do
 
   alias KilnCMS.Accounts.RoleGrant
   alias KilnCMS.Accounts.Scoping
+  alias KilnCMS.Types.UnknownAtom
   alias KilnCMSWeb.RoleGrantForm
 
   @typedoc """
@@ -47,6 +48,11 @@ defmodule KilnCMSWeb.RoleDisplay do
   @doc """
   A tier's display name — "Admin", "Editor", "Viewer" — translated. `:none` (and
   `nil`) read "No access". Strings are accepted for the tiers as stored.
+
+  A role this release does not know (`KilnCMS.Types.UnknownAtom`) reads "No
+  access" too, because that is what it gives here, as a standing role and as a
+  temporary one. For the tier an invitation offers, which nobody holds yet,
+  use `invited_role_label/1`.
   """
   @spec role_label(atom() | String.t() | nil) :: String.t()
   def role_label(:admin), do: pgettext("role", "Admin")
@@ -54,6 +60,18 @@ defmodule KilnCMSWeb.RoleDisplay do
   def role_label(:viewer), do: pgettext("role", "Viewer")
   def role_label(role) when role in ["admin", "editor", "viewer"], do: role_label(tier(role))
   def role_label(_none), do: pgettext("role", "No access")
+
+  @doc """
+  The tier a pending invitation offers: `role_label/1`, except that one a newer
+  release wrote reads as its stored text and that this release does not know it
+  (#4084): the invitation can't be accepted here. Only for an invitation. On a
+  tier somebody holds, the text would name access this release doesn't give.
+  """
+  @spec invited_role_label(atom() | UnknownAtom.t()) :: String.t()
+  def invited_role_label(%UnknownAtom{value: value}),
+    do: pgettext("role", "%{role} (not known to this release)", role: value)
+
+  def invited_role_label(role), do: role_label(role)
 
   # The three stored tiers only — never an arbitrary string to atom.
   defp tier("admin"), do: :admin
@@ -64,7 +82,9 @@ defmodule KilnCMSWeb.RoleDisplay do
   The label for the tier in `access`: `role_label/1`, except on a membership
   that grants nothing because its registration is awaiting approval or was
   rejected (#2251) — "Pending approval" or "Rejected", which say why there is
-  no access rather than only that there is none.
+  no access rather than only that there is none. A membership in a status this
+  release does not know (#4084) grants nothing either, and says so beside the
+  stored text: "No access (suspended)".
   """
   @spec access_label(access()) :: String.t()
   def access_label(%{source: :member, record: %{status: :pending}}),
@@ -73,7 +93,21 @@ defmodule KilnCMSWeb.RoleDisplay do
   def access_label(%{source: :member, record: %{status: :rejected}}),
     do: pgettext("role", "Rejected")
 
+  def access_label(%{source: :member, record: %{status: %UnknownAtom{value: status}}}),
+    do: pgettext("role", "No access (%{status})", status: status)
+
   def access_label(%{tier: tier}), do: role_label(tier)
+
+  @doc """
+  What `membership` gives on its site, without the platform role that may
+  override it: `access_label/1` of the membership alone, so one that is not
+  active is not described by the tier its row holds.
+  """
+  @spec membership_label(map()) :: String.t()
+  def membership_label(membership) do
+    tier = if membership.status == :active, do: RoleGrant.effective_role(membership), else: :none
+    access_label(%{tier: tier, source: :member, record: membership, changes: []})
+  end
 
   @doc "The tiers as `{label, tier}` select options, low to high."
   @spec role_options() :: [{String.t(), atom()}]
@@ -87,7 +121,7 @@ defmodule KilnCMSWeb.RoleDisplay do
   it can only be kept or replaced.
   """
   @spec role_options(term()) :: [{String.t(), atom() | String.t()}]
-  def role_options(%KilnCMS.Types.UnknownAtom{value: value}),
+  def role_options(%UnknownAtom{value: value}),
     do: role_options() ++ [{value, value}]
 
   def role_options(_stored), do: role_options()
@@ -99,7 +133,8 @@ defmodule KilnCMSWeb.RoleDisplay do
   @spec platform_access(map()) :: access()
   def platform_access(user) do
     tier = RoleGrant.effective_role(user)
-    standing = Map.get(user, :role)
+    # A standing role this release does not know is no access to return to.
+    standing = RoleGrant.tier(Map.get(user, :role)) || :none
 
     changes =
       if RoleGrant.live?(user) and tier != standing,

@@ -382,7 +382,9 @@ header, or on a request that reached Kiln without a proxy's or the platform's
 header), Kiln relies on the address the page's own
 HTTP request was admitted from. It accepts that address for **5 minutes**
 after the page loaded. After that, a reconnect or a move to another console
-page reloads the page in full, and the reload is checked again. If you are
+page reloads the page in full, once, and the reload is checked again. A page
+with unsaved text doesn't reload by itself: a notice asks you to copy the text
+and then reload. If you are
 still on a listed network you see an occasional full page load and nothing
 else. The collaborative-editing socket follows the same rule, for the page that
 opened it. It connects when the document's first rich-text block opens, so
@@ -399,6 +401,27 @@ adding that block more than 5 minutes after opening the page reloads the page.
   link.
 - **A page that was already open:** it is sent to `/editor` by a full page
   load, which gets the page above.
+- **A page whose live connection is refused:** the page came from a listed
+  address and its live connection from one that isn't. The tab goes to a page
+  titled "The console can't connect from this network" and stays there. It names
+  no address. The usual cause is a network with both IPv4 and IPv6 of which only
+  one is listed: list both. If Kiln couldn't read the list, or couldn't tell
+  where the connection came from, the page is titled "Kiln can't check this
+  connection right now" instead. **Try again** opens the console.
+
+  If the page holds something unsaved, it stays open. Outside the content editor
+  Kiln can't always tell whether what you typed into a form was saved, so the page
+  may stay open after a save as well. A notice names the cause, the text stays on
+  the page, and the page connects again by itself, at first
+  after a second or so and later about every 20 seconds. Once a connection is
+  accepted (you are back on a listed network, or an admin has added yours) the
+  text is saved as usual. A form that you had to click to open may not come back
+  with the page, and what you typed is not put over a value somebody else has
+  changed meanwhile: a message then says that some changes could not be restored.
+  **Leave this page** gives up on it, and the browser
+  asks first. Unsaved text is not stored anywhere else, so closing the tab
+  loses it. If the page can't be let in by waiting (it has to be loaded again, or
+  you have been signed out), the notice says so: copy the text, then reload.
 - **A content editor open for collaborative editing:** when its
   collaboration connection is refused, the page reloads, and the reload is
   checked like any other page load. Text the others did not get yet is put in
@@ -595,7 +618,8 @@ production build; in development set the same thing from IEx.
 | "Temporarily unavailable" (`503`) on the console and sign-in | The list could not be read. Check the database and the log line above. The public site is unaffected. |
 | A console page reloads by itself every few minutes | The live connection can't see your address, so it is re-checked by a page load after 5 minutes (see "On Fly.io and DigitalOcean App Platform"). On Fly.io or App Platform, check that `CLIENT_IP_HEADER` is set and honoured (the log says so once if it is refused). |
 | "Editing together isn't available from this network" after opening a document | The page's address is listed and its collaboration connection's is not. List both your IPv4 and your IPv6 address. On Fly.io or App Platform, check `CLIENT_IP_HEADER` as above. |
-| On Fly.io or App Platform, the console worked before an upgrade and now a page loads, then turns into "Access denied" (Error 403) or "Not available from this network" | Since #2494 the live connection is judged on your own address too, not only the page load's. A dual-stack network may load the page over IPv4 and connect over IPv6; while only the page's address is listed you get the generic "Access denied" page. List both. |
+| A page loads, then turns into "The console can't connect from this network" | The page's address is listed and its live connection's is not. A dual-stack network may load the page over IPv4 and connect over IPv6. List both. On Fly.io or App Platform this can start with an upgrade, because since #2494 the live connection is judged on your own address there too. |
+| "Kiln can't check this connection right now" | Kiln couldn't read the list, or the live connection can't see your address and a reload didn't help. Try again in a minute. If it stays, check the proxy settings above. |
 | A member says they cannot sign in any more | Member sign-in is restricted too. Add their network, or clear **Also restrict sign-in** (see "Let members sign in from anywhere"). |
 | A mobile app or a site front end gets `403` `network_not_allowed` from `/api/auth/sign_in` | Headless sign-in is restricted too. Clear **Also restrict sign-in**, or add the app's network. |
 | An admin signs in from home and the console says "Not available from this network" | Expected with **Also restrict sign-in** off: sign-in is open, the console is not. |

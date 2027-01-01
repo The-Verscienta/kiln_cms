@@ -73,6 +73,7 @@ so that nothing on the clone does so later on production's behalf.
 | **API keys** | purged (`api_keys_purged`) | Live `kiln_*` credentials would otherwise grant API access to the staging copy (and are secrets in their own right). |
 | **Auth tokens** | purged (`tokens_purged`) | Session / reset / magic-link tokens are stale in a clone and are pseudonymous PII. |
 | **Webhook endpoints** | de-activated (`webhooks_deactivated`) | A clone must **never** fire deliveries at production consumers' URLs on the next publish. De-activation is data-only (no SSRF DNS re-check). |
+| **Webhook URLs and signing secrets** | replaced, on every endpoint, inactive ones too (`webhook_urls_replaced`) | A webhook URL is often the credential to post to its receiver, and the secret signs as production. Each URL becomes `https://webhook-<id>.invalid/`, an address that never resolves, and each endpoint gets a new secret (#2794). |
 | **Read-back targets** (the addresses under **Webhooks → Page checks**) | de-activated (`readback_targets_deactivated`) | They name production's own pages. A clone must not fetch those, nor judge them by what it publishes. |
 | **Mail settings** | purged, singleton row (`mail_settings_purged`) | Drops the **encrypted DKIM private key** and server IP so staging can't sign mail as your production domain. Recreated blank on next read (`KilnCMS.Mail.ensure_settings!/0`). |
 | **Site invitations** | purged (`invitations_purged`) | Each names a production address, and its link would set up an account on the clone for whoever holds the mail. |
@@ -213,9 +214,11 @@ A scrubbed clone still holds a few things to know about before you share it:
   not as tampered.
 - **Your environment.** The scrub can't see the staging application's variables. See
   [Serving the clone](#serving-the-clone).
-- **Webhook endpoints** are de-activated, not deleted: their URLs and encrypted signing
-  secrets stay. So do the page addresses approved under **Page checks**, switched off,
-  and the results production's checks recorded.
+- **Webhook endpoints** stay as rows, de-activated, with their events and format, but
+  each has an address that never resolves and a new signing secret (#2794). To test
+  deliveries, set a staging receiver's URL on one and tick **Active**. The page
+  addresses approved under **Page checks** stay too, switched off, and so do the results
+  production's checks recorded.
 - **Form redirects (#2264).** The clone keeps each form's redirect and each
   site's list of allowed sites. A redirect to a listed site still goes to the
   **live** site, so tell testers not to enter real data there. A full address
@@ -347,6 +350,18 @@ staging runs with a **different `SECRET_KEY_BASE`** — which also invalidates e
 production session cookie the clone carried. Generate a fresh `SECRET_KEY_BASE` for
 staging (the recipe below does).
 
+### Scrub with the key staging will use
+
+Run the scrub with the **same** `SECRET_KEY_BASE` the staging application will use. The
+scrub encrypts each webhook endpoint's new URL and signing secret under the key it runs
+with (#2794). If the application has another one, **Webhooks** on the clone shows both as
+unreadable and every delivery there is refused, a **Ping** included. Nothing leaks, and
+the rest of the clone works. To mend it, run the scrub again with the application's key:
+it replaces every URL and secret that does not open.
+
+This matters most where the scrub runs inside production's container or on its host,
+whose environment holds production's `SECRET_KEY_BASE`: set staging's for that command.
+
 ## Running the scrub
 
 The scrub core (`KilnCMS.Staging.scrub!/1`) is callable three ways, so it works from a
@@ -355,15 +370,21 @@ a clone that is not serving yet; path 3 is only for re-scrubbing a node that is 
 scrubbed clone.
 
 ```bash
+# The key the staging application will run with, too. Generate it once and keep it:
+#   openssl rand -base64 48
+export STAGING_SECRET_KEY_BASE='…'
+
 # 1. Mix, from a checkout. MIX_ENV=prod is required (see below):
 MIX_ENV=prod \
 DATABASE_URL="$STAGING_DATABASE_URL" \
-SECRET_KEY_BASE="$(openssl rand -base64 48)" \
+SECRET_KEY_BASE="$STAGING_SECRET_KEY_BASE" \
 TOKEN_SIGNING_SECRET="$(openssl rand -base64 48)" \
   mix kiln.staging.scrub --yes \
     --admin-email you@example.com --admin-password 'a-strong-password'
 
 # 2. Release, before serving — eval starts the repo itself (like bin/migrate):
+DATABASE_URL="$STAGING_DATABASE_URL" \
+SECRET_KEY_BASE="$STAGING_SECRET_KEY_BASE" \
 KILN_STAGING_SCRUB=confirm \
 STAGING_ADMIN_EMAIL=you@example.com STAGING_ADMIN_PASSWORD='a-strong-password' \
   /app/bin/kiln_cms eval 'KilnCMS.Release.scrub_staging()'
@@ -445,7 +466,7 @@ laptop and on the production VPS.
 | `STAGING_ADMIN_EMAIL` / `STAGING_ADMIN_PASSWORD` | recommended | Seed one usable admin; without them you can't sign in to staging. |
 | `KILN_BIN` | no (default `mix`) | How to run migrate + scrub: `mix` for a checkout, or a release bin path like `/app/bin/kiln_cms` in Docker. With `mix`, also export the variables a prod boot needs (see [Running the scrub](#running-the-scrub)). |
 | `MIX_ENV` | no | With `KILN_BIN=mix`: leave it unset (the script runs Mix with `prod`) or set `prod`. Any other value is refused before anything runs, because only the prod configuration reads `DATABASE_URL`. Ignored with a release `KILN_BIN`. |
-| `SECRET_KEY_BASE` / `TOKEN_SIGNING_SECRET` | with `KILN_BIN=mix` | What every prod boot needs: fresh values, never production's. Checked before anything is created or copied, and so is the rest of the prod configuration (`mix run --no-start`). |
+| `SECRET_KEY_BASE` / `TOKEN_SIGNING_SECRET` | with `KILN_BIN=mix` | What every prod boot needs: fresh values, never production's. Give the staging application the same `SECRET_KEY_BASE` ([why](#scrub-with-the-key-staging-will-use)); with a release `KILN_BIN`, set it for the script too. Checked before anything is created or copied, and so is the rest of the prod configuration (`mix run --no-start`). |
 | `DATABASE_SSL` | no | Reaches migrate and scrub, not `pg_dump`/`psql`. The prod configuration connects over TLS unless it is `false`: set `DATABASE_SSL=false` for a local Postgres without TLS. |
 
 Both URLs may be `postgres://`, `postgresql://` or `ecto://`. The script gives
@@ -554,16 +575,19 @@ scrubbed database — no new build, no new service definition:
    pg_dump --no-owner --no-privileges --exclude-table-data=oban_jobs \
      "$PROD_DATABASE_URL" | psql "$STAGING_DATABASE_URL"
 
+   # One key for both runs and for the staging application in step 3: keep it
+   STAGING_SECRET_KEY_BASE="$(openssl rand -base64 48)"
+
    # Run the same image, pointed at the clone, to migrate then scrub — nothing served yet
    docker run --rm \
      -e DATABASE_URL="$STAGING_DATABASE_URL" \
-     -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
+     -e SECRET_KEY_BASE="$STAGING_SECRET_KEY_BASE" \
      -e BACKUP_BEFORE_MIGRATE=false \
      your-kiln-image /app/bin/migrate
 
    docker run --rm \
      -e DATABASE_URL="$STAGING_DATABASE_URL" \
-     -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
+     -e SECRET_KEY_BASE="$STAGING_SECRET_KEY_BASE" \
      -e KILN_STAGING_SCRUB=confirm \
      -e STAGING_ADMIN_EMAIL="you@example.com" \
      -e STAGING_ADMIN_PASSWORD="a-strong-password" \
@@ -577,7 +601,8 @@ scrubbed database — no new build, no new service definition:
 3. **Serve it.** In Coolify, add a second application (or a second resource) from the
    **same image/repo** whose only differences are:
    - `DATABASE_URL` → the staging clone,
-   - a **fresh** `SECRET_KEY_BASE`,
+   - `SECRET_KEY_BASE` → the `STAGING_SECRET_KEY_BASE` of step 2, never production's
+     ([why the same one](#scrub-with-the-key-staging-will-use)),
    - a staging hostname,
    - **`KILN_ENV_LABEL=staging`** (and optionally `KILN_ENV_COLOR`) — see below,
    - outbound integrations left **off** (default): no `MAIL_MODE`, `KilnCMS.Search.Meilisearch`
@@ -665,7 +690,8 @@ the gaps the *data* carries — the *config* is already inert:
   encrypted by `KilnCMS.Keys.Vault` under a key derived from `SECRET_KEY_BASE`: the DKIM
   private key and the payment provider's API and webhook keys, each site's mail relay
   password, SSO client secret, storage secret key, AI provider and Meilisearch API keys,
-  human-verification secret key, and push (VAPID) private key, webhook signing secrets,
+  human-verification secret key, and push (VAPID) private key, webhook URLs and signing
+  secrets,
   each site's ActivityPub key,
   the instance's content-signing keys (provenance), social account credentials, and
   every account's authenticator-app (TOTP) secret. A
@@ -675,7 +701,7 @@ the gaps the *data* carries — the *config* is already inert:
   ActivityPub key, VAPID keys, mail relay, SSO and AI provider and Meilisearch settings,
   human-verification settings,
   each site's storage credentials, the generated content-signing keys, and social account
-  credentials outright, and clears every account's authenticator
+  credentials outright, replaces every webhook URL and signing secret, and clears every account's authenticator
   app, recovery codes and passkeys as it anonymizes the account (`KilnCMS.Accounts.Changes.AnonymizeUser`).
 - **A distinct `SECRET_KEY_BASE`** invalidates every cloned session cookie and every
   production-signed preview token automatically.

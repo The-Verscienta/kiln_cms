@@ -29,8 +29,9 @@ document is about the network edge.
 - **Tenant isolation** — one deployment serves multiple organizations; content,
   media, branding and analytics must not cross org boundaries.
 - **Media & object storage** — uploaded files and their storage credentials.
-- **Outbound webhook secrets** — HMAC signing keys for delivery, encrypted at
-  rest with `KilnCMS.Keys.Vault`.
+- **Outbound webhook secrets and URLs** — HMAC signing keys for delivery, and
+  endpoint URLs, which for a chat tool's incoming webhook are the credential.
+  Both are encrypted at rest with `KilnCMS.Keys.Vault`.
 - **Payment credentials** — the provider API key and the inbound-webhook signing
   secret, both held through the `KilnCMS.Keys` provider model. The API key has
   full authority over the payment account; the signing secret is what stops
@@ -927,6 +928,15 @@ sign-in route to listed networks at `/editor/admin-allowlist`; see
   socket cannot see its client, the page's allowlist stamp vouches for it from
   inside that token: same site, five minutes, and never over an address the
   socket does see.
+- **A refused live connection is told why, and gets nothing else (#4093).** The
+  join of a gated LiveView from outside the list is answered with a redirect to
+  `/editor/connection-refused` before the view's `mount` runs, so it is served
+  nothing. The page sits behind the same HTTP gate, is static, and names no
+  address, entry or person. Its `reason` says only that the list couldn't be read
+  or the client couldn't be seen, and is never echoed. A browser holding unsaved
+  text stays on its page and connects again; each attempt is judged, counted
+  against the join budget and recorded (sampled) like the first. What the
+  browser does with the answer decides nothing.
 - **The block list wins.** `KilnCMSWeb.Plugs.IpBlock` runs at the endpoint
   before any gated pipeline.
 - **No platform-admin exemption.** The gate runs before anyone is known, so
@@ -1721,7 +1731,7 @@ see [bot-budgets.md](bot-budgets.md).
 - **Secret disclosure** — each endpoint's signing secret is vault-encrypted at
   rest, so a database dump, backup or replica does not hand out the ability to
   sign deliveries. The trade-off is the vault's: rotating `SECRET_KEY_BASE`
-  orphans the secrets, and each endpoint must be re-created
+  without re-encrypting orphans the secrets, and each endpoint needs a new one
   ([secrets-rotation.md](secrets-rotation.md)).
   In the console (`/editor/webhooks`, admin-only) each secret is masked to its
   last four characters, and the plaintext reaches the browser only when an
@@ -1733,9 +1743,25 @@ see [bot-budgets.md](bot-budgets.md).
   form is never pre-filled with it, and **Reveal URL** re-reads the endpoint
   as the admin before sending the full URL (#2245). The governance trail and
   its exports, the "Retraction not delivered" notice and log line, and
-  validation errors carry no full URL either. The URL is still stored in the
-  clear, in the endpoint and in each delivery row, so a database dump or
-  backup holds it.
+  validation errors carry no full URL either. At rest the URL is
+  vault-encrypted, and each delivery row, a test ping's stored payload
+  included, holds only the masked form (#2794). The staging scrub gives every
+  endpoint an address that never resolves and a new signing secret. What
+  remains:
+  - *Backups and dumps taken before the upgrade* hold every URL in full.
+    Nothing in Kiln can change them: regenerate the URL at the provider and
+    save the new one on the endpoint.
+  - *The plaintext column* keeps its value until the boot job clears it, about
+    ten minutes after the first new node starts, and a node of the previous
+    release writes full URLs, there and in the delivery log, until it stops.
+    `KilnCMS.Webhooks.UrlBackfill.revert/0`, for a rollback, writes them back
+    in plaintext on purpose.
+  - *Whoever holds both the database and `SECRET_KEY_BASE`* can decrypt them,
+    as with everything in the vault. Losing that key loses the URLs too:
+    deliveries are refused until an admin enters them again.
+  - *The masked form* names the receiver's host and, for a path and query of 16
+    characters or more, their last four.
+  - *The receiver* is told its own full URL in a Kiln-format test ping.
 
 ### Read-back checks (#3951)
 

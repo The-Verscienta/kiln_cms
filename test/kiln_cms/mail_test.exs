@@ -234,7 +234,10 @@ defmodule KilnCMS.MailTest do
     end
 
     test "is what the delivery panel shows" do
-      job = %{"to" => ["", "panel@example.com"]} |> DeliveryWorker.new() |> Repo.insert!()
+      job =
+        %{"to" => ["", "panel@example.com"], "user_id" => nil}
+        |> DeliveryWorker.new()
+        |> Repo.insert!()
 
       Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
         set: [
