@@ -197,6 +197,7 @@ defmodule KilnCMSWeb.IndexNowLive do
           data-confirm={
             gettext("Generate a new key? Search engines verify it again on the next submission.")
           }
+          data-confirm-action={gettext("Generate a new key")}
           class="btn btn-ghost btn-sm mt-3"
         >
           {gettext("Generate a new key")}

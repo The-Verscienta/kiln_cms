@@ -156,6 +156,8 @@ defmodule KilnCMSWeb.FunnelLive do
                 phx-click="delete_funnel"
                 phx-value-id={funnel.id}
                 data-confirm={gettext("Delete this funnel?")}
+                data-confirm-action={gettext("Delete funnel")}
+                data-confirm-danger
                 aria-label={gettext("Delete funnel")}
                 class="btn btn-sm btn-ghost hover:text-error"
               >

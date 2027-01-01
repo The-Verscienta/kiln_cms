@@ -1126,6 +1126,8 @@ defmodule KilnCMSWeb.SettingsLive do
                       data-confirm={
                         gettext("Remove this passkey? You can no longer sign in with it.")
                       }
+                      data-confirm-action={gettext("Remove passkey")}
+                      data-confirm-danger
                       aria-label={gettext("Remove passkey")}
                       class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                     >
@@ -1310,6 +1312,8 @@ defmodule KilnCMSWeb.SettingsLive do
                   data-confirm={
                     gettext("Sign out every other browser and device? This one stays signed in.")
                   }
+                  data-confirm-action={gettext("Sign out others")}
+                  data-confirm-danger
                   class="btn btn-sm btn-danger"
                 >
                   {gettext("Sign out of all other sessions")}
@@ -1519,6 +1523,8 @@ defmodule KilnCMSWeb.SettingsLive do
                       type="button"
                       phx-click="remove_push_device"
                       data-confirm={gettext("Stop sending notifications to this device?")}
+                      data-confirm-action={gettext("Remove device")}
+                      data-confirm-danger
                       phx-value-id={device.id}
                       class="btn btn-sm btn-ghost"
                     >

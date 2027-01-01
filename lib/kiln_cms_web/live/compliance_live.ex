@@ -332,6 +332,8 @@ defmodule KilnCMSWeb.ComplianceLive do
                 "Remove this site's claim checking settings and follow the deployment defaults again?"
               )
             }
+            data-confirm-action={gettext("Remove settings")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Use the operator defaults")}
@@ -428,6 +430,8 @@ defmodule KilnCMSWeb.ComplianceLive do
                 "Remove this site's claim checking settings and follow the deployment defaults again?"
               )
             }
+            data-confirm-action={gettext("Remove settings")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Use the operator defaults")}

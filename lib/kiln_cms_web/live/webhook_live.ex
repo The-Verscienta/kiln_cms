@@ -1199,6 +1199,8 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-value-id={endpoint.id}
                     phx-disable-with={gettext("Rotating…")}
                     data-confirm={rotate_confirmation()}
+                    data-confirm-action={gettext("Rotate secret")}
+                    data-confirm-danger
                     aria-label={
                       gettext("Rotate secret for %{url}", url: @endpoint_names[endpoint.id])
                     }
@@ -1215,6 +1217,8 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-click="delete"
                     phx-value-id={endpoint.id}
                     data-confirm={delete_confirmation()}
+                    data-confirm-action={gettext("Delete")}
+                    data-confirm-danger
                     aria-label={gettext("Delete webhook %{url}", url: @endpoint_names[endpoint.id])}
                     class="btn btn-sm btn-danger"
                   >
@@ -1340,6 +1344,8 @@ defmodule KilnCMSWeb.WebhookLive do
                     phx-click="delete"
                     phx-value-id={endpoint.id}
                     data-confirm={delete_confirmation()}
+                    data-confirm-action={gettext("Delete")}
+                    data-confirm-danger
                     class="btn btn-sm btn-danger ml-auto"
                   >
                     <.icon name="hero-trash" class="size-4" />

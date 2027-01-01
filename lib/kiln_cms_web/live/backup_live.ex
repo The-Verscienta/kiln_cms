@@ -2248,6 +2248,9 @@ defmodule KilnCMSWeb.BackupLive do
         phx-disable-with={gettext("Canceling…")}
         data-role="cancel"
         data-confirm={cancel_confirm(@in_flight)}
+        data-confirm-action={gettext("Cancel backup")}
+        data-confirm-dismiss={gettext("Keep running")}
+        data-confirm-danger
         class="btn btn-sm btn-danger"
       >
         <.icon name="hero-stop-circle" class="mr-1 size-4" />
@@ -2261,6 +2264,8 @@ defmodule KilnCMSWeb.BackupLive do
         phx-disable-with={gettext("Canceling…")}
         data-role="cancel-resend"
         data-confirm={cancel_resend_confirm(@in_flight)}
+        data-confirm-action={gettext("Stop re-send")}
+        data-confirm-danger
         class="btn btn-sm btn-danger"
       >
         <.icon name="hero-stop-circle" class="mr-1 size-4" />
@@ -2274,6 +2279,9 @@ defmodule KilnCMSWeb.BackupLive do
         phx-disable-with={gettext("Canceling…")}
         data-role="cancel-resume"
         data-confirm={cancel_resume_confirm(@in_flight)}
+        data-confirm-action={gettext("Cancel resume")}
+        data-confirm-dismiss={gettext("Keep running")}
+        data-confirm-danger
         class="btn btn-sm btn-danger"
       >
         <.icon name="hero-stop-circle" class="mr-1 size-4" />
@@ -2474,6 +2482,7 @@ defmodule KilnCMSWeb.BackupLive do
                 "Look for backups that aren't in history, in this server's backup directory and on every destination? A backup found on a destination is added for good: its history entry can't be removed, and it is never deleted automatically. If another site keeps its backups in the same place, those are added too."
               )
             }
+            data-confirm-action={gettext("Look for backups")}
             class="btn btn-ghost btn-sm"
           >
             <.icon
@@ -2796,6 +2805,9 @@ defmodule KilnCMSWeb.BackupLive do
               phx-disable-with={gettext("Canceling…")}
               data-role="cancel"
               data-confirm={cancel_confirm(@in_flight || %{waiting: nil})}
+              data-confirm-action={gettext("Cancel backup")}
+              data-confirm-dismiss={gettext("Keep running")}
+              data-confirm-danger
               class="btn btn-sm btn-danger ml-auto"
             >
               <.icon name="hero-stop-circle" class="mr-1 size-4" />
@@ -2834,6 +2846,7 @@ defmodule KilnCMSWeb.BackupLive do
               phx-disable-with={gettext("Requesting…")}
               data-role="resend"
               data-confirm={resend_confirm(@resend_offers[run.id])}
+              data-confirm-action={gettext("Re-send")}
               title={gettext("Send this backup again to the off-site destinations it missed.")}
               class="btn btn-sm btn-default ml-auto"
             >
@@ -3559,6 +3572,8 @@ defmodule KilnCMSWeb.BackupLive do
             "Release this hold? The backup then ages out like any other, and its .keep marker is removed. Keep it if you may still need to restore what the operation deleted."
           )
         }
+        data-confirm-action={gettext("Release hold")}
+        data-confirm-danger
         class="btn btn-ghost btn-sm"
       >
         {gettext("Release")}

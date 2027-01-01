@@ -67,6 +67,7 @@ const {
   createTag,
   deleteContentById,
   deleteTagByName,
+  acceptConfirm,
 } = require("./fixtures");
 
 test.describe("tag picker mid-session growth", () => {
@@ -155,8 +156,8 @@ test.describe("tag picker mid-session growth", () => {
       const conflictBanner = page.locator("#edit-conflict");
       await expect(conflictBanner).toBeVisible();
 
-      page.once("dialog", dialog => dialog.accept());
       await conflictBanner.getByRole("button", { name: /reload latest/i }).click();
+      await acceptConfirm(page);
       await expect(conflictBanner).toBeHidden();
       // Several steps have run since the editor's save actually landed, so
       // by now the SavedTicker's 2.6s flash (saved_ticker.js) may already

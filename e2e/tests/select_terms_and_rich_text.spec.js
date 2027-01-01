@@ -8,7 +8,7 @@
 // toolbar buttons, the HTML saved). `SelectAndTextFieldEditorTest` pushes the
 // picker's events and posts the hidden input itself, which proves what the
 // server does with them and nothing about whether the hooks send them.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("select terms and rich text fields", () => {
   /** @type {string} */
@@ -35,8 +35,8 @@ test.describe("select terms and rich text fields", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

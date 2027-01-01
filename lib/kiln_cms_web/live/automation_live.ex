@@ -573,6 +573,8 @@ defmodule KilnCMSWeb.AutomationLive do
                     data-confirm={
                       gettext("Delete this rule? Its actions stop running on content events.")
                     }
+                    data-confirm-action={gettext("Delete rule")}
+                    data-confirm-danger
                     aria-label={gettext("Delete rule")}
                     class="btn btn-sm btn-danger"
                   >

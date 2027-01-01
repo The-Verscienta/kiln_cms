@@ -170,6 +170,7 @@ defmodule KilnCMSWeb.LinkReportLive do
             phx-click="toggle"
             phx-value-external_enabled="false"
             data-confirm={gettext("Stop checking outbound links for this site?")}
+            data-confirm-action={gettext("Turn off")}
           >
             {gettext("Turn off")}
           </.button>

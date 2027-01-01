@@ -664,6 +664,8 @@ defmodule KilnCMSWeb.FormSettingsLive do
                   "Delete every entry on this site that holds this address? This can't be undone."
                 )
               }
+              data-confirm-action={gettext("Delete entries")}
+              data-confirm-danger
             >
               {gettext("Delete entries")}
             </.button>

@@ -260,6 +260,7 @@ defmodule KilnCMSWeb.SlugRegenLive do
             data-confirm={
               gettext("Rename these slugs? Published URLs will 301 to their new locations.")
             }
+            data-confirm-action={gettext("Rename slugs")}
           >
             {gettext("Apply %{count} renames", count: length(@preview.changes))}
           </.button>

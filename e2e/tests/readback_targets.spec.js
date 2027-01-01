@@ -5,7 +5,7 @@
 // when the form opens, is refused, is cancelled, is saved or makes way for
 // another, and that a refused form shows the values it now stands for, the
 // focused field included.
-const { test, expect, signInAsAdmin, waitForLiveConnected } = require("./fixtures");
+const { test, expect, signInAsAdmin, waitForLiveConnected, acceptConfirm } = require("./fixtures");
 
 // Needs no DNS, and nobody answers: the retired 6to4 relay range (RFC 7526).
 // `SafeUrl` refuses the documentation ranges.
@@ -48,9 +48,8 @@ async function withEndpoint(page, host, run) {
   try {
     await run(ui);
   } finally {
-    page.removeAllListeners("dialog");
-    page.on("dialog", dialog => dialog.accept());
     await ui.row.getByRole("button", { name: /^Delete webhook/ }).click();
+    await acceptConfirm(page);
     await expect(page.getByText(host)).toHaveCount(0);
   }
 }
@@ -120,8 +119,6 @@ test.describe("page checks on a webhook endpoint", () => {
   });
 
   test("removing an address leaves the focus at the heading", async ({ page }) => {
-    page.on("dialog", dialog => dialog.accept());
-
     await withEndpoint(page, "192.88.99.44", async ui => {
       for (let n = 0; n < 2; n++) {
         await ui.add.press("Enter");
@@ -137,6 +134,7 @@ test.describe("page checks on a webhook endpoint", () => {
       await expect(ui.address).toBeFocused();
       await ui.address.fill("https://192.88.99.40/typed/{slug}");
       await ui.remove.first().press("Enter");
+      await acceptConfirm(page);
       await expect(ui.remove).toHaveCount(1);
       await expect(ui.heading).toBeFocused();
       await expect(ui.address).toHaveValue("https://192.88.99.40/typed/{slug}");
@@ -144,6 +142,7 @@ test.describe("page checks on a webhook endpoint", () => {
       // And again, for the last one, with its own form open.
       await ui.address.focus();
       await ui.remove.press("Enter");
+      await acceptConfirm(page);
       await expect(ui.remove).toHaveCount(0);
       await expect(ui.form).toHaveCount(0);
       await expect(ui.heading).toBeFocused();

@@ -476,6 +476,8 @@ defmodule KilnCMSWeb.SiteMailLive do
               data-confirm={
                 gettext("Remove this site's relay? Its mail will use the deployment's relay again.")
               }
+              data-confirm-action={gettext("Remove relay")}
+              data-confirm-danger
             >
               {gettext("Remove")}
             </.button>

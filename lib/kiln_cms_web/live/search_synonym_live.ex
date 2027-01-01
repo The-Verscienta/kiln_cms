@@ -343,6 +343,8 @@ defmodule KilnCMSWeb.SearchSynonymLive do
                   phx-click="delete"
                   phx-value-id={rule.id}
                   data-confirm={gettext("Delete this rule? Search stops using it at once.")}
+                  data-confirm-action={gettext("Delete rule")}
+                  data-confirm-danger
                   aria-label={gettext("Delete rule")}
                   class="btn btn-sm btn-danger"
                 >

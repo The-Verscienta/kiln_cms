@@ -500,6 +500,8 @@ defmodule KilnCMSWeb.SiteChallengeLive do
                 "Remove this site's settings and keys? Its forms will use the deployment's configuration again."
               )
             }
+            data-confirm-action={gettext("Remove settings")}
+            data-confirm-danger
           >
             {gettext("Remove")}
           </.button>

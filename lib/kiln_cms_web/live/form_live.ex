@@ -463,6 +463,8 @@ defmodule KilnCMSWeb.FormLive do
                         ),
                       else: gettext("Delete %{name} and all its submissions?", name: form.name)
                   }
+                  data-confirm-action={gettext("Delete form")}
+                  data-confirm-danger
                   aria-label={gettext("Delete %{name}", name: form.name)}
                   title={gettext("Delete %{name}", name: form.name)}
                   class="btn btn-sm btn-ghost hover:text-error"

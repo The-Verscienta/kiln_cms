@@ -279,6 +279,8 @@ defmodule KilnCMSWeb.LocaleSettingsLive do
             data-confirm={
               gettext("Remove this site's locale fallbacks and follow the deployment defaults again?")
             }
+            data-confirm-action={gettext("Remove settings")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Use the operator defaults")}

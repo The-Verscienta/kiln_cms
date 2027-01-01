@@ -9,7 +9,7 @@
 // The spec defines a type with one person field and removes both afterwards.
 // It searches for the seeded admin by their whole email, which finds them
 // whether or not the account has a name; the label is read from the option.
-const { test, expect, signInAsAdmin, waitForLiveConnected } = require("./fixtures");
+const { test, expect, signInAsAdmin, waitForLiveConnected, acceptConfirm } = require("./fixtures");
 
 const ADMIN_EMAIL = "admin@kiln.test";
 
@@ -52,16 +52,16 @@ test.describe("content list person filter", () => {
     await page.goto("/editor/fields");
     const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${fieldName}")`) });
     if (await field.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await field.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(field).toHaveCount(0);
     }
 
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: typeName });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

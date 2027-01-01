@@ -32,6 +32,7 @@ const {
   save,
   addBlock,
   deleteContentById,
+  acceptConfirm,
 } = require("./fixtures");
 
 // Set the deployment's locales, returning the list it had. Sent from a
@@ -161,8 +162,8 @@ test.describe("field-level localization", () => {
       .locator('li[id^="field-"]')
       .filter({ has: page.locator(`code:text-matches("^e2e_(shared|fallback)_${stamp}$")`) });
     for (let n = await fields.count(); n > 0; n--) {
-      page.once("dialog", dialog => dialog.accept());
       await fields.first().getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(fields).toHaveCount(n - 1);
     }
 

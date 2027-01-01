@@ -8,7 +8,7 @@
 // proves what the server does with a recipe and nothing about the palette:
 // inserting a function or a value at the caret is the colocated
 // `.FormulaEditor` hook, which only a browser runs.
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 test.describe("computed field builder", () => {
   /** @type {string} */
@@ -23,8 +23,8 @@ test.describe("computed field builder", () => {
     await page.goto("/editor/fields");
     const field = page.locator(`li[id^="field-"]`).filter({ has: page.locator(`code:text-is("${name}")`) });
     if (await field.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await field.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(field).toHaveCount(0);
     }
   });

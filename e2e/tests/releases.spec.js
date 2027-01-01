@@ -13,35 +13,8 @@ const {
   newDraftPage,
   saveDraft,
   deleteContentById,
+  acceptConfirm,
 } = require("./fixtures");
-
-// What `acceptNextDialog` resolves to when no confirm arrives. A recognisable
-// string rather than null, so the caller's `toContain` fails with a readable
-// diff instead of "expected null to contain …".
-const NO_DIALOG = "<no confirm dialog appeared>";
-
-// Accept the next native confirm and hand back its message, so the caller
-// asserts on the text AFTER the click. Asserting inside the handler would leave
-// the confirm open on a mismatch and hang the click until the test timeout.
-//
-// Settles either way. If `data-confirm` is ever dropped from the button no
-// dialog event fires at all — which is precisely what this journey should
-// catch — and a promise that never resolves reports it as a whole-test
-// timeout pointing at nothing.
-function acceptNextDialog(page, timeout = 10_000) {
-  return new Promise(resolve => {
-    const onDialog = dialog => {
-      clearTimeout(timer);
-      resolve(dialog.message());
-      return dialog.accept();
-    };
-    const timer = setTimeout(() => {
-      page.off("dialog", onDialog);
-      resolve(NO_DIALOG);
-    }, timeout);
-    page.once("dialog", onDialog);
-  });
-}
 
 test.describe("content releases", () => {
   /** @type {string} */
@@ -82,9 +55,8 @@ test.describe("content releases", () => {
       const archive = page.locator('button[phx-click="archive"]');
       await expect(archive).toBeVisible({ timeout: 30_000 }).catch(() => {});
       if (await archive.count()) {
-        const accepted = acceptNextDialog(page);
         await archive.click();
-        await accepted;
+        await acceptConfirm(page);
         await expect(page.locator("#flash-info")).toContainText("Release archived.");
       }
       releaseUrl = null;
@@ -128,7 +100,7 @@ test.describe("content releases", () => {
     await expect(page.locator("#flash-info")).toContainText("Added 1 item(s) to the release");
 
     // The release now lists it, pending, and can be shipped. `data-confirm`
-    // is a native confirm dialog.
+    // asks in the console's own dialog.
     await page.goto(releaseUrl);
     const itemRow = page.locator("tr").filter({ hasText: title });
     await expect(itemRow).toContainText("Pending");
@@ -139,9 +111,8 @@ test.describe("content releases", () => {
     // rather than a failed assertion.
     await expect(page.getByText(/1 of \d+ slots used/)).toBeVisible();
 
-    let confirm = acceptNextDialog(page);
     await page.locator('button[phx-click="publish_now"]').click();
-    expect(await confirm).toContain("Publish this release now?");
+    expect(await acceptConfirm(page)).toContain("Publish this release now?");
     await expect(page.locator("#flash-info")).toContainText("Publishing the release");
     // The worker finishes off-request and the page follows it over PubSub:
     // the badge flips to Published and the item is Applied without a reload.
@@ -154,9 +125,8 @@ test.describe("content releases", () => {
 
     // Roll back: the release and its item say so, and the page is a draft again.
     await page.goto(releaseUrl);
-    confirm = acceptNextDialog(page);
     await page.locator('button[phx-click="roll_back"]').click();
-    expect(await confirm).toContain("Roll this release back?");
+    expect(await acceptConfirm(page)).toContain("Roll this release back?");
     await expect(page.locator("#flash-info")).toContainText("Rolling the release back");
     await expect(heading.getByText("Rolled back", { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(itemRow).toContainText("Rolled back");

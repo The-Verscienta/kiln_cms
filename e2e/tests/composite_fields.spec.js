@@ -5,7 +5,7 @@
 // browser shows the blank-first "Opens in" select posting and restoring, the
 // key/value textarea round-tripping, and the part help lines being rendered
 // beside (and described to) the controls they explain.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("composite field widgets", () => {
   /** @type {string} */
@@ -33,8 +33,8 @@ test.describe("composite field widgets", () => {
     for (const suffix of ["band", "specs", "source"]) {
       const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${name}_${suffix}")`) });
       if (await field.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await field.getByRole("button", { name: "Delete field", exact: true }).click();
+        await acceptConfirm(page);
         await expect(field).toHaveCount(0);
       }
     }
@@ -42,8 +42,8 @@ test.describe("composite field widgets", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

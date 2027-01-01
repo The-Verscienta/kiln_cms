@@ -5,7 +5,7 @@
 // the copy and clear events and the write; only a browser posts LiveView's
 // `_unused_` markers for the inputs nobody touched, which a type refusing
 // unknown keys must never see, and only a browser lays the days out.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("business hours in a repeating group", () => {
   /** @type {string} */
@@ -35,8 +35,8 @@ test.describe("business hours in a repeating group", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

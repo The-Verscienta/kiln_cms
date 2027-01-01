@@ -326,6 +326,8 @@ defmodule KilnCMSWeb.SocialLive do
                   phx-click="delete"
                   phx-value-id={account.id}
                   data-confirm={gettext("Remove this account?")}
+                  data-confirm-action={gettext("Remove account")}
+                  data-confirm-danger
                   class="btn btn-sm btn-danger"
                 >
                   {gettext("Remove")}
