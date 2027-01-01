@@ -121,6 +121,16 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(1, "hours-paste-kept")).toContainText("Fri 9–5");
     await expect(id(1, "hours-paste-unread")).toContainText("Sat by chance");
 
+    // Hours under a heading wait until they are said to be the regular week's.
+    await id(1, "hours-paste-text").fill("Christmas week:\nThu 10-2");
+    await id(1, "hours-paste-fill").click();
+    await expect(id(1, "hours-paste-held-0")).toContainText("Christmas week");
+    await expect(id(1, "hours-thu_opens")).toHaveValue("");
+    await id(1, "hours-paste-held-0-use").click();
+    await expect(id(1, "hours-thu_opens")).toHaveValue("10:00");
+    await expect(id(1, "hours-paste-held-0")).toHaveCount(0);
+    await expect(id(1, "hours-paste-text")).toBeFocused();
+
     await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
     await page.reload();
 

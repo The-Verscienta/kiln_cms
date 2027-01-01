@@ -203,8 +203,6 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
           {"Mon-Fri 9-5 in summer", [{"Mon-Fri 9-5 in summer", :unknown}]},
           {"Mon-Fri 9-5, 10-4 in winter", [{"Mon-Fri 9-5, 10-4 in winter", :unknown}]},
           {"Mon-Fri 9-5, closed 1pm", [{"Mon-Fri 9-5, closed 1pm", :unknown}]},
-          {"Summer\nMon 9-5\nWinter\nMon 10-4",
-           [{"Summer", :unknown}, {"Winter", :unknown}, {"Mon 10-4", :twice}]},
           {"Mon 9-5, Mon closed", [{"Mon closed", :twice}]},
           {"Mon by appointment", [{"Mon by appointment", :unknown}]},
           {"Mon closed 10-2", [{"Mon closed 10-2", :unknown}]},
@@ -268,9 +266,6 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
           {"Mercredi 12h-14h : fermé", ["wed"]},
           {"Mon-Fri 9-5, Sat 10-2, closed 12-1pm", @weekdays ++ ["sat"]},
           {"Mon-Fri 9-5\nSat 10-2\nClosed 12-1", @weekdays ++ ["sat"]},
-          {"Sat 10-2, every other week", ["sat"]},
-          {"Summer only, Sat 10-2", ["sat"]},
-          {"Mon-Fri 9-5, Sat 10-2, term time only", @weekdays ++ ["sat"]},
           {"Tue-Sun 11am-10pm\nLunch 12pm-3pm", ~w(tue wed thu fri sat sun)},
           {"Mon, Tue\n9am-12pm, 1pm-5pm", ~w(mon tue)},
           {"Mon | Tue\n9am-12pm | 1pm-4pm", ~w(mon tue)},
@@ -294,9 +289,159 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
     assert read("Closed Mon Tue Wed 9-5") == %{"mon" => "closed", "wed" => "09:00-17:00"}
   end
 
-  test "a heading holds nothing back, and is reported" do
-    assert read("Acme Bakery\nMon 9-5") == %{"mon" => "09:00-17:00"}
-    assert unread("Acme Bakery\nMon 9-5") == [{"Acme Bakery", :unknown}]
+  # `{headings, days}` for each group of hours that is held.
+  defp held(text, locale \\ "en"),
+    do: for(held <- Parser.parse(text, locale).held, do: {held.headings, short(held.days)})
+
+  test "days under a heading it does not know are held, with the heading" do
+    week = all(@weekdays, "10:00-14:00")
+
+    for {locale, text, heading} <- [
+          {"en", "Christmas week: Mon-Fri 10-2", "Christmas week"},
+          {"en", "Christmas week:\nMon-Fri 10-2", "Christmas week"},
+          {"en", "Christmas week\n\nMon-Fri 10-2", "Christmas week"},
+          {"en", "Christmas week – Mon-Fri 10-2", "Christmas week"},
+          {"en", "Christmas week, Mon-Fri 10-2", "Christmas week"},
+          {"en", "Summer hours: Mon-Fri 10-2", "Summer hours"},
+          {"en", "Summer hours\nMon-Fri 10-2", "Summer hours"},
+          {"en", "Hours in summer\nMon-Fri 10-2", "Hours in summer"},
+          {"en", "Closed for renovations\nMon-Fri 10-2", "Closed for renovations"},
+          {"en", "Not in August:\nMon-Fri 10-2", "Not in August"},
+          {"en", "Dec 20-23: Mon-Fri 10-2", "Dec 20-23"},
+          {"en", "24 Dec - 2 Jan\nMon-Fri 10-2", "24 Dec - 2 Jan"},
+          {"en", "Zorbleday\nMon-Fri 10-2", "Zorbleday"},
+          {"en", "Acme, 12 High Street\nMon-Fri 10-2", "Acme, 12 High Street"},
+          {"en", "👩‍🍳 Café\nMon-Fri 10-2", "👩‍🍳 Café"},
+          {"es", "Horario de verano: lunes a viernes 10:00-14:00", "Horario de verano"},
+          {"es", "Semana de Navidad\nlunes a viernes 10:00-14:00", "Semana de Navidad"},
+          {"fr", "Semaine de Noël : lundi au vendredi 10h-14h", "Semaine de Noël"},
+          {"fr", "Semaine de Noël :\nlundi au vendredi 10h-14h", "Semaine de Noël"},
+          {"fr", "Horaires d’été\nlundi au vendredi 10h-14h", "Horaires d’été"}
+        ] do
+      assert {text, read(text, locale)} == {text, %{}}
+      assert {text, held(text, locale)} == {text, [{[heading], week}]}
+      assert {text, unread(text, locale)} == {text, []}
+    end
+  end
+
+  test "a neutral heading limits nothing" do
+    for {locale, text} <- [
+          {"en", "Opening hours: Mon 9am-5pm"},
+          {"en", "Opening hours:\nMon 9am-5pm"},
+          {"en", "Our regular opening hours\nMon 9am-5pm"},
+          {"en", "Store Hours\nMon 9am-5pm"},
+          {"en", "Hours of operation: Mon 9am-5pm"},
+          {"en", "Normal week: Mon 9am-5pm"},
+          {"es", "Horario: lunes 9:00-17:00"},
+          {"es", "Horario de atención al público:\nlunes 9:00-17:00"},
+          {"fr", "Horaires : lundi 9h-17h"},
+          {"fr", "Nos horaires d’ouverture\nlundi 9h-17h"},
+          {"fr", "Heures d'ouverture : lundi 9h-17h"}
+        ] do
+      assert {text, read(text, locale)} == {text, %{"mon" => "09:00-17:00"}}
+      assert {text, held(text, locale), unread(text, locale)} == {text, [], []}
+    end
+  end
+
+  test "a heading holds what follows it, up to a neutral one" do
+    regular = all(@weekdays, "09:00-17:00")
+    christmas = all(@weekdays, "10:00-14:00")
+
+    for text <- [
+          "Mon-Fri 9-5\nChristmas week: Mon-Fri 10-2",
+          "Mon-Fri 9-5, Christmas week: Mon-Fri 10-2",
+          "Mon-Fri 9-5, except Christmas week: Mon-Fri 10-2",
+          "Christmas week:\nMon-Fri 10-2\nOpening hours:\nMon-Fri 9-5"
+        ] do
+      assert {text, read(text)} == {text, regular}
+      assert [{[heading], ^christmas}] = held(text)
+      assert heading =~ "Christmas week"
+      assert {text, unread(text)} == {text, []}
+    end
+
+    assert held("Summer\nMon 9-5\nWinter\nMon 10-4\nTue closed") == [
+             {["Summer"], %{"mon" => "09:00-17:00"}},
+             {["Winter"], %{"mon" => "10:00-16:00", "tue" => "closed"}}
+           ]
+
+    # Right under the other, the two are one heading.
+    for heading <- ["Opening hours", "Opening hours:"] do
+      assert read("Christmas week\n#{heading}\nMon 10-2") == %{}
+
+      assert held("Christmas week\n#{heading}\nMon 10-2") ==
+               [{["Christmas week"], %{"mon" => "10:00-14:00"}}]
+    end
+
+    assert held("Acme\nChristmas week\nMon 10-2") ==
+             [{["Acme", "Christmas week"], %{"mon" => "10:00-14:00"}}]
+
+    # A day left waiting under the one gets no hours from under the other.
+    text = "Christmas week:\nMon\nOpening hours:\n9-5"
+    assert {read(text), held(text)} == {%{}, []}
+  end
+
+  test "a heading that names a day" do
+    for text <- [
+          "Week of Mon 24 Dec:\nMon-Fri 10-2",
+          "Monday 24 December\nMon-Fri 10-2",
+          "From Monday 24 December:\nMon-Fri 10-2"
+        ] do
+      assert {text, read(text)} == {text, %{}}
+      assert [{[_heading], days}] = held(text)
+      assert {text, days} == {text, all(~w(tue wed thu fri), "10:00-14:00")}
+      assert [%{reason: :unknown, days: ["mon"]}] = Parser.parse(text, "en").unread
+    end
+  end
+
+  test "words that may limit their line hold its days" do
+    week = all(@weekdays, "09:00-17:00")
+
+    assert held("Mon 9-5\nSat 10-2, every other week") ==
+             [{["every other week"], %{"sat" => "10:00-14:00"}}]
+
+    assert read("Mon 9-5\nSat 10-2, every other week") == %{"mon" => "09:00-17:00"}
+
+    assert held("Mon-Fri 9-5, Sat 10-2, term time only") ==
+             [{["term time only"], Map.put(week, "sat", "10:00-14:00")}]
+
+    assert held("Mon 9-12\n1-5, summer only") ==
+             [{["summer only"], %{"mon" => "09:00-17:00 -12:00-13:00"}}]
+
+    assert held("Christmas week:\nMon 10-2, maybe\nTue 10-2") == [
+             {["Christmas week", "maybe"], %{"mon" => "10:00-14:00"}},
+             {["Christmas week"], %{"tue" => "10:00-14:00"}}
+           ]
+  end
+
+  test "a day under \"Exceptions\" is not the week's" do
+    for text <- ["Mon-Fri 9-5, except: Wed 10-2", "Mon-Fri 9-5\nExceptions:\nWed 10-2"] do
+      assert {text, read(text)} == {text, all(~w(mon tue thu fri), "09:00-17:00")}
+      assert [{[_exceptions], %{"wed" => "10:00-14:00"}}] = held(text)
+    end
+  end
+
+  test "what cannot be read under a heading is reported, and leaves the week alone" do
+    parsed = Parser.parse("Mon 9-5\nChristmas week: Mon 9-12, Tue 1-5", "en")
+    assert short(parsed.days) == %{"mon" => "09:00-17:00"}
+    assert parsed.held == []
+
+    assert parsed.unread == [
+             %{text: "Christmas week", reason: :unknown, days: []},
+             %{text: "Mon 9-12", reason: :unclear, days: []},
+             %{text: "Tue 1-5", reason: :unclear, days: ["tue"]}
+           ]
+  end
+
+  test "a heading with nothing under it is only reported" do
+    assert read("Mon 9-5\nRing the bell") == %{"mon" => "09:00-17:00"}
+    assert unread("Mon 9-5\nRing the bell") == [{"Ring the bell", :unknown}]
+  end
+
+  test "\"by appointment\" under a heading is held" do
+    read = Parser.parse("Mon 9-5\nChristmas week: by appointment only", "en")
+    refute read.by_appointment
+    assert [%{headings: ["Christmas week"], by_appointment: true, days: days}] = read.held
+    assert days == %{}
   end
 
   test "the appointment mark is for the whole field or not set" do
@@ -362,6 +507,9 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
         [
           "closed for lunch",
           "by appointment only",
+          "Summer:",
+          "Opening hours",
+          "Exceptions:",
           "2 special dates",
           "except",
           "9-5",
@@ -380,7 +528,12 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
         doubtful = Enum.flat_map(read.unread, & &1.days)
         assert {text, Enum.filter(doubtful, &is_map_key(read.days, &1))} == {text, []}
 
-        for {_day, times} <- read.days, times != %{} do
+        for group <- read.held do
+          assert {text, group.headings != []} == {text, true}
+          assert {text, group.days != %{} or group.by_appointment} == {text, true}
+        end
+
+        for {_day, times} <- Enum.flat_map([read | read.held], & &1.days), times != %{} do
           value = Map.new(times, fn {part, time} -> {"mon_" <> part, time} end)
           assert {text, {:ok, value}} == {text, BusinessHours.cast(value, %{})}
         end
@@ -390,11 +543,11 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
 
   test "pieces are quoted as they were pasted" do
     assert unread("Lúnes 9-5, ¿Miércoles? 9-5") == [{"¿Miércoles? 9-5", :unknown}]
-    assert unread("👩‍🍳 Café\nMon 9-5") == [{"👩‍🍳 Café", :unknown}]
+    assert unread("Mon 9-5\n👩‍🍳 Café") == [{"👩‍🍳 Café", :unknown}]
   end
 
   test "blank, over-long and malformed text" do
-    assert Parser.parse(" \n ") == %{days: %{}, by_appointment: false, unread: []}
+    assert Parser.parse(" \n ") == %{days: %{}, by_appointment: false, held: [], unread: []}
     assert unread(String.duplicate("Mon 9-5\n", 400)) == [{"", :too_long}]
     assert unread(<<255>>) == [{"", :too_long}]
     assert unread(String.duplicate("(", 2000)) != []

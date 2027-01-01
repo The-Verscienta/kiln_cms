@@ -20328,6 +20328,11 @@ msgstr "Pas assez de données pour désigner une variante en tête : chaque vari
 msgid "Not every part of this server is scheduled yet: %{parts}."
 msgstr "Toutes les parties de ce serveur ne sont pas encore planifiées : %{parts}."
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not filled in, because this may limit when the hours apply:"
+msgstr "Non rempli, car ceci peut limiter quand les horaires s’appliquent :"
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "Not found on this site"
@@ -35868,6 +35873,11 @@ msgstr "Utiliser toutes les miennes"
 #, elixir-autogen, elixir-format
 msgid "Use an app such as Google Authenticator or 1Password to make a new code every 30 seconds. It comes with recovery codes in case you lose it."
 msgstr "Utilisez une application comme Google Authenticator ou 1Password pour générer un nouveau code toutes les 30 secondes. Elle s'accompagne de codes de récupération au cas où vous la perdriez."
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Use as the regular week"
+msgstr "Utiliser comme semaine habituelle"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format

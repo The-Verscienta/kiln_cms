@@ -20328,6 +20328,11 @@ msgstr ""
 msgid "Not every part of this server is scheduled yet: %{parts}."
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not filled in, because this may limit when the hours apply:"
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "Not found on this site"
@@ -35867,6 +35872,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/two_factor_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Use an app such as Google Authenticator or 1Password to make a new code every 30 seconds. It comes with recovery codes in case you lose it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Use as the regular week"
 msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex

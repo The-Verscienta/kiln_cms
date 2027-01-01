@@ -9,6 +9,10 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
   the days that keep the times they had; those are written over only by the
   button under that list, and only while they still are as shown.
 
+  Hours under a heading the parser does not know ("Christmas week") are shown
+  with it and asked for only by the button beside them, which then treats them
+  as the rest of the text.
+
   It holds no value. The week lives in the editor's form, so the filling is asked
   of the editor (`{HoursPaste, {target, read, replace}}`), which makes it as any
   other edit of the field. `target` names the field, row or item as the field's
@@ -54,19 +58,50 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
     read = Parser.parse(socket.assigns.text)
     {_value, kept} = Parser.fill(socket.assigns.value, read)
     ask(socket, read, %{})
-    {:noreply, assign(socket, read: read, kept: kept)}
+    # Numbered, so that a second click on one that is used finds nothing.
+    held = Enum.with_index(read.held, fn group, number -> {to_string(number), group} end)
+    {:noreply, assign(socket, read: %{read | held: held}, kept: kept)}
   end
+
+  def handle_event("use", %{"held" => number}, %{assigns: %{read: %{held: held}}} = socket) do
+    case List.keytake(held, number, 0) do
+      {{^number, group}, held} -> {:noreply, use_held(socket, group, held)}
+      nil -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("use", _params, socket), do: {:noreply, socket}
 
   def handle_event("replace", _params, %{assigns: %{read: %{} = read}} = socket) do
     ask(socket, read, still_kept(socket.assigns))
-
-    {:noreply,
-     push_event(socket, "kiln:focus-field", %{
-       field: String.replace_prefix(socket.assigns.id, "custom-field-", "") <> "-text"
-     })}
+    {:noreply, focus_text(socket)}
   end
 
   def handle_event("replace", _params, socket), do: {:noreply, socket}
+
+  # The button pressed is gone in the next render.
+  defp focus_text(socket) do
+    push_event(socket, "kiln:focus-field", %{
+      field: String.replace_prefix(socket.assigns.id, "custom-field-", "") <> "-text"
+    })
+  end
+
+  # The held hours join what was read. Days that have other times by now, the
+  # text's own among them, are kept until they are replaced like any others.
+  defp use_held(%{assigns: %{read: read} = assigns} = socket, group, held) do
+    {_value, kept} = Parser.fill(assigns.value, group)
+    ask(socket, group, %{})
+
+    read = %{
+      read
+      | held: held,
+        days: Map.merge(read.days, group.days),
+        by_appointment: read.by_appointment or group.by_appointment
+    }
+
+    kept = assigns |> still_kept() |> Map.drop(Map.keys(group.days)) |> Map.merge(kept)
+    socket |> assign(read: read, kept: kept) |> focus_text()
+  end
 
   defp ask(socket, read, replace),
     do: send(self(), {__MODULE__, {socket.assigns.target, read, replace}})
@@ -136,9 +171,33 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
                 days: Enum.join(@report.read, ", ")
               )}
             </p>
-            <p :if={@report.read == []} id={"#{@id}-nothing"} class="font-medium">
+            <p
+              :if={@report.read == [] and @report.held == []}
+              id={"#{@id}-nothing"}
+              class="font-medium"
+            >
               {gettext("No day's hours could be read from the text.")}
             </p>
+            <div :for={held <- @report.held} id={"#{@id}-held-#{held.number}"}>
+              <p id={"#{@id}-held-#{held.number}-why"} class="font-medium">
+                {gettext("Not filled in, because this may limit when the hours apply:")}
+                <q :for={words <- held.headings} class="break-words whitespace-pre-line">{words}</q>
+              </p>
+              <ul class="mt-1 list-disc space-y-0.5 pl-4">
+                <li :for={line <- held.lines}>{line}</li>
+              </ul>
+              <button
+                type="button"
+                id={"#{@id}-held-#{held.number}-use"}
+                phx-click="use"
+                phx-value-held={held.number}
+                phx-target={@myself}
+                aria-describedby={"#{@id}-held-#{held.number}-why"}
+                class="btn btn-sm btn-default mt-1.5"
+              >
+                {gettext("Use as the regular week")}
+              </button>
+            </div>
             <div :if={@report.kept != []} id={"#{@id}-kept"}>
               <p class="font-medium">{gettext("These days keep the times they had:")}</p>
               <ul class="mt-1 list-disc space-y-0.5 pl-4">
@@ -197,28 +256,39 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
   defp report(%{read: nil}), do: nil
 
   defp report(%{read: read} = assigns) do
-    doubtful = Enum.flat_map(read.unread, & &1.days)
+    held_days = Enum.flat_map(read.held, fn {_number, group} -> Map.keys(group.days) end)
+    named = Enum.flat_map(read.unread, & &1.days) ++ held_days
     # Words with no day in them, such as a heading, held no day back.
     {other, unread} = Enum.split_with(read.unread, &(&1.reason == :unknown and &1.days == []))
     kept = still_kept(assigns)
-    appointment = if read.by_appointment, do: [gettext("By appointment only")], else: []
 
     %{
       unread: unread,
       other: other,
       read:
-        names(&(is_map_key(read.days, &1) and not is_map_key(assigns.kept, &1))) ++ appointment,
+        names(&(is_map_key(read.days, &1) and not is_map_key(assigns.kept, &1))) ++
+          appointment(read),
+      held:
+        for {number, group} <- read.held do
+          days =
+            for day <- BusinessHours.days(), times = group.days[day], do: day_line(day, times)
+
+          %{number: number, headings: group.headings, lines: days ++ appointment(group)}
+        end,
       kept:
         for day <- BusinessHours.days(), is_map_key(kept, day) do
           {day_line(day, kept[day]), day_line(day, read.days[day])}
         end,
       unmentioned:
-        if(read.days == %{},
+        if(read.days == %{} and read.held == [],
           do: [],
-          else: names(&(not is_map_key(read.days, &1) and &1 not in doubtful))
+          else: names(&(not is_map_key(read.days, &1) and &1 not in named))
         )
     }
   end
+
+  defp appointment(%{by_appointment: true}), do: [gettext("By appointment only")]
+  defp appointment(_read), do: []
 
   defp names(fun),
     do: BusinessHours.days() |> Enum.filter(fun) |> Enum.map(&BusinessHours.day_name/1)

@@ -86,7 +86,7 @@ Every summary line below that was shortened links to its own entry there.
 - **A Business hours field type: a row per day, breaks, special dates, a note and "by appointment only".**
   ([long form](docs/changelog/unreleased.md#business-hours))
 - **Opening hours can be pasted into a Business hours field as text, and fill the week in.**
-  What cannot be read for certain is listed and left blank, and times already there are kept unless you replace them.
+  Unclear text, and hours under a heading such as "Christmas week", wait for you. Times already there are kept.
   ([long form](docs/changelog/unreleased.md#business-hours-paste))
 - **Public business hours appear in the page's JSON-LD as schema.org opening hours.**
   ([long form](docs/changelog/unreleased.md#business-hours-json-ld))

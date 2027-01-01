@@ -12,9 +12,19 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   reported in `unread` with the reason, and **no day named in such a piece is
   read**, even where another piece gives it hours: "Mon-Fri 9-5, except Wed"
   says nothing about Wednesday that can be relied on. The same goes for a day
-  given two different sets of hours, and for the days on a line with words that
-  may limit them: "Sat 10-2, every other week". A piece with no day, on a line
-  of its own, limits nothing here but is reported too: it may be a heading.
+  given two different sets of hours.
+
+  ## Headings
+
+  Words it does not know may say when hours apply: "Christmas week:", "Summer
+  hours", "Sat 10-2, every other week". It does not try to tell those from a
+  name. Hours under such a heading, or on a line with such words, are in `held`
+  and not in `days`, with the words that hold them, for the editor to decide.
+
+  A heading holds what follows it up to the next heading. A neutral one
+  ("Opening hours:") ends it, but not directly under it with nothing between:
+  "Christmas week / Opening hours / Mon 10-2" is one heading of two lines. A
+  heading with no hours under it is only reported.
 
   ## Times with no am or pm
 
@@ -55,9 +65,17 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   @typedoc "A day's times by part (`opens`, `break_from`), none for a closed day."
   @type times :: %{String.t() => String.t()}
 
+  @typedoc "Hours that the words in `headings` may limit. `fill/3` takes one as it takes a `t`."
+  @type held :: %{
+          headings: [String.t()],
+          days: %{String.t() => times()},
+          by_appointment: boolean()
+        }
+
   @type t :: %{
           days: %{String.t() => times()},
           by_appointment: boolean(),
+          held: [held()],
           unread: [unread()]
         }
 
@@ -83,7 +101,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
          |> Map.merge(Map.new(~w(midnight medianoche minuit), &{&1, {:time, {:at, 0}}}))
          |> Map.merge(
            Map.new(
-             ~w(open opening business hours from on abierto ouvert de del du el los le les),
+             ~w(open opening business from on abierto ouvert de del du el los le les),
              &{&1, :skip}
            )
          )
@@ -93,7 +111,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   # Tried in order on text already folded to lower case without accents.
   @phrases [
-    {:skip, "[ :]+"},
+    {:colon, " *:[ :]*"},
+    {:skip, " +"},
     {:line, "[\\n;•]"},
     {:bar, "[|\\t]"},
     {:comma, ","},
@@ -112,7 +131,20 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     {:appointment,
      "(?:by appointment(?: only)?|(?:solo )?con cita previa|sur rendez-vous(?: uniquement)?)\\b"},
     {:special, "[0-9]+ (?:special dates?|fechas? especial(?:es)?|dates? particulieres?)\\b"},
-    {:break, "(?:closed for (?:a )?lunch|lunch break)\\b"}
+    {:break, "(?:closed for (?:a )?lunch|lunch break)\\b"},
+    # The summary's own words for a day whose times do not add up.
+    {:check, "a verifier\\b"},
+    # A day under "Exceptions" is no part of the week above it.
+    {:except,
+     "(?:except(?:ing|ions?)?|excluding|but|not|salvo|excepto|excepcion(?:es)?|menos|no|sauf|hormis|pas)\\b"},
+    # Headings that limit nothing.
+    {:title,
+     "(?:(?:our|the|regular|normal|usual|standard|weekly|store|shop|opening|business|trading) +)*(?:hours|times)(?: of (?:operation|business))?\\b"},
+    {:title, "(?:regular|normal|usual|standard) week\\b"},
+    {:title,
+     "(?:nuestros? +)?horarios?(?: +(?:de apertura|de atencion(?: al (?:publico|cliente))?|comercial(?:es)?|habitual(?:es)?|normal(?:es)?|regular(?:es)?))*\\b"},
+    {:title, "(?:nos +)?horaires?(?: +(?:d.ouverture|habituels?|normaux|normal))*\\b"},
+    {:title, "(?:nos +)?heures d.ouverture\\b"}
   ]
 
   # "9", "9:30", "9.30", "9h30", "9 h 30", "17h", "9am", "9 a.m.", "9a".
@@ -128,7 +160,14 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     line: 0,
     said: [],
     unread: [],
-    appointment: false,
+    # Where "by appointment" was said, as a statement's `section` and `lines`.
+    appointments: [],
+    # The heading the text is under, by its place, and the words of each; see
+    # "Headings".
+    section: nil,
+    headings: %{},
+    # Something was said since that heading.
+    under?: false,
     # "By appointment" was the last thing said.
     appointment_last?: false,
     # The days waiting follow "closed Sat" on its line, by commas alone.
@@ -211,8 +250,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
          do: {:ok, day_times(hours, "mon")}
   end
 
-  defp result(unread, days \\ %{}, by_appointment \\ false),
-    do: %{days: days, by_appointment: by_appointment, unread: unread}
+  defp result(unread, days \\ %{}, by_appointment \\ false, held \\ []),
+    do: %{days: days, by_appointment: by_appointment, held: held, unread: unread}
 
   ## Tokens: `{token, from, to}`, its place in the text in characters.
 
@@ -223,6 +262,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     state =
       tokens
       |> chunks()
+      |> Enum.flat_map(&split_heading/1)
       |> Enum.reduce_while(@start, &chunk/2)
 
     case state do
@@ -415,6 +455,52 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   defp widest(one, other), do: Enum.find([:line, :bar, :comma], &(&1 in [one, other]))
 
+  # "Christmas week: Mon-Fri 10-2" is a heading and what is under it. Not so
+  # "Lunch: 12-1", which says something of the days before it.
+  defp split_heading({tokens, before}) do
+    {ahead, days} = Enum.split_while(tokens, &(not match?({{:days, _}, _, _}, &1)))
+    {tail, head} = ahead |> Enum.reverse() |> Enum.split_while(&(not parts?(&1, days)))
+    head = head |> Enum.reverse() |> plain() |> without_dash()
+    body = plain(Enum.reverse(tail) ++ days)
+
+    cond do
+      # "From Monday 24 December:" on a line of its own.
+      match?({:colon, _, _}, List.last(tokens)) and limits?(plain(tokens)) ->
+        [{{:heading, plain(tokens)}, before}]
+
+      limits?(head) and about_days?(untitled(body)) ->
+        [{{:heading, head}, before} | chunk_of(body, :line)]
+
+      true ->
+        tokens |> plain() |> chunk_of(before)
+    end
+  end
+
+  # A colon, or the dash in "Christmas week - Mon-Fri 10-2".
+  defp parts?({:colon, _, _}, _days), do: true
+  defp parts?({:dash, _, to}, [{_, from, _} | _]), do: from - to <= 1
+  defp parts?(_token, _days), do: false
+
+  defp without_dash(tokens) do
+    case List.last(tokens) do
+      {:dash, _, _} -> Enum.drop(tokens, -1)
+      _other -> tokens
+    end
+  end
+
+  defp limits?([{:check, _, _}]), do: false
+  defp limits?(tokens), do: items(untitled(tokens), []) == :error
+
+  defp chunk_of([], _before), do: []
+  defp chunk_of(tokens, before), do: [{tokens, before}]
+
+  defp plain(tokens), do: Enum.reject(tokens, &match?({:colon, _, _}, &1))
+  defp untitled(tokens), do: Enum.reject(tokens, &match?({:title, _, _}, &1))
+
+  defp about_days?([]), do: true
+  defp about_days?([{{:days, _}, _, _} | _]), do: true
+  defp about_days?([{word, _, _} | _]), do: word in [:closed, :all_day, :appointment]
+
   ## Items: what a chunk's tokens say, `{item, from, to}`.
 
   defp items([], acc), do: {:ok, Enum.reverse(acc)}
@@ -530,14 +616,31 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   defp chunk({tokens, before}, state) do
     line = if before == :line, do: state.line + 1, else: state.line
-    state = %{state | before: before, line: line}
+    read_chunk(tokens, %{state | before: before, line: line})
+  end
 
-    case items(tokens, []) do
+  defp read_chunk({:heading, tokens}, state) do
+    state = flush(state, false)
+
+    case named_days(tokens) do
+      [] ->
+        {:cont, heading(state, tokens, false)}
+
+      days ->
+        {from, to} = ends(tokens)
+        {:cont, state |> unread(days, :unknown, from, to) |> heading(tokens, true)}
+    end
+  end
+
+  defp read_chunk(tokens, state) do
+    case items(untitled(tokens), []) do
       {:ok, items} ->
+        state = if match?([{:title, _, _} | _], tokens), do: neutral_heading(state), else: state
+
         cond do
           hours_first?(items, state) -> {:halt, :order}
-          part_appointment?(items) -> unread_chunk(state, tokens)
-          true -> {:cont, say(items, state, true)}
+          part_appointment?(items) -> unread_chunk(%{state | under?: true}, tokens)
+          true -> {:cont, say(items, %{state | under?: state.under? or items != []}, true)}
         end
 
       :error ->
@@ -545,8 +648,41 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     end
   end
 
+  # Days waiting under the last heading do not get hours from under this one.
+  defp neutral_heading(%{section: section, under?: true} = state) when section != nil,
+    do: %{(state |> flush() |> close()) | section: nil}
+
+  defp neutral_heading(state), do: state
+
+  # Starts a heading, or adds a line to the one just above. `reported?` is
+  # whether its words are in `unread` already.
+  defp heading(state, [{_, from, _} | _] = tokens, reported?) do
+    {_, _, to} = List.last(tokens)
+    # "Exceptions", and not "Except in August", is about the week above.
+    exception? = Enum.any?(tokens, &except?/1) and not Enum.any?(tokens, &unknown?/1)
+
+    piece = %{
+      from: from,
+      to: to,
+      line: state.line,
+      reported?: reported?,
+      exception?: exception?
+    }
+
+    state = close(state)
+
+    if state.section != nil and not state.under? do
+      update_in(state.headings[state.section], &[piece | &1])
+    else
+      headings = Map.put(state.headings, from, [piece])
+      %{state | section: from, headings: headings, under?: false}
+    end
+  end
+
   # "9-5 Mon-Fri, 10-2 Sat": read the other way round, Monday would get
   # Saturday's hours. Nothing in such a text can be relied on.
+  defp hours_first?([], _state), do: false
+
   defp hours_first?([{first, _, _} | _] = items, state) do
     {last, _, _} = List.last(items)
 
@@ -622,7 +758,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
           days = [last | others] |> Enum.filter(&open?/1) |> Enum.flat_map(& &1.days)
           say(rest, unread(state, Enum.uniq(days), :whose, from, to), false)
         else
-          say(rest, %{state | last: %{last | breaks: last.breaks ++ breaks, to: to}}, false)
+          last = %{last | breaks: last.breaks ++ breaks, lines: [state.line | last.lines], to: to}
+          say(rest, %{state | last: last}, false)
         end
 
       state ->
@@ -636,7 +773,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
       # belong to another day.
       %{hours: hours, breaks: [], columns?: false} = last
       when is_list(hours) and state.before != :bar ->
-        say(rest, %{state | last: %{last | hours: hours ++ periods, to: to}}, false)
+        last = %{last | hours: hours ++ periods, lines: [state.line | last.lines], to: to}
+        say(rest, %{state | last: last}, false)
 
       _other ->
         say(rest, refuse(state, from, to), false)
@@ -662,8 +800,12 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
       else: say(rest, put_in(state.last.columns?, columns?), false)
   end
 
-  defp say([{:appointment, _, _} | rest], %{pending: []} = state, _first?),
-    do: say(rest, %{close(state) | appointment: true, appointment_last?: true}, false)
+  defp say([{:appointment, from, _} | rest], %{pending: []} = state, _first?) do
+    said = %{section: state.section, lines: [state.line], from: from}
+
+    state = %{close(state) | appointments: [said | state.appointments], appointment_last?: true}
+    say(rest, state, false)
+  end
 
   defp say([{:appointment, from, to} | rest], state, _first?),
     do: say(rest, refuse(state, from, to), false)
@@ -689,7 +831,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
       hours: hours,
       breaks: [],
       columns?: false,
-      line: state.line,
+      section: state.section,
+      lines: [state.line],
       from: from,
       to: to
     }
@@ -747,7 +890,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     # "By appointment only / Sat": perhaps only Saturday is.
     state =
       if state.appointment_last?,
-        do: %{state | appointment: false, appointment_last?: false},
+        do: %{state | appointments: tl(state.appointments), appointment_last?: false},
         else: state
 
     unread(%{state | pending: []}, days, :no_hours, from, to)
@@ -760,24 +903,86 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   # A chunk with something unknown in it is not read at all. One that names no
   # day is about others: the ones before it when it has hours ("10-4 in
-  # winter"), or else every day on its line ("…, every other week").
-  defp unread_chunk(state, [{_, from, _} | _] = tokens) do
-    {_, _, to} = List.last(tokens)
-    days = named_days(tokens)
+  # winter"), or else every day on its line ("…, every other week"). At the
+  # start of a line it is a heading, whatever else it is.
+  defp unread_chunk(state, tokens) do
+    words = untitled(tokens)
+    days = named_days(words)
 
     cond do
-      days != [] ->
-        {:cont, state |> flush(false) |> unread(days, :unknown, from, to)}
+      heading?(words, state) and not (days == [] and order?(words, state)) ->
+        {:cont, unread_heading(state, tokens, words, days)}
 
-      period?(tokens) and no_day_yet?(state) ->
+      days != [] ->
+        {from, to} = ends(words)
+
+        {:cont, %{(state |> flush(false) |> unread(days, :unknown, from, to)) | under?: true}}
+
+      order?(words, state) ->
         {:halt, :order}
 
-      more_hours?(tokens) and {state.pending, state.last} != {[], nil} ->
-        {:cont, refuse(state, from, to)}
-
       true ->
-        {:cont, state |> flush(false) |> unread([], :unknown, from, to, true)}
+        {:cont, unread_words(state, tokens, words)}
     end
+  end
+
+  defp ends([{_, from, _} | _] = tokens) do
+    {_, _, to} = List.last(tokens)
+    {from, to}
+  end
+
+  defp order?(words, state), do: period?(words) and no_day_yet?(state)
+
+  defp about_last?(words, state),
+    do: more_hours?(words) and {state.pending, state.last} != {[], nil}
+
+  # Words before any day: "Summer hours", "Summer Mon-Fri 9-5", not "Mon by
+  # chance". With a number and no hours it may be a date: "Monday 24 December".
+  defp heading?(words, %{before: :line}) do
+    {ahead, days} = Enum.split_while(words, &(not match?({{:days, _}, _, _}, &1)))
+
+    days == [] or Enum.any?(ahead, &unknown?/1) or
+      (Enum.any?(days, &unknown?/1) and Enum.any?(days, &time?/1) and not period?(days))
+  end
+
+  defp heading?(_words, _state), do: false
+
+  defp unknown?({token, _, _}), do: token == :unknown
+  defp except?({token, _, _}), do: token == :except
+  defp time?({token, _, _}), do: match?({:time, _}, token)
+
+  defp unread_heading(state, tokens, words, []) do
+    {from, to} = ends(words)
+
+    if about_last?(words, state),
+      do: state |> refuse(from, to) |> heading(tokens, true),
+      else: state |> flush(false) |> heading(tokens, false)
+  end
+
+  defp unread_heading(state, tokens, words, days) do
+    {from, to} = ends(words)
+    state = state |> flush(false) |> unread(days, :unknown, from, to) |> heading(tokens, true)
+    %{state | under?: period?(words)}
+  end
+
+  defp unread_words(state, tokens, words) do
+    {from, to} = ends(words)
+
+    cond do
+      about_last?(words, state) -> refuse(state, from, to)
+      heading_goes_on?(state) -> longer_heading(state, tokens)
+      true -> state |> flush(false) |> unread([], :unknown, from, to, true)
+    end
+  end
+
+  # "Acme, 12 High Street" is one heading.
+  defp heading_goes_on?(%{section: nil}), do: false
+  defp heading_goes_on?(%{under?: true}), do: false
+  defp heading_goes_on?(state), do: hd(state.headings[state.section]).line == state.line
+
+  defp longer_heading(state, tokens) do
+    {_, to} = ends(tokens)
+    update_in(state.headings[state.section], fn [piece | rest] -> [%{piece | to: to} | rest] end)
   end
 
   defp more_hours?([{{:time, _}, _, _} | _]), do: true
@@ -798,25 +1003,111 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   ## The result
 
+  # Statements are read in groups: those that nothing limits, and those under
+  # each heading or on each line with words that may limit them.
   defp finish(state, text, locale) do
-    state = spread(state)
+    {qualifiers, unread} = Enum.split_with(state.unread, & &1.line)
+    lines = MapSet.new(qualifiers, & &1.line)
+    doubtful = Enum.flat_map(unread, & &1.days)
+    said = state.said |> Enum.reverse() |> Enum.group_by(&group(&1, lines))
+    appointments = Enum.group_by(state.appointments, &group(&1, lines))
 
+    groups =
+      for {key, [first | _]} <- Map.merge(appointments, said), into: %{} do
+        doubtful = if key == {nil, nil}, do: doubtful ++ exceptions(state), else: doubtful
+        {days, doubts} = said |> Map.get(key, []) |> group_days(doubtful, locale)
+
+        {key,
+         %{
+           days: days,
+           by_appointment: is_map_key(appointments, key),
+           unread: doubts,
+           from: first.from
+         }}
+      end
+
+    nothing = %{days: %{}, by_appointment: false, unread: []}
+    {week, limited} = Map.pop(groups, {nil, nil}, nothing)
+
+    held =
+      limited
+      |> Enum.reject(fn {_, group} -> empty?(group) end)
+      |> Enum.sort_by(fn {_, group} -> group.from end)
+
+    unread =
+      unread ++
+        week.unread ++
+        Enum.flat_map(limited, fn {_, group} -> beside(group.unread, week.days) end) ++
+        holding_nothing(state.headings, qualifiers, Enum.map(held, &elem(&1, 0)))
+
+    unread
+    |> Enum.sort_by(& &1.from)
+    |> Enum.map(&%{text: text.(&1.from, &1.to), reason: &1.reason, days: &1.days})
+    |> result(
+      week.days,
+      week.by_appointment,
+      for {key, group} <- held do
+        words =
+          for piece <- limits(key, state.headings, qualifiers), do: text.(piece.from, piece.to)
+
+        %{headings: words, days: group.days, by_appointment: group.by_appointment}
+      end
+    )
+  end
+
+  defp group(%{section: section, lines: lines}, limited),
+    do: {section, lines |> Enum.reverse() |> Enum.find(&(&1 in limited))}
+
+  # The days under "Exceptions" are not what the week above says of them.
+  defp exceptions(state) do
+    for %{section: section, days: days} <- state.said,
+        Enum.any?(Map.get(state.headings, section, []), & &1.exception?),
+        day <- days,
+        do: day
+  end
+
+  defp empty?(group), do: group.days == %{} and not group.by_appointment
+
+  # What could not be read under a heading leaves the week outside it alone.
+  defp beside(unread, days),
+    do: Enum.map(unread, &%{&1 | days: Enum.reject(&1.days, fn day -> is_map_key(days, day) end)})
+
+  # The words that limit a group, in the order of the text.
+  defp limits({section, line}, headings, qualifiers) do
+    headings
+    |> Map.get(section, [])
+    |> Enum.concat(Enum.filter(qualifiers, &(line != nil and &1.line == line)))
+    |> Enum.sort_by(& &1.from)
+  end
+
+  defp holding_nothing(headings, qualifiers, held) do
+    sections = MapSet.new(held, &elem(&1, 0))
+    lines = MapSet.new(held, &elem(&1, 1))
+
+    idle =
+      for {section, pieces} <- headings,
+          section not in sections,
+          piece <- pieces,
+          not piece.reported?,
+          do: piece
+
+    for piece <- idle ++ Enum.reject(qualifiers, &(&1.line in lines)),
+        do: %{from: piece.from, to: piece.to, reason: :unknown, days: []}
+  end
+
+  # The days of one group, without the `doubtful` ones, and what is not read of
+  # its statements.
+  defp group_days(statements, doubtful, locale) do
     {said, unread} =
-      state.said
-      |> Enum.reverse()
-      |> Enum.reduce({[], state.unread}, fn statement, {said, unread} ->
+      Enum.reduce(statements, {[], []}, fn statement, {said, unread} ->
         case times(statement, locale) do
-          {:ok, times} ->
-            {[{statement, times} | said], unread}
-
-          {:error, reason} ->
-            {said,
-             [statement |> Map.take([:days, :from, :to]) |> Map.put(:reason, reason) | unread]}
+          {:ok, times} -> {[{statement, times} | said], unread}
+          {:error, reason} -> {said, [in_doubt(statement, statement.days, reason) | unread]}
         end
       end)
 
     {said, unread} = said |> Enum.reverse() |> once_each(unread)
-    doubtful = Enum.flat_map(unread, & &1.days)
+    doubtful = doubtful ++ Enum.flat_map(unread, & &1.days)
 
     days =
       for {%{days: days}, times} <- said,
@@ -825,42 +1116,23 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
           into: %{},
           do: {day, times}
 
-    unread =
-      unread
-      |> Enum.sort_by(& &1.from)
-      |> Enum.map(&%{text: text.(&1.from, &1.to), reason: &1.reason, days: &1.days})
-
-    result(unread, days, state.appointment)
+    {days, unread}
   end
 
-  # A piece that is about its whole line puts every day on it in doubt.
-  defp spread(state) do
-    unread =
-      Enum.map(state.unread, fn
-        %{line: nil} = piece ->
-          piece
-
-        %{line: line} = piece ->
-          days = for %{line: ^line, days: days} <- Enum.reverse(state.said), day <- days, do: day
-          %{piece | days: Enum.uniq(days)}
-      end)
-
-    %{state | unread: unread}
-  end
+  defp in_doubt(statement, days, reason),
+    do: %{days: days, reason: reason, from: statement.from, to: statement.to}
 
   # A day given other hours than it had is in doubt, whichever came first.
   defp once_each(said, unread) do
-    Enum.reduce(said, {%{}, unread}, fn {statement, times}, {seen, unread} ->
-      twice = Enum.filter(statement.days, &(Map.get(seen, &1, times) != times))
-      seen = Enum.reduce(statement.days, seen, &Map.put_new(&2, &1, times))
+    {_seen, unread} =
+      Enum.reduce(said, {%{}, unread}, fn {statement, times}, {seen, unread} ->
+        twice = Enum.filter(statement.days, &(Map.get(seen, &1, times) != times))
+        seen = Enum.reduce(statement.days, seen, &Map.put_new(&2, &1, times))
+        doubts = if twice == [], do: [], else: [in_doubt(statement, twice, :twice)]
+        {seen, doubts ++ unread}
+      end)
 
-      if twice == [],
-        do: {seen, unread},
-        else:
-          {seen,
-           [%{days: twice, reason: :twice, from: statement.from, to: statement.to} | unread]}
-    end)
-    |> then(fn {_seen, unread} -> {said, unread} end)
+    {said, unread}
   end
 
   defp times(%{hours: closed}, _locale) when closed in [:closed, :closed_before], do: {:ok, %{}}

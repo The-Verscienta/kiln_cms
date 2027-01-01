@@ -20328,6 +20328,11 @@ msgstr "No hay datos suficientes para declarar una líder: cada variante necesit
 msgid "Not every part of this server is scheduled yet: %{parts}."
 msgstr "Aún no están programadas todas las partes de este servidor: %{parts}."
 
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Not filled in, because this may limit when the hours apply:"
+msgstr "Sin rellenar, porque esto puede limitar cuándo se aplica el horario:"
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "Not found on this site"
@@ -35868,6 +35873,11 @@ msgstr "Usar todas las mías"
 #, elixir-autogen, elixir-format
 msgid "Use an app such as Google Authenticator or 1Password to make a new code every 30 seconds. It comes with recovery codes in case you lose it."
 msgstr "Usa una aplicación como Google Authenticator o 1Password para generar un código nuevo cada 30 segundos. Incluye códigos de recuperación por si la pierdes."
+
+#: lib/kiln_cms_web/components/content_editor/hours_paste.ex
+#, elixir-autogen, elixir-format
+msgid "Use as the regular week"
+msgstr "Usar como semana habitual"
 
 #: lib/kiln_cms_web/components/layouts.ex
 #, elixir-autogen, elixir-format
