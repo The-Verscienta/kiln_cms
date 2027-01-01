@@ -702,6 +702,13 @@ msgstr[1] ""
 
 #: lib/kiln_cms_web/components/publish_changes_components.ex
 #, elixir-autogen, elixir-format
+msgid "%{count} other selected item could not be checked just now and stays as it is."
+msgid_plural "%{count} other selected items could not be checked just now and stay as they are."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
 msgid "%{count} other selected item has no unpublished changes and stays as it is."
 msgid_plural "%{count} other selected items have no unpublished changes and stay as they are."
 msgstr[0] ""
@@ -32445,6 +32452,11 @@ msgstr ""
 msgid "The security notices feed is turned off; only Hex's own advisories were checked."
 msgstr ""
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected items could not be checked just now. Try again."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/content_export_controller.ex
 #, elixir-autogen, elixir-format
 msgid "The selection is not a list of content ids."
@@ -37944,6 +37956,7 @@ msgstr ""
 msgid "You don't have permission to delete this site's form entries."
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/live/calendar_live.ex
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format

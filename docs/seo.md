@@ -89,7 +89,9 @@ Each row is saved exactly as **Save draft** in the content editor saves it:
 - **A draft or in-review document** is updated directly.
 - **A published document** keeps your edit in its
   [working copy](working-copy.md). Readers see nothing new until someone
-  opens the document and clicks **Publish changes**. The row says *Saved to
+  clicks **Publish changes**, in the document or
+  [for many at once](working-copy.md#publish-the-changes-of-many-records-at-once)
+  in the content list. The row says *Saved to
   the working copy* and gets the *edited since publishing* marker. The bulk
   editor never publishes, because Publish changes promotes the whole working
   copy, body included.

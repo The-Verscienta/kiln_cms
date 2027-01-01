@@ -35,6 +35,8 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
   alias KilnCMS.CMS.EditorSave
   alias KilnCMS.CMS.WorkingCopy
 
+  require Logger
+
   @typedoc """
   One ticked record. `version` is the `lock_version` the person confirmed, or
   nil when there was nothing to publish; `status` is set when the record could
@@ -108,11 +110,11 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
       {:error, status} -> unread(item, status)
     end
   rescue
-    # The membership could not be read part-way: said of this record, and the
-    # run goes on and reports what it did.
+    # A read failed part-way: said of this record, and the run goes on and
+    # reports what it did.
     error ->
-      if Scoping.lookup_error?(error),
-        do: result(item, :refused, :unreadable),
+      if failed_read?(error),
+        do: settle(item, error, opts),
         else: reraise(error, __STACKTRACE__)
   end
 
@@ -138,12 +140,41 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
           tenant: Keyword.fetch!(opts, :tenant),
           context: %{require_change_severity: true, require_change_note: true}
         )
-        |> published(item)
+        |> published(item, opts)
     end
   end
 
-  defp published({:ok, _record}, item), do: result(item, :published)
-  defp published({:error, error}, item), do: result(item, :refused, reason(error))
+  defp published({:ok, _record}, item, _opts), do: result(item, :published)
+
+  defp published({:error, error}, item, opts) do
+    if failed_read?(error),
+      do: settle(item, error, opts),
+      else: result(item, :refused, reason(error))
+  end
+
+  # A write can be stored before a read after it fails (`Changes.MaskHiddenFields`),
+  # so the row is asked: a newer version with nothing pending is this run's.
+  defp settle(item, error, opts) do
+    Logger.warning(
+      "Bulk publish of #{item.kind} #{item.id} met a failed read: #{Exception.message(error)}"
+    )
+
+    if stored?(item, opts),
+      do: result(item, :published),
+      else: result(item, :refused, :unreadable)
+  end
+
+  # authorize?: false — the actor's membership may be what can't be read. Only
+  # the version of a record they have just read is looked at, and nothing of it
+  # is shown.
+  defp stored?(item, opts) do
+    opts = [tenant: Keyword.fetch!(opts, :tenant), authorize?: false]
+
+    case read(item.kind, item.id, opts) do
+      {:ok, record} -> not WorkingCopy.pending?(record) and record.lock_version > item.version
+      {:error, _status} -> false
+    end
+  end
 
   defp reason(error) do
     errors = EditorSave.flatten(error)
@@ -166,10 +197,13 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
     item |> Map.take([:kind, :id, :title]) |> Map.merge(%{status: status, reason: reason})
   end
 
+  defp failed_read?(%Ash.Error.Unknown{}), do: true
+  defp failed_read?(error), do: Scoping.lookup_error?(error)
+
   # An id that is not one, a removed type and a record the actor may not read
   # are as gone as a deleted one. A read that failed says nothing about it.
   defp read(kind, id, opts) do
-    case ContentTypes.get_record(kind, id, Keyword.take(opts, [:actor, :tenant])) do
+    case ContentTypes.get_record(kind, id, Keyword.take(opts, [:actor, :tenant, :authorize?])) do
       {:ok, record} ->
         {:ok, record}
 
@@ -185,7 +219,7 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
     end
   rescue
     error ->
-      if Scoping.lookup_error?(error),
+      if failed_read?(error),
         do: {:error, :unreadable},
         else: reraise(error, __STACKTRACE__)
   end

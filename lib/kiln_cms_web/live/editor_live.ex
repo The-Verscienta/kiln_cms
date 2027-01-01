@@ -1163,9 +1163,9 @@ defmodule KilnCMSWeb.EditorLive do
   def handle_event("confirm_bulk", _params, %{assigns: %{confirming_bulk: nil}} = socket),
     do: {:noreply, socket}
 
-  # The list is read again in a message of its own, as after a special date:
-  # `AccessHold` repeats an event that failed for want of a membership, and this
-  # run must not be repeated for one click.
+  # The list is read again in a message of its own, as after a special date: an
+  # event that fails for want of a membership is as if it had not run
+  # (`AccessHold`), and the report of what was published must not go with it.
   def handle_event(
         "confirm_bulk",
         _params,
@@ -1836,8 +1836,14 @@ defmodule KilnCMSWeb.EditorLive do
     else
       socket
       |> assign(confirming_bulk: nil, publish_plan: nil)
-      |> put_flash(:error, gettext("None of the selected items has unpublished changes."))
+      |> put_flash(:error, nothing_pending(plan))
     end
+  end
+
+  defp nothing_pending(plan) do
+    if Enum.any?(plan, &(&1.status == :unreadable)),
+      do: gettext("The selected items could not be checked just now. Try again."),
+      else: gettext("None of the selected items has unpublished changes.")
   end
 
   # The question names a count of the rows ticked when it was asked, so another
@@ -2873,6 +2879,12 @@ defmodule KilnCMSWeb.EditorLive do
           </div>
         </div>
 
+        <%!-- Outside the list, which may be empty under this filter now. --%>
+        <PublishChangesComponents.report
+          :if={@publish_refused != []}
+          refused={@publish_refused}
+        />
+
         <.empty_state
           :if={@items == [] and not @filtering?}
           icon="hero-document-text"
@@ -3197,6 +3209,7 @@ defmodule KilnCMSWeb.EditorLive do
             id="bulk-confirm"
             role="alertdialog"
             aria-labelledby="bulk-confirm-prompt"
+            aria-describedby={@publish_plan && "bulk-confirm-rest"}
             class={[
               "flex flex-wrap items-center gap-3 border-b px-3 py-2 text-sm",
               (@confirming_bulk == "delete" && "border-error/30 bg-error/10") ||
@@ -3259,11 +3272,6 @@ defmodule KilnCMSWeb.EditorLive do
               </button>
             </div>
           </div>
-
-          <PublishChangesComponents.report
-            :if={@publish_refused != []}
-            refused={@publish_refused}
-          />
 
           <ul class="divide-y divide-base-content/10 overflow-hidden rounded-b-[inherit]">
             <li

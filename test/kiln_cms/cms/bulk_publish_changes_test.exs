@@ -202,6 +202,30 @@ defmodule KilnCMS.CMS.BulkPublishChangesTest do
     assert WorkingCopy.pending?(reload(page))
   end
 
+  test "a record that could not be read for the question is not called unchanged", ctx do
+    page = pending!(ctx.admin)
+    plan = error_reads(:page, fn -> plan([page], ctx.admin) end)
+    assert [%{status: :unreadable}] = plan
+    assert {:ok, [%{status: :refused, reason: :unreadable}]} = run(plan, ctx.admin)
+  end
+
+  test "a publish stored before a read after it failed is called published", %{admin: admin} do
+    settings!(admin, %{editors_can_publish: true})
+    editor = user(:editor)
+    page = pending!(admin)
+    plan = plan([page], editor)
+
+    # Only once the write is committed, when the returned record is masked.
+    after_commit = fn ->
+      not KilnCMS.Repo.in_transaction?() and not WorkingCopy.pending?(reload(page))
+    end
+
+    assert {:ok, [%{status: :published}]} =
+             fail_reads(:org_membership, fn -> run(plan, editor) end, if: after_commit)
+
+    assert reload(page).seo_title == "Held"
+  end
+
   describe "who may" do
     test "an editor only where the site lets editors publish", %{admin: admin} do
       editor = user(:editor)

@@ -702,6 +702,13 @@ msgstr[1] "%{count} registros más enlazan aquí. Los lectores ya no podrán seg
 
 #: lib/kiln_cms_web/components/publish_changes_components.ex
 #, elixir-autogen, elixir-format
+msgid "%{count} other selected item could not be checked just now and stays as it is."
+msgid_plural "%{count} other selected items could not be checked just now and stay as they are."
+msgstr[0] "No se pudo comprobar %{count} elemento seleccionado más en este momento; queda como está."
+msgstr[1] "No se pudieron comprobar %{count} elementos seleccionados más en este momento; quedan como están."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
 msgid "%{count} other selected item has no unpublished changes and stays as it is."
 msgid_plural "%{count} other selected items have no unpublished changes and stay as they are."
 msgstr[0] "%{count} elemento seleccionado más no tiene cambios sin publicar y queda como está."
@@ -32445,6 +32452,11 @@ msgstr "El canal de avisos de seguridad está desactivado (KILN_SECURITY_NOTICES
 msgid "The security notices feed is turned off; only Hex's own advisories were checked."
 msgstr "El canal de avisos de seguridad está desactivado; solo se comprobaron los avisos propios de Hex."
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected items could not be checked just now. Try again."
+msgstr "No se pudieron comprobar los elementos seleccionados en este momento. Inténtelo de nuevo."
+
 #: lib/kiln_cms_web/controllers/content_export_controller.ex
 #, elixir-autogen, elixir-format
 msgid "The selection is not a list of content ids."
@@ -37944,6 +37956,7 @@ msgstr "No tiene permiso para eliminar eso."
 msgid "You don't have permission to delete this site's form entries."
 msgstr "No tienes permiso para eliminar las respuestas de los formularios de este sitio."
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/live/calendar_live.ex
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format

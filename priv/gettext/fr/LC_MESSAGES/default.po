@@ -702,6 +702,13 @@ msgstr[1] "%{count} autres éléments renvoient ici. Les lecteurs ne pourront pl
 
 #: lib/kiln_cms_web/components/publish_changes_components.ex
 #, elixir-autogen, elixir-format
+msgid "%{count} other selected item could not be checked just now and stays as it is."
+msgid_plural "%{count} other selected items could not be checked just now and stay as they are."
+msgstr[0] "%{count} autre élément sélectionné n'a pas pu être vérifié pour le moment et reste tel quel."
+msgstr[1] "%{count} autres éléments sélectionnés n'ont pas pu être vérifiés pour le moment et restent tels quels."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
 msgid "%{count} other selected item has no unpublished changes and stays as it is."
 msgid_plural "%{count} other selected items have no unpublished changes and stay as they are."
 msgstr[0] "%{count} autre élément sélectionné n'a pas de modifications non publiées et reste tel quel."
@@ -32445,6 +32452,11 @@ msgstr "Le flux des avis de sécurité est désactivé (KILN_SECURITY_NOTICES_UR
 msgid "The security notices feed is turned off; only Hex's own advisories were checked."
 msgstr "Le flux des avis de sécurité est désactivé ; seuls les avis propres à Hex ont été vérifiés."
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "The selected items could not be checked just now. Try again."
+msgstr "Les éléments sélectionnés n'ont pas pu être vérifiés pour le moment. Réessayez."
+
 #: lib/kiln_cms_web/controllers/content_export_controller.ex
 #, elixir-autogen, elixir-format
 msgid "The selection is not a list of content ids."
@@ -37944,6 +37956,7 @@ msgstr "Vous n'avez pas la permission de supprimer cela."
 msgid "You don't have permission to delete this site's form entries."
 msgstr "Vous n'avez pas l'autorisation de supprimer les réponses aux formulaires de ce site."
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/live/calendar_live.ex
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format

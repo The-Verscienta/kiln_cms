@@ -171,6 +171,34 @@ defmodule KilnCMSWeb.EditorLivePublishChangesTest do
     refute has_element?(lv, "#publish-changes-report")
   end
 
+  test "the refused list shows when the current filter matches nothing any more", ctx do
+    page = ctx.admin |> live!("Clash") |> hold!(%{"seo_title" => "Held"}, ctx.admin)
+    other = pending!(ctx.admin, "Fine")
+    CMS.update_page!(stored(page), %{seo_title: "From the API"}, actor: ctx.admin)
+    Phoenix.PubSub.subscribe(KilnCMS.PubSub, KilnCMSWeb.Presence.topic("page", other.id))
+
+    lv = open(ctx.conn, ctx.admin)
+    Enum.each([page, other], &tick(lv, &1))
+    render_patch(lv, "/editor?unpublished_changes=1&q=Fine")
+    click(lv, @button)
+    confirm(lv)
+
+    refute has_element?(lv, "#content-list")
+    assert has_element?(lv, "#publish-changes-refused-#{page.id}", "live page was changed")
+    # An open editor of the published one is told.
+    assert_receive {:record_saved, _from}
+  end
+
+  test "a failed check is not called nothing to publish", ctx do
+    page = pending!(ctx.admin, "Pending")
+    lv = open(ctx.conn, ctx.admin)
+    tick(lv, page)
+
+    html = KilnCMS.Test.FailingReads.error_reads(:page, fn -> click(lv, @button) end)
+    assert html =~ "could not be checked just now"
+    refute has_element?(lv, "#bulk-confirm")
+  end
+
   test "another tick takes the question away, and a second confirm does nothing", ctx do
     [one, two] = for n <- 1..2, do: pending!(ctx.admin, "Pending #{n}")
     lv = open(ctx.conn, ctx.admin)

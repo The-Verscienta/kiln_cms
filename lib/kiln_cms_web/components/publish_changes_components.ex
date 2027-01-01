@@ -20,18 +20,28 @@ defmodule KilnCMSWeb.PublishChangesComponents do
 
   attr :plan, :list, required: true, doc: "`BulkPublishChanges.plan/2`"
 
-  @doc "The ticked items the run leaves alone, if any."
+  @doc "The ticked items the run leaves alone, if any. It describes the question."
   def confirm_rest(assigns) do
-    assigns = assign(assigns, :rest, Enum.count(assigns.plan, &(&1.status == :skipped)))
+    assigns = assign(assigns, :counts, Enum.frequencies_by(assigns.plan, & &1.status))
 
     ~H"""
-    <p :if={@rest > 0} id="bulk-confirm-rest" class="order-last basis-full text-xs">
-      {ngettext(
-        "%{count} other selected item has no unpublished changes and stays as it is.",
-        "%{count} other selected items have no unpublished changes and stay as they are.",
-        @rest
-      )}
-    </p>
+    <div id="bulk-confirm-rest" class="order-last basis-full text-xs empty:hidden">
+      <p :if={count = @counts[:skipped]}>
+        {ngettext(
+          "%{count} other selected item has no unpublished changes and stays as it is.",
+          "%{count} other selected items have no unpublished changes and stay as they are.",
+          count
+        )}
+      </p>
+      <p :if={count = @counts[:unreadable]}>
+        {ngettext(
+          "%{count} other selected item could not be checked just now and stays as it is.",
+          "%{count} other selected items could not be checked just now and stay as they are.",
+          count
+        )}
+      </p>
+      <p :if={count = @counts[:gone]}>{counted(:gone, count)}</p>
+    </div>
     """
   end
 
@@ -92,7 +102,7 @@ defmodule KilnCMSWeb.PublishChangesComponents do
     <section
       id="publish-changes-report"
       aria-labelledby="publish-changes-report-title"
-      class="border-b border-warning/30 bg-warning/10 px-3 py-2 text-sm"
+      class="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm"
     >
       <div class="flex items-start justify-between gap-3">
         <h2 id="publish-changes-report-title" class="font-medium">
@@ -157,5 +167,11 @@ defmodule KilnCMSWeb.PublishChangesComponents do
       end
 
     WorkflowMessages.error("publish_changes", error, actor: actor, org: org, resource: resource)
+  rescue
+    # Why can't be read just now. The run is done, so its report is not lost for it.
+    error ->
+      if KilnCMS.Accounts.Scoping.lookup_error?(error),
+        do: gettext("You don't have permission to do that."),
+        else: reraise(error, __STACKTRACE__)
   end
 end
