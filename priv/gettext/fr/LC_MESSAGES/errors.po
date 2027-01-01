@@ -53,8 +53,8 @@ msgstr "%{day} : figure deux fois dans les dates particulières"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "%{day}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"
-msgstr "%{day} : ne peut contenir que date, closed, opens, closes, jusqu'à trois pauses (de break_from à break_3_to) et note"
+msgid "%{day}: may only have date, through, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"
+msgstr "%{day} : ne peut contenir que date, through, closed, opens, closes, jusqu'à trois pauses (de break_from à break_3_to) et note"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
@@ -73,8 +73,18 @@ msgstr "%{day} : les heures d'ouverture et de fermeture ne doivent pas être ide
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
+msgid "%{day}: overlaps another range of special dates"
+msgstr "%{day} : chevauche une autre plage de dates particulières"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
 msgid "%{day}: the break must be between opening and closing time"
 msgstr "%{day} : la pause doit se situer entre l'ouverture et la fermeture"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: the last day must be a date after it, at most %{max} days later"
+msgstr "%{day} : le dernier jour doit être une date postérieure, au plus %{max} jours après"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
@@ -881,8 +891,8 @@ msgstr "ne peut contenir que country, address_line1, address_line2, locality, ad
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note and special"
-msgstr "ne peut contenir que opens, closes et jusqu'à trois pauses (break_from, break_to, de break_2_from à break_3_to) pour chaque jour (de mon_opens à sun_break_3_to), by_appointment, note et special"
+msgid "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note, special and time_zone"
+msgstr "ne peut contenir que opens, closes et jusqu'à trois pauses (break_from, break_to, de break_2_from à break_3_to) pour chaque jour (de mon_opens à sun_break_3_to), by_appointment, note, special et time_zone"
 
 #: lib/kiln_cms/cms/field_types/link.ex
 #, elixir-autogen, elixir-format
@@ -1446,6 +1456,11 @@ msgstr "ce type de contenu ne définit aucun champ personnalisé"
 #, elixir-autogen, elixir-format
 msgid "this is, contains or is inside another destination; choose a place of its own"
 msgstr "cet emplacement est, contient ou se trouve dans une autre destination ; choisissez un emplacement qui lui est propre"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "time zone must be a known name such as Europe/London"
+msgstr "le fuseau horaire doit être un nom connu, comme Europe/London"
 
 #: lib/kiln_cms/events/recurrence.ex
 #, elixir-autogen, elixir-format

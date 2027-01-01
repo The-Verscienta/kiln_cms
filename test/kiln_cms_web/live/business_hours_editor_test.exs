@@ -558,6 +558,50 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
       assert has_element?(ctx.lv, "#custom-field-bhe_hours-mon", "Check the times")
     end
 
+    test "a range and a time zone that came by the API stay through a save", ctx do
+      # A field without them offers neither.
+      refute has_element?(ctx.lv, "#custom-field-bhe_hours-time-zone")
+
+      hours = %{
+        "mon_opens" => "09:00",
+        "mon_closes" => "17:00",
+        "time_zone" => "Europe/London",
+        "special" => [%{"date" => "2030-12-24", "through" => "2031-01-02", "closed" => true}]
+      }
+
+      fields = ctx.page.custom_fields
+
+      custom = %{
+        "bhe_hours" => hours,
+        "bhe_places" => Enum.map(fields["bhe_places"], &Map.put(&1, "hours", hours)),
+        "bhe_flex" => Enum.map(fields["bhe_flex"], &Map.put(&1, "hours", hours))
+      }
+
+      CMS.update_page!(ctx.page, %{custom_fields: custom}, actor: ctx.admin)
+
+      {:ok, lv, _html} =
+        ctx.conn
+        |> Phoenix.ConnTest.init_test_session(%{})
+        |> AshAuthentication.Plug.Helpers.store_in_session(ctx.admin)
+        |> live(~p"/editor/content/page/#{ctx.page.id}")
+
+      ctx = %{ctx | lv: lv}
+
+      for {id, post, _read} <- special_places(ctx) do
+        assert has_element?(lv, ~s(#custom-field-#{id}-time-zone[value="Europe/London"]))
+        assert has_element?(lv, ~s(#custom-field-#{id}-special-0-through[value="2031-01-02"]))
+        # As the browser posts it: only what the page draws.
+        change(lv, post.(%{"tue_opens" => "10:00", "tue_closes" => "12:00"}))
+      end
+
+      saved = save(ctx)
+
+      for {_id, _post, read} <- special_places(ctx) do
+        assert read.(saved) ==
+                 Map.merge(hours, %{"tue_opens" => "10:00", "tue_closes" => "12:00"})
+      end
+    end
+
     test "a forged add or remove changes nothing", ctx do
       for params <- [
             %{"field" => "title"},

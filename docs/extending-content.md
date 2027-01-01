@@ -1261,7 +1261,8 @@ under a day adds a second and a third break. Below the week are **Special
 dates**, for a public holiday, then **By appointment only** and a **Note**.
 
 Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
-closed Sat–Sun*. The version history shows the same line for a saved value.
+closed Sat–Sun*. The version history shows the same line for a saved value, and
+a comparison adds each special date that changed.
 
 ```json
 {
@@ -1272,19 +1273,22 @@ closed Sat–Sun*. The version history shows the same line for a saved value.
   "note": "Ring the bell for the first floor",
   "special": [
     { "date": "2026-12-25", "closed": true, "note": "Christmas Day" },
-    { "date": "2026-12-31", "opens": "09:00", "closes": "13:00" }
-  ]
+    { "date": "2026-12-31", "opens": "09:00", "closes": "13:00" },
+    { "date": "2027-08-02", "through": "2027-08-15", "closed": true }
+  ],
+  "time_zone": "Europe/London"
 }
 ```
 
 - **One object.** The keys are `mon` to `sun`, each with `_opens`,
   `_closes`, `_break_from` and `_break_to` (and `_break_2_from` to
-  `_break_3_to`), plus `by_appointment`, `note` and `special`.
+  `_break_3_to`), plus `by_appointment`, `note`, `special` and `time_zone`.
   Only what is set is stored: a day with no times is **closed**, and
   `by_appointment` is there only when true. Any other key is refused.
-- **Times** are `HH:MM` on a 24-hour clock, in the place's own local time. The
-  value has no time zone; keep that in a field of its own if a page has to say
-  "open now".
+- **Times** are `HH:MM` on a 24-hour clock, in the place's own local time.
+- **Time zone.** `time_zone` is an IANA name such as `Europe/London`. It is
+  optional and never filled in: without it, the place's time zone is not known,
+  so do not tell visitors "open now". A time zone with no hours is refused.
 - **Past midnight.** A closing time earlier than the opening time is on the next
   day (`18:00` to `02:00`). `00:00` closes at midnight, `00:00` to `00:00` is
   open all day, and `24:00` is stored as `00:00`.
@@ -1297,6 +1301,13 @@ closed Sat–Sun*. The version history shows the same line for a saved value.
   have a note. It replaces that weekday's hours completely. A value holds at most
   60 dates, each once, stored in date order. A date that has passed stays until
   someone removes it.
+- **Ranges of dates.** `through` makes an entry a range, such as a summer
+  closure: the same hours, or `closed`, on every day from `date` to `through`,
+  both included, at most 366 days later. Ranges may not overlap. A single date
+  inside a range wins for that day, its first day included. **A client that looks
+  up a date has to check `through` too**, or it reads the range as one day. So
+  far ranges and time zones are set through the APIs; the editor shows and keeps
+  the ones it finds, but has no button to add one.
 - **Delivery and queries.** Served as JSON by every API (GraphQL's generic JSON
   value). `custom_filter` answers only "Empty or not" (`null`), and the field
   cannot be sorted. A `searchable` flag indexes the note
@@ -1319,7 +1330,10 @@ business results need, because nothing in the content says it is a business.
 *Monday: a break needs both a start and an end*; *Monday: the break must be
 between opening and closing time*; *Monday: opening and closing time must not be
 the same*; *Monday: breaks must not overlap or follow on from each other*;
-*2026-12-25: is in the special dates twice*; *note is too long (at most 200)*;
+*2026-12-25: is in the special dates twice*; *2026-12-25: the last day must be a
+date after it, at most 366 days later*; *2026-12-25: overlaps another range of
+special dates*; *time zone must be a known name such as Europe/London*; *note is
+too long (at most 200)*;
 *may only have opens, closes and up to three breaks …* (an unknown key).
 
 ### Make a field hold a list of values

@@ -99,4 +99,45 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
            ) ==
              "Mon–Fri 9–5, closed Sat–Sun · Ring first"
   end
+
+  test "a special date or range as text" do
+    for {entry, text} <- [
+          {%{"date" => "2026-12-25", "closed" => true, "note" => "Christmas Day"},
+           "closed 2026-12-25 (Christmas Day)"},
+          {%{"date" => "2026-12-24", "through" => "2027-01-02", "closed" => true},
+           "closed 2026-12-24 – 2027-01-02"},
+          {%{"date" => "2026-12-31", "opens" => "10:00", "closes" => "14:00"}, "2026-12-31 10–2"},
+          {%{"date" => "2026-12-31", "opens" => "10:00"}, "check 2026-12-31"},
+          {%{"date" => %{}, "note" => 3}, "check "}
+        ] do
+      assert Summary.special_text(entry) == text
+    end
+  end
+
+  test "a change shows the special dates that differ, and the time zone" do
+    change = fn value, other ->
+      FieldDisplay.display_change(
+        %{field_type: :business_hours},
+        value,
+        other,
+        FieldDisplay.empty_context()
+      )
+    end
+
+    week = hours(@weekdays, "09:00", "17:00")
+    xmas = &Map.merge(%{"date" => "2026-12-25"}, &1)
+
+    others =
+      for day <- 1..28,
+          do: %{"date" => "2026-02-#{String.pad_leading("#{day}", 2, "0")}", "closed" => true}
+
+    old = Map.put(week, "special", others ++ [xmas.(%{"closed" => true})])
+    new = Map.put(week, "special", others ++ [xmas.(%{"opens" => "10:00", "closes" => "14:00"})])
+    line = "Mon–Fri 9–5, closed Sat–Sun, 29 special dates"
+
+    assert change.(old, new) == "#{line} · closed 2026-12-25"
+    assert change.(new, old) == "#{line} · 2026-12-25 10–2"
+    assert change.(Map.put(week, "time_zone", "Europe/Paris"), week) =~ " · Europe/Paris"
+    assert change.(old, nil) =~ "closed 2026-02-01; closed 2026-02-02"
+  end
 end

@@ -16877,6 +16877,11 @@ msgstr "Dernière vérification"
 msgid "Last checkpoint"
 msgstr "Dernier point de contrôle"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Last day"
+msgstr "Dernier jour"
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Last delivered"
@@ -34432,6 +34437,7 @@ msgstr "Temps écoulé"
 msgid "Time taken is a range: the page changed some time between two looks. Checks are kept for %{days} days."
 msgstr "Le temps écoulé est un intervalle : la page a changé à un moment entre deux consultations. Les vérifications sont conservées %{days} jours."
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #: lib/kiln_cms_web/security_log.ex

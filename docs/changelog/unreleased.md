@@ -16,7 +16,7 @@ carries the reasoning.
 
 <a id="business-hours"></a>
 
-- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and up to three breaks, special dates such as public holidays, a "by appointment only" mark and a note. The editor reads the week back as one line (*Mon–Fri 9–5, closed Sat–Sun*), says what each day's times come to, copies Monday to the weekdays or the whole week, and clears a day. The value is one object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with no time zone. See [Business hours fields](../extending-content.md#business-hours-fields).
+- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and up to three breaks, special dates such as public holidays, ranges of dates, a "by appointment only" mark and a note. The editor reads the week back as one line (*Mon–Fri 9–5, closed Sat–Sun*), says what each day's times come to, copies Monday to the weekdays or the whole week, and clears a day. The value is one object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with an optional `time_zone`. Ranges and the time zone are set through the APIs for now; the editor keeps them. See [Business hours fields](../extending-content.md#business-hours-fields).
 
 <a id="business-hours-json-ld"></a>
 
