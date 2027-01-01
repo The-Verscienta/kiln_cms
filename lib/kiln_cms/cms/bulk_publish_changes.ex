@@ -164,10 +164,10 @@ defmodule KilnCMS.CMS.BulkPublishChanges do
       else: result(item, :refused, :unreadable)
   end
 
-  # authorize?: false — the actor's membership may be what can't be read. Only
-  # the version of a record they have just read is looked at, and nothing of it
-  # is shown.
   defp stored?(item, opts) do
+    # authorize?: false — the actor's membership may be what can't be read. Only
+    # the version of a record they have just read is looked at, and nothing of it
+    # is shown.
     opts = [tenant: Keyword.fetch!(opts, :tenant), authorize?: false]
 
     case read(item.kind, item.id, opts) do

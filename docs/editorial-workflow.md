@@ -132,10 +132,7 @@ the page's working copy until someone publishes them.
 
 Editors can publish changes on every site, by design. The switch decides who
 makes a page live the first time; once it is live, an editor's edits there are
-already theirs to make. Publishing the changes of
-[many pages at once](working-copy.md#publish-the-changes-of-many-records-at-once)
-from the content list does follow the switch.
-[The working copy](working-copy.md) explains this,
+already theirs to make. [The working copy](working-copy.md) explains this,
 along with discarding changes and restoring earlier versions.
 
 ## 7. Take it down
