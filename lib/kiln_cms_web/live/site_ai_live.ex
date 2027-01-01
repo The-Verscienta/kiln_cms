@@ -364,6 +364,8 @@ defmodule KilnCMSWeb.SiteAiLive do
                 "Remove this site's AI provider? Its AI features will use the deployment's configuration again."
               )
             }
+            data-confirm-action={gettext("Remove provider")}
+            data-confirm-danger
           >
             {gettext("Remove")}
           </.button>

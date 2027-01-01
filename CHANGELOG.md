@@ -74,6 +74,9 @@ Every summary line below that was shortened links to its own entry there.
   ([long form](docs/changelog/unreleased.md#touch-targets))
 - **Buttons, tabs, menu items and sidebar links show when they are pressed.**
   ([long form](docs/changelog/unreleased.md#pressed-states))
+- **Confirmations ask in Kiln's own dialog instead of the browser's box, and the button names the action.**
+  Destructive ones are red and start on Cancel. A browser test of your own that accepts a native dialog in the console has to click the button instead. In a plugin, add `data-confirm-action` beside `data-confirm`, or the button says "Continue".
+  ([long form](docs/changelog/unreleased.md#confirm-dialog))
 - **The system's Increase Contrast setting now strengthens secondary text, accents and borders.**
   ([long form](docs/changelog/unreleased.md#increase-contrast))
 

@@ -623,6 +623,8 @@ defmodule KilnCMSWeb.MenuLive do
                   phx-click="delete_menu"
                   phx-value-id={menu.id}
                   data-confirm={gettext("Delete this menu and all of its items?")}
+                  data-confirm-action={gettext("Delete menu")}
+                  data-confirm-danger
                   aria-label={gettext("Delete menu")}
                   class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >
@@ -806,6 +808,8 @@ defmodule KilnCMSWeb.MenuLive do
               phx-click="delete_item"
               phx-value-id={node.id}
               data-confirm={gettext("Delete this item and anything nested under it?")}
+              data-confirm-action={gettext("Delete item")}
+              data-confirm-danger
               aria-label={gettext("Delete item")}
               class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
             >

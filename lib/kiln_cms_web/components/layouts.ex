@@ -65,9 +65,54 @@ defmodule KilnCMSWeb.Layouts do
   """
   @spec js_bundle_path(map()) :: String.t()
   def js_bundle_path(assigns) do
-    if public_bundle?(assigns) and public_bundle_built?(),
-      do: ~p"/assets/js/public.js",
-      else: ~p"/assets/js/app.js"
+    if app_js?(assigns),
+      do: ~p"/assets/js/app.js",
+      else: ~p"/assets/js/public.js"
+  end
+
+  @doc "Whether this page loads `app.js`; see `js_bundle_path/1`."
+  @spec app_js?(map()) :: boolean()
+  def app_js?(assigns), do: not (public_bundle?(assigns) and public_bundle_built?())
+
+  @doc """
+  The dialog every `data-confirm` asks in, once per page, filled in and opened by
+  `assets/js/confirm_dialog.js`.
+
+  In the root layout rather than in `console/1`: the script opens it, and a
+  LiveView patch would close whatever the client opened inside the view. That
+  layout draws it only where app.js loads (`app_js?/1`), the script that drives it.
+
+  The words are here because the script has no translations. A control brings its
+  own through `data-confirm`, `data-confirm-action` and `data-confirm-dismiss`;
+  see `docs/design-language.md`.
+  """
+  def confirm_dialog(assigns) do
+    ~H"""
+    <dialog
+      id="confirm-dialog"
+      class="confirm-dialog"
+      role="alertdialog"
+      aria-labelledby="confirm-dialog-title"
+      data-action={gettext("Continue")}
+      data-dismiss={gettext("Cancel")}
+      data-close={gettext("Close")}
+      data-stale={
+        gettext("This changed while you were deciding, so nothing was done. Check it and try again.")
+      }
+    >
+      <h2 id="confirm-dialog-title" class="confirm-dialog-title" data-confirm-title></h2>
+      <p id="confirm-dialog-body" class="confirm-dialog-body" aria-live="polite" data-confirm-body>
+      </p>
+      <div class="confirm-dialog-actions">
+        <button type="button" class="btn btn-default" data-confirm-cancel>
+          {gettext("Cancel")}
+        </button>
+        <button type="button" class="btn btn-primary" data-confirm-accept>
+          {gettext("Continue")}
+        </button>
+      </div>
+    </dialog>
+    """
   end
 
   defp public_bundle?(assigns) do

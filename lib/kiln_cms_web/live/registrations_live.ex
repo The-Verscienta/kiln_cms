@@ -1150,6 +1150,8 @@ defmodule KilnCMSWeb.RegistrationsLive do
           phx-value-id={@entry.membership.id}
           phx-value-erase={to_string(erases?(@entry, @erase?))}
           data-confirm={reject_confirm(@entry, erasure(@entry, @erase?))}
+          data-confirm-action={gettext("Reject")}
+          data-confirm-danger
         >
           <.icon name="hero-x-mark" class="size-4" /> {gettext("Reject")}
         </.button>
@@ -1314,6 +1316,8 @@ defmodule KilnCMSWeb.RegistrationsLive do
             phx-click="bulk_reject_selected"
             disabled={@bulk_running?}
             data-confirm={bulk_selected_confirm(@selected, @lists, @erase_unconfirmed?)}
+            data-confirm-action={gettext("Reject")}
+            data-confirm-danger
           >
             <.icon name="hero-x-mark" class="size-4" />
             {gettext("Reject selected")}
@@ -1389,6 +1393,8 @@ defmodule KilnCMSWeb.RegistrationsLive do
               id="registrations-bulk-older"
               type="submit"
               data-confirm={bulk_older_confirm(@erase_unconfirmed?)}
+              data-confirm-action={gettext("Reject")}
+              data-confirm-danger
               variant="ghost"
               size="sm"
               disabled={@bulk_running?}
@@ -1534,6 +1540,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
                 phx-click="resend_invitation"
                 phx-value-id={invitation.id}
                 data-confirm={resend_confirm(row)}
+                data-confirm-action={gettext("Resend")}
                 aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
               >
                 {gettext("Resend")}
@@ -1547,6 +1554,8 @@ defmodule KilnCMSWeb.RegistrationsLive do
                 phx-click="revoke_invitation"
                 phx-value-id={invitation.id}
                 data-confirm={gettext("Revoke this invitation? Its link will stop working.")}
+                data-confirm-action={gettext("Revoke invitation")}
+                data-confirm-danger
                 aria-label={gettext("Revoke the invitation to %{email}", email: invitation.email)}
               >
                 <.icon name="hero-x-mark" class="size-4" />

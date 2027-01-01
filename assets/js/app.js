@@ -38,6 +38,7 @@ import {
   trackText,
 } from "./form_unsaved"
 import {mayGo} from "./leaving"
+import {ask, initConfirmDialog, replaying} from "./confirm_dialog"
 import {UtcDatetimeInput} from "./utc_datetime"
 import {initSearchShortcut} from "./search_shortcut"
 import {PasskeyEnroll, PasskeySignIn, initPasskeyStepUp} from "./passkeys"
@@ -324,12 +325,20 @@ const Hooks = {
       window.addEventListener("beforeunload", this.beforeUnload)
 
       this.onClick = e => {
-        if (!this.dirty()) return
+        if (replaying() || !this.dirty()) return
         const link = e.target.closest && e.target.closest("a[data-phx-link], [data-guard-nav]")
         if (!link || link.target === "_blank") return
-        const message =
-          this.el.dataset.unsavedMessage || "You have unsaved changes. Leave without saving?"
-        if (!window.confirm(message)) {
+        // Opens a tab or window of its own, so this page stays.
+        if (link.tagName === "A" && (e.metaKey || e.ctrlKey || e.shiftKey)) return
+        const {unsavedMessage, unsavedAction, unsavedDismiss} = this.el.dataset
+        const message = unsavedMessage || "You have unsaved changes. Leave without saving?"
+        const asked = ask(link, {
+          message,
+          action: unsavedAction,
+          dismiss: unsavedDismiss,
+          danger: true,
+        })
+        if (asked || !window.confirm(message)) {
           e.preventDefault()
           e.stopImmediatePropagation()
         }
@@ -1310,6 +1319,9 @@ initServerReveal()
 // The passkey option on the second-factor prompt (#2247), a dead page — see
 // `initPasskeyStepUp` in assets/js/passkeys.js.
 initPasskeyStepUp()
+
+// `data-confirm` asks in Kiln's own dialog — see assets/js/confirm_dialog.js.
+initConfirmDialog()
 
 // Safari on iOS applies `:active` only on a page that listens for touches, so
 // without this the pressed states in app.css never show there.

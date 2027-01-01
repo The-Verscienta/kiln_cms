@@ -8,7 +8,7 @@
 // proves what the server does with an order and nothing about whether a drag
 // produces one — the half that can fail silently (see the calendar's
 // drag-to-reschedule, which never worked until an e2e drove it).
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 test.describe("custom field order", () => {
   /** @type {string} */
@@ -30,16 +30,16 @@ test.describe("custom field order", () => {
     await page.goto("/editor/fields");
     const fields = page.locator(`li[id^="field-"]`).filter({ has: page.locator(`code:text-matches("^${name}_")`) });
     for (let n = await fields.count(); n > 0; n--) {
-      page.once("dialog", dialog => dialog.accept());
       await fields.first().getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(fields).toHaveCount(n - 1);
     }
 
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

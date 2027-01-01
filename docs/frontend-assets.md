@@ -147,7 +147,8 @@ reference an external vendor'd script `src` or link `href` in the layouts."*
 and topbar: about 258 KB minified, 81 KB gzipped, in three requests. A
 signed-out visitor reading a page uses none of it. `public.js` carries only
 what those pages use (the human-verification mount for public forms, the
-`data-method`/`data-confirm` helpers from `phoenix_html`, and the ⌘K / Ctrl-K
+`data-method`/`data-confirm` helpers from `phoenix_html` (there a `data-confirm`
+still asks in the browser's own box; Kiln's dialog comes with `app.js`), and the ⌘K / Ctrl-K
 shortcut to the console's search): about 6.4 KB minified, 2.5 KB gzipped, in
 one request.
 

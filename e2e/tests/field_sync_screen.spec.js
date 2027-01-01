@@ -3,7 +3,7 @@
 // The field-definitions sync screen (#2438) in a real browser: a file is
 // chosen, previewed (nothing written), and applied only after the explicit
 // confirm step; the prune and data-loss confirmations are separate controls.
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 test.describe("field definition sync screen", () => {
   test.beforeEach(async ({ page }) => {
@@ -54,8 +54,8 @@ test.describe("field definition sync screen", () => {
     await page.goto("/editor/fields");
     const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${name}")`) });
     await expect(field).toHaveCount(1);
-    page.once("dialog", dialog => dialog.accept());
     await field.getByRole("button", { name: "Delete field", exact: true }).click();
+    await acceptConfirm(page);
     await expect(field).toHaveCount(0);
   });
 });

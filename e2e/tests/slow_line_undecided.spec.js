@@ -16,6 +16,7 @@ const {
   saveDraft,
   deleteContentById,
   EDITOR,
+  acceptConfirm,
 } = require("./fixtures");
 const { sql, lock, expectWaiting } = require("./database");
 
@@ -109,8 +110,8 @@ test.describe("on a slow line", () => {
       const row = admin.page
         .locator('li[id^="field-"]')
         .filter({ has: admin.page.locator(`code:text-is("${field}")`) });
-      admin.page.once("dialog", dialog => dialog.accept());
       await row.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(admin.page);
       await expect(row).toHaveCount(0);
     }
     await admin.context.close();

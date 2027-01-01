@@ -25,6 +25,15 @@ carries the reasoning.
 
 - **Controls show when they are pressed.** Kit controls get an inset wash of the text colour, and other buttons dim, as soon as they are pressed. Before, nothing changed until the server answered. Nothing moves, so Reduce Motion needs no exception.
 
+<a id="confirm-dialog"></a>
+
+- **Confirmations have a dialog of their own.** All 121 controls with a `data-confirm`, and the editor's question about leaving with unsaved changes, asked in the browser's box, whose buttons say only OK and Cancel. They now open one shared dialog that follows the console's theme and language. Its button names the action ("Delete menu", "Revoke key"), a destructive one is red, and focus then starts on the other button. Escape declines, and focus returns to the control.
+  - **Nothing is done if the control changed.** The browser's box froze the page and this doesn't, so another person's change can arrive while the question is open. If the control now stands for something else, or its question reads differently, the dialog says so and does nothing.
+  - **Still the browser's.** Closing the tab or reloading with unsaved changes, which a page can't replace, and any page with a root layout of its own.
+  - **Your own browser tests** that accept a native dialog in the console have to click the dialog's button: `#confirm-dialog [data-confirm-accept]`.
+  - **Plugins** keep working. Add `data-confirm-action`, and `data-confirm-danger` where it applies, or the button says "Continue". See [Design language](../design-language.md).
+  - A click on a link with ⌘, Ctrl or Shift held, which opens another tab or window, no longer asks about unsaved changes, since the page stays.
+
 <a id="increase-contrast"></a>
 
 - **The system's Increase Contrast setting is honoured.** With `prefers-contrast: more`, secondary text is drawn at full strength, accents used as text move further from the surface, and borders are drawn as solid lines, in both themes. Before, the setting changed nothing.

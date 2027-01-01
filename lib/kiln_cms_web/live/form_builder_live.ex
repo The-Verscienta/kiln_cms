@@ -2580,6 +2580,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
         data-dirty={to_string(unsaved_keys(@form_draft, @form) != [])}
         data-drafts={to_string(unsaved_keys(@form_draft, @form) != [])}
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
+        data-unsaved-action={gettext("Leave without saving")}
+        data-unsaved-dismiss={gettext("Keep editing")}
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
@@ -2780,6 +2782,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                           do: gettext("Delete this page break? Its fields join the step before."),
                           else: gettext("Delete this field?")
                       }
+                      data-confirm-action={gettext("Delete")}
+                      data-confirm-danger
                       aria-label={
                         if Logic.page_break?(field),
                           do: gettext("Delete page break %{label}", label: field.label),
@@ -3380,6 +3384,7 @@ defmodule KilnCMSWeb.FormBuilderLive do
                           new: @pending_key_rename.to
                         )
                       }
+                      data-confirm-action={gettext("Move values")}
                       class="btn btn-ghost btn-sm"
                     >
                       <.icon name="hero-arrow-path" class="size-4" />
@@ -4498,6 +4503,8 @@ defmodule KilnCMSWeb.FormBuilderLive do
                     phx-click="delete_submission"
                     phx-value-id={submission.id}
                     data-confirm={gettext("Delete this submission?")}
+                    data-confirm-action={gettext("Delete submission")}
+                    data-confirm-danger
                     aria-label={gettext("Delete submission")}
                     class="ml-auto rounded p-1 hover:bg-base-200 hover:text-error"
                   >

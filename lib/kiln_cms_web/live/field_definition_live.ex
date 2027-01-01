@@ -5683,6 +5683,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                       data-confirm={
                         gettext("Delete this field? Existing values stop being delivered.")
                       }
+                      data-confirm-action={gettext("Delete field")}
+                      data-confirm-danger
                       aria-label={gettext("Delete field")}
                       class="rounded px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-error"
                     >
@@ -5925,6 +5927,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                   phx-click="delete"
                   phx-value-id={definition.id}
                   data-confirm={gettext("Delete this orphaned field?")}
+                  data-confirm-action={gettext("Delete field")}
+                  data-confirm-danger
                   aria-label={gettext("Delete orphaned field %{name}", name: definition.name)}
                   class="btn btn-sm btn-default shrink-0 hover:text-error"
                 >
@@ -5980,6 +5984,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                       "Delete this field and the values records hold in it? This can't be undone."
                     )
                   }
+                  data-confirm-action={gettext("Delete field")}
+                  data-confirm-danger
                   aria-label={gettext("Delete field %{name}", name: definition.name)}
                   class="btn btn-sm btn-default shrink-0 hover:text-error"
                 >
@@ -6184,6 +6190,8 @@ defmodule KilnCMSWeb.FieldDefinitionLive do
                     true -> gettext("Delete this detail? Its value is removed from every connection.")
                   end
                 }
+                data-confirm-action={gettext("Delete field")}
+                data-confirm-danger
                 aria-label={
                   if @group?,
                     do: gettext("Delete field %{label}", label: link.label),

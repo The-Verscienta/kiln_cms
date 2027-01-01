@@ -1171,6 +1171,8 @@ defmodule KilnCMSWeb.TeamLive do
             phx-click="remove_member"
             phx-value-id={@membership.id}
             data-confirm={remove_confirm(@membership.user)}
+            data-confirm-action={gettext("Remove member")}
+            data-confirm-danger
             aria-label={gettext("Remove %{email}", email: @membership.user.email)}
             class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
           >
@@ -1445,6 +1447,7 @@ defmodule KilnCMSWeb.TeamLive do
                     phx-click="resend_invitation"
                     phx-value-id={invitation.id}
                     data-confirm={resend_confirm(@rejected_invites, invitation)}
+                    data-confirm-action={gettext("Resend")}
                     aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
                     class="btn btn-sm btn-default"
                   >
@@ -1455,6 +1458,8 @@ defmodule KilnCMSWeb.TeamLive do
                     phx-click="revoke_invitation"
                     phx-value-id={invitation.id}
                     data-confirm={gettext("Revoke this invitation? Its link will stop working.")}
+                    data-confirm-action={gettext("Revoke invitation")}
+                    data-confirm-danger
                     aria-label={gettext("Revoke the invitation to %{email}", email: invitation.email)}
                     class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
@@ -1663,6 +1668,8 @@ defmodule KilnCMSWeb.TeamLive do
                     data-confirm={
                       gettext("Delete this role? Members keep their tier and direct scope.")
                     }
+                    data-confirm-action={gettext("Delete role")}
+                    data-confirm-danger
                     aria-label={gettext("Delete role %{name}", name: role.name)}
                     class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
@@ -1729,6 +1736,8 @@ defmodule KilnCMSWeb.TeamLive do
           phx-click="revoke_member_role"
           phx-value-id={@membership.id}
           data-confirm={gettext("End this temporary tier now?")}
+          data-confirm-action={gettext("End it now")}
+          data-confirm-danger
           class="btn btn-sm btn-default"
         >
           {gettext("End it now")}

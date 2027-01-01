@@ -150,6 +150,8 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
                 phx-click="delete_redirect"
                 phx-value-id={redirect.id}
                 data-confirm={gettext("Delete this redirect? The old URL will 404.")}
+                data-confirm-action={gettext("Delete redirect")}
+                data-confirm-danger
                 aria-label={gettext("Delete redirect")}
                 class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
               >
@@ -953,6 +955,8 @@ defmodule KilnCMSWeb.ContentEditor.InspectorSettingsComponent do
           type="button"
           phx-click="move_to_trash"
           data-confirm={ContentTrash.confirm(@record)}
+          data-confirm-action={gettext("Move to trash")}
+          data-confirm-danger
           class="btn btn-sm btn-danger"
         >
           <.icon name="hero-trash" class="size-4" />

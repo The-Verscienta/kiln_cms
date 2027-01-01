@@ -401,8 +401,30 @@ written as a function component or a raw `class="…"` in a template.
   layouts keep the compact sizes. Links in running text are exempt.
   `e2e/tests/touch_contrast.spec.js` measures all three rules.
 - **Destructive actions confirm** — a `phx-click` that deletes, removes, revokes
-  or purges carries `data-confirm={gettext("…?")}`; name the thing and the
-  consequence ("Stop sending notifications to this device?").
+  or purges carries `data-confirm`, and Kiln asks in its own dialog, never the
+  browser's:
+
+  ```heex
+  data-confirm={gettext("Delete this menu? Its items go with it.")}
+  data-confirm-action={gettext("Delete menu")}
+  data-confirm-danger
+  ```
+
+  - `data-confirm` opens with the question, naming the thing, and then says what
+    follows. The question becomes the title and the rest the text. A message that
+    doesn't open with a question is all text, under the action's name.
+  - `data-confirm-action` is what the button says: a verb and its object, not
+    "OK" or "Yes". It comes on the line after `data-confirm`, always;
+    `confirm_dialog_test.exs` fails without it.
+  - `data-confirm-danger` when the action destroys or withdraws something, or cuts
+    someone off. The button is red and focus starts on the other one. Leave it
+    out for an action that only does a lot ("Publish now").
+  - `data-confirm-dismiss` where "Cancel" would be ambiguous, as when the action
+    is itself a cancel: "Keep running" beside "Cancel backup".
+
+  The dialog is `Layouts.confirm_dialog/1`, once per page in the root layout, and
+  `assets/js/confirm_dialog.js` drives it. The page goes on living under it, so a
+  control that the server changed meanwhile is not used, and the dialog says so.
 - **Label the destructive action beside text actions** — when a delete sits
   in a row with two or more text buttons, it is a labelled `btn btn-sm
   btn-danger` with its icon and a word ("Delete"), not an icon on its own. An
