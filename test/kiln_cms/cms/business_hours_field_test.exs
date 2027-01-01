@@ -307,7 +307,7 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
             {[on(date, closed: "maybe")], "#{date}: closed must be true or false"},
             {[on(date, closed: true, note: "a\nb")], "#{date}: note must be a single line"},
             {[on(date, closed: true, by: "x")],
-             "#{date}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"},
+             "#{date}: may only have date, through, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"},
             {[%{}, %{"note" => "Christmas"}], "special date 2: needs a date such as 2026-12-25"},
             {[on("2026-02-30", closed: true)], "special date 1: needs a date such as 2026-12-25"},
             {[on("25/12/2026", closed: true)], "special date 1: needs a date such as 2026-12-25"},
@@ -346,6 +346,73 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
       assert {:error, _} =
                JsonSchemaValidator.validate(%{"special" => [%{"opens" => "09:00"}]}, schema)
     end
+  end
+
+  describe "cast/2, a range of dates" do
+    defp range(date, through, times \\ [closed: true]),
+      do: date |> on(times) |> Map.put("through", through)
+
+    test "is kept whole, in date order, a single date before a range that starts on it" do
+      winter = range("2026-12-24", "2027-01-02", closed: true, note: "Break")
+      eve = on("2026-12-24", opens: "09:00", closes: "12:00")
+      year = on("2027-01-01", opens: "10:00", closes: "12:00")
+      next = range("2027-01-03", "2027-01-05", opens: "10:00", closes: "14:00")
+
+      assert special([next, year, winter, eve]) ==
+               {:ok, %{"special" => [eve, winter, year, next]}}
+
+      stored = %{"special" => [eve, winter, year, next]}
+      assert cast(stored) == {:ok, stored}
+      assert JsonSchemaValidator.validate(stored, BusinessHours.json_schema(%{})) == :ok
+      refute BusinessHours.unsettled?(stored)
+      assert BusinessHours.unsettled?(%{"special" => [winter, eve]})
+    end
+
+    test "no last day is a single date, and 366 days is the longest" do
+      closed = on("2026-12-24", closed: true)
+      assert special([Map.put(closed, "through", nil)]) == {:ok, %{"special" => [closed]}}
+      assert {:ok, _} = special([range("2026-01-01", "2027-01-02")])
+    end
+
+    test "says what is wrong with it" do
+      for bad <- ["2026-12-24", "2026-12-23", "2027-12-26", "", " ", "soon", "2027-02-30", 7, %{}] do
+        assert special([range("2026-12-24", bad)]) ==
+                 {:error,
+                  "2026-12-24: the last day must be a date after it, at most 366 days later"}
+      end
+
+      for start <- ["2026-12-24", "2026-12-26", "2026-12-28"] do
+        assert special([
+                 range(start, "2026-12-30"),
+                 range("2026-12-24", "2026-12-28")
+               ]) ==
+                 {:error, "#{start}: overlaps another range of special dates"}
+      end
+    end
+  end
+
+  test "a time zone is kept as given, never filled in, and no value on its own" do
+    hours = mon(opens: "09:00", closes: "17:00")
+    zoned = Map.put(hours, "time_zone", "Europe/London")
+    assert cast(Map.put(hours, "time_zone", " Europe/London ")) == {:ok, zoned}
+    assert cast(zoned) == {:ok, zoned}
+    assert JsonSchemaValidator.validate(zoned, BusinessHours.json_schema(%{})) == :ok
+
+    for none <- [nil, "", " "],
+        do: assert(cast(Map.put(hours, "time_zone", none)) == {:ok, hours})
+
+    assert cast(hours) == {:ok, hours}
+
+    for bad <- ["London", "+01:00", 1, %{}, String.duplicate("a", 100)] do
+      assert cast(Map.put(hours, "time_zone", bad)) ==
+               {:error, "time zone must be a known name such as Europe/London"}
+    end
+
+    assert cast(%{"time_zone" => "Europe/London"}) ==
+             {:error, "has a time zone but no hours: add hours or clear it"}
+
+    assert BusinessHours.unsettled?(Map.put(hours, "time_zone", ""))
+    refute BusinessHours.unsettled?(zoned)
   end
 
   test "a special date takes three breaks, by a weekday's rules" do

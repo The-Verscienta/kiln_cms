@@ -31,8 +31,8 @@ defmodule KilnCMS.Firing.Places do
       (`KilnCMS.Firing.CustomFields` has dropped them already);
     * every place of a document that is not public, so its page says to an
       entitled reader what it says to a crawler;
-    * special dates that are over, yesterday's excepted: the hours name no time
-      zone, and it can still be yesterday where the place is. A fired artifact
+    * special dates that are over, yesterday's excepted: it can still be
+      yesterday where the place is. A fired artifact
       drops them when it is next fired.
 
   Plain `Place` and not `LocalBusiness`, because nothing in the content says the
