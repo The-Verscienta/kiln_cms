@@ -794,7 +794,7 @@ defmodule KilnCMS.Readback do
             |> Ash.Query.sort(transitioned_at: :desc, inserted_at: :desc)
             |> Ash.Query.limit(limit)
             |> Ash.Query.load(
-              endpoint: Ash.Query.select(WebhookEndpoint, [:url]),
+              endpoint: Ash.Query.select(WebhookEndpoint, WebhookEndpoint.url_fields()),
               # The copy of the address that outlives the endpoint (#2330).
               delivery: Ash.Query.select(CMS.WebhookDelivery, [:endpoint_url])
             )

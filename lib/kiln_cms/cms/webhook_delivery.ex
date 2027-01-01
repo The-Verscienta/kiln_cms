@@ -311,10 +311,11 @@ defmodule KilnCMS.CMS.WebhookDelivery do
     # is an index read, not a scan of every payload. Nil on other events.
     attribute :document_id, :uuid, writable?: false, public?: true
 
-    # The endpoint's URL when the delivery was made: what the governance trail
-    # names after the endpoint itself has been deleted.
-    # `sensitive?` like `WebhookEndpoint.url` (#2245): the snapshot is the
-    # same URL, credential and all.
+    # The endpoint's URL when the delivery was made, masked
+    # (`KilnCMS.Webhooks.display_url/1`, #2794): what the governance trail
+    # names after the endpoint itself has been deleted. Deliveries go to the
+    # endpoint's own URL, never to this. Still `sensitive?`: a node of the
+    # previous release stores the full URL until the deploy is over.
     attribute :endpoint_url, :string,
       public?: true,
       sensitive?: true,

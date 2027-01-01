@@ -56,7 +56,7 @@ defmodule KilnCMSWeb.TeamLive do
   alias KilnCMSWeb.ScopeParams
   alias KilnCMSWeb.ScopePickers
 
-  import KilnCMSWeb.RoleDisplay, only: [role_label: 1, role_summary: 1]
+  import KilnCMSWeb.RoleDisplay, only: [invited_role_label: 1, role_label: 1, role_summary: 1]
 
   # How many readers the page lists at first, and adds per "Load more".
   @readers_page 50
@@ -1420,7 +1420,7 @@ defmodule KilnCMSWeb.TeamLive do
                 <div class="min-w-0 space-y-1">
                   <span class="font-medium">{invitation.email}</span>
                   <p class="flex flex-wrap items-center gap-1 text-xs text-base-content/70">
-                    <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                    <.badge variant="outline">{invited_role_label(invitation.role)}</.badge>
                     <span
                       :if={rejected_invite?(@rejected_invites, invitation)}
                       id={"invitation-rejected-#{invitation.id}"}
@@ -1748,7 +1748,13 @@ defmodule KilnCMSWeb.TeamLive do
         :if={is_nil(grant_summary(@membership)) and grantable_tiers(@membership) == []}
         class="mt-3 text-sm text-base-content/70"
       >
-        {gettext("This member already holds the highest tier on this site.")}
+        <%= if RoleGrant.tier(@membership.role) do %>
+          {gettext("This member already holds the highest tier on this site.")}
+        <% else %>
+          {gettext(
+            "This member's tier is one this release of Kiln does not know, so it gives no access. Choose a tier before granting a temporary one."
+          )}
+        <% end %>
       </p>
 
       <form

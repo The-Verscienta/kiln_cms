@@ -370,7 +370,11 @@ defmodule KilnCMS.CMS.ReleaseItem do
     end
 
     # Captured immediately BEFORE the item's transition runs — see the moduledoc.
-    attribute :prior_state, :atom do
+    # `KnownAtom` (#4083): a state a newer release recorded loads as a
+    # `KilnCMS.Types.UnknownAtom` instead of failing every read of the item, and
+    # rollback refuses it (`KilnCMS.CMS.Releases`).
+    attribute :prior_state, KilnCMS.Types.KnownAtom do
+      constraints one_of: KilnCMS.CMS.Content.states()
       writable? false
       public? true
     end

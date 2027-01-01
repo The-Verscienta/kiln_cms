@@ -716,7 +716,7 @@ defmodule KilnCMSWeb.WebhookLive do
   # characters the security log shows for its target.
   defp colliding_short_ids(endpoints) do
     for {_masked, [_, _ | _] = alike} <-
-          Enum.group_by(endpoints, &Webhooks.display_url(&1.url)),
+          Enum.group_by(endpoints, &Webhooks.endpoint_label(&1, nil)),
         endpoint <- alike,
         into: %{},
         do: {endpoint.id, short_id(endpoint)}
@@ -729,7 +729,7 @@ defmodule KilnCMSWeb.WebhookLive do
   # What a button's label calls the endpoint: its masked URL, and its short id
   # when that is not enough.
   defp endpoint_name(endpoint, short_ids) do
-    masked = Webhooks.display_url(endpoint.url)
+    masked = Webhooks.endpoint_label(endpoint, nil)
 
     case short_ids[endpoint.id] do
       nil -> masked
@@ -739,7 +739,9 @@ defmodule KilnCMSWeb.WebhookLive do
 
   # An endpoint added since the list was read has no name in it yet.
   defp delivery_endpoint_name(delivery, names),
-    do: names[delivery.endpoint_id] || Webhooks.display_url(delivery.endpoint.url)
+    do:
+      names[delivery.endpoint_id] ||
+        Webhooks.endpoint_label(delivery.endpoint, delivery.endpoint_url)
 
   # Each Redeliver button names its delivery (#3788): the event, the endpoint
   # and the time to the second. A bulk publish queues several in one second;
@@ -1397,7 +1399,7 @@ defmodule KilnCMSWeb.WebhookLive do
                   <td><code class="text-xs">{delivery.event}</code></td>
                   <td class="max-w-48 truncate">
                     <code :if={delivery.endpoint_id && delivery.endpoint} class="text-xs">
-                      {Webhooks.display_url(delivery.endpoint.url)}
+                      {Webhooks.endpoint_label(delivery.endpoint, delivery.endpoint_url)}
                     </code>
                     <%!-- On its own line: the cell cuts a long URL short. --%>
                     <span
@@ -1557,10 +1559,17 @@ defmodule KilnCMSWeb.WebhookLive do
   # The endpoint's URL, masked unless this admin revealed it (#2245), with the
   # button that reveals or hides it.
   defp endpoint_url(assigns) do
+    assigns = assign(assigns, :url, WebhookEndpoint.url(assigns.endpoint))
+
     ~H"""
-    <code id={"webhook-#{@endpoint.id}-url"} class="truncate text-sm">
-      {if @revealed, do: @endpoint.url, else: Webhooks.display_url(@endpoint.url)}
+    <code :if={@url} id={"webhook-#{@endpoint.id}-url"} class="truncate text-sm">
+      {if @revealed, do: @url, else: Webhooks.display_url(@url)}
     </code>
+    <span :if={!@url} id={"webhook-#{@endpoint.id}-url-unreadable"} class="text-sm text-error">
+      {gettext(
+        "URL unreadable — it was encrypted under a SECRET_KEY_BASE this server no longer has. Edit the endpoint and enter the URL again."
+      )}
+    </span>
     <span
       :if={@short_id}
       id={"webhook-#{@endpoint.id}-short-id"}
@@ -1569,7 +1578,7 @@ defmodule KilnCMSWeb.WebhookLive do
       {short_id_label(@short_id)}
     </span>
     <button
-      :if={!@revealed}
+      :if={@url && !@revealed}
       type="button"
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="reveal_url"
@@ -1581,7 +1590,7 @@ defmodule KilnCMSWeb.WebhookLive do
       {gettext("Reveal URL")}
     </button>
     <button
-      :if={@revealed}
+      :if={@url && @revealed}
       type="button"
       id={"reveal-url-#{@endpoint.id}"}
       phx-click="hide_url"

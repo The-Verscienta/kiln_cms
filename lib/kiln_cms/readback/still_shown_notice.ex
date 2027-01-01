@@ -87,7 +87,7 @@ defmodule KilnCMS.Readback.StillShownNotice do
         [
           not_found_error?: false,
           load: [
-            endpoint: Ash.Query.select(CMS.WebhookEndpoint, [:url]),
+            endpoint: Ash.Query.select(CMS.WebhookEndpoint, CMS.WebhookEndpoint.url_fields()),
             delivery: Ash.Query.select(CMS.WebhookDelivery, [:endpoint_url, :payload])
           ]
         ] ++ Readback.read_opts(org_id)
@@ -252,10 +252,8 @@ defmodule KilnCMS.Readback.StillShownNotice do
 
   defp title(%{document_id: id}), do: id
 
-  defp endpoint(%{endpoint: %{url: url}}) when is_binary(url), do: Webhooks.display_url(url)
-
-  defp endpoint(%{delivery: %{endpoint_url: url}}) when is_binary(url),
-    do: Webhooks.display_url(url)
-
-  defp endpoint(_neither), do: "a deleted endpoint"
+  defp endpoint(check) do
+    snapshot = with %{endpoint_url: url} <- check.delivery, do: url
+    Webhooks.endpoint_label(check.endpoint, snapshot) || "a deleted endpoint"
+  end
 end

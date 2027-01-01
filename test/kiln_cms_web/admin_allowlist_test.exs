@@ -28,6 +28,11 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
   @password "password1234!"
 
+  # Where a refused live connection sends the page (#4093).
+  @refused "/editor/connection-refused"
+  @stale "/editor/connection-refused?reason=stale"
+  @unavailable "/editor/connection-refused?reason=unavailable"
+
   setup do
     test_pid = self()
     handler = "aal-refused-#{System.unique_integer([:positive])}"
@@ -339,7 +344,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
         outside =
         Plug.Test.put_peer_data(inside, %{address: an_outside_address(), port: 1, ssl_cert: nil})
 
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(outside))
+      assert {:error, {:redirect, %{to: @refused}}} = live(outside)
       assert_received {:refused, %{count: 1}, %{surface: :live, reason: :not_listed}}
     end
 
@@ -581,7 +586,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert %{kiln_admin_allowlist: %{ip: nil}} = Ash.PlugHelpers.get_context(conn)
 
       allow!(site, ["10.9.9.0/24", "203.0.113.0/24"], {203, 0, 113, 7})
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @stale}}} = live(conn)
     end
 
     test "with TRUSTED_PROXIES=none the peer is judged, both ways", %{site: site} do
@@ -646,7 +651,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       allow!(site, ["203.0.113.0/24"], {203, 0, 113, 7})
       refute ip == {203, 0, 113, 7}
 
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @refused}}} = live(conn)
       assert_received {:refused, %{count: 1}, %{surface: :live, reason: :not_listed}}
     end
 
@@ -672,7 +677,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
         conn =
         Plug.Test.put_peer_data(conn, %{address: an_outside_address(), port: 1, ssl_cert: nil})
 
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @refused}}} = live(conn)
     end
 
     test "a page rendered for another site admits nothing here", %{conn: conn, site: a} do
@@ -685,7 +690,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert html_response(conn, 200)
       conn = %{conn | host: on_site(conn, a).host}
 
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @stale}}} = live(conn)
     end
 
     test "every LiveView module carries the hook, after the join budget" do
@@ -797,7 +802,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert html_response(conn, 200)
 
       allow!(other, ["203.0.113.0/24"], {203, 0, 113, 7})
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @refused}}} = live(conn)
       _ = site
     end
 
@@ -807,7 +812,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       assert html_response(conn, 200)
 
       conn = %{conn | host: on_site(conn, site).host}
-      assert {%{reason: "reload", status: 403}, _} = catch_exit(live(conn))
+      assert {:error, {:redirect, %{to: @stale}}} = live(conn)
     end
   end
 
@@ -847,6 +852,12 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       :ok
     end
 
+    # Where a refused join sends the page (#4093). Halted, so the view never mounts.
+    defp sent_to(result) do
+      assert {:halt, %Phoenix.LiveView.Socket{redirected: {:redirect, %{to: to}}}} = result
+      to
+    end
+
     # A connected root join of /sign-in on `site`, its socket from `peer`,
     # carrying a page stamped `age` seconds ago (`:none` for a stamp with no time).
     defp join(site, peer, age, x_headers \\ []) do
@@ -857,6 +868,10 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
           do: stamp,
           else: Map.put(stamp, :at, System.system_time(:second) - age)
 
+      join_stamped(site, peer, stamp, x_headers)
+    end
+
+    defp join_stamped(site, peer, stamp, x_headers \\ []) do
       socket = %Phoenix.LiveView.Socket{
         transport_pid: self(),
         view: KilnCMSWeb.SignInLive,
@@ -882,8 +897,8 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
       assert {:cont, _} = join(site, proxy, 5)
       assert {:cont, _} = join(site, proxy, limit - 5)
-      assert_raise Gate.RefusedError, fn -> join(site, proxy, limit + 5) end
-      assert_raise Gate.RefusedError, fn -> join(site, proxy, :none) end
+      assert sent_to(join(site, proxy, limit + 5)) == @stale
+      assert sent_to(join(site, proxy, :none)) == @stale
     end
 
     test "on Fly with the endpoint's copy, the socket judges the client and the stamp's age does not matter",
@@ -896,9 +911,43 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
 
       # A fresh, listed stamp does not carry a socket whose own client is off
       # the list: both must be listed.
-      assert_raise Gate.RefusedError, fn ->
-        join(site, proxy, 5, [{"x-kiln-client-ip", "198.51.100.50"}])
+      assert sent_to(join(site, proxy, 5, [{"x-kiln-client-ip", "198.51.100.50"}])) == @refused
+      assert_received {:refused, %{count: 1}, %{surface: :live, reason: :not_listed}}
+    end
+
+    test "a list that cannot be read refuses the join, and says so rather than blaming the network",
+         %{site: site} do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+
+      KilnCMS.OrgSettings.with_actor(nil, fn ->
+        assert sent_to(join(site, {203, 0, 113, 50}, 5)) == @unavailable
+        # A stamp that has run out as well changes nothing about that.
+        assert sent_to(join(site, {172, 16, 0, 9}, 10_000)) == @unavailable
+      end)
+
+      assert_received {:refused, _, %{surface: :live, reason: :unavailable}}
+    end
+
+    test "a listed socket on a page whose own address isn't is asked for a new page, not blamed",
+         %{site: site} do
+      listed = {203, 0, 113, 50}
+      assert {:cont, _} = join(site, listed, 5)
+
+      for stamp <- [
+            nil,
+            %{org_id: site.id, ip: nil, at: System.system_time(:second)},
+            %{org_id: site.id, ip: {198, 51, 100, 9}, at: System.system_time(:second)},
+            %{org_id: Ecto.UUID.generate(), ip: listed, at: System.system_time(:second)}
+          ] do
+        assert sent_to(join_stamped(site, listed, stamp)) == @stale
+        assert sent_to(join_stamped(site, {198, 51, 100, 50}, stamp)) == @refused
       end
+    end
+
+    test "a stale stamp is counted and recorded like any other refusal", %{site: site} do
+      Application.put_env(:kiln_cms, :client_ip_header, {:header, "fly-client-ip"})
+      assert sent_to(join(site, {172, 16, 0, 9}, 10_000)) == @stale
+      assert_received {:refused, %{count: 1}, %{surface: :live, reason: :not_listed}}
     end
 
     test "where the socket sees a listed client, the stamp's age does not matter", %{site: site} do
@@ -967,7 +1016,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
     test "/live is refused, a fresh stamp notwithstanding", %{site: site} do
       for {settings, x_headers} <- unaccounted() do
         with_settings(settings, fn ->
-          assert_raise Gate.RefusedError, fn -> join(site, @hop, 5, x_headers) end
+          assert sent_to(join(site, @hop, 5, x_headers)) == @refused
         end)
       end
 
@@ -993,7 +1042,7 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
          %{site: site} do
       proxy = {10, 9, 9, 9}
       nobody = [{"x-forwarded-for", "10.9.9.7"}, {"x-kiln-forwarded", "1"}]
-      assert_raise Gate.RefusedError, fn -> join(site, proxy, 5, nobody) end
+      assert sent_to(join(site, proxy, 5, nobody)) == @refused
 
       assert {:cont, _} = join(site, proxy, 5, [{"x-kiln-forwarded", "0"}])
     end
@@ -1008,9 +1057,8 @@ defmodule KilnCMSWeb.AdminAllowlistTest do
       end
 
       # A listed address in a header does not admit a peer that isn't.
-      assert_raise Gate.RefusedError, fn ->
-        join(site, {198, 51, 100, 50}, 5, [{"x-forwarded-for", "203.0.113.50"}])
-      end
+      assert sent_to(join(site, {198, 51, 100, 50}, 5, [{"x-forwarded-for", "203.0.113.50"}])) ==
+               @refused
     end
 
     test "the endpoint writes the marker, and replaces a client's own", %{conn: conn, site: site} do

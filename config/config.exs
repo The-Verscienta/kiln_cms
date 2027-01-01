@@ -725,6 +725,13 @@ config :kiln_cms, :sync_exposure_backfill_on_boot, true
 # day; a redundant run writes nothing.
 config :kiln_cms, :totp_secret_backfill_on_boot, true
 
+# Whether booting enqueues the webhook URL backfill (#2794,
+# `KilnCMS.Webhooks.UrlBackfill`): endpoint URLs still stored in plaintext are
+# cleared once their encrypted copy is written, and full URLs in the delivery
+# log are masked. Ten minutes after boot, deduplicated for a day. Turn it off
+# for a rolling deploy that takes longer than that.
+config :kiln_cms, :webhook_url_backfill_on_boot, true
+
 # Whether booting enqueues the erasure backfill
 # (`KilnCMS.Accounts.ErasureBackfill`): accounts erased by an earlier release
 # get the erasure steps added since (#2991: their linked newsletter

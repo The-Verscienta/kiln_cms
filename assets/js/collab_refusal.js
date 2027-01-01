@@ -17,6 +17,10 @@
 // `held` behind the conflict banner and only the person can say what becomes of
 // it, so the page waits for that.
 //
+// A page whose live connection is refused as well can't save anything, and stays
+// for as long as it holds something (`paused`, ./live_refusal.js). The moment for
+// the save starts when that ends.
+//
 // While the page goes it takes no typing (`freeze`), however long the server
 // takes: nothing would save it. It takes typing again when the browser asked
 // about unsaved changes and the page is still here, which is how "stay" looks,
@@ -84,6 +88,7 @@ export function refusalHandler({
   stop,
   unsaved,
   held,
+  paused = () => false,
   now = Date.now,
   timers = globalThis,
 }) {
@@ -121,7 +126,8 @@ export function refusalHandler({
   }
 
   const goOnceSaved = deadline => {
-    if (!held() && (!unsaved() || now() >= deadline)) return go()
+    if (paused()) deadline = now() + SAVE_WAIT_MS
+    else if (!held() && (!unsaved() || now() >= deadline)) return go()
     timers.setTimeout(() => goOnceSaved(deadline), SAVE_POLL_MS)
   }
 
@@ -130,7 +136,7 @@ export function refusalHandler({
     refused() {
       if (handled) return
       handled = true
-      if (!unshared() && !unsaved() && !held()) return go()
+      if (!paused() && !unshared() && !unsaved() && !held()) return go()
       detach()
       goOnceSaved(now() + SAVE_WAIT_MS)
     },

@@ -179,9 +179,9 @@ defmodule KilnCMS.Mail do
     |> Enum.each(fn recipient ->
       email
       |> serialize(recipient)
-      # Always written, `nil` included: a job with the key was queued by a
-      # release that checks the recipient at send time, and one without it
-      # was queued before (#3035; see `withhold_pending/2`).
+      # Always written, `nil` included: `KilnCMS.Mail.DeliveryWorker` sends
+      # nothing for a job without the key, which only a release before 1.11
+      # queued (#3035, #3045).
       |> Map.put("user_id", user_id)
       |> maybe_put_org(org_id)
       |> DeliveryWorker.new()
@@ -1088,15 +1088,17 @@ defmodule KilnCMS.Mail do
 
   @finished_states ~w(completed cancelled discarded)
 
-  # What a withheld or skipped account mail job loses: the recipient and the
-  # whole message, the clear `subject` of a job queued before 1.0 included.
+  # What a withheld, skipped or no longer readable (#3045) mail job loses: the
+  # recipient and the whole message, the clear `subject` of a job queued
+  # before 1.0 included.
   @message_keys ["to", "subject" | @body_keys]
 
   @doc """
   Drop the recipient and the message from a mail job's args (#3035): an
   account mail job `KilnCMS.Mail.DeliveryWorker` decided not to send, because
-  the account it was queued for no longer holds the address, or any mail job
-  whose address was suppressed while it waited (#3446). Unlike
+  the account it was queued for no longer holds the address, any mail job
+  whose address was suppressed while it waited (#3446), or one queued by a
+  release before 1.11 whose message was already gone (#3045). Unlike
   `forget_body/1`, the address goes too, as erasure would have taken it.
 
   Best-effort, as `forget_body/1`; a job never inserted is left alone.
@@ -1123,56 +1125,34 @@ defmodule KilnCMS.Mail do
 
   @doc """
   Withhold every account mail job not yet finished that is for the account
-  `user_id`, or addressed to `address` (#3035) — a step of erasure
+  `user_id` (#3035) — a step of erasure
   (`KilnCMS.Accounts.Changes.AnonymizeUser`), run in its transaction.
 
   The job loses its recipient and its message, and gains
   `"withheld" => "erased"`: `KilnCMS.Mail.DeliveryWorker` completes such a
-  job without sending anything, and the release before this one, which reads
-  no `"withheld"`, finds no message and cancels it ("message no longer
-  available"). Nothing is delivered either way.
+  job without sending anything.
 
-  Two shapes are matched, in every state but the finished ones (`executing`
-  and `suspended` included: Oban's ack never rewrites a job's args, so a
-  running attempt that fails retries as withheld):
+  Every state but the finished ones is matched (`executing` and `suspended`
+  included: Oban's ack never rewrites a job's args, so a running attempt that
+  fails retries as withheld). The job's address is not consulted: the worker
+  checks it again when it runs, which is what catches a job queued with the
+  old address after this has run.
 
-    * a job with a `"user_id"` key (queued by this release or later) whose
-      `user_id` is the account's. Its address is not consulted: the worker
-      checks it again when it runs, which is what catches a job queued with
-      the old address after this has run;
-    * a job with no `"user_id"` key (queued by an earlier release) addressed,
-      case insensitively, to `address`. Those jobs say nothing of who they
-      were for, so this also withholds mail to the address that was never
-      the account's (an invitation, a newsletter confirmation to a row added
-      by hand). It is needed for one release, until no job of that shape is
-      left waiting.
+  Left alone:
 
-  A job whose `"user_id"` is `null` is mail to an address with no account
-  behind it (`enqueue!/2`), and is left alone.
+    * a job whose `"user_id"` is `null`: mail to an address with no account
+      behind it (`enqueue!/2`);
+    * a job with no `"user_id"` key, queued by a release before 1.11. It says
+      nothing of who it was for, and the worker never sends it: it is
+      cancelled, and drops its address and message, when it runs (#3045).
   """
-  @spec withhold_pending(String.t() | nil, String.t()) :: :ok
-  def withhold_pending(address, user_id) when is_binary(user_id) do
-    for_account = Ecto.Query.dynamic([j], fragment("?->>'user_id'", j.args) == ^user_id)
-
-    match =
-      if is_binary(address) do
-        address = String.downcase(address)
-
-        Ecto.Query.dynamic(
-          [j],
-          ^for_account or
-            (not fragment("jsonb_exists(?, 'user_id')", j.args) and
-               fragment("lower(?->'to'->>1)", j.args) == ^address)
-        )
-      else
-        for_account
-      end
-
+  @spec withhold_pending(String.t()) :: :ok
+  def withhold_pending(user_id) when is_binary(user_id) do
     Ecto.Query.from(j in Oban.Job,
       where:
         j.queue == "mail" and j.worker == "KilnCMS.Mail.DeliveryWorker" and
-          j.state not in ^@finished_states,
-      where: ^match,
+          j.state not in ^@finished_states and
+          fragment("?->>'user_id'", j.args) == ^user_id,
       update: [
         set: [
           args:
@@ -1200,7 +1180,7 @@ defmodule KilnCMS.Mail do
   case insensitively: `["name", "address"]` and a bare address. Only the
   `"to"` key goes; the delivery panel lists such a failure as "unknown".
 
-  A job still waiting to run is `withhold_pending/2`'s, for account mail;
+  A job still waiting to run is `withhold_pending/1`'s, for account mail;
   workflow and task mail check the recipient again when they run.
   """
   @spec forget_recipient(String.t() | nil, String.t() | nil) :: :ok

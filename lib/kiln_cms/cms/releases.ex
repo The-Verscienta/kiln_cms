@@ -542,20 +542,35 @@ defmodule KilnCMS.CMS.Releases do
   # retry hits the same deleted record — so one purged page would strand every
   # OTHER item of the release live, with no way to take the group down. Go-live
   # has the same shape of escape for an item whose desired state already holds.
+  #
+  # Only content that is known to be gone. A read that failed says nothing about
+  # the record, and neither does a content type this release does not have when
+  # the prior state is one it does not know either (#4083): a newer release that
+  # added both left a record that may well be live, so that is refused. With a
+  # known prior state, a type that no longer resolves is one that was removed.
   defp undo_content(item, actor, opts) do
-    case fetch_record(item, opts) do
-      {:ok, record} ->
-        restore_state(item, record, actor, opts)
-
-      {:error, _gone} ->
-        Logger.warning(
-          "Release item #{item.id} (#{item.content_type} #{item.content_id}) has no content " <>
-            "to roll back; recording it as undone"
-        )
-
-        {:ok, []}
+    case lookup_record(item, opts) do
+      {:ok, record} -> restore_state(item, record, actor, opts)
+      {:error, :gone} -> record_as_undone(item)
+      {:error, :unknown_type} -> undo_unresolved(item)
+      {:error, :unreadable} -> {:error, "could not be read, so it can't be put back"}
     end
   end
+
+  defp undo_unresolved(%{prior_state: prior} = item) do
+    if known_prior_state?(prior), do: record_as_undone(item), else: unknown_prior_state(prior)
+  end
+
+  defp record_as_undone(item) do
+    Logger.warning(
+      "Release item #{item.id} (#{item.content_type} #{item.content_id}) has no content " <>
+        "to roll back; recording it as undone"
+    )
+
+    {:ok, []}
+  end
+
+  defp known_prior_state?(prior), do: is_nil(prior) or prior in KilnCMS.CMS.Content.states()
 
   # It was live before the release: put it back up, carrying the exact body that
   # was live. The restore matters for an item the release UNPUBLISHED — content
@@ -573,12 +588,25 @@ defmodule KilnCMS.CMS.Releases do
   # back down, and return it to `:in_review` if that is where it was — an
   # unpublish always lands in `:draft`, which would quietly lose a review that
   # was in flight.
-  defp restore_state(item, record, actor, opts) do
+  defp restore_state(%{prior_state: prior} = item, record, actor, opts)
+       when prior in [:draft, :in_review, :archived, nil] do
     with {:ok, down_notes} <- take_down(item, record, actor, opts),
          {:ok, reloaded} <- fetch_record(item, opts),
          {:ok, notes} <- restore_review(item, reloaded, actor, opts) do
       {:ok, down_notes ++ notes}
     end
+  end
+
+  # A prior state a newer release recorded (#4083): not known to have been live
+  # or down, so there is nothing to put the record back to. Refused rather than
+  # guessed, which rolls back the whole group's rollback.
+  defp restore_state(%{prior_state: prior}, _record, _actor, _opts),
+    do: unknown_prior_state(prior)
+
+  defp unknown_prior_state(prior) do
+    {:error,
+     "was in a state this version of Kiln does not know (#{prior}) before it was released, " <>
+       "so it can't be put back. Update Kiln and roll back again, or change its documents by hand"}
   end
 
   defp republish(_item, %{state: :published}, _actor, _opts), do: {:ok, []}
@@ -747,18 +775,36 @@ defmodule KilnCMS.CMS.Releases do
 
   defp item_read_opts(opts), do: Keyword.put(opts, :authorize_with, :error)
 
-  # `get_record/3` raises for a content type that no longer exists (a dynamic
-  # type deleted after the item was added), and returns an error for a record
-  # that was trashed or purged. Both are real reasons a release can't ship, and
+  # `get_record/3` returns an error for a content type that no longer exists (a
+  # dynamic type deleted after the item was added) and for a record that was
+  # trashed or purged. Both are real reasons a release can't ship, and
   # both must read as an error rather than as an exception escaping a transaction.
   defp fetch_record(item, opts) do
+    case lookup_record(item, opts) do
+      {:ok, record} -> {:ok, record}
+      {:error, :gone} -> {:error, "content no longer exists"}
+      {:error, :unknown_type} -> {:error, "unknown content type #{item.content_type}"}
+      {:error, :unreadable} -> {:error, "could not be read"}
+    end
+  end
+
+  # `fetch_record/2` with the three reasons apart, for rollback, which may
+  # record an item as undone for only some of them.
+  defp lookup_record(item, opts) do
     case ContentTypes.get_record(item.content_type, item.content_id, content_opts(opts)) do
       {:ok, record} -> {:ok, record}
-      {:error, _reason} -> {:error, "content no longer exists"}
+      {:error, :unknown_content_type} -> {:error, :unknown_type}
+      {:error, error} -> {:error, if(not_found?(error), do: :gone, else: :unreadable)}
     end
   rescue
-    _error -> {:error, "unknown content type #{item.content_type}"}
+    error ->
+      Logger.error("Release item #{item.id} could not be read: #{Exception.message(error)}")
+      {:error, :unreadable}
   end
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%{errors: [_ | _] = errors}), do: Enum.all?(errors, &not_found?/1)
+  defp not_found?(_error), do: false
 
   # On a record that is already live the only thing left to publish is its
   # working copy (`classify_record/2` lets exactly that case through). Rollback

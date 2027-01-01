@@ -178,4 +178,26 @@ defmodule KilnCMS.Keys.ReencryptTest do
       assert {:ok, [@old]} == Reencrypt.old_secrets(var)
     end
   end
+
+  # `Vault.EncryptedString` (#2794): the attribute is `url`, its column is not.
+  test "a webhook URL moves with the rest and is read under the new secret alone" do
+    url = "https://hooks.example.test/services/T0/B0/token"
+    use_secret(@old)
+
+    admin =
+      Ash.Seed.seed!(KilnCMS.Accounts.User, %{
+        email: "reencrypt-#{System.unique_integer([:positive])}@example.com",
+        hashed_password: Bcrypt.hash_pwd_salt("password123456"),
+        confirmed_at: DateTime.utc_now(),
+        role: :admin
+      })
+
+    endpoint = KilnCMS.CMS.create_webhook_endpoint!(%{url: url}, actor: admin)
+    use_secret(@new)
+
+    Reencrypt.run(old_secret_key_bases: [@old])
+
+    moved = KilnCMS.CMS.get_webhook_endpoint!(endpoint.id, authorize?: false)
+    assert KilnCMS.CMS.WebhookEndpoint.url(moved) == url
+  end
 end

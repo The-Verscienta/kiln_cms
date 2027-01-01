@@ -15,6 +15,8 @@ defmodule KilnCMSWeb.UnknownAuthorityValuesLiveTest do
   alias KilnCMS.Accounts.User
   alias KilnCMS.CMS
   alias KilnCMS.NewerReleaseRows
+  alias KilnCMS.Types.UnknownAtom
+  alias KilnCMSWeb.RoleDisplay
 
   @moduletag :capture_log
   @password "password123456"
@@ -91,6 +93,9 @@ defmodule KilnCMSWeb.UnknownAuthorityValuesLiveTest do
       form = "#edit-member-#{ctx.membership.id}"
       assert has_element?(lv, ~s(#{form} option[value="#{unknown()}"][selected]))
 
+      refute render(lv) =~ "already holds the highest tier"
+      assert render(lv) =~ "Choose a tier before granting a temporary one."
+
       lv |> form(form) |> render_change()
       assert has_element?(lv, ~s(#{form} option[value="#{unknown()}"][selected]))
       # A refused save would leave the column as it was, too.
@@ -113,10 +118,120 @@ defmodule KilnCMSWeb.UnknownAuthorityValuesLiveTest do
       assert stored("org_memberships", ctx.membership, "role") == "viewer"
     end
 
-    test "lists a membership in an unknown status", ctx do
+    # On neither roster: it is not a seat, and not a registration to decide.
+    test "a membership in an unknown status is on neither Team nor Registrations", ctx do
       set!(ctx.membership, "org_memberships", "status")
-      assert {:ok, _lv, _html} = live(ctx.conn, ~p"/editor/team")
-      assert {:ok, _lv, _html} = live(ctx.conn, ~p"/editor/registrations")
+
+      for path <- [~p"/editor/team", ~p"/editor/registrations"] do
+        assert {:ok, _lv, html} = live(ctx.conn, path)
+        refute html =~ to_string(ctx.member.email)
+      end
+    end
+
+    # The tier an invitation offers is nobody's access yet, so its text is
+    # shown (#4084). It is the only role label that shows one.
+    test "an invitation to an unknown tier shows the stored text on both pages", ctx do
+      invitation =
+        Accounts.invite_to_org!(
+          %{organization_id: ctx.org_id, email: "uavl-i-#{uniq()}@example.com", role: :editor},
+          actor: ctx.admin
+        )
+
+      set!(invitation, "invitations", "role")
+
+      {:ok, team, _html} = live(ctx.conn, ~p"/editor/team")
+      assert has_element?(team, "#invitation-#{invitation.id}", unknown())
+      refute has_element?(team, "#invitation-#{invitation.id}", "No access")
+
+      {:ok, registrations, _html} = live(ctx.conn, ~p"/editor/registrations")
+      row = "#registrations-invitation-#{invitation.id}"
+      assert has_element?(registrations, row, unknown())
+      refute has_element?(registrations, row, "No access")
+    end
+  end
+
+  describe "a membership in an unknown status" do
+    setup ctx do
+      user = user!(:viewer)
+
+      membership =
+        Ash.Seed.seed!(OrgMembership, %{
+          user_id: user.id,
+          organization_id: ctx.org_id,
+          role: :editor,
+          audiences: [:member]
+        })
+
+      set!(membership, "org_memberships", "status")
+      %{member: user, membership: membership}
+    end
+
+    test "reads as no access, with the stored text, on the account's page", ctx do
+      {:ok, lv, _html} = live(ctx.conn, ~p"/editor/accounts/#{ctx.member.id}")
+
+      tier = "#site-#{ctx.membership.id}-role-tier"
+      assert has_element?(lv, tier, "No access (#{unknown()})")
+      refute has_element?(lv, tier, "Editor")
+
+      assert has_element?(lv, "#audiences-source", unknown())
+      refute has_element?(lv, "#audiences-source", "has not been approved")
+      # What the row stores is still what a save edits.
+      assert has_element?(lv, ~s(input[name="audiences[audience_member]"][checked]))
+    end
+
+    # The row says editor, and gives nothing.
+    test "is not described by the tier its row holds, under a platform role either", ctx do
+      Ash.Seed.update!(ctx.member, %{role: :admin})
+      {:ok, lv, _html} = live(ctx.conn, ~p"/editor/accounts/#{ctx.member.id}")
+
+      summary = "#site-#{ctx.membership.id}-role"
+      assert has_element?(lv, summary, "Site tier No access (#{unknown()})")
+      refute has_element?(lv, summary, "Site tier Editor")
+    end
+
+    test "names nothing it gives in the person's own settings", ctx do
+      access = RoleDisplay.site_access(ctx.member, ctx.org_id)
+
+      assert access.tier == :none
+      assert RoleDisplay.access_label(access) == "No access (#{unknown()})"
+      assert RoleDisplay.grant_text(access) == nil
+    end
+  end
+
+  describe "a role this release does not know, in a label" do
+    test "is no access wherever somebody holds it, and its text only on an invitation" do
+      role = %UnknownAtom{value: unknown()}
+
+      assert RoleDisplay.role_label(role) == "No access"
+      assert RoleDisplay.invited_role_label(role) == "#{unknown()} (not known to this release)"
+
+      for tier <- [:admin, :editor, :viewer] do
+        assert RoleDisplay.invited_role_label(tier) == RoleDisplay.role_label(tier)
+      end
+    end
+
+    test "is what a temporary role returns to: no access, and the console closes" do
+      ends = DateTime.add(DateTime.utc_now(), 2, :hour)
+
+      user = %{
+        user!(:viewer)
+        | role: %UnknownAtom{value: unknown()},
+          granted_role: :admin,
+          granted_role_expires_at: ends
+      }
+
+      access = RoleDisplay.platform_access(user)
+      assert access.tier == :admin
+      assert access.changes == [{ends, :none}]
+      assert RoleDisplay.grant_text(access) =~ "then No access."
+      assert RoleDisplay.console_access_ends_at(access) == ends
+
+      # A temporary role this release doesn't know raises nothing, and is not named.
+      held = %{user | role: :editor, granted_role: %UnknownAtom{value: unknown()}}
+      access = RoleDisplay.platform_access(held)
+      assert access.tier == :editor
+      assert RoleDisplay.grant_text(access) == nil
+      assert RoleDisplay.access_label(access) == "Editor"
     end
   end
 
@@ -132,6 +247,10 @@ defmodule KilnCMSWeb.UnknownAuthorityValuesLiveTest do
 
       {:ok, lv, _html} = live(ctx.conn, ~p"/editor/accounts/#{ctx.account.id}")
       assert has_element?(lv, ~s(#access-form option[value="#{unknown()}"][selected]))
+
+      panel = "#temporary-role-nothing-to-grant"
+      assert has_element?(lv, panel, "Choose a role for it")
+      refute has_element?(lv, panel, "highest role")
     end
 
     test "saving it unchanged is refused; choosing a role replaces it", ctx do

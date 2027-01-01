@@ -285,8 +285,9 @@ defmodule KilnCMSWeb.Layouts do
     </header>
     <%!-- `#main` matches the global skip link in `root.html.heex` — auth was the
           only shell that omitted the landmark, so keyboard users had nowhere to
-          land after "Skip to content". --%>
-    <main id="main">
+          land after "Skip to content". `data-credentials`: what is typed here is
+          no text to hold a page for (`assets/js/app.js`, #4093). --%>
+    <main id="main" data-credentials>
       <%!-- The page's one `h1` (#2162). Visually hidden because every view here
             already draws a visible heading of its own, and the library's
             `h2` labels cannot be turned into an `h1` from outside. It is the
@@ -1822,6 +1823,7 @@ defmodule KilnCMSWeb.Layouts do
       <.connection_notice id="client-error" title={gettext("We can't find the internet")} />
       <.connection_notice id="server-error" title={gettext("Something went wrong!")} />
       <.undecided_notice />
+      <.refused_notice />
     </div>
     """
   end
@@ -1839,6 +1841,49 @@ defmodule KilnCMSWeb.Layouts do
             "We can't check your access right now. Nothing is being saved until we can, so keep this page open."
           )}
         </p>
+      </div>
+    </div>
+    """
+  end
+
+  # Shown by `assets/js/connection_notice.js` while the site's admin allowlist
+  # refuses the live connection of a page that holds something unsaved
+  # (`assets/js/live_refusal.js`, #4093). The parts carry the causes they are for.
+  defp refused_notice(assigns) do
+    ~H"""
+    <div id="refused-notice" role="alert" class="fixed top-3 right-3 z-50" hidden>
+      <div class="flex items-start gap-3 rounded-lg border border-warning/30 bg-base-100 px-4 py-3 text-base-content shadow-lg w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap">
+        <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-warning" />
+        <div class="flex-1 space-y-2">
+          <p class="font-semibold" data-cause="unlisted">
+            {gettext("The console can't connect from this network")}
+          </p>
+          <p class="font-semibold" data-cause="unavailable">
+            {gettext("Kiln can't check this connection right now")}
+          </p>
+          <p class="font-semibold" data-cause="stale ended">
+            {gettext("This page can't reconnect")}
+          </p>
+          <p data-cause="unlisted">
+            {gettext(
+              "What you typed is still on this page, but can't be saved: its live connection comes from an address this site's administrators haven't approved. Keep the page open. It tries again by itself and saves once it is let in."
+            )}
+          </p>
+          <p data-cause="unavailable">
+            {gettext(
+              "What you typed is still on this page, but can't be saved yet. Keep the page open. It tries again by itself and saves once it is let in."
+            )}
+          </p>
+          <p data-cause="stale ended">
+            {gettext(
+              "It has to be loaded again before it can connect. What you typed is still here, but can't be saved. Copy it, then reload the page."
+            )}
+          </p>
+          <.button type="button" size="sm" data-refused-leave>
+            <span data-cause="unlisted unavailable">{gettext("Leave this page")}</span>
+            <span data-cause="stale ended">{gettext("Reload the page")}</span>
+          </.button>
+        </div>
       </div>
     </div>
     """

@@ -354,6 +354,13 @@ defmodule KilnCMS.CMS.ContentRelease do
       # `StaleRecord` error instead of a duplicate go-live.
       change filter(expr(state in [:open, :scheduled]))
       change transition_state(:publishing)
+      # Every attempt starts without the last one's failure, so a worker that
+      # dies, and the `:abandon` after it, can't leave a reason or an item that
+      # belongs to an earlier attempt. `atomic_update`, because a plain change
+      # equal to the caller's struct is dropped, and a page opened before the
+      # failure holds `nil` for both.
+      change atomic_update(:failure_reason, expr(nil))
+      change atomic_update(:failed_item_id, expr(nil))
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :publish}
       change KilnCMS.CMS.Changes.BroadcastCalendar
@@ -379,6 +386,9 @@ defmodule KilnCMS.CMS.ContentRelease do
              )
 
       change transition_state(:publishing)
+      # As in `:start`.
+      change atomic_update(:failure_reason, expr(nil))
+      change atomic_update(:failed_item_id, expr(nil))
       # No actor here, so this keeps the scheduling admin's stamp.
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :publish}
@@ -437,6 +447,9 @@ defmodule KilnCMS.CMS.ContentRelease do
       # Compare-and-swap, for the same reason `:start` is — see there.
       change filter(expr(state == :published))
       change transition_state(:rolling_back)
+      # As in `:start`.
+      change atomic_update(:failure_reason, expr(nil))
+      change atomic_update(:failed_item_id, expr(nil))
       change KilnCMS.CMS.Changes.StampReleaseTrigger
       change {KilnCMS.CMS.Changes.EnqueueReleaseWorker, mode: :rollback}
       change KilnCMS.CMS.Changes.BroadcastCalendar
@@ -472,6 +485,10 @@ defmodule KilnCMS.CMS.ContentRelease do
         |> AshStateMachine.transition_state(target)
         |> Ash.Changeset.force_change_attribute(:failure_reason, reason)
       end
+
+      # An abandon is about the worker, not an item: whatever item is recorded
+      # here is another attempt's.
+      change atomic_update(:failed_item_id, expr(nil))
 
       change KilnCMS.CMS.Changes.BroadcastCalendar
     end
