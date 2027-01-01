@@ -57,6 +57,15 @@ carries the reasoning.
 
 - **Opening hours in structured data.** Public business hours are published as schema.org `Place` nodes with `openingHoursSpecification`, breaks and special dates included, on Kiln's pages and in the `json_ld` artifact. A location in a repeating group needs a text field called `name`, `title`, `location_name` or `location` to be named by. See [Business hours fields](../extending-content.md#business-hours-fields).
 
+<a id="business-hours-bulk-special-date"></a>
+
+- **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit like any other, which a draft saves by itself. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.
+  - Each record goes through the editor's own save as the person doing it: a draft's `:update`, a published record's working copy. Policies, field grants, shared translation fields, version history and the stale check apply as they do there.
+  - **Preview** first shows what each location would get and every entry that would be overwritten, and writes nothing. A record that changed after the preview is refused.
+  - **Undo**, in the dialog after adding, restores what each location had, through the same saves. A record changed since is left alone.
+  - The dialog reports each location as changed, skipped (it has the date already, holds 60 dates, or has no business hours) or refused. An existing entry for the date is kept unless **Replace existing entries for this date** is ticked.
+  - No migration, and no new API. See [Add one special date to many locations](../extending-content.md#add-one-special-date-to-many-locations).
+
 <a id="composite-sub-fields"></a>
 
 - **A repeating group's rows and a flexible field's items take every field type that holds a value of its own.** Sub-fields used to be plain values only, so a list of locations could not have an address, or hours, per location. They can now be any built-in or plugin `Kiln.FieldType` except `:computed` and `:recurrence`, which speak about the whole record. A plugin type keeps its editor input there, its client hook included: the hook's `data-field` is the address of its cell, which a hook that sends it back unchanged does not notice.

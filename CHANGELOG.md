@@ -87,6 +87,9 @@ Every summary line below that was shortened links to its own entry there.
   ([long form](docs/changelog/unreleased.md#business-hours))
 - **Public business hours appear in the page's JSON-LD as schema.org opening hours.**
   ([long form](docs/changelog/unreleased.md#business-hours-json-ld))
+- **Add one special date, such as a public holiday, to many locations' business hours at once.**
+  In one record, or in every record ticked in the content list, with a preview of what it overwrites, and undo.
+  ([long form](docs/changelog/unreleased.md#business-hours-bulk-special-date))
 - **Repeating groups and flexible items take addresses, business hours, links and plugin field types.**
   Each of a clinic's locations can have its own address and hours. A removed plugin's values stay in their rows.
   ([long form](docs/changelog/unreleased.md#composite-sub-fields))

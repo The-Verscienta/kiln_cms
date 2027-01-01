@@ -434,6 +434,106 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   end
 
   @doc """
+  One special date on its own, as a value stores it, by the rules `cast/2` has
+  for an entry of `special`.
+  """
+  @spec cast_special(term()) :: {:ok, map()} | {:error, String.t()}
+  def cast_special(entry), do: special_entry(entry, 1)
+
+  @doc """
+  `value` with the special date `entry` (from `cast_special/1`) in its place in
+  the list, and whether that added one or replaced the one for its date.
+
+  Nothing changes, and the answer says why, when `value` holds no hours at all
+  (`:no_hours`: one date would make a place that gives no hours look like one
+  that does), when it already has that date (`:present`, unless `replace?` and
+  the two differ, and always when a form being filled in has it twice) and when
+  it is full (`:full`).
+
+  Only an entry for that one day is the same date. One that runs `through` a
+  later day stays as it is beside it, as does everything else in `value`.
+  """
+  @spec put_special(term(), map(), boolean()) ::
+          {:ok, :added | :replaced, map()} | {:error, :no_hours | :present | :full}
+  def put_special(value, %{"date" => date} = entry, replace?) do
+    {same, others} = split_special(value, date)
+
+    cond do
+      no_hours?(value) ->
+        {:error, :no_hours}
+
+      same == [] and length(others) >= @special_max ->
+        {:error, :full}
+
+      same == [] ->
+        {:ok, :added, put_entry(value, others, entry)}
+
+      replace? and length(same) == 1 and same != [entry] ->
+        {:ok, :replaced, put_entry(value, others, entry)}
+
+      true ->
+        {:error, :present}
+    end
+  end
+
+  @doc "The entry `value` has for that one day, or nil."
+  @spec special_on(term(), String.t()) :: map() | nil
+  def special_on(value, date), do: value |> split_special(date) |> elem(0) |> List.first()
+
+  @doc """
+  Undoes `put_special/3`: `value` with `was`, the entry from before, in the
+  place of `entry`, or with neither when there was none. `:error` when `entry`
+  is not what it has for that date any more.
+  """
+  @spec take_special(term(), map(), map() | nil) :: {:ok, map()} | :error
+  def take_special(value, %{"date" => date} = entry, was) do
+    with {[now], others} <- split_special(value, date),
+         {:ok, ^entry} <- cast_special(now) do
+      cond do
+        was -> {:ok, put_entry(value, others, was)}
+        others == [] -> {:ok, Map.delete(value, "special")}
+        true -> {:ok, Map.put(value, "special", others)}
+      end
+    else
+      _changed -> :error
+    end
+  end
+
+  defp split_special(value, date),
+    do: Enum.split_with(special(value), &(typed_date(&1) == date and one_day?(&1)))
+
+  # Entries with no date yet, in a form being filled in, stay at the end.
+  defp put_entry(value, others, entry) do
+    {blank, dated} = Enum.split_with(others, &(typed_date(&1) == ""))
+    Map.put(value, "special", Enum.sort_by([entry | dated], &typed_date/1) ++ blank)
+  end
+
+  defp one_day?(entry), do: blank_text?(Map.get(entry, "through"))
+
+  defp typed_date(entry) do
+    case Map.get(entry, "date") do
+      date when is_binary(date) -> String.trim(date)
+      _no_date -> ""
+    end
+  end
+
+  @doc """
+  Whether `value`, as stored or as typed so far, gives no hours at all. A
+  `time_zone` alone gives none.
+  """
+  @spec no_hours?(term()) :: boolean()
+  def no_hours?(value) when is_map(value) and not is_struct(value) do
+    value
+    |> drop_blank_special()
+    |> Enum.all?(fn {key, part} ->
+      blank_text?(part) or key_name(key) == "time_zone" or
+        (key_name(key) == "by_appointment" and truth(part) == {:ok, false})
+    end)
+  end
+
+  def no_hours?(_value), do: true
+
+  @doc """
   What a special date amounts to: `:blank` with nothing in it, else as
   `day_state/2`. One with neither times nor `closed` is `:incomplete`, since it
   does not say which it is.

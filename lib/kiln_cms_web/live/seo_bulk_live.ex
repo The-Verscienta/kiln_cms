@@ -508,20 +508,8 @@ defmodule KilnCMSWeb.SeoBulkLive do
   defp saved(row, {:error, errors}, _descriptor, _actor, _org) when is_list(errors),
     do: %{row | status: :error, errors: Enum.map(errors, &error_text/1)}
 
-  # Worded like the editor's form errors: `AshPhoenix.FormData.Error` gives the
-  # field and the message, `translate_error/1` translates it.
   defp error_text(error) do
-    {field, message} =
-      if AshPhoenix.FormData.Error.impl_for(error) do
-        case AshPhoenix.FormData.Error.to_form_error(error) do
-          [{field, message, vars} | _more] -> {field, translate_error({message, vars})}
-          {field, message, vars} -> {field, translate_error({message, vars})}
-          _none -> {nil, Exception.message(error)}
-        end
-      else
-        {nil, Exception.message(error)}
-      end
-
+    {field, message} = Shared.write_error(error)
     if field, do: "#{field_label(to_string(field))}: #{message}", else: message
   end
 

@@ -41,7 +41,8 @@ test.describe("business hours in a repeating group", () => {
     }
   });
 
-  test("each location keeps its own hours and address", async ({ page }) => {
+  // A content type whose "Other locations" rows have a city, an address and hours.
+  const newPlaceType = async (/** @type {import("@playwright/test").Page} */ page) => {
     await page.goto("/editor/types");
     await page.fill('#new-type-form input[name="type_definition[label]"]', `E2E Hours ${stamp}`);
     await page.fill('#new-type-form input[name="type_definition[plural_label]"]', `E2E Hours ${stamp}s`);
@@ -66,7 +67,10 @@ test.describe("business hours in a repeating group", () => {
       await form.getByRole("button", { name: "Save field" }).click();
       await expect(group.locator(`code:text-is("${label.toLowerCase()}")`).first()).toBeVisible();
     }
+  };
 
+  test("each location keeps its own hours and address", async ({ page }) => {
+    await newPlaceType(page);
     await newDraftContent(page, name);
     const rows = page.locator(`#custom-field-${field}-rows > li`);
     for (const count of [1, 2]) {
@@ -121,5 +125,64 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(1, "hours-fri_break_from")).toHaveValue("22:00");
     await expect(id(1, "hours-special-0-date")).toHaveValue("2030-12-25");
     await expect(id(1, "hours-special-0-closed")).toBeChecked();
+  });
+
+  test("one special date goes to several locations at once", async ({ page }) => {
+    await newPlaceType(page);
+    await newDraftContent(page, name);
+
+    const rows = page.locator(`#custom-field-${field}-rows > li`);
+    const id = (/** @type {number} */ row, /** @type {string} */ rest) => page.locator(`#custom-field-${field}-${row}-${rest}`);
+    const dialog = page.getByRole("dialog");
+
+    for (const [index, city] of ["Leeds", "York", "Hull"].entries()) {
+      await page.locator(`#custom-field-${field}-add`).click();
+      await expect(rows).toHaveCount(index + 1);
+      await id(index, "city").fill(city);
+      await id(index, "hours-mon_opens").fill("09:00");
+      await id(index, "hours-mon_closes").fill("17:00");
+    }
+
+    // In the open record: two of the three, as an edit the save stores.
+    await page.locator("#special-date-open").click();
+    await dialog.getByLabel("Date", { exact: true }).fill("2030-12-25");
+    await dialog.getByLabel("Note").fill("Christmas Day");
+    await dialog.getByLabel("Other locations: Hull").uncheck();
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    await expect(dialog.getByRole("status")).toContainText("2 locations will change.");
+    await expect(dialog.getByRole("button", { name: "Back" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Add the date" }).click();
+    await expect(dialog.getByRole("status")).toContainText("2 locations changed.");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(id(1, "hours-special-0-date")).toHaveValue("2030-12-25");
+    await expect(id(2, "hours-special-0-date")).toHaveCount(0);
+    await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
+    await page.reload();
+    await expect(id(0, "hours-special-0-date")).toHaveValue("2030-12-25");
+    await expect(id(0, "hours-special-0-closed")).toBeChecked();
+
+    // From the content list: the one without the date gets it, the others keep theirs.
+    await page.goto("/editor");
+    await page.locator(`li[id^="${name}-"]`).filter({ hasText: stamp }).getByRole("checkbox").check();
+    await page.locator("#bulk-special-date").click();
+    await dialog.getByLabel("Date", { exact: true }).fill("2030-12-25");
+    await dialog.getByLabel("Closed all day").uncheck();
+    await dialog.getByLabel("Opens").fill("10:00");
+    await dialog.getByLabel("Closes").fill("14:00");
+    await dialog.getByLabel("Replace existing entries for this date").check();
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    await expect(dialog.getByRole("status")).toContainText("2 existing entries will be overwritten.");
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByLabel("Replace existing entries for this date").uncheck();
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    await dialog.getByRole("button", { name: "Add the date" }).click();
+    await expect(dialog.getByRole("status")).toContainText("1 location changed.");
+    await expect(dialog.getByRole("status")).toContainText("2 locations skipped.");
+    await dialog.getByRole("button", { name: "Undo" }).click();
+    await expect(dialog.getByRole("status")).toContainText("Undone at 1 location.");
+    await expect(dialog.getByRole("button", { name: "Done" })).toBeFocused();
+    await dialog.getByRole("button", { name: "Done" }).click();
   });
 });
