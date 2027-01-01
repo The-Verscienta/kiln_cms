@@ -142,6 +142,11 @@ tagged `kiln_client-vX.Y.Z` in the
 
 ### Added
 
+- **`KilnClient.open_now/3`** reads `GET /api/content/:type/:slug/open-now`:
+  whether each place with opening hours in a published document is open at this
+  moment, and when that changes. Needs a server with that route; an older one
+  answers 404 (`:not_found`).
+
 - **`restore_revision/4` documents `"left_out"` (kiln_cms#3995).** Restoring a
   revision can land without a value its field can't hold any more. The result
   lists each one with `"field"`, `"reason"` and `"message"`. An older KilnCMS

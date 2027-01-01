@@ -213,6 +213,33 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
     end
   end
 
+  test "says whether the place is open now once it has a time zone", ctx do
+    all_day =
+      for day <- ~w(mon tue wed thu fri sat sun), part <- ~w(opens closes), into: %{} do
+        {"#{day}_#{part}", "00:00"}
+      end
+
+    for {id, fields} <- places(ctx.item) do
+      line = "#custom-field-#{id}-open-now"
+      type(ctx.lv, fields.(all_day))
+
+      assert ctx.lv |> element(line) |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() =~
+               ~r/^\s*$/
+
+      type(ctx.lv, fields.(%{"time_zone" => "Europe/London"}))
+      assert has_element?(ctx.lv, line, "Open now")
+
+      type(ctx.lv, fields.(%{"by_appointment" => "true"}))
+      assert has_element?(ctx.lv, line, "Open now (by appointment only)")
+
+      # Not of hours that do not add up yet.
+      type(ctx.lv, fields.(%{"mon_closes" => ""}))
+      refute has_element?(ctx.lv, line, "now")
+      type(ctx.lv, fields.(%{"mon_closes" => "00:00"}))
+      assert has_element?(ctx.lv, line, "Open now")
+    end
+  end
+
   test "a break just added stays through a change and an autosave, and saves as none", ctx do
     for {id, _fields} <- places(ctx.item),
         do: click(ctx.lv, "#custom-field-#{id}-mon-break-add")

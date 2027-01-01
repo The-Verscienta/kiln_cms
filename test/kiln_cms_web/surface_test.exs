@@ -59,7 +59,7 @@ defmodule KilnCMSWeb.SurfaceTest do
     /api/content/:type/:id/preview-token /api/content/:type/:id/revisions
     /api/content/:type/:id/revisions/:version_id
     /api/content/:type/:id/revisions/:version_id/restore /api/content/:type/:slug
-    /api/content/:type/:slug/related /api/content/:type/:slug/unlock /api/forms/:slug
+    /api/content/:type/:slug/open-now /api/content/:type/:slug/related /api/content/:type/:slug/unlock /api/forms/:slug
     /api/feed /api/graphql/schema.graphql /api/json /api/json/swaggerui /api/keys/rotate /api/locales /api/media
     /api/media/import-url /api/media/uploads /api/media/uploads/complete /api/menus
     /api/menus/:key /api/provenance/:type/:slug /api/provenance/:type/:slug/verify

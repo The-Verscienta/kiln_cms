@@ -191,6 +191,11 @@ invocation`, so every request failed as a `KilnNetworkError` unless a
 
 ### Added
 
+- **`openNow(type, slug)`** reads `GET /api/content/:type/:slug/open-now`:
+  whether each place with opening hours in a published document is open at this
+  moment, and when that changes. Needs a server with that route; an older one
+  answers 404 (`KilnNotFoundError`).
+
 - **`RestoreResult.left_out` (kiln_cms#3995).** Restoring a revision can land
   without a value its field can't hold any more. The result lists each one as
   a `RestoreLeftOut` (`field`, `reason`, `message`). The property is optional:

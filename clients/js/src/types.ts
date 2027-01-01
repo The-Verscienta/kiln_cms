@@ -438,6 +438,32 @@ export interface RelatedResult {
   related: RelatedDocument[];
 }
 
+// ── open now ────────────────────────────────────────────────────────────────
+
+export interface OpenNowPlace {
+  /** Where the hours are in `custom_fields`: field names and list positions. */
+  path: (string | number)[];
+  name: string | null;
+  /** The set may grow. Treat a value you do not recognise as `"unknown"`. */
+  status: "open" | "closed" | "unknown" | (string & {});
+  /** When it closes, or next opens, in the place's own time. */
+  changes_at: string | null;
+  /** Why it is unknown, or `null`. */
+  reason: "no_time_zone" | "no_hours" | "unreadable" | (string & {}) | null;
+  time_zone: string | null;
+  by_appointment: boolean;
+}
+
+export interface OpenNowResult {
+  type: string;
+  slug: string;
+  locale: string;
+  /** The moment the answer is for. */
+  as_of: string;
+  /** Empty when the document has no opening hours. */
+  places: OpenNowPlace[];
+}
+
 // ── forms ───────────────────────────────────────────────────────────────────
 
 export interface FormField {

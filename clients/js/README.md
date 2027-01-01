@@ -274,6 +274,7 @@ document was due, and a `graphql()` answer with neither a `data` object (or
 | `locales()`                          | `GET /api/locales`                                  | default, locales, each locale's fallback chain               |
 | `site()`                             | `GET /api/site`                                     | link-preview defaults; never sends the key                   |
 | `related(type, slug, opts)`          | `GET /api/content/:type/:slug/related`              | semantically closest; empty when semantic search is off      |
+| `openNow(type, slug, opts)`          | `GET /api/content/:type/:slug/open-now`             | whether the document's places are open at this moment        |
 | `form(slug)`                         | `GET /api/forms/:slug`                              | fields, labels, types, honeypot name                         |
 | `submitForm(slug, values, opts)`     | `POST /api/forms/:slug`                             | anonymous: never sends the key; 422 → `fieldErrors()`        |
 | `imageUrl(media, opts)`              | `GET /media/:id/t/:ops`                             | builds the URL, no request; unsigned, sizes snapped          |
@@ -304,7 +305,7 @@ const [page, nav] = await Promise.all([
 ]);
 ```
 
-`menu`, `related` and `resolvePath` take `locale`, plus `fallback: false` to
+`menu`, `related`, `openNow` and `resolvePath` take `locale`, plus `fallback: false` to
 turn the site's fallback chain off and `fallbackLocale` to name one fallback.
 The result's `locale` says which translation answered.
 

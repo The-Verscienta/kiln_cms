@@ -1248,6 +1248,10 @@ defmodule KilnCMSWeb.Router do
     # semantically closest to this one.
     get "/content/:type/:slug/related", RelatedController, :show
 
+    # Whether the places a published document gives opening hours for are open at
+    # this moment, which nothing cached can say.
+    get "/content/:type/:slug/open-now", OpenNowController, :show
+
     # Mint a short-lived, read-only preview link for one draft — keyed by id,
     # not slug: it names one record, the one `GET /preview/:token` redeems.
     # Authenticated (an editor's key or bearer token); see PreviewTokenController.

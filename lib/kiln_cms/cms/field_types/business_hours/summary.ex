@@ -21,6 +21,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   use Gettext, backend: KilnCMSWeb.Gettext
 
   alias KilnCMS.CMS.FieldTypes.BusinessHours
+  alias KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow
 
   @doc "The line for `value`, or `nil` when it says nothing yet."
   @spec line(term()) :: String.t() | nil
@@ -146,6 +147,42 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
     note = entry["note"]
     phrase(hours, dates) <> if(is_binary(note) and note != "", do: " (#{note})", else: "")
   end
+
+  @doc """
+  What `OpenNow.at/2` said of `now`, for a reader: "Open now, until 5 pm",
+  "Closed now, opens Mon 9 am". `nil` when it is not known.
+  """
+  @spec open_now(OpenNow.status(), DateTime.t()) :: String.t() | nil
+  def open_now({:unknown, _reason}, _now), do: nil
+  def open_now({:open, nil}, _now), do: gettext("Open now")
+
+  def open_now({:open, until}, now),
+    do: gettext("Open now, until %{time}", time: moment(until, now))
+
+  def open_now({:closed, nil}, _now), do: gettext("Closed now")
+
+  def open_now({:closed, opens}, now),
+    do: gettext("Closed now, opens %{time}", time: moment(opens, now))
+
+  # The day is said only when it is not today, and as a date once a weekday
+  # could be either of two.
+  defp moment(then, now) do
+    today = now |> DateTime.shift_zone!(then.time_zone) |> DateTime.to_date()
+    date = DateTime.to_date(then)
+    minute = then.hour * 60 + then.minute
+
+    case Date.diff(date, today) do
+      0 -> time(minute)
+      1 when minute == 0 -> gettext("midnight")
+      days when days in 1..6 -> "#{weekday(date)} #{time(minute)}"
+      _later -> "#{Date.to_iso8601(date)} #{time(minute)}"
+    end
+  end
+
+  defp weekday(date), do: BusinessHours.days() |> Enum.at(Date.day_of_week(date) - 1) |> short()
+
+  defp time(minute),
+    do: if(twelve_hour?(), do: "#{clock(minute)} #{half(minute)}", else: clock24(minute))
 
   # "9–5", "1–5 pm", "9 pm–5 am".
   defp period(from, to) do

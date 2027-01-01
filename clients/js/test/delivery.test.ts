@@ -174,6 +174,19 @@ describe("related", () => {
   });
 });
 
+describe("openNow", () => {
+  it("reads whether a document's places are open", async () => {
+    const body = { type: "page", slug: "shops", locale: "en", as_of: "", places: [] };
+    const stub = stubFetch({ body });
+
+    expect(await client(stub).openNow("page", "shops", { locale: "en" })).toEqual(body);
+
+    const url = stub.calls[0]!.url;
+    expect(url.pathname).toBe("/api/content/page/shops/open-now");
+    expect(url.searchParams.get("locale")).toBe("en");
+  });
+});
+
 describe("form and submitForm", () => {
   it("form reads the schema", async () => {
     const body = { slug: "contact", honeypot_field: "website", fields: [] };

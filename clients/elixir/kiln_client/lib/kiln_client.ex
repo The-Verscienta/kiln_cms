@@ -630,6 +630,29 @@ defmodule KilnClient do
     json_get("/api/content/#{segment(type)}/#{segment(slug)}/related", params, opts)
   end
 
+  @doc """
+  Whether each place a published document gives opening hours for is open at this
+  moment: `GET /api/content/:type/:slug/open-now`. Ask when the page is shown,
+  not when it is built.
+
+  Returns `%{"type", "slug", "locale", "as_of", "places"}`, each place carrying
+  `"path"` (where the hours are in `custom_fields`), `"name"`, `"status"`
+  (`"open"`, `"closed"` or `"unknown"`; treat any other as unknown),
+  `"changes_at"`, `"reason"`, `"time_zone"` and `"by_appointment"`. Hours without
+  a time zone are `"unknown"`. A document that is not published, is locked or is
+  for an audience is a `:not_found`, as is a server older than this route.
+
+  Options: `:locale`, `:fallback`, `:fallback_locale`, `:req`.
+  """
+  @spec open_now(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, Error.t()}
+  def open_now(type, slug, opts \\ []) do
+    json_get(
+      "/api/content/#{segment(type)}/#{segment(slug)}/open-now",
+      locale_params([], opts),
+      opts
+    )
+  end
+
   # --- forms ---
 
   @doc """

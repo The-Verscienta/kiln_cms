@@ -58,16 +58,51 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpeningHours do
   """
   @spec specifications(term(), Date.t()) :: [map()]
   def specifications(value, %Date{} = from) when is_map(value) and not is_struct(value) do
-    with true <- BusinessHours.known_keys?(value),
-         {:ok, week} <- week(value),
-         {:ok, special} <- special(Map.get(value, "special")) do
-      weekly(week) ++ dated(week, special, from)
-    else
-      _unreadable -> []
+    case read(value) do
+      {:ok, {week, special}} -> weekly(week) ++ dated(week, special, from)
+      :error -> []
     end
   end
 
   def specifications(_value, _from), do: []
+
+  @typedoc """
+  What opens on a day, in minutes from its midnight. A period may run past the
+  end of the day, or start after it (what follows a break in the small hours).
+  """
+  @type periods :: [{non_neg_integer(), pos_integer()}]
+
+  @typedoc "A value read by `read/1`: ask it with `periods_on/2`."
+  @opaque hours :: {%{(1..7) => periods()}, [{Date.t(), Date.t(), periods()}]}
+
+  @doc """
+  The hours of a stored value, or `:error` for one that cannot be read whole, a
+  key this release does not know included.
+  """
+  @spec read(term()) :: {:ok, hours()} | :error
+  def read(value) when is_map(value) and not is_struct(value) do
+    with true <- BusinessHours.known_keys?(value),
+         {:ok, week} <- week(value),
+         {:ok, special} <- special(Map.get(value, "special")) do
+      {:ok, {week, special}}
+    else
+      _unreadable -> :error
+    end
+  end
+
+  def read(_value), do: :error
+
+  @doc "What opens on `date`: its special date's periods, or the weekday's."
+  @spec periods_on(hours(), Date.t()) :: periods()
+  def periods_on({week, special}, date),
+    do: special |> entry_on(date) |> periods_of(week[Date.day_of_week(date)])
+
+  @doc "Whether the hours never open: no weekday has times, and no special date."
+  @spec never_open?(hours()) :: boolean()
+  def never_open?({week, special}) do
+    Enum.all?(week, fn {_day, periods} -> periods == [] end) and
+      Enum.all?(special, fn {_first, _last, periods} -> periods == [] end)
+  end
 
   # --- reading ---------------------------------------------------------------
 

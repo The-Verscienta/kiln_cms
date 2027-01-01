@@ -96,6 +96,7 @@ The JSON:API is one of several headless surfaces. Pick the one that fits:
 | **Path resolution** | `GET /api/resolve?path=` | "What lives at this URL?" — content, a redirect to follow, or nothing — for a front end's catch-all route. | [json-api.md](json-api.md) (URLs, pathauto & redirects) |
 | **Menus** | `GET /api/menus`, `GET /api/menus/:key` | Resolved navigation trees with live URLs. | [navigation-menus.md](navigation-menus.md) |
 | **Related content** | `GET /api/content/:type/:slug/related` | Published documents semantically closest to this one (empty when semantic search is off). | [rag.md](rag.md) |
+| **Open now** | `GET /api/content/:type/:slug/open-now` | Whether each place with opening hours in a document is open at this moment, and when that changes. | [§ Open now](#open-now) |
 | **Ask your content** | `GET /api/ask?q=` | Cited published passages, plus a generated plain-text answer with `[n]` citations when a generator is configured. | [rag.md](rag.md) |
 | **Provenance** | `GET /api/provenance/verify/:type/:slug`, `GET /api/provenance/:type/:slug`, `…/verify`, `GET /api/provenance/public-key` | Whether an artifact is `verified`, `tampered`, `unsigned` or `unverifiable`, what came of each signature, and the signed manifests behind the answer, each with an RSA and, where there is a key for it, an ML-DSA-65 signature. `public-key` lists the keys and, in `required_signatures`, what the instance asks of a manifest. Content with no stored manifest is `unsigned`, and its manifest URL is a 404: nothing is signed on request. On by default since 1.7; 404 when an operator switches provenance off. | [provenance.md](provenance.md) |
 | **Locales** | `GET /api/locales` | Configured content locales, the default, and each locale's fallback chain. | [§ Locale discovery](#locale-discovery), [§ Locale fallback](#locale-fallback) |
@@ -1875,6 +1876,61 @@ values purges the site's CDN key ([Purging on publish](#purging-on-publish)).
 | `429` | Over the `api` rate limit for this address ([§ Rate limits](#rate-limits)); wait for `retry-after`. Fetching once per build or render keeps well under it. |
 | `503` `temporarily_unavailable` | The site's Branding settings could not be read. The response carries `Retry-After: 2` and is never cached; retry after the delay. Kiln answers this instead of its stock defaults so a CDN never keeps a branded site's previews under the wrong name. |
 
+## Open now
+
+`GET /api/content/:type/:slug/open-now` says whether each place a published
+document gives opening hours for (its
+[Business hours fields](extending-content.md#business-hours-fields)) is open at
+this moment. Artifacts and pages are cached, so they cannot; call this when the
+page is shown. No credential is needed, and one changes nothing.
+
+```bash
+curl 'https://cms.example.com/api/content/page/our-shops/open-now'
+```
+
+```json
+{
+  "type": "page",
+  "slug": "our-shops",
+  "locale": "en",
+  "as_of": "2026-11-30T12:05:00Z",
+  "places": [
+    {
+      "path": ["locations", 0, "hours"],
+      "name": "Leeds",
+      "status": "open",
+      "changes_at": "2026-11-30T17:00:00+00:00",
+      "reason": null,
+      "time_zone": "Europe/London",
+      "by_appointment": false
+    }
+  ]
+}
+```
+
+| Key | What it says |
+|---|---|
+| `path` | Where the hours are in `custom_fields`: field names, and positions in a list from 0. |
+| `name` | The document's title for its own hours; in a row or item, its text field called `name`, `title`, `location_name` or `location`. `null` without one. |
+| `status` | `open`, `closed` (a break included) or `unknown`. |
+| `changes_at` | When an open place closes, or a closed one next opens, in the place's own time. `null` when it is unknown, when an open place does not close within a week, and when a closed one does not open within about a year. |
+| `reason` | Why it is `unknown`: `no_time_zone` (the hours do not say which time zone they are in; the server's own is never assumed), `no_hours` (only a note, for example) or `unreadable`. Otherwise `null`. |
+| `time_zone` | The place's time zone, or `null`. |
+| `by_appointment` | `true` when visits are by appointment only. Say so beside "open". |
+
+- **Treat a `status` or `reason` you don't know as `unknown`**, and then show the
+  hours without saying open or closed.
+- Special dates, ranges of dates, breaks and hours past midnight are counted. A
+  time that a clock change skips moves to just after the change, and one that
+  happens twice is the first.
+- `places` is empty for a document with no hours. Hours in a private field, or in
+  one its condition hides, are left out.
+- A draft, a [locked document](#password-protected-content) and one for an
+  audience answer `404`, whatever the credential. `locale`, `fallback` and
+  `fallback_locale` work as on the artifact ([Locale fallback](#locale-fallback)).
+- The answer is `Cache-Control: public` for at most 60 seconds, less when a place
+  opens or closes sooner.
+
 ## Schema discovery (typed clients)
 
 `GET /api/schema` returns a JSON Schema (draft 2020-12) describing exactly what
@@ -3386,7 +3442,7 @@ cached: Absinthe refuses a mutation over `GET` (`405`), and a `POST` is never
 public.
 
 Other `/api` routes — menus, `/resolve`, `/locales`, `/schema`, related
-content, `/ask` — keep their own headers, set per controller.
+content, open now, `/ask` — keep their own headers, set per controller.
 
 ### Configuring your CDN
 
