@@ -103,7 +103,7 @@ defmodule KilnCMS.LimitsTest do
           resource <- Ash.Domain.Info.resources(domain),
           attribute <- Ash.Resource.Info.attributes(resource),
           attribute.public?,
-          attribute.type == Ash.Type.String,
+          attribute.type in [Ash.Type.String, KilnCMS.Keys.Vault.EncryptedString],
           is_nil(Keyword.get(attribute.constraints || [], :max_length)),
           do: {resource, attribute.name}
 

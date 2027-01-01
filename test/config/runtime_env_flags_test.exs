@@ -308,6 +308,47 @@ defmodule KilnCMS.Config.RuntimeEnvFlagsTest do
     end
   end
 
+  describe "TLS options an overlay sets in config/project.exs" do
+    # A release starts from the compile-time config and merges what runtime.exs
+    # returns over it, with `Config.Reader.merge/2` (`Config.Provider`).
+    defp over_project(project, vars),
+      do: Config.Reader.merge([kiln_cms: project], eval(vars))[:kiln_cms]
+
+    # The fix `mix kiln.crypto.check` gives for a Postgres that leaves out TLS
+    # 1.3's middlebox message (#4075).
+    test "KilnCMS.Repo's middlebox_comp_mode survives the runtime ssl options" do
+      project = [{KilnCMS.Repo, [ssl: [middlebox_comp_mode: false]]}]
+
+      ssl = over_project(project, %{})[KilnCMS.Repo][:ssl]
+      assert Enum.sort(ssl) == [middlebox_comp_mode: false, verify: :verify_none]
+
+      strict =
+        over_project(project, %{"KILN_CRYPTO_PROFILE" => "pq_required"})[KilnCMS.Repo][:ssl]
+
+      assert strict[:middlebox_comp_mode] == false
+      assert Keyword.take(strict, [:versions, :supported_groups]) == @strict_tls
+
+      assert over_project(project, %{"DATABASE_SSL" => "false"})[KilnCMS.Repo][:ssl] == false
+    end
+
+    # #4074: the override that breaks every send, as a release would load it.
+    test "a mailer limited to TLS 1.2 there is warned about at boot" do
+      project = [{KilnCMS.Mailer, [tls_options: [versions: [:"tlsv1.2"]]]}]
+      warning = &KilnCMS.Config.MailerTLS.boot_warning(&1[KilnCMS.Mailer])
+
+      assert project |> over_project(@smtp) |> warning.() =~ "middlebox_comp_mode"
+      assert [] |> over_project(@smtp) |> warning.() == nil
+
+      # Sends without TLS, so without those options.
+      off = Map.put(@smtp, "SMTP_TLS", "false")
+      assert project |> over_project(off) |> warning.() == nil
+
+      # The profile's own versions win over the overlay's.
+      strict = Map.put(@smtp, "KILN_CRYPTO_PROFILE", "pq_required")
+      assert project |> over_project(strict) |> warning.() == nil
+    end
+  end
+
   describe "KILN_PUSH_PAYLOAD (#3825)" do
     defp push_payload(vars), do: vars |> eval() |> get_in([:kiln_cms, KilnCMS.Push, :payload])
 

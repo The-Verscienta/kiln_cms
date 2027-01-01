@@ -337,6 +337,33 @@ defmodule KilnCMSWeb.WebhookLiveTest do
     end
   end
 
+  # #2794: the URL is encrypted under the same SECRET_KEY_BASE.
+  test "an unreadable URL says so, offers no Reveal, and is mended by editing", %{conn: conn} do
+    endpoint = seed_endpoint()
+
+    KilnCMS.Repo.query!(
+      "UPDATE webhook_endpoints SET url = NULL, url_encrypted = 'x' WHERE id = $1",
+      [Ecto.UUID.dump!(endpoint.id)]
+    )
+
+    {lv, _html} = admin_live(conn)
+    assert has_element?(lv, "#webhook-#{endpoint.id}-url-unreadable", "URL unreadable")
+    refute has_element?(lv, "#reveal-url-#{endpoint.id}")
+
+    render_click(lv, "edit", %{"id" => endpoint.id})
+
+    lv
+    |> form("#edit-webhook-#{endpoint.id}", webhook: %{url: "https://mended.example.com/hook"})
+    |> render_submit()
+
+    refute has_element?(lv, "#webhook-#{endpoint.id}-url-unreadable")
+    assert has_element?(lv, "#webhook-#{endpoint.id}-url", "https://mended.example.com")
+
+    assert endpoint.id
+           |> CMS.get_webhook_endpoint!(authorize?: false)
+           |> WebhookEndpoint.url() == "https://mended.example.com/hook"
+  end
+
   # #2347: replace an endpoint's signing secret without deleting it.
   describe "rotate secret (#2347)" do
     defp secret_of(id), do: id |> fetch_endpoint() |> WebhookEndpoint.secret()

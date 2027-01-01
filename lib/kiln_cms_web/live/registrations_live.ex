@@ -82,7 +82,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
   alias KilnCMSWeb.PromotionWarning
   alias KilnCMSWeb.RoleGrantForm
 
-  import KilnCMSWeb.RoleDisplay, only: [role_label: 1]
+  import KilnCMSWeb.RoleDisplay, only: [invited_role_label: 1, role_label: 1]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -1510,7 +1510,7 @@ defmodule KilnCMSWeb.RegistrationsLive do
             <div class="min-w-0">
               <p class="truncate font-medium">{invitation.email}</p>
               <p class="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-base-content/70">
-                <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                <.badge variant="outline">{invited_role_label(invitation.role)}</.badge>
                 <span
                   :if={row.rejected_here?}
                   id={"registrations-invitation-rejected-#{invitation.id}"}

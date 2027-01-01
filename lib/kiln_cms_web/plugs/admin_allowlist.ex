@@ -100,16 +100,22 @@ defmodule KilnCMSWeb.Plugs.AdminAllowlist do
   end
 
   @doc """
-  The refusal page for a tab whose page is admitted while its collaboration
-  connection is not (#3941): the gate's own `403` document with its own wording,
+  The refusal page for a tab whose page is admitted while a connection it makes
+  is not: its collaboration connection (`:collaboration`, #3941), its live one
+  (`:connection`, #4093), or a live one Kiln could not check
+  (`:connection_unchecked`). The gate's own `403` document with its own wording,
   and no address, since the one this request came from is the listed one.
   """
-  @spec send_live_connection_refused(Plug.Conn.t()) :: Plug.Conn.t()
-  def send_live_connection_refused(%Plug.Conn{assigns: %{current_org: org}} = conn) do
+  @spec send_live_connection_refused(
+          Plug.Conn.t(),
+          :collaboration | :connection | :connection_unchecked
+        ) :: Plug.Conn.t()
+  def send_live_connection_refused(%Plug.Conn{assigns: %{current_org: org}} = conn, page)
+      when page in [:collaboration, :connection, :connection_unchecked] do
     conn
     |> put_resp_header("cache-control", "no-store")
     |> put_resp_header("x-robots-tag", "noindex")
-    |> respond(:html, :live_connection, org)
+    |> respond(:html, page, org)
   end
 
   defp respond(conn, :json, :not_listed, _org) do

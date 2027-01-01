@@ -68,5 +68,19 @@
       "After that, and coming from a release before 1.19.0, have Kiln make its second signing key with KilnCMS.Provenance.GenerateMlDsaKeyWorker.perform(%Oban.Job{}) before you fire content again",
       "Only then fire all content again with KilnCMS.Firing.Sweep.run/0, and purge /api/provenance/* at the CDN"
     ]
+  },
+  "1.20.0" => %{
+    # No rollback_to: about ten minutes after boot the webhook URLs are only
+    # encrypted (#2794), 1.19 finds none and switches the endpoints off. Going
+    # back needs KilnCMS.Webhooks.UrlBackfill.revert/0 first, which an updater
+    # that swaps the image does not run.
+    operator_action: [
+      "Before the first new node starts, and again before rolling back, check that no mail job queued before 1.11 is waiting (docs/releasing.md, Account mail that names its account)",
+      "During a rolling deploy, don't add a webhook or change its URL until every node is upgraded",
+      "If the rolling deploy takes longer than ten minutes, build with config :kiln_cms, :webhook_url_backfill_on_boot, false, and run KilnCMS.Webhooks.UrlBackfill.run/0 once the last old node has stopped",
+      "If a database backup or dump from before the upgrade may have been read, regenerate webhook URLs that are credentials (Slack, Teams, Discord, Zapier) at the provider and save them on the endpoints",
+      "Before rolling back, run KilnCMS.Webhooks.UrlBackfill.revert/0 as the last step before switching the image",
+      "In overlay code, read a webhook URL with KilnCMS.CMS.WebhookEndpoint.url/1, and don't filter or sort endpoints by url"
+    ]
   }
 }

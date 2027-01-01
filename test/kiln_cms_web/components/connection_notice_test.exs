@@ -50,6 +50,26 @@ defmodule KilnCMSWeb.ConnectionNoticeTest do
     end
   end
 
+  # `assets/js/connection_notice.js` shows the parts for the cause it is told, one
+  # of those `assets/js/live_refusal.js` knows (#4093).
+  test "#refused-notice arrives hidden, with a title, a text and a button for every cause" do
+    notice = LazyHTML.query(render_group(), "#refused-notice")
+
+    assert LazyHTML.attribute(notice, "hidden") == [""]
+    assert LazyHTML.attribute(notice, "role") == ["alert"]
+
+    assert LazyHTML.attribute(LazyHTML.query(notice, "button[data-refused-leave]"), "type") == [
+             "button"
+           ]
+
+    for cause <- ~w(unlisted unavailable stale ended) do
+      part = &LazyHTML.query(notice, "#{&1}[data-cause~=#{cause}]")
+      assert [_] = LazyHTML.attribute(part.("p.font-semibold"), "data-cause")
+      assert [_, _] = LazyHTML.attribute(part.("p"), "data-cause")
+      assert [_] = LazyHTML.attribute(part.("button span"), "data-cause")
+    end
+  end
+
   test "the notices sit inside the polite live region" do
     assert LazyHTML.attribute(LazyHTML.query(render_group(), "#flash-group"), "aria-live") ==
              ["polite"]

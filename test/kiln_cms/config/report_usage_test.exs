@@ -35,6 +35,7 @@ defmodule KilnCMS.Config.ReportUsageTest do
 
     expected = ~w(
       warn_if_no_mailer_in_prod
+      warn_if_mailer_tls_options_incompatible
       warn_if_public_base_url_local
       warn_if_secret_key_base_weak
       warn_if_strict_host_false_ignored

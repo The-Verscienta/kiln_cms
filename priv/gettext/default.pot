@@ -1749,6 +1749,12 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/role_display.ex
 #, elixir-autogen, elixir-format
+msgctxt "role"
+msgid "%{role} (not known to this release)"
+msgstr ""
+
+#: lib/kiln_cms_web/components/role_display.ex
+#, elixir-autogen, elixir-format
 msgid "%{role} is temporary: until %{when} (%{left}), then %{after}."
 msgstr ""
 
@@ -16332,6 +16338,11 @@ msgstr ""
 msgid "It can go to the trash, but can't be deleted for good while anything still links to it."
 msgstr ""
 
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "It has to be loaded again before it can connect. What you typed is still here, but can't be saved. Copy it, then reload the page."
+msgstr ""
+
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "It is in “%{field}”."
@@ -16811,6 +16822,12 @@ msgstr ""
 #: lib/kiln_cms_web/live/content_signing_live.ex
 #, elixir-autogen, elixir-format
 msgid "Kiln also stores a key it generated, which doesn't sign while one is mounted:"
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "Kiln can't check this connection right now"
 msgstr ""
 
 #: lib/kiln_cms_web/content_signing_phrases.ex
@@ -17297,6 +17314,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/block_components.ex
 #, elixir-autogen, elixir-format
 msgid "Leave this field empty"
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "Leave this page"
 msgstr ""
 
 #: lib/kiln_cms_web/live/editor_live.ex
@@ -19205,6 +19227,12 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgctxt "role"
 msgid "No access"
+msgstr ""
+
+#: lib/kiln_cms_web/components/role_display.ex
+#, elixir-autogen, elixir-format
+msgctxt "role"
+msgid "No access (%{status})"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor/inspector_settings_component.ex
@@ -24460,6 +24488,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "Reload the page"
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -31013,6 +31046,12 @@ msgstr ""
 msgid "The connection to the page failed."
 msgstr ""
 
+#: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "The console can't connect from this network"
+msgstr ""
+
 #: lib/kiln_cms_web/live/system_live.ex
 #, elixir-autogen, elixir-format
 msgid "The console shares an origin with every organization's site"
@@ -31611,6 +31650,11 @@ msgstr[1] ""
 #: lib/kiln_cms_web/components/backup_components.ex
 #, elixir-autogen, elixir-format
 msgid "The last backup was not copied off-site: %{reasons}"
+msgstr ""
+
+#: lib/kiln_cms_web/live/release_live.ex
+#, elixir-autogen, elixir-format
+msgid "The last rollback did not go through. It changed nothing."
 msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
@@ -33084,6 +33128,11 @@ msgstr ""
 msgid "This account was erased. It holds no tier here and cannot be given one; the row is kept as a record until you remove it."
 msgstr ""
 
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account's membership on this site is in a status this release of Kiln does not know (%{status}), so it reads nothing gated here. The ticked audiences are saved on its membership."
+msgstr ""
+
 #: lib/kiln_cms_web/controllers/api_auth_controller.ex
 #, elixir-autogen, elixir-format
 msgid "This account's password appears in a known data breach. A reset link has been emailed; choose a new password, then sign in again."
@@ -33097,6 +33146,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/accounts_live.ex
 #, elixir-autogen, elixir-format
 msgid "This account's registration on this site was rejected, so it reads nothing gated here. The ticked audiences are saved on its registration and apply if it is approved later."
+msgstr ""
+
+#: lib/kiln_cms_web/live/accounts_live.ex
+#, elixir-autogen, elixir-format
+msgid "This account's role is one this release of Kiln does not know, so it gives no access. Choose a role for it before granting a temporary one."
 msgstr ""
 
 #: lib/kiln_cms_web/live/accounts_live.ex
@@ -33794,6 +33848,11 @@ msgstr ""
 msgid "This member already holds the highest tier on this site."
 msgstr ""
 
+#: lib/kiln_cms_web/live/team_live.ex
+#, elixir-autogen, elixir-format
+msgid "This member's tier is one this release of Kiln does not know, so it gives no access. Choose a tier before granting a temporary one."
+msgstr ""
+
 #: lib/kiln_cms_web/live/settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "This mutes the email for site alerts only; they still appear in your notifications. Platform alerts, and notices that a site's alerts were turned down, are always sent."
@@ -33821,6 +33880,11 @@ msgstr ""
 msgid "This page can reach the console, but its live connection for editing together comes from an address this site's administrators haven't approved, or one Kiln can't check right now. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
 msgstr ""
 
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "This page can't reconnect"
+msgstr ""
+
 #: lib/kiln_cms_web/live/session_policy_live.ex
 #, elixir-autogen, elixir-format
 msgid "This page can't tell which session is yours, so it can't keep you signed in: you are signed out too."
@@ -33834,6 +33898,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/seo_components.ex
 #, elixir-autogen, elixir-format
 msgid "This page is hidden from search engines but a menu links to it. Turn off “Hide from search engines” if that is not intended."
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "This page loaded, but its live connection comes from an address this site's administrators haven't approved. Networks with both IPv4 and IPv6 can use a different address for each. Ask a site administrator to add both to the admin allowlist."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/page_html.ex
@@ -34247,6 +34316,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_settings_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site only"
+msgstr ""
+
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
+#, elixir-autogen, elixir-format
+msgid "This site only allows its console from approved networks, and Kiln couldn't check where this page's live connection comes from. Try again in a minute. If it keeps happening, tell a site administrator."
 msgstr ""
 
 #: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
@@ -35010,6 +35084,7 @@ msgid "Try a wider filter, or clear it to see everything."
 msgstr ""
 
 #: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/controllers/admin_allowlist_html/refused.html.heex
 #: lib/kiln_cms_web/controllers/offline_controller.ex
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
@@ -35338,6 +35413,11 @@ msgstr ""
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "URL slug"
+msgstr ""
+
+#: lib/kiln_cms_web/live/webhook_live.ex
+#, elixir-autogen, elixir-format
+msgid "URL unreadable — it was encrypted under a SECRET_KEY_BASE this server no longer has. Edit the endpoint and enter the URL again."
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/slug.ex
@@ -36768,6 +36848,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_schedule_live.ex
 #, elixir-autogen, elixir-format
 msgid "What to back up"
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "What you typed is still on this page, but can't be saved yet. Keep the page open. It tries again by itself and saves once it is let in."
+msgstr ""
+
+#: lib/kiln_cms_web/components/layouts.ex
+#, elixir-autogen, elixir-format
+msgid "What you typed is still on this page, but can't be saved: its live connection comes from an address this site's administrators haven't approved. Keep the page open. It tries again by itself and saves once it is let in."
 msgstr ""
 
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex

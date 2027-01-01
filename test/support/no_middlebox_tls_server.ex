@@ -12,9 +12,9 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
       :ssl.connect(~c"127.0.0.1", server.port, [cacerts: server.cacerts, ...])
 
   The certificate is for `hostname/0`, signed by a throwaway CA that
-  `start!/1` returns as `cacerts`. `starttls_front!/1` puts an SMTP
-  `STARTTLS` conversation in front of a server, for a client that upgrades a
-  plain connection.
+  `start!/1` returns as `cacerts`. `starttls_front!/1` and `postgres_front!/1`
+  put an SMTP `STARTTLS` conversation or Postgres's TLS request in front of a
+  server, for a client that upgrades a plain connection.
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
@@ -81,10 +81,10 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
     # key behind.
     on_exit(fn -> File.rm_rf!(dir) end)
 
-    port_number = free_port()
-
+    # Port 0: the kernel picks one and `s_server` keeps it, so nothing else can
+    # take it in between (#4077).
     args =
-      ["s_server", "-accept", "127.0.0.1:#{port_number}", "-cert", cert, "-key", key, "-tls1_3"] ++
+      ["s_server", "-accept", "127.0.0.1:0", "-cert", cert, "-key", key, "-tls1_3"] ++
         if(opts[:middlebox], do: [], else: ["-no_middlebox"]) ++
         case opts[:groups] do
           nil -> []
@@ -105,8 +105,7 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
       nil -> :ok
     end
 
-    :ok = await_accept(port, "")
-    %{port: port_number, cacerts: cacerts}
+    %{port: await_accept(port, ""), cacerts: cacerts}
   end
 
   @doc """
@@ -114,7 +113,31 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
   in the clear, then passes every byte to and from the TLS server. Returns
   its port. One connection.
   """
-  def starttls_front!(%{port: backend}) do
+  def starttls_front!(server) do
+    front!(server, fn client ->
+      :ok = :inet.setopts(client, packet: :line)
+      :ok = :gen_tcp.send(client, "220 relay ESMTP\r\n")
+      {:ok, "EHLO " <> _} = :gen_tcp.recv(client, 0, 5_000)
+      :ok = :gen_tcp.send(client, "250-relay\r\n250-STARTTLS\r\n250 SIZE 1000\r\n")
+      {:ok, "STARTTLS\r\n"} = :gen_tcp.recv(client, 0, 5_000)
+      :ok = :gen_tcp.send(client, "220 go ahead\r\n")
+    end)
+  end
+
+  @doc """
+  Puts Postgres's TLS request in front of `server`: it answers `S` (yes) to an
+  `SSLRequest`, then passes every byte to and from the TLS server. Returns its
+  port. One connection.
+  """
+  def postgres_front!(server) do
+    front!(server, fn client ->
+      {:ok, <<8::32, 1234::16, 5679::16>>} = :gen_tcp.recv(client, 8, 5_000)
+      :ok = :gen_tcp.send(client, "S")
+    end)
+  end
+
+  # `speak` holds the conversation in the clear that comes before TLS.
+  defp front!(%{port: backend}, speak) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listen)
 
@@ -122,12 +145,7 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
       {Task,
        fn ->
          {:ok, client} = :gen_tcp.accept(listen)
-         :ok = :inet.setopts(client, packet: :line)
-         :ok = :gen_tcp.send(client, "220 relay ESMTP\r\n")
-         {:ok, "EHLO " <> _} = :gen_tcp.recv(client, 0, 5_000)
-         :ok = :gen_tcp.send(client, "250-relay\r\n250-STARTTLS\r\n250 SIZE 1000\r\n")
-         {:ok, "STARTTLS\r\n"} = :gen_tcp.recv(client, 0, 5_000)
-         :ok = :gen_tcp.send(client, "220 go ahead\r\n")
+         :ok = speak.(client)
 
          {:ok, server} = :gen_tcp.connect(~c"127.0.0.1", backend, [:binary, active: false])
          :ok = :inet.setopts(client, packet: :raw, active: true)
@@ -165,25 +183,23 @@ defmodule KilnCMS.Test.NoMiddleboxTLSServer do
     :ok
   end
 
-  # `s_server` prints ACCEPT once it listens.
+  # `s_server` prints `ACCEPT 127.0.0.1:<port>` once it listens. The line may
+  # arrive in pieces, so a port counts only once its newline is there.
   defp await_accept(port, seen) do
     receive do
       {^port, {:data, data}} ->
         seen = seen <> data
-        if seen =~ "ACCEPT", do: :ok, else: await_accept(port, seen)
+
+        case Regex.run(~r/ACCEPT 127\.0\.0\.1:(\d+)\r?\n/, seen) do
+          [_line, number] -> String.to_integer(number)
+          nil -> await_accept(port, seen)
+        end
 
       {^port, {:exit_status, status}} ->
         raise "openssl s_server exited with #{status}: #{seen}"
     after
       10_000 -> raise "openssl s_server did not start listening: #{seen}"
     end
-  end
-
-  defp free_port do
-    {:ok, listen} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
-    {:ok, port} = :inet.port(listen)
-    :ok = :gen_tcp.close(listen)
-    port
   end
 
   # P-256 signed with SHA-256: pkix_test_data's defaults may pick a curve, or

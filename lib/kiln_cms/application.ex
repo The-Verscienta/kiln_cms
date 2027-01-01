@@ -30,6 +30,7 @@ defmodule KilnCMS.Application do
     # answers those before any action runs (`KilnCMSWeb.Mcp.LiveWrites`).
     _ = KilnCMSWeb.Mcp.LiveWrites.attach()
     warn_if_no_mailer_in_prod()
+    warn_if_mailer_tls_options_incompatible()
     warn_if_public_base_url_local()
     warn_if_secret_key_base_weak()
     warn_if_seo_drafting_egresses()
@@ -383,6 +384,7 @@ defmodule KilnCMS.Application do
       enqueue_stranded_release_item_sweep()
       enqueue_ml_dsa_key_generation()
       enqueue_formatted_values_repair()
+      enqueue_webhook_url_backfill()
       {:ok, pid}
     end
   end
@@ -440,6 +442,15 @@ defmodule KilnCMS.Application do
   defp enqueue_totp_secret_backfill do
     if Application.get_env(:kiln_cms, :totp_secret_backfill_on_boot, true) do
       KilnCMS.Accounts.TotpSecretBackfill.enqueue()
+    end
+  end
+
+  # Webhook URLs still stored in plaintext are cleared, and full ones in the
+  # delivery log masked (#2794): see `KilnCMS.Webhooks.UrlBackfill`. Off in
+  # `:test` and `:e2e` for the committed-`oban_jobs` reason above.
+  defp enqueue_webhook_url_backfill do
+    if Application.get_env(:kiln_cms, :webhook_url_backfill_on_boot, true) do
+      KilnCMS.Webhooks.UrlBackfill.enqueue()
     end
   end
 
@@ -942,6 +953,18 @@ defmodule KilnCMS.Application do
           "email — confirmations, password resets, notifications — will be queued " <>
           "but never delivered. Set MAIL_MODE=smtp (with SMTP_HOST) or MAIL_MODE=direct."
       )
+    end
+  end
+
+  # Mailer TLS options Erlang refuses before it connects (#4074): a TLS 1.2
+  # override in `config/project.exs` merged with the middlebox flag Kiln sets.
+  # Every send then fails as `tls_failed`, which names neither. Not only in
+  # :prod: the combination is broken in any environment that sends over SMTP.
+  # A warning, not a repair: Kiln doesn't guess which option was meant. See
+  # KilnCMS.Config.MailerTLS.
+  defp warn_if_mailer_tls_options_incompatible do
+    if message = KilnCMS.Config.MailerTLS.boot_warning() do
+      KilnCMS.Config.Report.warn("mailer_tls_options", message)
     end
   end
 
