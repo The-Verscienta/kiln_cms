@@ -33,6 +33,36 @@ msgstr "%{day}: una pausa necesita un inicio y un final"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
+msgid "%{day}: a day that is closed cannot have times"
+msgstr "%{day}: un día cerrado no puede tener horas"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: breaks must not overlap or follow on from each other"
+msgstr "%{day}: las pausas no pueden solaparse ni ir una justo detrás de otra"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: closed must be true or false"
+msgstr "%{day}: closed debe ser true o false"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: is in the special dates twice"
+msgstr "%{day}: aparece dos veces en las fechas especiales"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"
+msgstr "%{day}: solo puede tener date, closed, opens, closes, hasta tres pausas (de break_from a break_3_to) y note"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: needs an opening and a closing time, or to be closed all day"
+msgstr "%{day}: necesita una hora de apertura y una de cierre, o estar cerrado todo el día"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
 msgid "%{day}: needs both an opening and a closing time"
 msgstr "%{day}: necesita una hora de apertura y una de cierre"
 
@@ -647,6 +677,11 @@ msgstr "tiene más de %{max} valores"
 msgid "has terms that are not allowed options: %{terms}"
 msgstr "tiene términos que no son opciones permitidas: %{terms}"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "has too many special dates (at most %{max})"
+msgstr "tiene demasiadas fechas especiales (%{max} como máximo)"
+
 #: lib/kiln_cms/cms/changes/apply_custom_fields.ex
 #, elixir-autogen, elixir-format
 msgid "holds a JSON-encoded list — send the items as a list instead"
@@ -846,8 +881,8 @@ msgstr "solo puede tener country, address_line1, address_line2, locality, admini
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "may only have opens, closes, break_from and break_to for each day (mon_opens to sun_break_to), by_appointment and note"
-msgstr "solo puede tener opens, closes, break_from y break_to para cada día (de mon_opens a sun_break_to), by_appointment y note"
+msgid "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note and special"
+msgstr "solo puede tener opens, closes y hasta tres pausas (break_from, break_to, de break_2_from a break_3_to) para cada día (de mon_opens a sun_break_3_to), by_appointment, note y special"
 
 #: lib/kiln_cms/cms/field_types/link.ex
 #, elixir-autogen, elixir-format
@@ -1335,6 +1370,16 @@ msgstr[1] "debe tener como máximo %{count} elementos"
 #, elixir-autogen, elixir-format
 msgid "skipped dates must look like 2026-04-07"
 msgstr "las fechas omitidas deben tener la forma 2026-04-07"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "special date %{position}: needs a date such as 2026-12-25"
+msgstr "fecha especial %{position}: necesita una fecha como 2026-12-25"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "special dates must be a list"
+msgstr "las fechas especiales deben ser una lista"
 
 #: lib/kiln_cms/cms/field_types/datetime_range.ex
 #, elixir-autogen, elixir-format

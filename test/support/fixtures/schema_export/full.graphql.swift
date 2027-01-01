@@ -1111,6 +1111,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
     public struct Opening: Codable, Hashable, Sendable {
         public let byAppointment: Bool?
         /// Local time, HH:MM on a 24-hour clock.
+        public let friBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let friBreak3To: String?
+        /// Local time, HH:MM on a 24-hour clock.
         public let friBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let friBreakTo: String?
@@ -1118,6 +1126,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         public let friCloses: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let friOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let monBreak3To: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let monBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
@@ -1128,6 +1144,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         public let monOpens: String?
         public let note: String?
         /// Local time, HH:MM on a 24-hour clock.
+        public let satBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let satBreak3To: String?
+        /// Local time, HH:MM on a 24-hour clock.
         public let satBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let satBreakTo: String?
@@ -1135,6 +1159,16 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         public let satCloses: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let satOpens: String?
+        /// Dates with hours of their own, in date order, each date once. They replace the weekday's hours.
+        public let special: [SpecialItem]?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let sunBreak3To: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let sunBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
@@ -1144,6 +1178,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         /// Local time, HH:MM on a 24-hour clock.
         public let sunOpens: String?
         /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let thuBreak3To: String?
+        /// Local time, HH:MM on a 24-hour clock.
         public let thuBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let thuBreakTo: String?
@@ -1151,6 +1193,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         public let thuCloses: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let thuOpens: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let tueBreak3To: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let tueBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
@@ -1160,6 +1210,14 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         /// Local time, HH:MM on a 24-hour clock.
         public let tueOpens: String?
         /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreak2From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreak2To: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreak3From: String?
+        /// Local time, HH:MM on a 24-hour clock.
+        public let wedBreak3To: String?
+        /// Local time, HH:MM on a 24-hour clock.
         public let wedBreakFrom: String?
         /// Local time, HH:MM on a 24-hour clock.
         public let wedBreakTo: String?
@@ -1168,33 +1226,62 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
         /// Local time, HH:MM on a 24-hour clock.
         public let wedOpens: String?
 
-        public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+        public init(byAppointment: Bool? = nil, friBreak2From: String? = nil, friBreak2To: String? = nil, friBreak3From: String? = nil, friBreak3To: String? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreak2From: String? = nil, monBreak2To: String? = nil, monBreak3From: String? = nil, monBreak3To: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreak2From: String? = nil, satBreak2To: String? = nil, satBreak3From: String? = nil, satBreak3To: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, special: [SpecialItem]? = nil, sunBreak2From: String? = nil, sunBreak2To: String? = nil, sunBreak3From: String? = nil, sunBreak3To: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreak2From: String? = nil, thuBreak2To: String? = nil, thuBreak3From: String? = nil, thuBreak3To: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreak2From: String? = nil, tueBreak2To: String? = nil, tueBreak3From: String? = nil, tueBreak3To: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreak2From: String? = nil, wedBreak2To: String? = nil, wedBreak3From: String? = nil, wedBreak3To: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
             self.byAppointment = byAppointment
+            self.friBreak2From = friBreak2From
+            self.friBreak2To = friBreak2To
+            self.friBreak3From = friBreak3From
+            self.friBreak3To = friBreak3To
             self.friBreakFrom = friBreakFrom
             self.friBreakTo = friBreakTo
             self.friCloses = friCloses
             self.friOpens = friOpens
+            self.monBreak2From = monBreak2From
+            self.monBreak2To = monBreak2To
+            self.monBreak3From = monBreak3From
+            self.monBreak3To = monBreak3To
             self.monBreakFrom = monBreakFrom
             self.monBreakTo = monBreakTo
             self.monCloses = monCloses
             self.monOpens = monOpens
             self.note = note
+            self.satBreak2From = satBreak2From
+            self.satBreak2To = satBreak2To
+            self.satBreak3From = satBreak3From
+            self.satBreak3To = satBreak3To
             self.satBreakFrom = satBreakFrom
             self.satBreakTo = satBreakTo
             self.satCloses = satCloses
             self.satOpens = satOpens
+            self.special = special
+            self.sunBreak2From = sunBreak2From
+            self.sunBreak2To = sunBreak2To
+            self.sunBreak3From = sunBreak3From
+            self.sunBreak3To = sunBreak3To
             self.sunBreakFrom = sunBreakFrom
             self.sunBreakTo = sunBreakTo
             self.sunCloses = sunCloses
             self.sunOpens = sunOpens
+            self.thuBreak2From = thuBreak2From
+            self.thuBreak2To = thuBreak2To
+            self.thuBreak3From = thuBreak3From
+            self.thuBreak3To = thuBreak3To
             self.thuBreakFrom = thuBreakFrom
             self.thuBreakTo = thuBreakTo
             self.thuCloses = thuCloses
             self.thuOpens = thuOpens
+            self.tueBreak2From = tueBreak2From
+            self.tueBreak2To = tueBreak2To
+            self.tueBreak3From = tueBreak3From
+            self.tueBreak3To = tueBreak3To
             self.tueBreakFrom = tueBreakFrom
             self.tueBreakTo = tueBreakTo
             self.tueCloses = tueCloses
             self.tueOpens = tueOpens
+            self.wedBreak2From = wedBreak2From
+            self.wedBreak2To = wedBreak2To
+            self.wedBreak3From = wedBreak3From
+            self.wedBreak3To = wedBreak3To
             self.wedBreakFrom = wedBreakFrom
             self.wedBreakTo = wedBreakTo
             self.wedCloses = wedCloses
@@ -1203,35 +1290,115 @@ public struct FlexPostSectionsHeroCols2: Codable, Hashable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case byAppointment = "by_appointment"
+            case friBreak2From = "fri_break_2_from"
+            case friBreak2To = "fri_break_2_to"
+            case friBreak3From = "fri_break_3_from"
+            case friBreak3To = "fri_break_3_to"
             case friBreakFrom = "fri_break_from"
             case friBreakTo = "fri_break_to"
             case friCloses = "fri_closes"
             case friOpens = "fri_opens"
+            case monBreak2From = "mon_break_2_from"
+            case monBreak2To = "mon_break_2_to"
+            case monBreak3From = "mon_break_3_from"
+            case monBreak3To = "mon_break_3_to"
             case monBreakFrom = "mon_break_from"
             case monBreakTo = "mon_break_to"
             case monCloses = "mon_closes"
             case monOpens = "mon_opens"
             case note
+            case satBreak2From = "sat_break_2_from"
+            case satBreak2To = "sat_break_2_to"
+            case satBreak3From = "sat_break_3_from"
+            case satBreak3To = "sat_break_3_to"
             case satBreakFrom = "sat_break_from"
             case satBreakTo = "sat_break_to"
             case satCloses = "sat_closes"
             case satOpens = "sat_opens"
+            case special
+            case sunBreak2From = "sun_break_2_from"
+            case sunBreak2To = "sun_break_2_to"
+            case sunBreak3From = "sun_break_3_from"
+            case sunBreak3To = "sun_break_3_to"
             case sunBreakFrom = "sun_break_from"
             case sunBreakTo = "sun_break_to"
             case sunCloses = "sun_closes"
             case sunOpens = "sun_opens"
+            case thuBreak2From = "thu_break_2_from"
+            case thuBreak2To = "thu_break_2_to"
+            case thuBreak3From = "thu_break_3_from"
+            case thuBreak3To = "thu_break_3_to"
             case thuBreakFrom = "thu_break_from"
             case thuBreakTo = "thu_break_to"
             case thuCloses = "thu_closes"
             case thuOpens = "thu_opens"
+            case tueBreak2From = "tue_break_2_from"
+            case tueBreak2To = "tue_break_2_to"
+            case tueBreak3From = "tue_break_3_from"
+            case tueBreak3To = "tue_break_3_to"
             case tueBreakFrom = "tue_break_from"
             case tueBreakTo = "tue_break_to"
             case tueCloses = "tue_closes"
             case tueOpens = "tue_opens"
+            case wedBreak2From = "wed_break_2_from"
+            case wedBreak2To = "wed_break_2_to"
+            case wedBreak3From = "wed_break_3_from"
+            case wedBreak3To = "wed_break_3_to"
             case wedBreakFrom = "wed_break_from"
             case wedBreakTo = "wed_break_to"
             case wedCloses = "wed_closes"
             case wedOpens = "wed_opens"
+        }
+
+        public struct SpecialItem: Codable, Hashable, Sendable {
+            /// Local time, HH:MM on a 24-hour clock.
+            public let break2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let break2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let break3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let break3To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let breakFrom: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let breakTo: String?
+            /// Closed all day.
+            public let closed: Bool?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let closes: String?
+            public let date: String
+            public let note: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let opens: String?
+
+            public init(break2From: String? = nil, break2To: String? = nil, break3From: String? = nil, break3To: String? = nil, breakFrom: String? = nil, breakTo: String? = nil, closed: Bool? = nil, closes: String? = nil, date: String, note: String? = nil, opens: String? = nil) {
+                self.break2From = break2From
+                self.break2To = break2To
+                self.break3From = break3From
+                self.break3To = break3To
+                self.breakFrom = breakFrom
+                self.breakTo = breakTo
+                self.closed = closed
+                self.closes = closes
+                self.date = date
+                self.note = note
+                self.opens = opens
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case break2From = "break_2_from"
+                case break2To = "break_2_to"
+                case break3From = "break_3_from"
+                case break3To = "break_3_to"
+                case breakFrom = "break_from"
+                case breakTo = "break_to"
+                case closed
+                case closes
+                case date
+                case note
+                case opens
+            }
         }
     }
 }
@@ -1628,6 +1795,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
         public struct Hours: Codable, Hashable, Sendable {
             public let byAppointment: Bool?
             /// Local time, HH:MM on a 24-hour clock.
+            public let friBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let friBreak3To: String?
+            /// Local time, HH:MM on a 24-hour clock.
             public let friBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let friBreakTo: String?
@@ -1635,6 +1810,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             public let friCloses: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let friOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let monBreak3To: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let monBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
@@ -1645,6 +1828,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             public let monOpens: String?
             public let note: String?
             /// Local time, HH:MM on a 24-hour clock.
+            public let satBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let satBreak3To: String?
+            /// Local time, HH:MM on a 24-hour clock.
             public let satBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let satBreakTo: String?
@@ -1652,6 +1843,16 @@ public struct PostDocument: Codable, Hashable, Sendable {
             public let satCloses: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let satOpens: String?
+            /// Dates with hours of their own, in date order, each date once. They replace the weekday's hours.
+            public let special: [SpecialItem]?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let sunBreak3To: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let sunBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
@@ -1661,6 +1862,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             /// Local time, HH:MM on a 24-hour clock.
             public let sunOpens: String?
             /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let thuBreak3To: String?
+            /// Local time, HH:MM on a 24-hour clock.
             public let thuBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let thuBreakTo: String?
@@ -1668,6 +1877,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             public let thuCloses: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let thuOpens: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let tueBreak3To: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let tueBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
@@ -1677,6 +1894,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             /// Local time, HH:MM on a 24-hour clock.
             public let tueOpens: String?
             /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreak2From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreak2To: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreak3From: String?
+            /// Local time, HH:MM on a 24-hour clock.
+            public let wedBreak3To: String?
+            /// Local time, HH:MM on a 24-hour clock.
             public let wedBreakFrom: String?
             /// Local time, HH:MM on a 24-hour clock.
             public let wedBreakTo: String?
@@ -1685,33 +1910,62 @@ public struct PostDocument: Codable, Hashable, Sendable {
             /// Local time, HH:MM on a 24-hour clock.
             public let wedOpens: String?
 
-            public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+            public init(byAppointment: Bool? = nil, friBreak2From: String? = nil, friBreak2To: String? = nil, friBreak3From: String? = nil, friBreak3To: String? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreak2From: String? = nil, monBreak2To: String? = nil, monBreak3From: String? = nil, monBreak3To: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreak2From: String? = nil, satBreak2To: String? = nil, satBreak3From: String? = nil, satBreak3To: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, special: [SpecialItem]? = nil, sunBreak2From: String? = nil, sunBreak2To: String? = nil, sunBreak3From: String? = nil, sunBreak3To: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreak2From: String? = nil, thuBreak2To: String? = nil, thuBreak3From: String? = nil, thuBreak3To: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreak2From: String? = nil, tueBreak2To: String? = nil, tueBreak3From: String? = nil, tueBreak3To: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreak2From: String? = nil, wedBreak2To: String? = nil, wedBreak3From: String? = nil, wedBreak3To: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
                 self.byAppointment = byAppointment
+                self.friBreak2From = friBreak2From
+                self.friBreak2To = friBreak2To
+                self.friBreak3From = friBreak3From
+                self.friBreak3To = friBreak3To
                 self.friBreakFrom = friBreakFrom
                 self.friBreakTo = friBreakTo
                 self.friCloses = friCloses
                 self.friOpens = friOpens
+                self.monBreak2From = monBreak2From
+                self.monBreak2To = monBreak2To
+                self.monBreak3From = monBreak3From
+                self.monBreak3To = monBreak3To
                 self.monBreakFrom = monBreakFrom
                 self.monBreakTo = monBreakTo
                 self.monCloses = monCloses
                 self.monOpens = monOpens
                 self.note = note
+                self.satBreak2From = satBreak2From
+                self.satBreak2To = satBreak2To
+                self.satBreak3From = satBreak3From
+                self.satBreak3To = satBreak3To
                 self.satBreakFrom = satBreakFrom
                 self.satBreakTo = satBreakTo
                 self.satCloses = satCloses
                 self.satOpens = satOpens
+                self.special = special
+                self.sunBreak2From = sunBreak2From
+                self.sunBreak2To = sunBreak2To
+                self.sunBreak3From = sunBreak3From
+                self.sunBreak3To = sunBreak3To
                 self.sunBreakFrom = sunBreakFrom
                 self.sunBreakTo = sunBreakTo
                 self.sunCloses = sunCloses
                 self.sunOpens = sunOpens
+                self.thuBreak2From = thuBreak2From
+                self.thuBreak2To = thuBreak2To
+                self.thuBreak3From = thuBreak3From
+                self.thuBreak3To = thuBreak3To
                 self.thuBreakFrom = thuBreakFrom
                 self.thuBreakTo = thuBreakTo
                 self.thuCloses = thuCloses
                 self.thuOpens = thuOpens
+                self.tueBreak2From = tueBreak2From
+                self.tueBreak2To = tueBreak2To
+                self.tueBreak3From = tueBreak3From
+                self.tueBreak3To = tueBreak3To
                 self.tueBreakFrom = tueBreakFrom
                 self.tueBreakTo = tueBreakTo
                 self.tueCloses = tueCloses
                 self.tueOpens = tueOpens
+                self.wedBreak2From = wedBreak2From
+                self.wedBreak2To = wedBreak2To
+                self.wedBreak3From = wedBreak3From
+                self.wedBreak3To = wedBreak3To
                 self.wedBreakFrom = wedBreakFrom
                 self.wedBreakTo = wedBreakTo
                 self.wedCloses = wedCloses
@@ -1720,35 +1974,115 @@ public struct PostDocument: Codable, Hashable, Sendable {
 
             enum CodingKeys: String, CodingKey {
                 case byAppointment = "by_appointment"
+                case friBreak2From = "fri_break_2_from"
+                case friBreak2To = "fri_break_2_to"
+                case friBreak3From = "fri_break_3_from"
+                case friBreak3To = "fri_break_3_to"
                 case friBreakFrom = "fri_break_from"
                 case friBreakTo = "fri_break_to"
                 case friCloses = "fri_closes"
                 case friOpens = "fri_opens"
+                case monBreak2From = "mon_break_2_from"
+                case monBreak2To = "mon_break_2_to"
+                case monBreak3From = "mon_break_3_from"
+                case monBreak3To = "mon_break_3_to"
                 case monBreakFrom = "mon_break_from"
                 case monBreakTo = "mon_break_to"
                 case monCloses = "mon_closes"
                 case monOpens = "mon_opens"
                 case note
+                case satBreak2From = "sat_break_2_from"
+                case satBreak2To = "sat_break_2_to"
+                case satBreak3From = "sat_break_3_from"
+                case satBreak3To = "sat_break_3_to"
                 case satBreakFrom = "sat_break_from"
                 case satBreakTo = "sat_break_to"
                 case satCloses = "sat_closes"
                 case satOpens = "sat_opens"
+                case special
+                case sunBreak2From = "sun_break_2_from"
+                case sunBreak2To = "sun_break_2_to"
+                case sunBreak3From = "sun_break_3_from"
+                case sunBreak3To = "sun_break_3_to"
                 case sunBreakFrom = "sun_break_from"
                 case sunBreakTo = "sun_break_to"
                 case sunCloses = "sun_closes"
                 case sunOpens = "sun_opens"
+                case thuBreak2From = "thu_break_2_from"
+                case thuBreak2To = "thu_break_2_to"
+                case thuBreak3From = "thu_break_3_from"
+                case thuBreak3To = "thu_break_3_to"
                 case thuBreakFrom = "thu_break_from"
                 case thuBreakTo = "thu_break_to"
                 case thuCloses = "thu_closes"
                 case thuOpens = "thu_opens"
+                case tueBreak2From = "tue_break_2_from"
+                case tueBreak2To = "tue_break_2_to"
+                case tueBreak3From = "tue_break_3_from"
+                case tueBreak3To = "tue_break_3_to"
                 case tueBreakFrom = "tue_break_from"
                 case tueBreakTo = "tue_break_to"
                 case tueCloses = "tue_closes"
                 case tueOpens = "tue_opens"
+                case wedBreak2From = "wed_break_2_from"
+                case wedBreak2To = "wed_break_2_to"
+                case wedBreak3From = "wed_break_3_from"
+                case wedBreak3To = "wed_break_3_to"
                 case wedBreakFrom = "wed_break_from"
                 case wedBreakTo = "wed_break_to"
                 case wedCloses = "wed_closes"
                 case wedOpens = "wed_opens"
+            }
+
+            public struct SpecialItem: Codable, Hashable, Sendable {
+                /// Local time, HH:MM on a 24-hour clock.
+                public let break2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let break2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let break3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let break3To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let breakFrom: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let breakTo: String?
+                /// Closed all day.
+                public let closed: Bool?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let closes: String?
+                public let date: String
+                public let note: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let opens: String?
+
+                public init(break2From: String? = nil, break2To: String? = nil, break3From: String? = nil, break3To: String? = nil, breakFrom: String? = nil, breakTo: String? = nil, closed: Bool? = nil, closes: String? = nil, date: String, note: String? = nil, opens: String? = nil) {
+                    self.break2From = break2From
+                    self.break2To = break2To
+                    self.break3From = break3From
+                    self.break3To = break3To
+                    self.breakFrom = breakFrom
+                    self.breakTo = breakTo
+                    self.closed = closed
+                    self.closes = closes
+                    self.date = date
+                    self.note = note
+                    self.opens = opens
+                }
+
+                enum CodingKeys: String, CodingKey {
+                    case break2From = "break_2_from"
+                    case break2To = "break_2_to"
+                    case break3From = "break_3_from"
+                    case break3To = "break_3_to"
+                    case breakFrom = "break_from"
+                    case breakTo = "break_to"
+                    case closed
+                    case closes
+                    case date
+                    case note
+                    case opens
+                }
             }
         }
 
@@ -1797,6 +2131,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
             public struct HoursValue: Codable, Hashable, Sendable {
                 public let byAppointment: Bool?
                 /// Local time, HH:MM on a 24-hour clock.
+                public let friBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let friBreak3To: String?
+                /// Local time, HH:MM on a 24-hour clock.
                 public let friBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let friBreakTo: String?
@@ -1804,6 +2146,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 public let friCloses: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let friOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let monBreak3To: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let monBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
@@ -1814,6 +2164,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 public let monOpens: String?
                 public let note: String?
                 /// Local time, HH:MM on a 24-hour clock.
+                public let satBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let satBreak3To: String?
+                /// Local time, HH:MM on a 24-hour clock.
                 public let satBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let satBreakTo: String?
@@ -1821,6 +2179,16 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 public let satCloses: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let satOpens: String?
+                /// Dates with hours of their own, in date order, each date once. They replace the weekday's hours.
+                public let special: [SpecialItem]?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let sunBreak3To: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let sunBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
@@ -1830,6 +2198,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 /// Local time, HH:MM on a 24-hour clock.
                 public let sunOpens: String?
                 /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let thuBreak3To: String?
+                /// Local time, HH:MM on a 24-hour clock.
                 public let thuBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let thuBreakTo: String?
@@ -1837,6 +2213,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 public let thuCloses: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let thuOpens: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let tueBreak3To: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let tueBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
@@ -1846,6 +2230,14 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 /// Local time, HH:MM on a 24-hour clock.
                 public let tueOpens: String?
                 /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreak2From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreak2To: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreak3From: String?
+                /// Local time, HH:MM on a 24-hour clock.
+                public let wedBreak3To: String?
+                /// Local time, HH:MM on a 24-hour clock.
                 public let wedBreakFrom: String?
                 /// Local time, HH:MM on a 24-hour clock.
                 public let wedBreakTo: String?
@@ -1854,33 +2246,62 @@ public struct PostDocument: Codable, Hashable, Sendable {
                 /// Local time, HH:MM on a 24-hour clock.
                 public let wedOpens: String?
 
-                public init(byAppointment: Bool? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
+                public init(byAppointment: Bool? = nil, friBreak2From: String? = nil, friBreak2To: String? = nil, friBreak3From: String? = nil, friBreak3To: String? = nil, friBreakFrom: String? = nil, friBreakTo: String? = nil, friCloses: String? = nil, friOpens: String? = nil, monBreak2From: String? = nil, monBreak2To: String? = nil, monBreak3From: String? = nil, monBreak3To: String? = nil, monBreakFrom: String? = nil, monBreakTo: String? = nil, monCloses: String? = nil, monOpens: String? = nil, note: String? = nil, satBreak2From: String? = nil, satBreak2To: String? = nil, satBreak3From: String? = nil, satBreak3To: String? = nil, satBreakFrom: String? = nil, satBreakTo: String? = nil, satCloses: String? = nil, satOpens: String? = nil, special: [SpecialItem]? = nil, sunBreak2From: String? = nil, sunBreak2To: String? = nil, sunBreak3From: String? = nil, sunBreak3To: String? = nil, sunBreakFrom: String? = nil, sunBreakTo: String? = nil, sunCloses: String? = nil, sunOpens: String? = nil, thuBreak2From: String? = nil, thuBreak2To: String? = nil, thuBreak3From: String? = nil, thuBreak3To: String? = nil, thuBreakFrom: String? = nil, thuBreakTo: String? = nil, thuCloses: String? = nil, thuOpens: String? = nil, tueBreak2From: String? = nil, tueBreak2To: String? = nil, tueBreak3From: String? = nil, tueBreak3To: String? = nil, tueBreakFrom: String? = nil, tueBreakTo: String? = nil, tueCloses: String? = nil, tueOpens: String? = nil, wedBreak2From: String? = nil, wedBreak2To: String? = nil, wedBreak3From: String? = nil, wedBreak3To: String? = nil, wedBreakFrom: String? = nil, wedBreakTo: String? = nil, wedCloses: String? = nil, wedOpens: String? = nil) {
                     self.byAppointment = byAppointment
+                    self.friBreak2From = friBreak2From
+                    self.friBreak2To = friBreak2To
+                    self.friBreak3From = friBreak3From
+                    self.friBreak3To = friBreak3To
                     self.friBreakFrom = friBreakFrom
                     self.friBreakTo = friBreakTo
                     self.friCloses = friCloses
                     self.friOpens = friOpens
+                    self.monBreak2From = monBreak2From
+                    self.monBreak2To = monBreak2To
+                    self.monBreak3From = monBreak3From
+                    self.monBreak3To = monBreak3To
                     self.monBreakFrom = monBreakFrom
                     self.monBreakTo = monBreakTo
                     self.monCloses = monCloses
                     self.monOpens = monOpens
                     self.note = note
+                    self.satBreak2From = satBreak2From
+                    self.satBreak2To = satBreak2To
+                    self.satBreak3From = satBreak3From
+                    self.satBreak3To = satBreak3To
                     self.satBreakFrom = satBreakFrom
                     self.satBreakTo = satBreakTo
                     self.satCloses = satCloses
                     self.satOpens = satOpens
+                    self.special = special
+                    self.sunBreak2From = sunBreak2From
+                    self.sunBreak2To = sunBreak2To
+                    self.sunBreak3From = sunBreak3From
+                    self.sunBreak3To = sunBreak3To
                     self.sunBreakFrom = sunBreakFrom
                     self.sunBreakTo = sunBreakTo
                     self.sunCloses = sunCloses
                     self.sunOpens = sunOpens
+                    self.thuBreak2From = thuBreak2From
+                    self.thuBreak2To = thuBreak2To
+                    self.thuBreak3From = thuBreak3From
+                    self.thuBreak3To = thuBreak3To
                     self.thuBreakFrom = thuBreakFrom
                     self.thuBreakTo = thuBreakTo
                     self.thuCloses = thuCloses
                     self.thuOpens = thuOpens
+                    self.tueBreak2From = tueBreak2From
+                    self.tueBreak2To = tueBreak2To
+                    self.tueBreak3From = tueBreak3From
+                    self.tueBreak3To = tueBreak3To
                     self.tueBreakFrom = tueBreakFrom
                     self.tueBreakTo = tueBreakTo
                     self.tueCloses = tueCloses
                     self.tueOpens = tueOpens
+                    self.wedBreak2From = wedBreak2From
+                    self.wedBreak2To = wedBreak2To
+                    self.wedBreak3From = wedBreak3From
+                    self.wedBreak3To = wedBreak3To
                     self.wedBreakFrom = wedBreakFrom
                     self.wedBreakTo = wedBreakTo
                     self.wedCloses = wedCloses
@@ -1889,35 +2310,115 @@ public struct PostDocument: Codable, Hashable, Sendable {
 
                 enum CodingKeys: String, CodingKey {
                     case byAppointment = "by_appointment"
+                    case friBreak2From = "fri_break_2_from"
+                    case friBreak2To = "fri_break_2_to"
+                    case friBreak3From = "fri_break_3_from"
+                    case friBreak3To = "fri_break_3_to"
                     case friBreakFrom = "fri_break_from"
                     case friBreakTo = "fri_break_to"
                     case friCloses = "fri_closes"
                     case friOpens = "fri_opens"
+                    case monBreak2From = "mon_break_2_from"
+                    case monBreak2To = "mon_break_2_to"
+                    case monBreak3From = "mon_break_3_from"
+                    case monBreak3To = "mon_break_3_to"
                     case monBreakFrom = "mon_break_from"
                     case monBreakTo = "mon_break_to"
                     case monCloses = "mon_closes"
                     case monOpens = "mon_opens"
                     case note
+                    case satBreak2From = "sat_break_2_from"
+                    case satBreak2To = "sat_break_2_to"
+                    case satBreak3From = "sat_break_3_from"
+                    case satBreak3To = "sat_break_3_to"
                     case satBreakFrom = "sat_break_from"
                     case satBreakTo = "sat_break_to"
                     case satCloses = "sat_closes"
                     case satOpens = "sat_opens"
+                    case special
+                    case sunBreak2From = "sun_break_2_from"
+                    case sunBreak2To = "sun_break_2_to"
+                    case sunBreak3From = "sun_break_3_from"
+                    case sunBreak3To = "sun_break_3_to"
                     case sunBreakFrom = "sun_break_from"
                     case sunBreakTo = "sun_break_to"
                     case sunCloses = "sun_closes"
                     case sunOpens = "sun_opens"
+                    case thuBreak2From = "thu_break_2_from"
+                    case thuBreak2To = "thu_break_2_to"
+                    case thuBreak3From = "thu_break_3_from"
+                    case thuBreak3To = "thu_break_3_to"
                     case thuBreakFrom = "thu_break_from"
                     case thuBreakTo = "thu_break_to"
                     case thuCloses = "thu_closes"
                     case thuOpens = "thu_opens"
+                    case tueBreak2From = "tue_break_2_from"
+                    case tueBreak2To = "tue_break_2_to"
+                    case tueBreak3From = "tue_break_3_from"
+                    case tueBreak3To = "tue_break_3_to"
                     case tueBreakFrom = "tue_break_from"
                     case tueBreakTo = "tue_break_to"
                     case tueCloses = "tue_closes"
                     case tueOpens = "tue_opens"
+                    case wedBreak2From = "wed_break_2_from"
+                    case wedBreak2To = "wed_break_2_to"
+                    case wedBreak3From = "wed_break_3_from"
+                    case wedBreak3To = "wed_break_3_to"
                     case wedBreakFrom = "wed_break_from"
                     case wedBreakTo = "wed_break_to"
                     case wedCloses = "wed_closes"
                     case wedOpens = "wed_opens"
+                }
+
+                public struct SpecialItem: Codable, Hashable, Sendable {
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let break2From: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let break2To: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let break3From: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let break3To: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let breakFrom: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let breakTo: String?
+                    /// Closed all day.
+                    public let closed: Bool?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let closes: String?
+                    public let date: String
+                    public let note: String?
+                    /// Local time, HH:MM on a 24-hour clock.
+                    public let opens: String?
+
+                    public init(break2From: String? = nil, break2To: String? = nil, break3From: String? = nil, break3To: String? = nil, breakFrom: String? = nil, breakTo: String? = nil, closed: Bool? = nil, closes: String? = nil, date: String, note: String? = nil, opens: String? = nil) {
+                        self.break2From = break2From
+                        self.break2To = break2To
+                        self.break3From = break3From
+                        self.break3To = break3To
+                        self.breakFrom = breakFrom
+                        self.breakTo = breakTo
+                        self.closed = closed
+                        self.closes = closes
+                        self.date = date
+                        self.note = note
+                        self.opens = opens
+                    }
+
+                    enum CodingKeys: String, CodingKey {
+                        case break2From = "break_2_from"
+                        case break2To = "break_2_to"
+                        case break3From = "break_3_from"
+                        case break3To = "break_3_to"
+                        case breakFrom = "break_from"
+                        case breakTo = "break_to"
+                        case closed
+                        case closes
+                        case date
+                        case note
+                        case opens
+                    }
                 }
             }
 

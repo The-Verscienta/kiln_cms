@@ -1455,6 +1455,26 @@
                 "by_appointment": {
                   "type": "boolean"
                 },
+                "fri_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "fri_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "fri_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "fri_break_3_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
                 "fri_break_from": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1471,6 +1491,26 @@
                   "type": "string"
                 },
                 "fri_opens": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "mon_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "mon_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "mon_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "mon_break_3_to": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                   "type": "string"
@@ -1500,6 +1540,26 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "sat_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sat_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sat_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sat_break_3_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
                 "sat_break_from": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1516,6 +1576,96 @@
                   "type": "string"
                 },
                 "sat_opens": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "special": {
+                  "description": "Dates with hours of their own, in date order, each date once. They replace the weekday's hours.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "Either closed is true and there are no times, or opens and closes are set.",
+                    "properties": {
+                      "break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "break_3_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "break_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "break_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "closed": {
+                        "description": "Closed all day.",
+                        "type": "boolean"
+                      },
+                      "closes": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "date": {
+                        "format": "date",
+                        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                        "type": "string"
+                      },
+                      "note": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "opens": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "date"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 60,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "sun_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sun_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sun_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "sun_break_3_to": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                   "type": "string"
@@ -1540,6 +1690,26 @@
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                   "type": "string"
                 },
+                "thu_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "thu_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "thu_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "thu_break_3_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
                 "thu_break_from": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1560,6 +1730,26 @@
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                   "type": "string"
                 },
+                "tue_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "tue_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "tue_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "tue_break_3_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
                 "tue_break_from": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1576,6 +1766,26 @@
                   "type": "string"
                 },
                 "tue_opens": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "wed_break_2_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "wed_break_2_to": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "wed_break_3_from": {
+                  "description": "Local time, HH:MM on a 24-hour clock.",
+                  "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                "wed_break_3_to": {
                   "description": "Local time, HH:MM on a 24-hour clock.",
                   "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                   "type": "string"
@@ -1667,6 +1877,26 @@
                       "by_appointment": {
                         "type": "boolean"
                       },
+                      "fri_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "fri_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "fri_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "fri_break_3_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
                       "fri_break_from": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1683,6 +1913,26 @@
                         "type": "string"
                       },
                       "fri_opens": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "mon_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "mon_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "mon_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "mon_break_3_to": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                         "type": "string"
@@ -1712,6 +1962,26 @@
                         "minLength": 1,
                         "type": "string"
                       },
+                      "sat_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sat_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sat_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sat_break_3_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
                       "sat_break_from": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1728,6 +1998,96 @@
                         "type": "string"
                       },
                       "sat_opens": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "special": {
+                        "description": "Dates with hours of their own, in date order, each date once. They replace the weekday's hours.",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "Either closed is true and there are no times, or opens and closes are set.",
+                          "properties": {
+                            "break_2_from": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "break_2_to": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "break_3_from": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "break_3_to": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "break_from": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "break_to": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "closed": {
+                              "description": "Closed all day.",
+                              "type": "boolean"
+                            },
+                            "closes": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            },
+                            "date": {
+                              "format": "date",
+                              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                              "type": "string"
+                            },
+                            "note": {
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "opens": {
+                              "description": "Local time, HH:MM on a 24-hour clock.",
+                              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "date"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 60,
+                        "minItems": 1,
+                        "type": "array"
+                      },
+                      "sun_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sun_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sun_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "sun_break_3_to": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                         "type": "string"
@@ -1752,6 +2112,26 @@
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                         "type": "string"
                       },
+                      "thu_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "thu_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "thu_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "thu_break_3_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
                       "thu_break_from": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1772,6 +2152,26 @@
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                         "type": "string"
                       },
+                      "tue_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "tue_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "tue_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "tue_break_3_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
                       "tue_break_from": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -1788,6 +2188,26 @@
                         "type": "string"
                       },
                       "tue_opens": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "wed_break_2_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "wed_break_2_to": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "wed_break_3_from": {
+                        "description": "Local time, HH:MM on a 24-hour clock.",
+                        "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                        "type": "string"
+                      },
+                      "wed_break_3_to": {
                         "description": "Local time, HH:MM on a 24-hour clock.",
                         "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
                         "type": "string"
@@ -2601,6 +3021,26 @@
             "by_appointment": {
               "type": "boolean"
             },
+            "fri_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "fri_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "fri_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "fri_break_3_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
             "fri_break_from": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2617,6 +3057,26 @@
               "type": "string"
             },
             "fri_opens": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "mon_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "mon_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "mon_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "mon_break_3_to": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "type": "string"
@@ -2646,6 +3106,26 @@
               "minLength": 1,
               "type": "string"
             },
+            "sat_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sat_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sat_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sat_break_3_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
             "sat_break_from": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2662,6 +3142,96 @@
               "type": "string"
             },
             "sat_opens": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "special": {
+              "description": "Dates with hours of their own, in date order, each date once. They replace the weekday's hours.",
+              "items": {
+                "additionalProperties": false,
+                "description": "Either closed is true and there are no times, or opens and closes are set.",
+                "properties": {
+                  "break_2_from": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "break_2_to": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "break_3_from": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "break_3_to": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "break_from": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "break_to": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "closed": {
+                    "description": "Closed all day.",
+                    "type": "boolean"
+                  },
+                  "closes": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  },
+                  "date": {
+                    "format": "date",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                    "type": "string"
+                  },
+                  "note": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "opens": {
+                    "description": "Local time, HH:MM on a 24-hour clock.",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "date"
+                ],
+                "type": "object"
+              },
+              "maxItems": 60,
+              "minItems": 1,
+              "type": "array"
+            },
+            "sun_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sun_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sun_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "sun_break_3_to": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "type": "string"
@@ -2686,6 +3256,26 @@
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "type": "string"
             },
+            "thu_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "thu_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "thu_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "thu_break_3_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
             "thu_break_from": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2706,6 +3296,26 @@
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "type": "string"
             },
+            "tue_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "tue_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "tue_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "tue_break_3_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
             "tue_break_from": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
@@ -2722,6 +3332,26 @@
               "type": "string"
             },
             "tue_opens": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "wed_break_2_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "wed_break_2_to": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "wed_break_3_from": {
+              "description": "Local time, HH:MM on a 24-hour clock.",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "type": "string"
+            },
+            "wed_break_3_to": {
               "description": "Local time, HH:MM on a 24-hour clock.",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "type": "string"
