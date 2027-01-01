@@ -59,7 +59,7 @@ carries the reasoning.
 
 <a id="business-hours-bulk-special-date"></a>
 
-- **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit that the next save stores. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.
+- **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit like any other, which a draft saves by itself. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.
   - Each record goes through the editor's own save as the person doing it: a draft's `:update`, a published record's working copy. Policies, field grants, shared translation fields, version history and the stale check apply as they do there.
   - **Preview** first shows what each location would get and every entry that would be overwritten, and writes nothing. A record that changed after the preview is refused.
   - **Undo**, in the dialog after adding, restores what each location had, through the same saves. A record changed since is left alone.

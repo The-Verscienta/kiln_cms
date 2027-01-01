@@ -31,6 +31,8 @@ defmodule KilnCMS.CMS.SpecialDates do
   alias KilnCMS.I18n.FieldLocalization
   alias KilnCMS.I18n.SharedFields
 
+  @stored {__MODULE__, :stored}
+
   @name_fields ~w(name title location_name location)
 
   @typedoc """
@@ -124,16 +126,17 @@ defmodule KilnCMS.CMS.SpecialDates do
   @doc """
   Undoes `add/4`: `custom_fields` as they were at the places `results` says it
   changed, and everything else as it is now. `:error`, and nothing is undone,
-  when one of them no longer has `entry`.
+  when one of them no longer has `entry`, or is no longer where it was: a row
+  is known by its position, and another may have taken it.
   """
   @spec take_out(map(), [map()], map(), [result()]) :: {:ok, map()} | :error
   def take_out(custom_fields, definitions, entry, results) do
     was = for %{outcome: outcome} = result <- results, changed?(outcome), do: result
-    was = Map.new(was, &{&1.place.key, &1.was})
+    was = Map.new(was, &{Map.delete(&1.place, :hours?), &1.was})
 
     {fields, undone} =
       walk(custom_fields, definitions, fn place, value, undone ->
-        with {:ok, before} <- Map.fetch(was, place.key),
+        with {:ok, before} <- Map.fetch(was, Map.delete(place, :hours?)),
              {:ok, value} <- BusinessHours.take_special(value, entry, before) do
           {value, [place.key | undone]}
         else
@@ -165,7 +168,7 @@ defmodule KilnCMS.CMS.SpecialDates do
   working copy), `:unchanged` because no place took the date, `:refused` with
   nothing written, or `:gone`. `:ready` is a preview of one that would be
   written. `version` is the record's lock version: as read for a preview, as
-  written otherwise.
+  written otherwise. `record` is what the write gave back, if it did.
   """
   @type record_result :: %{
           kind: String.t(),
@@ -305,9 +308,33 @@ defmodule KilnCMS.CMS.SpecialDates do
     if opts[:preview?] do
       Map.put(result, :status, :ready)
     else
+      save(changes, descriptor, record, opts[:actor], result)
+    end
+  end
+
+  # A membership that can't be read after the row is stored raises, and what was
+  # stored is still told: the person would look for a date that is there, and
+  # could not undo it.
+  defp save(changes, descriptor, record, actor, result) do
+    Process.delete(@stored)
+    note = fn version, how -> Process.put(@stored, {version, how}) end
+
+    try do
       descriptor
-      |> EditorSave.save(record, %{"custom_fields" => changes}, opts[:actor])
+      |> EditorSave.save(record, %{"custom_fields" => changes}, actor, on_stored: note)
       |> saved(result)
+    rescue
+      error ->
+        case Process.get(@stored) do
+          {version, how} when is_exception(error) ->
+            unless Scoping.lookup_error?(error), do: reraise(error, __STACKTRACE__)
+            Map.merge(result, %{status: how, version: version})
+
+          nil ->
+            reraise(error, __STACKTRACE__)
+        end
+    after
+      Process.delete(@stored)
     end
   end
 

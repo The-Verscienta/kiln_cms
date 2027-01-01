@@ -26,26 +26,51 @@ defmodule KilnCMS.CMS.EditorSave do
   Saves `changes` (held fields only, `KilnCMS.CMS.WorkingCopy`) on `record`, as
   just read for `actor`. The third element says where they went: `:held` in the
   working copy of a live document, `:saved` on the row itself.
+
+  A membership that can't be read once the row is stored raises
+  (`Changes.MaskHiddenFields`), as if nothing had been. `:on_stored` is called
+  before that with the lock version stored and where the changes went.
   """
-  @spec save(map(), struct(), map(), term()) ::
+  @spec save(map(), struct(), map(), term(), keyword()) ::
           {:ok, struct(), :held | :saved} | {:error, refusal()}
-  def save(descriptor, %{state: :published} = record, changes, actor) do
+  def save(descriptor, record, changes, actor, opts \\ [])
+
+  def save(descriptor, %{state: :published} = record, changes, actor, opts) do
     descriptor
-    |> ContentTypes.save_working_copy(record, %{fields: changes},
+    |> ContentTypes.save_working_copy(noting(record, :held, opts), %{fields: changes},
       actor: actor,
       tenant: record.org_id
     )
     |> result(:held)
   end
 
-  def save(descriptor, record, changes, actor) do
+  def save(descriptor, record, changes, actor, opts) do
     descriptor
-    |> ContentTypes.update(record, changes,
+    |> ContentTypes.update(noting(record, :saved, opts), changes,
       actor: actor,
       tenant: record.org_id,
       context: %{kiln_if_match: [{record.lock_version, to_string(record.state)}]}
     )
     |> result(:saved)
+  end
+
+  defp noting(record, how, opts) do
+    case opts[:on_stored] do
+      nil ->
+        record
+
+      tell ->
+        # Ahead of the hook that reads the grants.
+        record
+        |> Ash.Changeset.new()
+        |> Ash.Changeset.after_transaction(
+          fn _changeset, result ->
+            with {:ok, stored} <- result, do: tell.(stored.lock_version, how)
+            result
+          end,
+          prepend?: true
+        )
+    end
   end
 
   defp result({:ok, record}, how), do: {:ok, record, how}

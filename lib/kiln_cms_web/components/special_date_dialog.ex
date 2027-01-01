@@ -61,7 +61,9 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   def handle_event("add_break", _params, socket),
     do: {:noreply, update(socket, :breaks, &min(&1 + 1, length(@breaks)))}
 
-  # A second press while the LiveView works on the first one is none.
+  # A second press while the LiveView works on the first one is none, nor is one
+  # that waited until the dialog had moved on: Back, pressed while the dates were
+  # being written, would throw the report away.
   def handle_event(event, _params, %{assigns: %{running?: true}} = socket)
       when event in ~w(preview apply undo back again),
       do: {:noreply, socket}
@@ -82,6 +84,11 @@ defmodule KilnCMSWeb.SpecialDateDialog do
       {:error, message} -> {:noreply, assign(socket, :error, message)}
     end
   end
+
+  def handle_event(event, _params, %{assigns: %{step: step}} = socket)
+      when (event in ~w(back apply) and step != :preview) or
+             (event in ~w(undo again) and step not in [:done, :undone]),
+      do: {:noreply, socket}
 
   def handle_event("apply", _params, socket), do: {:noreply, ask(socket, :apply)}
   def handle_event("undo", _params, socket), do: {:noreply, ask(socket, :undo)}
@@ -156,7 +163,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
               @count
             )}
           <% else %>
-            {gettext("To several locations at once. Nothing is stored until you save.")}
+            {gettext("To several locations of this item at once.")}
           <% end %>
         </:subtitle>
         <%!-- There before it has anything to say, so that a screen reader
@@ -400,7 +407,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
         )}
       </p>
       <p :if={not @list? and @tally.changed > 0}>
-        {gettext("Save the page to keep the change.")}
+        {gettext("A draft saves this by itself. Otherwise, save the page to keep it.")}
       </p>
     </div>
     """
@@ -414,7 +421,8 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   attr :myself, :any, required: true
 
   # The button that had the focus is gone with the step before, so one here takes
-  # it: after the form "Back", which a second Enter may press without harm.
+  # it: after the form "Back", which a second Enter may press without harm. Each
+  # step's has an id of its own: only a new element takes the focus.
   defp report(assigns) do
     ~H"""
     <div class="flex min-h-0 flex-1 flex-col">
@@ -466,6 +474,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
             phx-click="back"
             phx-target={@myself}
             phx-mounted={JS.focus()}
+            disabled={@running?}
             class="btn btn-sm btn-default"
           >
             {gettext("Back")}
@@ -483,7 +492,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
           </button>
         <% else %>
           <button
-            :if={@step == :done and Enum.any?(@results, &(&1.status in [:saved, :held, :edited]))}
+            :if={Enum.any?(@results, &undoable?(&1, @step))}
             type="button"
             id={"#{@id}-undo"}
             phx-click="undo"
@@ -498,13 +507,14 @@ defmodule KilnCMSWeb.SpecialDateDialog do
             id={"#{@id}-again"}
             phx-click="again"
             phx-target={@myself}
+            disabled={@running?}
             class="btn btn-sm btn-default"
           >
             {gettext("Add another date")}
           </button>
           <button
             type="button"
-            id={"#{@id}-done"}
+            id={"#{@id}-#{@step}"}
             phx-click="special_date_close"
             phx-mounted={JS.focus()}
             class="btn btn-sm btn-primary"
@@ -534,6 +544,9 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   defp kind(outcome) when outcome in [:added, :replaced], do: :changed
   defp kind(outcome) when outcome in [:present, :full, :no_hours], do: :skipped
   defp kind(outcome) when outcome in [:not_allowed, :shared], do: :refused
+
+  defp undoable?(result, :done), do: result.status in [:saved, :held, :edited]
+  defp undoable?(result, :undone), do: Map.has_key?(result, :written)
 
   # What was never changed has nothing to be undone.
   defp shown(places, :undone), do: Enum.filter(places, &SpecialDates.changed?(&1.outcome))

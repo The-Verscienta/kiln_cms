@@ -1340,7 +1340,8 @@ each one's hours.
    stay as they are, and every entry that would be overwritten. Nothing has
    changed yet; **Back** returns to the form as you left it.
 5. Click **Add the date**. The dialog lists what happened at each location.
-6. Save the record. Until then nothing is stored.
+6. Save the record. A draft saves by itself moments later, like any other edit;
+   a published record waits for **Save**.
 
 **In many records:** tick them in the content list (`/editor`), click **Add a
 special date** and fill in the same dialog. The date goes to every location with
@@ -1367,7 +1368,7 @@ Locations answer one by one, and the dialog says which were:
 was: an overwritten entry returns, an added one goes. It is there until you close
 the dialog or start on another date. In the content list each record is undone by
 a save of its own, as you, and one that someone changed since is left alone and
-said so. A published record with no other unpublished change has none again. Once
+said so. Press **Undo** again for one that could not be read at that moment. A published record with no other unpublished change has none again. Once
 the dialog is closed, restore an earlier version from a record's history.
 
 A location or record that changed between the preview and **Add the date** is

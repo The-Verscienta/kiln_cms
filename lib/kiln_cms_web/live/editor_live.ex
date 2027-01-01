@@ -1068,9 +1068,18 @@ defmodule KilnCMSWeb.EditorLive do
   # each record's own write decides who may.
   def handle_event("special_date_open", _params, socket) do
     keys = hours_keys(socket.assigns)
-    state = if keys != [], do: %{keys: keys, step: :form, results: nil}
+    state = if keys != [], do: %{keys: keys, step: :form, results: nil, unseen?: false}
     {:noreply, assign(socket, special_date: state, confirming_bulk: nil)}
   end
+
+  # Pressed while the writes ran, before the report was on the screen: it stays,
+  # with its Undo, to be closed by someone who has seen it.
+  def handle_event(
+        "special_date_close",
+        _params,
+        %{assigns: %{special_date: %{unseen?: true}}} = socket
+      ),
+      do: {:noreply, socket}
 
   def handle_event("special_date_close", _params, socket),
     do: {:noreply, assign(socket, :special_date, nil)}
@@ -1391,26 +1400,39 @@ defmodule KilnCMSWeb.EditorLive do
         end
       end
 
-    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
-    {:noreply, assign(socket, :special_date, %{state | step: :done, results: results})}
+    {:noreply, special_date_written(socket, %{state | step: :done, results: results})}
   end
 
   def handle_info(
         {KilnCMSWeb.SpecialDateDialog, :undo},
-        %{assigns: %{special_date: %{step: :done} = state}} = socket
-      ) do
+        %{assigns: %{special_date: %{step: step} = state}} = socket
+      )
+      when step in [:done, :undone] do
     opts = special_date_opts(socket)
 
+    # One that could not be read just now keeps what it wrote, to be tried again.
     results =
-      for %{status: status} = written when status in [:saved, :held] <- state.results,
-          do: written |> SpecialDates.undo_in_record(state.entry, opts) |> told()
+      for result <- state.results,
+          written = result[:written] || (result.status in [:saved, :held] and result) do
+        if step == :undone and is_nil(result[:written]) do
+          result
+        else
+          undone = written |> SpecialDates.undo_in_record(state.entry, opts) |> told()
+          if undone.reason == :unreadable, do: Map.put(undone, :written, written), else: undone
+        end
+      end
 
-    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
-    {:noreply, assign(socket, :special_date, %{state | step: :undone, results: results})}
+    {:noreply, special_date_written(socket, %{state | step: :undone, results: results})}
   end
 
-  def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket),
-    do: {:noreply, refresh(socket)}
+  def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket) do
+    socket =
+      if socket.assigns.special_date,
+        do: update(socket, :special_date, &%{&1 | unseen?: false}),
+        else: socket
+
+    {:noreply, refresh(socket)}
+  end
 
   def handle_info(
         {KilnCMSWeb.SpecialDateDialog, :form},
@@ -1420,16 +1442,23 @@ defmodule KilnCMSWeb.EditorLive do
 
   def handle_info({KilnCMSWeb.SpecialDateDialog, _closed}, socket), do: {:noreply, socket}
 
+  # What waits in the mailbox behind a long run was sent before its report could
+  # be seen; `:written` comes after all of that.
+  defp special_date_written(socket, state) do
+    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
+    assign(socket, :special_date, %{state | unseen?: true})
+  end
+
   defp special_date_opts(socket),
     do: [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
 
   # The dialog needs no record; a page of them is a lot to keep.
-  defp told(%{record: nil} = result), do: result
-
-  defp told(result) do
+  defp told(%{status: status} = result) when status in [:saved, :held] do
     broadcast_saved(result)
     %{result | record: nil}
   end
+
+  defp told(result), do: result
 
   # As the SEO bulk editor does: an open editor of the record re-reads it, or
   # says it changed when it has edits of its own.

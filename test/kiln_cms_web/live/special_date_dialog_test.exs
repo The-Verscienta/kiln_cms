@@ -7,6 +7,7 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
 
   @moduletag :capture_log
 
+  import KilnCMS.Test.FailingReads, only: [error_reads: 3]
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Accounts.User
@@ -289,9 +290,27 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       assert has_element?(ctx.lv, "#special-date-summary", "Undone at 3 locations.")
       refute has_element?(ctx.lv, "#special-date-undo")
 
-      click(ctx.lv, "#special-date-done")
+      click(ctx.lv, "#special-date-undone")
       ctx.lv |> form("#page-editor") |> render_submit()
       assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "undo gives no location the entry of one that took its place", ctx do
+      click(ctx.lv, "#special-date-open")
+      add(ctx.lv, %{"date" => "2026-12-25", "note" => "All shut", "replace" => "true"})
+
+      render_hook(ctx.lv, "group_row_move", %{
+        "field" => "sdd_places",
+        "index" => "1",
+        "dir" => "down"
+      })
+
+      click(ctx.lv, "#special-date-undo")
+      assert has_element?(ctx.lv, "#special-date-report", "so nothing was undone")
+      ctx.lv |> form("#page-editor") |> render_submit()
+      places = stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+      notes = for %{"hours" => %{"special" => [entry]}} <- places, do: entry["note"]
+      assert notes == ["All shut", "All shut", "All shut"]
     end
 
     test "is not offered for one location, nor to a role that may not change the field", ctx do
@@ -399,6 +418,39 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
 
       click(lv, "#special-date-undo")
       assert has_element?(lv, "#special-date-summary", "Undone at 3 locations.")
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "what was pressed while the dates were written does not hide the report", ctx do
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      tick(lv, ctx.page)
+      click(lv, "#bulk-special-date")
+      preview(lv, %{"date" => "2026-12-25"})
+
+      # In the mailbox behind the run, as from someone who sees it take long.
+      :sys.suspend(lv.pid)
+      send(lv.pid, {KilnCMSWeb.SpecialDateDialog, :apply})
+      closing = Task.async(fn -> render_hook(lv, "special_date_close", %{}) end)
+      Process.sleep(50)
+      :sys.resume(lv.pid)
+      Task.await(closing)
+
+      assert has_element?(lv, "#special-date-summary", "2 locations changed.")
+      click(lv, "#special-date-done")
+      refute has_element?(lv, "#special-date")
+    end
+
+    test "an undo that could not check a record can be pressed again", ctx do
+      editor = authed_user(:editor)
+      lv = open(ctx.conn, editor, ~p"/editor")
+      tick(lv, ctx.page)
+      click(lv, "#bulk-special-date")
+      add(lv, %{"date" => "2026-12-25"})
+
+      error_reads(:page, fn -> click(lv, "#special-date-undo") end, only: 1)
+      assert has_element?(lv, "#special-date-report", "could not be checked just now")
+      click(lv, "#special-date-undo")
+      assert has_element?(lv, "#special-date-summary", "Undone at 2 locations.")
       assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
     end
 

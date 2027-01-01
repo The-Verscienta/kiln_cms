@@ -410,7 +410,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   Nothing changes, and the answer says why, when `value` holds no hours at all
   (`:no_hours`: one date would make a place that gives no hours look like one
   that does), when it already has that date (`:present`, unless `replace?` and
-  the two differ) and when it is full (`:full`).
+  the two differ, and always when a form being filled in has it twice) and when
+  it is full (`:full`).
 
   Only an entry for that one day is the same date. One that runs `through` a
   later day stays as it is beside it, as does everything else in `value`.
@@ -421,11 +422,20 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     {same, others} = split_special(value, date)
 
     cond do
-      no_hours?(value) -> {:error, :no_hours}
-      same == [] and length(others) >= @special_max -> {:error, :full}
-      same == [] -> {:ok, :added, put_entry(value, others, entry)}
-      replace? and same != [entry] -> {:ok, :replaced, put_entry(value, others, entry)}
-      true -> {:error, :present}
+      no_hours?(value) ->
+        {:error, :no_hours}
+
+      same == [] and length(others) >= @special_max ->
+        {:error, :full}
+
+      same == [] ->
+        {:ok, :added, put_entry(value, others, entry)}
+
+      replace? and length(same) == 1 and same != [entry] ->
+        {:ok, :replaced, put_entry(value, others, entry)}
+
+      true ->
+        {:error, :present}
     end
   end
 

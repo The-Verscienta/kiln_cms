@@ -126,6 +126,12 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
                BusinessHours.put_special(%{"time_zone" => "Europe/London"}, @closed, false)
     end
 
+    test "leaves a form that has the date twice, whose second would be lost" do
+      value = Map.put(@week, "special", [@closed, @short])
+      new = %{"date" => "2026-12-25", "closed" => true}
+      assert {:error, :present} = BusinessHours.put_special(value, new, true)
+    end
+
     test "refuses a 61st date, and still replaces one of 60" do
       full =
         for day <- 0..59,
@@ -344,6 +350,21 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
                fail_reads(:org_membership, fn -> run(page, @closed, editor) end)
 
       assert reload(page).custom_fields["sd_hours"] == @week
+    end
+
+    test "a date that was stored is told, whatever can't be read after it", ctx do
+      page = page!(ctx.admin, %{"sd_hours" => @week})
+      editor = user(:editor)
+      after_store = [if: fn -> Process.get({SpecialDates, :stored}) != nil end]
+
+      written = fail_reads(:org_membership, fn -> run(page, @closed, editor) end, after_store)
+      assert %{status: :saved, version: version} = written
+      assert %{lock_version: ^version} = stored = reload(page)
+      assert stored.custom_fields["sd_hours"]["special"] == [@closed]
+
+      opts = [actor: editor, tenant: ctx.org]
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @closed, opts)
+      assert reload(page).custom_fields == page.custom_fields
     end
 
     test "a record whose read failed is not called gone", ctx do

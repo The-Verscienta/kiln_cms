@@ -182,6 +182,7 @@ test.describe("business hours in a repeating group", () => {
     await expect(dialog.getByRole("status")).toContainText("2 locations skipped.");
     await dialog.getByRole("button", { name: "Undo" }).click();
     await expect(dialog.getByRole("status")).toContainText("Undone at 1 location.");
+    await expect(dialog.getByRole("button", { name: "Done" })).toBeFocused();
     await dialog.getByRole("button", { name: "Done" }).click();
   });
 });
