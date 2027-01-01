@@ -135,9 +135,21 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(1, "hours-paste-held-0")).toHaveCount(0);
     await expect(id(1, "hours-paste-text")).toBeFocused();
 
+    // A closure of several days, and the place's own time zone.
+    await id(0, "hours-special-add").click();
+    await id(0, "hours-special-0-date").fill("2030-08-01");
+    await id(0, "hours-special-0-closed").check();
+    await id(0, "hours-special-0-through-add").click();
+    await expect(id(0, "hours-special-0-through")).toBeFocused();
+    await id(0, "hours-special-0-through").fill("2030-08-15");
+    await id(0, "hours-time-zone").fill("Europe/London");
+
     await saveDraft(page, { title: `Places ${stamp}`, slug: `places-${stamp}` });
     await page.reload();
 
+    await expect(id(0, "hours-special-0-date")).toHaveValue("2030-08-01");
+    await expect(id(0, "hours-special-0-through")).toHaveValue("2030-08-15");
+    await expect(id(0, "hours-time-zone")).toHaveValue("Europe/London");
     await expect(id(0, "address-country")).toHaveValue("GB");
     await expect(id(0, "address-locality")).toHaveValue("Leeds");
     await expect(id(0, "hours-tue_opens")).toHaveValue("09:00");

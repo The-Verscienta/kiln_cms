@@ -4093,6 +4093,16 @@ msgstr ""
 msgid "Add a funnel"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a last day"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a last day: special date %{position}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Add a lifecycle rule to the bucket that aborts incomplete multipart uploads after a few days: Kiln aborts the uploads it recorded, but not one a crash left before it could record it."
@@ -10479,7 +10489,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "Days with other hours, such as a public holiday. They replace the weekday's hours."
+msgid "Days with other hours, such as a public holiday or a summer closure. They replace the weekday's hours."
 msgstr ""
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -14083,6 +14093,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "First backup"
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "First day"
 msgstr ""
 
 #: lib/kiln_cms/cms/computed/recipes.ex
@@ -25148,6 +25163,11 @@ msgstr ""
 msgid "Remove the date"
 msgstr ""
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the last day of special date %{position}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Remove the page address for %{type} at %{url}"
@@ -32529,6 +32549,11 @@ msgstr ""
 #: lib/kiln_cms_web/controllers/admin_allowlist_controller.ex
 #, elixir-autogen, elixir-format
 msgid "The pending list changed after you loaded the page. Review the new one, then confirm it."
+msgstr ""
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "The place's own, such as Europe/London. Pick one from the list or type its name."
 msgstr ""
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex

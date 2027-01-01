@@ -587,9 +587,6 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
     end
 
     test "a range and a time zone that came by the API stay through a save", ctx do
-      # A field without them offers neither.
-      refute has_element?(ctx.lv, "#custom-field-bhe_hours-time-zone")
-
       ctx = open_with_range(ctx)
       lv = ctx.lv
       hours = ctx.hours
@@ -636,6 +633,82 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
       end
 
       assert save(ctx) == stored
+    end
+
+    test "a last day and a time zone are added in the editor, wherever the field is", ctx do
+      assert has_element?(ctx.lv, ~s(#hours-time-zones option[value="Europe/London"]))
+
+      for {id, post, _read} <- special_places(ctx) do
+        entry = "#custom-field-#{id}-special-0"
+        assert has_element?(ctx.lv, ~s(#custom-field-#{id}-time-zone[list="hours-time-zones"]))
+
+        click(ctx.lv, "#custom-field-#{id}-special-add")
+        refute has_element?(ctx.lv, "#{entry}-through")
+
+        special = &post.(%{"special" => %{"0" => &1}})
+        change(ctx.lv, special.(%{"date" => "2030-12-24"}))
+        change(ctx.lv, special.(%{"closed" => "true"}))
+
+        # Taken back, it is one day again.
+        click(ctx.lv, "#{entry}-through-add")
+        through = "#{id}-special-0-through"
+        assert_push_event(ctx.lv, "kiln:focus-field", %{field: ^through})
+        refute has_element?(ctx.lv, "#{entry}-through-add")
+        click(ctx.lv, "#{entry}-through-remove")
+        refute has_element?(ctx.lv, "#{entry}-through")
+
+        click(ctx.lv, "#{entry}-through-add")
+        change(ctx.lv, special.(%{"through" => "2031-01-02"}))
+
+        change(
+          ctx.lv,
+          post.(%{
+            "mon_opens" => "09:00",
+            "mon_closes" => "17:00",
+            "time_zone" => "Europe/London"
+          })
+        )
+      end
+
+      saved = save(ctx)
+
+      for {_id, _post, read} <- special_places(ctx) do
+        assert read.(saved) ==
+                 Map.merge(@weekday, %{
+                   "time_zone" => "Europe/London",
+                   "special" => [
+                     %{"date" => "2030-12-24", "through" => "2031-01-02", "closed" => true}
+                   ]
+                 })
+      end
+    end
+
+    test "a last day just added and left blank is not saved as one day", ctx do
+      click(ctx.lv, "#custom-field-bhe_hours-special-add")
+      entry = &%{"bhe_hours" => %{"special" => %{"0" => &1}}}
+      change(ctx.lv, entry.(%{"date" => "2030-12-24"}))
+      change(ctx.lv, entry.(%{"closed" => "true"}))
+      click(ctx.lv, "#custom-field-bhe_hours-special-0-through-add")
+
+      send(ctx.lv.pid, :autosave)
+      assert render(ctx.lv) =~ "the last day is blank"
+      assert has_element?(ctx.lv, "#custom-field-bhe_hours-special-0-through")
+      assert save(ctx) == ctx.page.custom_fields
+    end
+
+    test "a forged last day changes nothing", ctx do
+      for event <- ["hours_through_add", "hours_through_remove"],
+          params <- [
+            %{"field" => "bhe_hours", "entry" => "0"},
+            %{"field" => "bhe_hours", "entry" => "-1"},
+            %{"field" => "bhe_hours", "entry" => "x"},
+            %{"field" => "bhe_hours"},
+            %{"field" => "title", "entry" => "0"},
+            %{"field" => "bhe_places", "sub" => "hours", "index" => "9", "entry" => "0"}
+          ],
+          do: render_hook(ctx.lv, event, params)
+
+      assert save(ctx) == ctx.page.custom_fields
     end
 
     test "a forged add or remove changes nothing", ctx do

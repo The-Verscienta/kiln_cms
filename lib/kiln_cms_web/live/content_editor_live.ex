@@ -4034,6 +4034,14 @@ defmodule KilnCMSWeb.ContentEditorLive do
      |> focus_hours_part(target, "special-add")}
   end
 
+  # A special date's last day, which makes it a range: a blank one to fill in, or
+  # the one it has taken away. `entry` is its place in the list.
+  def handle_event("hours_through_add", params, socket),
+    do: {:noreply, change_through(socket, params, :add_through, "through")}
+
+  def handle_event("hours_through_remove", params, socket),
+    do: {:noreply, change_through(socket, params, :remove_through, "through-add")}
+
   # One special date for several of the record's business hours at once. The
   # dialog checks the date and sends it back (`handle_info/2`); the change is an
   # edit of the form like any other, stored by the next save.
@@ -6089,6 +6097,9 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end
   end
 
+  defp hours_value(now, {:add_through, index}), do: BusinessHours.add_through(now, index)
+  defp hours_value(now, {:remove_through, index}), do: BusinessHours.remove_through(now, index)
+
   # A special date holds one day's times, under keys with no day in them.
   defp hours_value(now, {op, {:special, index}, number}) do
     with %{} = entry <- now |> BusinessHours.special() |> Enum.at(index),
@@ -6114,6 +6125,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
     if number in BusinessHours.break_numbers(value, day),
       do: {:ok, BusinessHours.remove_break(value, day, number)},
       else: :error
+  end
+
+  # The button pressed is gone afterwards, so the caret goes to what took its place.
+  defp change_through(socket, params, op, part) do
+    target = slider_target(params)
+
+    case hours_day(params) do
+      {:special, index} ->
+        socket
+        |> put_hours(target, {op, index})
+        |> focus_hours_part(target, "special-#{index}-#{part}")
+
+      _no_entry ->
+        socket
+    end
   end
 
   # Whose break an event is about.

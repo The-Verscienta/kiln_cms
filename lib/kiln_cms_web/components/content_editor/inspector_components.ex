@@ -1366,16 +1366,28 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         target={@target}
       />
       <div class="mt-2 space-y-2">
-        <%!-- Hours that came with a time zone keep it through a save. --%>
-        <.hours_special_input
-          :if={is_map(@value) and is_map_key(@value, "time_zone")}
-          id={"#{cf_id(@definition)}-time-zone"}
-          type="text"
-          name={"#{@name}[time_zone]"}
-          label={gettext("Time zone")}
-          value={composite_part_value(@value, "time_zone")}
-          errors={@errors}
-        />
+        <div>
+          <.hours_special_input
+            id={"#{cf_id(@definition)}-time-zone"}
+            type="text"
+            name={"#{@name}[time_zone]"}
+            label={gettext("Time zone")}
+            value={composite_part_value(@value, "time_zone")}
+            errors={@errors}
+            list={hours_time_zones_id()}
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby={"#{cf_id(@definition)}-time-zone-help"}
+          />
+          <p
+            id={"#{cf_id(@definition)}-time-zone-help"}
+            class="mt-1 text-xs text-base-content/70"
+          >
+            {gettext(
+              "The place's own, such as Europe/London. Pick one from the list or type its name."
+            )}
+          </p>
+        </div>
         <.composite_part
           :for={key <- ["by_appointment", "note"]}
           definition={@definition}
@@ -1493,7 +1505,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     <div id={@id} role="group" aria-labelledby={"#{@id}-title"} class="mt-4">
       <p id={"#{@id}-title"} class="text-sm font-medium">{gettext("Special dates")}</p>
       <p class="mb-1 text-xs text-base-content/70">
-        {gettext("Days with other hours, such as a public holiday. They replace the weekday's hours.")}
+        {gettext(
+          "Days with other hours, such as a public holiday or a summer closure. They replace the weekday's hours."
+        )}
       </p>
       <div
         :if={@entries != []}
@@ -1531,20 +1545,49 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               id={"#{@id}-#{index}-date"}
               type="date"
               name={"#{@name}[special][#{index}][date]"}
-              label={gettext("Date")}
+              label={if is_map_key(entry, "through"), do: gettext("First day"), else: gettext("Date")}
               value={composite_part_value(entry, "date")}
               errors={@errors}
             />
             <%!-- Only a range has it. Not drawn, a save would make it one day. --%>
-            <.hours_special_input
-              :if={is_map_key(entry, "through")}
-              id={"#{@id}-#{index}-through"}
-              type="date"
-              name={"#{@name}[special][#{index}][through]"}
-              label={gettext("Last day")}
-              value={composite_part_value(entry, "through")}
-              errors={@errors}
-            />
+            <div :if={is_map_key(entry, "through")} class="flex items-end gap-1">
+              <div class="min-w-0 grow">
+                <.hours_special_input
+                  id={"#{@id}-#{index}-through"}
+                  type="date"
+                  name={"#{@name}[special][#{index}][through]"}
+                  label={gettext("Last day")}
+                  value={composite_part_value(entry, "through")}
+                  errors={@errors}
+                />
+              </div>
+              <button
+                type="button"
+                id={"#{@id}-#{index}-through-remove"}
+                phx-click="hours_through_remove"
+                phx-value-entry={index}
+                {@target}
+                aria-label={
+                  gettext("Remove the last day of special date %{position}", position: index + 1)
+                }
+                title={gettext("Remove")}
+                class="mb-1 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+              >
+                <.icon name="hero-x-mark" class="size-4" />
+              </button>
+            </div>
+            <button
+              :if={not is_map_key(entry, "through")}
+              type="button"
+              id={"#{@id}-#{index}-through-add"}
+              phx-click="hours_through_add"
+              phx-value-entry={index}
+              {@target}
+              aria-label={gettext("Add a last day: special date %{position}", position: index + 1)}
+              class="btn btn-sm btn-ghost justify-self-start"
+            >
+              <.icon name="hero-plus" class="size-4" /> {gettext("Add a last day")}
+            </button>
             <label class="flex min-h-9 items-center gap-2 text-xs text-base-content/70">
               <input
                 id={"#{@id}-#{index}-closed"}
@@ -1614,6 +1657,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :value, :any, required: true
   attr :errors, :list, required: true
   attr :maxlength, :integer, default: nil
+  attr :rest, :global, include: ~w(list autocomplete spellcheck)
 
   defp hours_special_input(assigns) do
     ~H"""
@@ -1627,10 +1671,25 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         maxlength={@maxlength}
         aria-invalid={@errors != [] && "true"}
         class="field-input px-2!"
+        {@rest}
       />
     </div>
     """
   end
+
+  @doc """
+  The time zones every business hours input on the page suggests, drawn once:
+  a record can hold many locations. The input takes any zone there is.
+  """
+  def hours_time_zones(assigns) do
+    ~H"""
+    <datalist id={hours_time_zones_id()}>
+      <option :for={zone <- KilnCMSWeb.BackupComponents.time_zone_suggestions()} value={zone} />
+    </datalist>
+    """
+  end
+
+  defp hours_time_zones_id, do: "hours-time-zones"
 
   defp hours_day(day, value, parts, input_name, definition) do
     [1 | further] = BusinessHours.break_numbers(value, day)

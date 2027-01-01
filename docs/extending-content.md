@@ -1258,7 +1258,20 @@ The editor shows a row per day with **Opens**, **Closes**, **Break starts** and
 Tuesday–Friday** and **Copy Monday to every day** fill in the rest of the week,
 replacing the times there, and the × beside a day clears it. **Add a break**
 under a day adds a second and a third break. Below the week are **Special
-dates**, for a public holiday, then **By appointment only** and a **Note**.
+dates**, then **Time zone**, **By appointment only** and a **Note**.
+
+**Close for a holiday or a few weeks.** Under **Special dates**:
+
+1. Click **Add a date** and pick the date.
+2. For more than one day, such as a summer closure, click **Add a last day** and
+   pick the last day it applies to. The × beside it makes the entry one day again.
+3. Tick **Closed all day**, or fill in the hours that apply instead.
+
+While an entry's last day is blank, the record can't be saved: the editor says
+*the last day is blank*, so a closure is never cut short by accident.
+
+**Time zone** is the place's own, such as `Europe/London`. The list suggests
+common ones; any IANA name can be typed. Leave it blank when it isn't known.
 
 Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
 closed Sat–Sun*. The version history shows the same line for a saved value, and
@@ -1343,9 +1356,7 @@ dates have to be added by hand, as it only counts them.
   both included, at most 366 days later. Ranges may not overlap. A single date
   inside a range wins for that day, its first day included. Leave `through` out
   (or send `null`) for a single day; an empty text is refused. **A client that looks
-  up a date has to check `through` too**, or it reads the range as one day. So
-  far ranges and time zones are set through the APIs; the editor shows and keeps
-  the ones it finds, but has no button to add one.
+  up a date has to check `through` too**, or it reads the range as one day.
 - **Delivery and queries.** Served as JSON by every API (GraphQL's generic JSON
   value). `custom_filter` answers only "Empty or not" (`null`), and the field
   cannot be sorted. A `searchable` flag indexes the note
@@ -1369,7 +1380,8 @@ business results need, because nothing in the content says it is a business.
 between opening and closing time*; *Monday: opening and closing time must not be
 the same*; *Monday: breaks must not overlap or follow on from each other*;
 *2026-12-25: is in the special dates twice*; *2026-12-25: the last day must be a
-date after it, at most 366 days later*; *2026-12-25: overlaps another range of
+date after it, at most 366 days later*; *2026-12-25: the last day is
+blank: add it, or remove it for a single day*; *2026-12-25: overlaps another range of
 special dates*; *time zone must be a known name such as Europe/London*; *note is
 too long (at most 200)*;
 *may only have opens, closes and up to three breaks …* (an unknown key).

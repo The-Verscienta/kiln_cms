@@ -82,6 +82,11 @@ msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
+msgid "%{day}: the last day is blank: add it, or remove it for a single day"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
 msgid "%{day}: the last day must be a date after it, at most %{max} days later"
 msgstr ""
 

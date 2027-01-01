@@ -375,10 +375,16 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
     end
 
     test "says what is wrong with it" do
-      for bad <- ["2026-12-24", "2026-12-23", "2027-12-26", "", " ", "soon", "2027-02-30", 7, %{}] do
+      for bad <- ["2026-12-24", "2026-12-23", "2027-12-26", "soon", "2027-02-30", 7, %{}] do
         assert special([range("2026-12-24", bad)]) ==
                  {:error,
                   "2026-12-24: the last day must be a date after it, at most 366 days later"}
+      end
+
+      for blank <- ["", " "] do
+        assert special([range("2026-12-24", blank)]) ==
+                 {:error,
+                  "2026-12-24: the last day is blank: add it, or remove it for a single day"}
       end
 
       for start <- ["2026-12-24", "2026-12-26", "2026-12-28"] do
@@ -387,6 +393,26 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
                  range("2026-12-24", "2026-12-28")
                ]) ==
                  {:error, "#{start}: overlaps another range of special dates"}
+      end
+    end
+
+    test "gets its last day, and loses it, where it is" do
+      closed = on("2026-12-24", closed: true)
+      value = %{"special" => [%{"date" => ""}, closed]}
+
+      assert {:ok, %{"special" => [%{"date" => ""}, open]} = opened} =
+               BusinessHours.add_through(value, 1)
+
+      assert open == Map.put(closed, "through", "")
+      assert BusinessHours.remove_through(opened, 1) == {:ok, value}
+
+      # Asked twice, or of a date that is not there, nothing changes.
+      assert BusinessHours.add_through(opened, 1) == :error
+      assert BusinessHours.remove_through(value, 1) == :error
+
+      for index <- [-1, 2], value <- [value, nil, %{"special" => "x"}] do
+        assert BusinessHours.add_through(value, index) == :error
+        assert BusinessHours.remove_through(value, index) == :error
       end
     end
   end
@@ -411,7 +437,8 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
     assert cast(%{"time_zone" => "Europe/London"}) ==
              {:error, "has a time zone but no hours: add hours or clear it"}
 
-    assert BusinessHours.unsettled?(Map.put(hours, "time_zone", ""))
+    # Its input is always on the page, so a blank one loses nothing.
+    refute BusinessHours.unsettled?(Map.put(hours, "time_zone", ""))
     refute BusinessHours.unsettled?(zoned)
   end
 

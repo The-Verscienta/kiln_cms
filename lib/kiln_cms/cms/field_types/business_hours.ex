@@ -434,6 +434,35 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   end
 
   @doc """
+  `value` with a place for the last day of the special date at `index`, blank,
+  or `:error` when there is no such date or it has one.
+
+  Blank is not stored (`cast/2` refuses it): a range is one only once its last
+  day is known.
+  """
+  @spec add_through(term(), integer()) :: {:ok, map()} | :error
+  def add_through(value, index),
+    do: change_through(value, index, false, &Map.put(&1, "through", ""))
+
+  @doc """
+  `value` with the special date at `index` on its first day alone, or `:error`
+  when there is no such date or it has no last day.
+  """
+  @spec remove_through(term(), integer()) :: {:ok, map()} | :error
+  def remove_through(value, index),
+    do: change_through(value, index, true, &Map.delete(&1, "through"))
+
+  defp change_through(value, index, has?, fun) do
+    with true <- index >= 0,
+         %{} = entry <- value |> special() |> Enum.at(index),
+         ^has? <- is_map_key(entry, "through") do
+      update_special(value, index, fun)
+    else
+      _no_change -> :error
+    end
+  end
+
+  @doc """
   One special date on its own, as a value stores it, by the rules `cast/2` has
   for an entry of `special`.
   """
@@ -565,8 +594,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   @doc """
   Whether saving `value` would drop or move something the editor shows: a
-  special date that is blank or out of date order, a break of a day or of a
-  special date (`moves_breaks?/2`), or a time zone cleared to be retyped.
+  special date that is blank or out of date order, or a break of a day or of a
+  special date (`moves_breaks?/2`).
   """
   @spec unsettled?(term()) :: boolean()
   def unsettled?(value) do
@@ -574,9 +603,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     dates = for %{"date" => date} = entry when is_binary(date) <- entries, do: place(entry)
 
     Enum.any?(entries, &blank_special?/1) or dates != Enum.sort(dates) or
-      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil])) or
-      (match?(%{"time_zone" => zone} when is_binary(zone), value) and
-         blank_text?(value["time_zone"]))
+      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil]))
   end
 
   # A single date before a range that starts on it.
@@ -916,10 +943,17 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   defp through(nil, _first), do: {:ok, %{}}
 
   defp through(value, first) do
-    with {:ok, last} <- date(value),
+    with false <- blank_text?(value),
+         {:ok, last} <- date(value),
          true <- Date.diff(last, Date.from_iso8601!(first)) in 1..@range_max do
       {:ok, %{"through" => Date.to_iso8601(last)}}
     else
+      true ->
+        {:error,
+         dgettext(
+           "errors",
+           "%{day}: the last day is blank: add it, or remove it for a single day", day: first)}
+
       _no_range ->
         {:error,
          dgettext(
