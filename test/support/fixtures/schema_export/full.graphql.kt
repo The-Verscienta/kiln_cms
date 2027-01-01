@@ -585,7 +585,7 @@ public data class FlexPostSectionsHeroCols2(
         @SerialName("sat_closes") public val satCloses: String? = null,
         /** Local time, HH:MM on a 24-hour clock. */
         @SerialName("sat_opens") public val satOpens: String? = null,
-        /** Dates with hours of their own, in date order, each date once. They replace the weekday's hours. */
+        /** Dates and ranges of dates with hours of their own, in date order. They replace the weekday's hours; a single date wins over a range it is in. */
         public val special: List<SpecialItem>? = null,
         /** Local time, HH:MM on a 24-hour clock. */
         @SerialName("sun_break_2_from") public val sunBreak2From: String? = null,
@@ -619,6 +619,8 @@ public data class FlexPostSectionsHeroCols2(
         @SerialName("thu_closes") public val thuCloses: String? = null,
         /** Local time, HH:MM on a 24-hour clock. */
         @SerialName("thu_opens") public val thuOpens: String? = null,
+        /** The place's IANA time zone, such as Europe/London. Without it, the zone is not known. */
+        @SerialName("time_zone") public val timeZone: String? = null,
         /** Local time, HH:MM on a 24-hour clock. */
         @SerialName("tue_break_2_from") public val tueBreak2From: String? = null,
         /** Local time, HH:MM on a 24-hour clock. */
@@ -674,6 +676,8 @@ public data class FlexPostSectionsHeroCols2(
             public val note: String? = null,
             /** Local time, HH:MM on a 24-hour clock. */
             public val opens: String? = null,
+            /** The last day of a range that starts on date. */
+            public val through: String? = null,
         )
     }
 }
@@ -940,7 +944,7 @@ public data class PostDocument(
             @SerialName("sat_closes") public val satCloses: String? = null,
             /** Local time, HH:MM on a 24-hour clock. */
             @SerialName("sat_opens") public val satOpens: String? = null,
-            /** Dates with hours of their own, in date order, each date once. They replace the weekday's hours. */
+            /** Dates and ranges of dates with hours of their own, in date order. They replace the weekday's hours; a single date wins over a range it is in. */
             public val special: List<SpecialItem>? = null,
             /** Local time, HH:MM on a 24-hour clock. */
             @SerialName("sun_break_2_from") public val sunBreak2From: String? = null,
@@ -974,6 +978,8 @@ public data class PostDocument(
             @SerialName("thu_closes") public val thuCloses: String? = null,
             /** Local time, HH:MM on a 24-hour clock. */
             @SerialName("thu_opens") public val thuOpens: String? = null,
+            /** The place's IANA time zone, such as Europe/London. Without it, the zone is not known. */
+            @SerialName("time_zone") public val timeZone: String? = null,
             /** Local time, HH:MM on a 24-hour clock. */
             @SerialName("tue_break_2_from") public val tueBreak2From: String? = null,
             /** Local time, HH:MM on a 24-hour clock. */
@@ -1029,6 +1035,8 @@ public data class PostDocument(
                 public val note: String? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
                 public val opens: String? = null,
+                /** The last day of a range that starts on date. */
+                public val through: String? = null,
             )
         }
 
@@ -1103,7 +1111,7 @@ public data class PostDocument(
                 @SerialName("sat_closes") public val satCloses: String? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
                 @SerialName("sat_opens") public val satOpens: String? = null,
-                /** Dates with hours of their own, in date order, each date once. They replace the weekday's hours. */
+                /** Dates and ranges of dates with hours of their own, in date order. They replace the weekday's hours; a single date wins over a range it is in. */
                 public val special: List<SpecialItem>? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
                 @SerialName("sun_break_2_from") public val sunBreak2From: String? = null,
@@ -1137,6 +1145,8 @@ public data class PostDocument(
                 @SerialName("thu_closes") public val thuCloses: String? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
                 @SerialName("thu_opens") public val thuOpens: String? = null,
+                /** The place's IANA time zone, such as Europe/London. Without it, the zone is not known. */
+                @SerialName("time_zone") public val timeZone: String? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
                 @SerialName("tue_break_2_from") public val tueBreak2From: String? = null,
                 /** Local time, HH:MM on a 24-hour clock. */
@@ -1192,6 +1202,8 @@ public data class PostDocument(
                     public val note: String? = null,
                     /** Local time, HH:MM on a 24-hour clock. */
                     public val opens: String? = null,
+                    /** The last day of a range that starts on date. */
+                    public val through: String? = null,
                 )
             }
 

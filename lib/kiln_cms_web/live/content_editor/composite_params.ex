@@ -80,7 +80,7 @@ defmodule KilnCMSWeb.ContentEditor.CompositeParams do
     entry = drop_markers(entry)
 
     if entry["closed"] in [true, "true"],
-      do: Map.take(entry, ~w(date closed note)),
+      do: Map.take(entry, ~w(date through closed note)),
       else: entry
   end
 

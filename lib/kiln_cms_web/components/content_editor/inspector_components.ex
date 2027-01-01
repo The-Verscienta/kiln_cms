@@ -1359,6 +1359,16 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         target={@target}
       />
       <div class="mt-2 space-y-2">
+        <%!-- Hours that came with a time zone keep it through a save. --%>
+        <.hours_special_input
+          :if={is_map(@value) and is_map_key(@value, "time_zone")}
+          id={"#{cf_id(@definition)}-time-zone"}
+          type="text"
+          name={"#{@name}[time_zone]"}
+          label={gettext("Time zone")}
+          value={composite_part_value(@value, "time_zone")}
+          errors={@errors}
+        />
         <.composite_part
           :for={key <- ["by_appointment", "note"]}
           definition={@definition}
@@ -1516,6 +1526,16 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
               name={"#{@name}[special][#{index}][date]"}
               label={gettext("Date")}
               value={composite_part_value(entry, "date")}
+              errors={@errors}
+            />
+            <%!-- Only a range has it. Not drawn, a save would make it one day. --%>
+            <.hours_special_input
+              :if={is_map_key(entry, "through")}
+              id={"#{@id}-#{index}-through"}
+              type="date"
+              name={"#{@name}[special][#{index}][through]"}
+              label={gettext("Last day")}
+              value={composite_part_value(entry, "through")}
               errors={@errors}
             />
             <label class="flex min-h-9 items-center gap-2 text-xs text-base-content/70">
