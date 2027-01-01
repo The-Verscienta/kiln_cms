@@ -40,6 +40,7 @@ defmodule KilnCMS.CMS.SearchableFields do
   """
 
   alias KilnCMS.CMS.Changes.ApplyCustomFields
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
 
   require Logger
 
@@ -195,7 +196,7 @@ defmodule KilnCMS.CMS.SearchableFields do
   # What a built-in composite type (#2278) contributes when no extractor
   # decides: a link its label only (the URL, target and `rel` are not prose),
   # a key/value list its values (not its keys), a range nothing, an address
-  # its lines, locality, region and postal code, business hours their note. Every other
+  # its lines, locality, region and postal code, business hours their notes. Every other
   # type reads with the generic rule.
   defp type_texts(%{field_type: :link}, %{"label" => label}) when is_binary(label),
     do: default_texts(label)
@@ -227,9 +228,14 @@ defmodule KilnCMS.CMS.SearchableFields do
 
   defp type_texts(%{field_type: :address}, _value), do: []
 
-  # Business hours: the note. A time of day is not prose.
-  defp type_texts(%{field_type: :business_hours}, %{"note" => note}) when is_binary(note),
-    do: default_texts(note)
+  # Business hours: the note, then each special date's. A date or a time of day
+  # is not prose.
+  defp type_texts(%{field_type: :business_hours}, %{} = hours) do
+    for %{"note" => note} <- [hours | BusinessHours.special(hours)],
+        is_binary(note),
+        text <- default_texts(note),
+        do: text
+  end
 
   defp type_texts(%{field_type: :business_hours}, _value), do: []
 

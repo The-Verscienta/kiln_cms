@@ -192,6 +192,7 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
   alias KilnCMS.CMS.DynamicDefaults
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
   alias KilnCMS.CMS.FieldValue
   alias KilnCMS.CMS.FieldValueLock
   alias KilnCMS.CMS.HeldSubFields
@@ -2325,6 +2326,12 @@ defmodule KilnCMS.CMS.Changes.ApplyCustomFields do
 
   defp blank_for?(%{field_type: :key_value}, value) when is_map(value) and not is_struct(value),
     do: map_size(value) == 0
+
+  # Business hours hold a list among their parts, the special dates: an entry
+  # added and never filled in is no value either.
+  defp blank_for?(%{field_type: :business_hours}, value)
+       when is_map(value) and not is_struct(value),
+       do: value |> BusinessHours.drop_blank_special() |> Map.values() |> Enum.all?(&blank?/1)
 
   # Blankness, per field type. A **composite** type (one declaring
   # `input_parts/1`, e.g. `:geolocation`) submits a map of parts, and an

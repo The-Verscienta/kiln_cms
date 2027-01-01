@@ -123,6 +123,89 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
       end
     end
 
+    test "up to three breaks, packed and in order from the opening" do
+      day = [opens: "09:00", closes: "20:00"]
+
+      assert cast(
+               mon(
+                 day ++
+                   [
+                     break_from: "18:00",
+                     break_to: "18:15",
+                     break_2_from: "12:00",
+                     break_2_to: "13:00",
+                     break_3_from: "16:00",
+                     break_3_to: "16:30"
+                   ]
+               )
+             ) ==
+               {:ok,
+                mon(
+                  day ++
+                    [
+                      break_from: "12:00",
+                      break_to: "13:00",
+                      break_2_from: "16:00",
+                      break_2_to: "16:30",
+                      break_3_from: "18:00",
+                      break_3_to: "18:15"
+                    ]
+                )}
+
+      # Blank ones are no breaks, wherever they are.
+      assert cast(
+               mon(
+                 day ++ [break_from: "", break_to: "", break_3_from: "12:00", break_3_to: "13:00"]
+               )
+             ) == {:ok, mon(day ++ [break_from: "12:00", break_to: "13:00"])}
+
+      assert cast(mon(day ++ [break_2_from: "", break_2_to: " "])) == {:ok, mon(day)}
+
+      # Before midnight comes first, whatever the clock says.
+      night = [opens: "18:00", closes: "04:00"]
+      late = [break_from: "01:00", break_to: "01:30", break_2_from: "23:45", break_2_to: "00:15"]
+
+      sorted = [
+        break_from: "23:45",
+        break_to: "00:15",
+        break_2_from: "01:00",
+        break_2_to: "01:30"
+      ]
+
+      assert cast(mon(night ++ late)) == {:ok, mon(night ++ sorted)}
+
+      # A day with no closing time to speak of has no room for one over midnight.
+      assert {:error, "Monday: the break must be" <> _} =
+               cast(mon([opens: "00:00", closes: "00:00"] ++ sorted))
+    end
+
+    test "names the day of what is wrong with a further break" do
+      day = [opens: "09:00", closes: "17:00", break_from: "12:00", break_to: "13:00"]
+
+      for {times, message} <- [
+            {[break_2_from: "15:00"], "Monday: a break needs both a start and an end"},
+            {[break_3_to: "15:00"], "Monday: a break needs both a start and an end"},
+            {[break_2_from: "16:30", break_2_to: "17:30"],
+             "Monday: the break must be between opening and closing time"},
+            {[break_2_from: "12:30", break_2_to: "13:30"],
+             "Monday: breaks must not overlap or follow on from each other"},
+            {[break_2_from: "12:15", break_2_to: "12:30"],
+             "Monday: breaks must not overlap or follow on from each other"},
+            {[break_2_from: "13:00", break_2_to: "13:30"],
+             "Monday: breaks must not overlap or follow on from each other"},
+            {[break_2_from: "noon", break_2_to: "13:30"],
+             "Monday: times must be a time of day such as 09:30"}
+          ] do
+        assert cast(mon(day ++ times)) == {:error, message}
+      end
+
+      assert cast(mon(break_2_from: "12:00", break_2_to: "13:00")) ==
+               {:error, "Monday: a break needs an opening and a closing time"}
+
+      assert {:error, "may only have opens" <> _} =
+               cast(mon(day ++ [break_4_from: "15:00", break_4_to: "15:15"]))
+    end
+
     test "refuses an unknown key, a wrong shape and a bad note" do
       assert {:error, "may only have opens" <> _} = cast(%{"mon_open" => "09:00"})
       assert {:error, _} = cast("9-5")
@@ -137,10 +220,185 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
 
     test "every stored value meets the schema and casts to itself" do
       {:ok, stored} =
-        cast(%{"fri_opens" => "18:00", "fri_closes" => "02:00", "by_appointment" => true})
+        cast(%{
+          "fri_opens" => "18:00",
+          "fri_closes" => "02:00",
+          "fri_break_from" => "20:00",
+          "fri_break_to" => "20:15",
+          "fri_break_2_from" => "23:45",
+          "fri_break_2_to" => "00:15",
+          "by_appointment" => true
+        })
 
       assert JsonSchemaValidator.validate(stored, BusinessHours.json_schema(%{})) == :ok
       assert cast(stored) == {:ok, stored}
+    end
+  end
+
+  describe "cast/2, the special dates" do
+    defp special(entries), do: cast(%{"special" => entries})
+
+    defp on(date, parts),
+      do: Map.new(parts, fn {k, v} -> {to_string(k), v} end) |> Map.put("date", date)
+
+    test "are normalised and put in date order, past ones too" do
+      assert special([
+               %{
+                 date: " 2026-12-31 ",
+                 opens: "9:00",
+                 closes: "13:00:00",
+                 break_from: "11:00",
+                 break_to: "11:15",
+                 closed: "false"
+               },
+               on("2001-12-25", closed: "true", opens: "", closes: nil, note: " Christmas ")
+             ]) ==
+               {:ok,
+                %{
+                  "special" => [
+                    %{"date" => "2001-12-25", "closed" => true, "note" => "Christmas"},
+                    %{
+                      "date" => "2026-12-31",
+                      "opens" => "09:00",
+                      "closes" => "13:00",
+                      "break_from" => "11:00",
+                      "break_to" => "11:15"
+                    }
+                  ]
+                }}
+    end
+
+    test "follow a day's rules: overnight, midnight, all day" do
+      for times <- [
+            [opens: "18:00", closes: "02:00", break_from: "23:30", break_to: "00:15"],
+            [opens: "18:00", closes: "00:00"],
+            [opens: "00:00", closes: "00:00"]
+          ] do
+        entry = on("2026-12-24", times)
+        assert special([entry]) == {:ok, %{"special" => [entry]}}
+      end
+    end
+
+    test "a blank entry is dropped, and an empty list is absent" do
+      blank = %{"date" => "", "opens" => " ", "note" => nil}
+      closed = on("2026-12-25", closed: true)
+      assert special([blank, closed, %{}]) == {:ok, %{"special" => [closed]}}
+
+      for none <- [[], nil, "", [blank]] do
+        assert cast(%{"note" => "Hi", "special" => none}) == {:ok, %{"note" => "Hi"}}
+      end
+    end
+
+    test "name the date of what is wrong, or the place of an entry with none" do
+      date = "2026-12-25"
+
+      for {entries, message} <- [
+            {[on(date, [])],
+             "#{date}: needs an opening and a closing time, or to be closed all day"},
+            {[on(date, closed: true, opens: "09:00", closes: "12:00")],
+             "#{date}: a day that is closed cannot have times"},
+            {[on(date, closed: true), on(date, opens: "09:00", closes: "12:00")],
+             "#{date}: is in the special dates twice"},
+            {[on(date, opens: "09:00")], "#{date}: needs both an opening and a closing time"},
+            {[on(date, opens: "9", closes: "12")],
+             "#{date}: times must be a time of day such as 09:30"},
+            {[on(date, opens: "09:00", closes: "12:00", break_from: "13:00", break_to: "14:00")],
+             "#{date}: the break must be between opening and closing time"},
+            {[on(date, closed: "maybe")], "#{date}: closed must be true or false"},
+            {[on(date, closed: true, note: "a\nb")], "#{date}: note must be a single line"},
+            {[on(date, closed: true, by: "x")],
+             "#{date}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"},
+            {[%{}, %{"note" => "Christmas"}], "special date 2: needs a date such as 2026-12-25"},
+            {[on("2026-02-30", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {[on("25/12/2026", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {[on("9999-12-31", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {[on("0026-12-25", closed: true)], "special date 1: needs a date such as 2026-12-25"},
+            {["2026-12-25"], "special date 1: needs a date such as 2026-12-25"}
+          ] do
+        assert special(entries) == {:error, message}
+      end
+
+      for bad <- ["2026-12-25", %{"0" => on(date, closed: true)}] do
+        assert special(bad) == {:error, "special dates must be a list"}
+      end
+    end
+
+    test "are at most 60, blank ones not counted" do
+      dates =
+        for day <- 0..60, do: on(Date.to_iso8601(Date.add(~D[2026-01-01], day)), closed: true)
+
+      assert {:ok, %{"special" => kept}} = special([%{} | Enum.take(dates, 60)])
+      assert length(kept) == 60
+      assert special(dates) == {:error, "has too many special dates (at most 60)"}
+    end
+
+    test "meet the schema as stored and cast to themselves" do
+      {:ok, stored} =
+        special([
+          on("2026-12-31", opens: "18:00", closes: "02:00", note: "New Year"),
+          on("2026-12-25", closed: true)
+        ])
+
+      schema = BusinessHours.json_schema(%{})
+      assert JsonSchemaValidator.validate(stored, schema) == :ok
+      assert cast(stored) == {:ok, stored}
+
+      assert {:error, _} =
+               JsonSchemaValidator.validate(%{"special" => [%{"opens" => "09:00"}]}, schema)
+    end
+  end
+
+  test "a special date takes three breaks, by a weekday's rules" do
+    entry = %{
+      "date" => "2026-12-31",
+      "opens" => "09:00",
+      "closes" => "20:00",
+      "break_from" => "16:00",
+      "break_to" => "16:30",
+      "break_3_from" => "12:00",
+      "break_3_to" => "13:00"
+    }
+
+    assert {:ok, %{"special" => [stored]}} = cast(%{"special" => [entry]})
+
+    assert %{"break_from" => "12:00", "break_2_from" => "16:00", "break_2_to" => "16:30"} = stored
+    refute Map.has_key?(stored, "break_3_from")
+    assert BusinessHours.unsettled?(%{"special" => [entry]})
+    refute BusinessHours.unsettled?(%{"special" => [stored]})
+
+    assert cast(%{"special" => [%{entry | "break_to" => "21:00"}]}) ==
+             {:error, "2026-12-31: the break must be between opening and closing time"}
+  end
+
+  test "the special dates' editing: add, remove, state and whether a save moves one" do
+    closed = %{"date" => "2026-12-25", "closed" => "true"}
+    open = %{"date" => "2026-12-24", "opens" => "09:00", "closes" => "12:00"}
+
+    assert {:ok, %{"special" => [%{"date" => ""}]} = one} = BusinessHours.add_special(nil)
+    assert BusinessHours.unsettled?(one)
+
+    assert {:ok, %{"note" => "Hi", "special" => [^closed, _blank]} = two} =
+             BusinessHours.add_special(%{"note" => "Hi", "special" => [closed]})
+
+    assert BusinessHours.remove_special(two, 1) == {:ok, %{"note" => "Hi", "special" => [closed]}}
+    for index <- [-1, 2], do: assert(BusinessHours.remove_special(two, index) == :error)
+    assert BusinessHours.remove_special(nil, 0) == :error
+    assert BusinessHours.add_special(%{"special" => List.duplicate(closed, 60)}) == :error
+
+    assert BusinessHours.unsettled?(%{"special" => [closed, open]})
+    refute BusinessHours.unsettled?(%{"special" => [open, closed]})
+    refute BusinessHours.unsettled?(nil)
+
+    for {entry, state} <- [
+          {%{"date" => ""}, :blank},
+          {closed, :closed},
+          {open, :open},
+          {%{open | "closes" => "02:00"}, :overnight},
+          {%{"date" => "2026-12-24"}, :incomplete},
+          {%{open | "closes" => ""}, :incomplete},
+          {Map.put(open, "closed", true), :incomplete}
+        ] do
+      assert BusinessHours.special_state(entry) == state
     end
   end
 
@@ -159,6 +417,92 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
     assert %{"tue_opens" => ""} = BusinessHours.clear_day(copied, "tue")
   end
 
+  test "input_parts/1 has the inputs of three breaks a day, each with a name of its own" do
+    parts = BusinessHours.input_parts(%{})
+    keys = Enum.map(parts, & &1.key)
+
+    assert "sun_break_3_to" in keys
+    assert keys -- Map.keys(BusinessHours.json_schema(%{})["properties"]) == []
+    assert length(Enum.uniq_by(parts, & &1.label)) == length(parts)
+    assert Enum.find(parts, &(&1.key == "mon_break_2_from")).label == "Monday break 2 starts"
+  end
+
+  describe "further breaks as they are edited" do
+    @day [opens: "09:00", closes: "17:00", break_from: "12:00", break_to: "13:00"]
+
+    test "day_state/2" do
+      blank = [break_2_from: "", break_2_to: ""]
+      assert BusinessHours.day_state(mon(@day ++ blank), "mon") == :open
+      half = [break_2_from: "15:00", break_2_to: ""]
+      assert BusinessHours.day_state(mon(@day ++ half), "mon") == :incomplete
+      overlap = [break_2_from: "12:30", break_2_to: "14:00"]
+      assert BusinessHours.day_state(mon(@day ++ overlap), "mon") == :incomplete
+      assert BusinessHours.day_state(mon(blank), "mon") == :closed
+      # One day's own times, with no day in the keys.
+      assert BusinessHours.day_state(%{"opens" => "18:00", "closes" => "02:00"}, nil) ==
+               :overnight
+    end
+
+    test "add_break/2 and remove_break/3" do
+      assert BusinessHours.break_numbers(nil, "mon") == [1]
+      two = BusinessHours.add_break(mon(@day), "mon")
+      assert two == mon(@day ++ [break_2_from: "", break_2_to: ""])
+      assert BusinessHours.break_numbers(two, "mon") == [1, 2]
+      assert BusinessHours.break_numbers(two, "tue") == [1]
+
+      three =
+        two
+        |> BusinessHours.add_break("mon")
+        |> Map.merge(mon(break_3_from: "15:00", break_3_to: "15:15"))
+
+      assert BusinessHours.break_numbers(three, "mon") == [1, 2, 3]
+      assert BusinessHours.add_break(three, "mon") == three
+
+      assert BusinessHours.remove_break(three, "mon", 2) ==
+               mon(@day ++ [break_2_from: "15:00", break_2_to: "15:15"])
+
+      assert BusinessHours.remove_break(mon(@day), "mon", 1) ==
+               mon(Keyword.merge(@day, break_from: "", break_to: ""))
+
+      assert BusinessHours.remove_break(two, "mon", 3) == two
+    end
+
+    test "copy_day/3 and clear_day/2 leave no other break behind" do
+      tuesday = %{"tue_break_2_from" => "15:00", "tue_break_3_to" => "19:00"}
+
+      copied =
+        mon(
+          @day ++ [break_2_from: "", break_2_to: "", break_3_from: "15:00", break_3_to: "16:00"]
+        )
+        |> Map.merge(tuesday)
+        |> BusinessHours.copy_day("mon", ["tue"])
+
+      assert %{"tue_break_to" => "13:00", "tue_break_2_from" => "15:00"} = copied
+      assert BusinessHours.break_numbers(copied, "tue") == [1, 2]
+
+      cleared = BusinessHours.clear_day(copied, "tue")
+      assert BusinessHours.break_numbers(cleared, "tue") == [1]
+      assert BusinessHours.day_state(cleared, "tue") == :closed
+      assert BusinessHours.break_numbers(cleared, "mon") == [1, 2, 3]
+    end
+
+    test "moves_breaks?/2 is what a save would drop or put in order" do
+      refute BusinessHours.moves_breaks?(nil)
+      refute BusinessHours.moves_breaks?(mon(opens: "", break_from: "", break_to: ""))
+      refute BusinessHours.moves_breaks?(mon(@day))
+
+      refute BusinessHours.moves_breaks?(
+               mon(@day ++ [break_2_from: "15:00", break_2_to: "15:15"])
+             )
+
+      assert BusinessHours.moves_breaks?(mon(@day ++ [break_2_from: "", break_2_to: ""]))
+
+      assert BusinessHours.moves_breaks?(
+               mon(@day ++ [break_2_from: "10:00", break_2_to: "10:15"])
+             )
+    end
+  end
+
   test "round trips at the top level; a blank widget is no value; the note is searchable" do
     admin = admin()
     field = define!(admin, %{field_type: :business_hours, searchable: true})
@@ -170,6 +514,18 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
     refute Map.has_key?(page!(admin, %{field.name => blank}).custom_fields, field.name)
 
     assert SearchableFields.texts(%{field.name => hours}, [field]) == ["Ring twice"]
+
+    # Special dates are a value without a week, an untouched one is none, and
+    # their notes join the field's.
+    christmas = %{"date" => "2026-12-25", "closed" => true, "note" => "Christmas Day"}
+    special = %{"special" => [christmas]}
+    assert page!(admin, %{field.name => special}).custom_fields[field.name] == special
+
+    untouched = Map.put(blank, "special", [%{"date" => "", "note" => ""}])
+    refute Map.has_key?(page!(admin, %{field.name => untouched}).custom_fields, field.name)
+
+    assert SearchableFields.texts(%{field.name => Map.merge(hours, special)}, [field]) ==
+             ["Ring twice", "Christmas Day"]
   end
 
   describe "in a repeating group" do
@@ -204,7 +560,12 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
 
     test "an untouched composite is no value, and a row of them is dropped",
          %{admin: admin, group: group} do
-      blank = %{"mon_opens" => "", "mon_closes" => "", "note" => ""}
+      blank = %{
+        "mon_opens" => "",
+        "mon_closes" => "",
+        "note" => "",
+        "special" => [%{"date" => "", "opens" => ""}]
+      }
 
       page =
         page!(admin, %{

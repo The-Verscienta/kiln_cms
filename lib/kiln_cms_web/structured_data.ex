@@ -25,13 +25,19 @@ defmodule KilnCMSWeb.StructuredData do
   @doc """
   The JSON-LD for a content page: the main entity (`BlogPosting`/`WebPage`) plus
   a `BreadcrumbList`, as a list of schema.org objects.
+
+  `places` are the record's places with opening hours
+  (`KilnCMS.Firing.Places.for_document/1`), the same nodes the fired `:json_ld`
+  artifact carries. Each follows as an object of its own.
   """
-  @spec document(struct(), ContentTypes.t(), term(), Bylines.t()) :: [map()]
-  def document(record, ct, org \\ nil, bylines \\ %{}) do
+  @spec document(struct(), ContentTypes.t(), term(), Bylines.t(), [map()]) :: [map()]
+  def document(record, ct, org \\ nil, bylines \\ %{}, places \\ []) do
     # Reuse the main node's already-computed url for the trail's last crumb
     # instead of having breadcrumbs/4 re-derive it via a second `url/3` call.
     built = build(record, ct, org, bylines)
-    [built, breadcrumbs(record, ct, org, built["url"])]
+
+    [built, breadcrumbs(record, ct, org, built["url"])] ++
+      Enum.map(places, &Map.put(&1, "@context", "https://schema.org"))
   end
 
   @doc """
