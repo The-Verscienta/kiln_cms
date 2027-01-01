@@ -63,7 +63,7 @@ carries the reasoning.
 
 <a id="business-hours-open-now"></a>
 
-- **Whether a place is open now.** `GET /api/content/:type/:slug/open-now` says, for each set of business hours a published document shows, whether the place is open at this moment, when that changes, whether it closes within half an hour, why it is closed (a break, a special date) and today's hours, with breaks, special dates, ranges, hours past midnight and clock changes counted. Without a time zone in the hours the answer is `unknown`; the server's own zone is never assumed. A place that is by appointment only is `by_appointment`, never `open`. The editor shows the same under the hours (*Open now, until 5 pm*). The JavaScript and Elixir clients have `openNow()` and `open_now/3`. Kiln's own pages do not show it. See [Open now](../api.md#open-now).
+- **Whether a place is open now.** `GET /api/content/:type/:slug/open-now` says, for each set of business hours a published document shows, whether the place is open at this moment, when that changes, whether it closes within half an hour, why it is closed (a break, a special date) and today's hours, with breaks, special dates, ranges, hours past midnight and clock changes counted. Without a time zone, opening times are `unknown`; the server's own zone is never assumed. A place that is by appointment only is `by_appointment`, never `open`. The editor shows the same under the hours (*Open now, until 5 pm*). The JavaScript and Elixir clients have `openNow()` and `open_now/3`. Kiln's own pages do not show it. See [Open now](../api.md#open-now).
 
 <a id="business-hours-bulk-special-date"></a>
 

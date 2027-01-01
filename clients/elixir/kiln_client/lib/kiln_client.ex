@@ -639,7 +639,7 @@ defmodule KilnClient do
   `"path"` (where the hours are in `custom_fields`), `"name"`, `"status"`
   (`"open"`, `"closed"`, `"by_appointment"` or `"unknown"`; treat any other as
   unknown), `"changes_at"`, `"closing_soon"`, `"reason"`, `"today"` (its date and
-  hours), `"time_zone"` and `"by_appointment"`. Hours without
+  hours), `"time_zone"` and `"by_appointment"`. Times without
   a time zone are `"unknown"`. A document that is not published, is locked or is
   for an audience is a `:not_found`, as is a server older than this route.
 

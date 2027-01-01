@@ -305,6 +305,19 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
       assert ask(hours, @monday, "12:00") == {:unknown, :no_time_zone}
     end
 
+    test "with no times but a time zone knows the day there" do
+      hours = %{"by_appointment" => true}
+
+      assert %{status: :by_appointment, changes_at: nil, today: today, valid_until: until} =
+               answer(hours, "12:00:00")
+
+      assert %{date: @monday, source: :regular, hours: []} = today
+      assert iso(until) == "2026-12-01T00:00:00+00:00"
+
+      assert ask(%{"by_appointment" => true, "time_zone" => "Mars/X"}, @monday, "12:00") ==
+               {:unknown, :unreadable}
+    end
+
     test "with no times gives way to a special date" do
       closed = %{
         "by_appointment" => true,
@@ -380,6 +393,19 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
              "2026-12-01T00:00:00+00:00"
 
     assert OpenNow.at(%{"note" => "Ring"}, ~U[2026-11-30 12:00:00Z]).valid_until == nil
+  end
+
+  test "a closing is said from exactly a week before, and the answer holds until then" do
+    hours =
+      Map.put(week("00:00", "00:00"), "special", [
+        %{"date" => "2026-12-25", "opens" => "00:00", "closes" => "17:00"}
+      ])
+
+    before = answer(hours, ~D[2026-12-18], "16:59:30")
+    assert {before.changes_at, iso(before.valid_until)} == {nil, "2026-12-18T17:00:00+00:00"}
+
+    assert iso(answer(hours, ~D[2026-12-18], "17:00:00").changes_at) ==
+             "2026-12-25T17:00:00+00:00"
   end
 
   describe "in the editor's words" do

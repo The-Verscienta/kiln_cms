@@ -28,8 +28,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
 
   `:today` is the date there, whether its hours are the week's or a special
   date's, and those hours. They are the ones that start with that day: what runs
-  over from the night before counts for the status and is not among them. Nil when
-  the time there is not known.
+  over from the night before counts for the status and is not among them, and
+  appointments at any time have none. Nil when the time there is not known.
 
   `:valid_until` is the first moment any of this may be different, nil when only an
   edit can change it.
@@ -86,7 +86,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   def at(value, %DateTime{} = now) do
     with {:ok, hours} <- OpeningHours.read(value),
          {:ok, appointment?} <- appointment(value),
-         {:ok, counted} <- counted(hours, appointment?),
+         {:ok, counted} <- counted(hours, appointment?, value),
          {:ok, local} <- local(value, now) do
       counted |> answer(local, appointment?) |> with_today(hours, local)
     else
@@ -107,13 +107,21 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   end
 
   # The hours to go by. Appointments with no times in the week are for any time,
-  # which needs no time zone unless a special date changes some of it.
-  defp counted(hours, appointment?) do
+  # which needs no time zone unless a special date changes some of it. With a zone
+  # the day there can be told all the same.
+  defp counted(hours, appointment?, value) do
     cond do
-      not appointment? and OpeningHours.never_open?(hours) -> {:unknown, :no_hours}
-      not appointment? or OpeningHours.weekly?(hours) -> {:ok, hours}
-      OpeningHours.special?(hours) -> {:ok, OpeningHours.all_week(hours)}
-      true -> :any_time
+      not appointment? and OpeningHours.never_open?(hours) ->
+        {:unknown, :no_hours}
+
+      not appointment? or OpeningHours.weekly?(hours) ->
+        {:ok, hours}
+
+      OpeningHours.special?(hours) or is_map_key(value, "time_zone") ->
+        {:ok, OpeningHours.all_week(hours)}
+
+      true ->
+        :any_time
     end
   end
 
@@ -142,16 +150,22 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
 
       {_opens, closes} ->
         spans = spans(hours, today, local.time_zone, -1..@open_days_ahead)
-        changes_at = spans |> closing(closes) |> within(local)
-
-        if appointment?,
-          do: %__MODULE__{status: :by_appointment, changes_at: changes_at},
-          else: %__MODULE__{
-            status: :open,
-            changes_at: changes_at,
-            closing_soon: changes_at != nil and not DateTime.before?(local, soon(changes_at))
-          }
+        spans |> closing(closes) |> open(local, appointment?)
     end
+  end
+
+  # A closing is said from a week before it on.
+  defp open(closes, local, appointment?) do
+    said_from = DateTime.add(closes, -7, :day)
+    status = if appointment?, do: :by_appointment, else: :open
+
+    if DateTime.before?(local, said_from),
+      do: %__MODULE__{status: status, valid_until: said_from},
+      else: %__MODULE__{
+        status: status,
+        changes_at: closes,
+        closing_soon: status == :open and not DateTime.before?(local, soon(closes))
+      }
   end
 
   defp soon(closes), do: DateTime.add(closes, -@closing_soon_minutes, :minute)
@@ -193,7 +207,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
     midnight = moment(Date.add(date, 1), 0, local.time_zone)
 
     valid_until =
-      [answer.changes_at, soon, midnight]
+      [answer.changes_at, answer.valid_until, soon, midnight]
       |> Enum.filter(&(&1 != nil and DateTime.after?(&1, local)))
       |> Enum.min(DateTime)
 
@@ -222,10 +236,6 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
         do: next,
         else: closes
     end)
-  end
-
-  defp within(closes, local) do
-    if DateTime.diff(closes, local, :day) < 7, do: closes
   end
 
   defp during?({opens, closes}, local),

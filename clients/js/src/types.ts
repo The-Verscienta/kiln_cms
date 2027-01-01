@@ -445,7 +445,10 @@ export interface OpenNowDay {
   date: string;
   /** Whether the hours are the week's, or a special date's or range's. */
   source: "regular" | "special_date" | "special_range" | (string & {});
-  /** The hours that start with the day. Empty when closed all day. */
+  /**
+   * The hours that start with the day. Empty when it has none: go by `status`,
+   * as a place may take appointments at any time.
+   */
   hours: { opens: string; closes: string }[];
 }
 
@@ -455,7 +458,10 @@ export interface OpenNowPlace {
   name: string | null;
   /** The set may grow. Treat a value you do not recognise as `"unknown"`. */
   status: "open" | "closed" | "by_appointment" | "unknown" | (string & {});
-  /** When it closes, or next opens, in the place's own time. */
+  /**
+   * When it closes, its appointment hours end, or it next opens, in the place's
+   * own time. `null` when that is not known or far off.
+   */
   changes_at: string | null;
   /** In the last half hour before an open place closes, for a break too. */
   closing_soon: boolean;

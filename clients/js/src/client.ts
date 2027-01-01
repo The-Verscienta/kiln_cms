@@ -763,7 +763,7 @@ export class KilnClient {
   /**
    * Whether each place a published document gives opening hours for is open at
    * this moment: `GET /api/content/:type/:slug/open-now`. Ask when the page is
-   * shown, not when it is built. `status` is `"unknown"` for hours without a
+   * shown, not when it is built. `status` is `"unknown"` for times without a
    * time zone. A document that is not published, is locked or is for an
    * audience throws `KilnNotFoundError`, as does a server older than this route.
    */
