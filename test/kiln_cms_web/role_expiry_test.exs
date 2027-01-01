@@ -916,7 +916,8 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     # that keeps what it read must do that when its actor changes, so a new
     # component is a decision to review: `ReferencePicker`, `ReferenceInline`,
     # `ReverseField` and `NavBadge` read again; `NotificationBell` reads the
-    # person's own rows; the inspector's tabs keep nothing.
+    # person's own rows; the inspector's tabs keep nothing; `HoursPaste` reads
+    # no record and keeps the text typed into it.
     test "holds no component that has not been looked at" do
       {:ok, modules} = :application.get_key(:kiln_cms, :modules)
 
@@ -930,6 +931,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
             do: name
 
       assert Enum.sort(components) == [
+               "KilnCMSWeb.ContentEditor.HoursPaste",
                "KilnCMSWeb.ContentEditor.InspectorHistoryComponent",
                "KilnCMSWeb.ContentEditor.InspectorPreviewComponent",
                "KilnCMSWeb.ContentEditor.InspectorSettingsComponent",

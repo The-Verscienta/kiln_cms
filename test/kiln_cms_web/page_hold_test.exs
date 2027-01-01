@@ -908,7 +908,7 @@ defmodule KilnCMSWeb.PageHoldTest do
     mint_form_changed person_filter_search pick_run pick_step_type pick_type preview
     ref_filter ref_new_change ref_search ref_select release_draft_change search
     search_av_media search_file_media search_media search_readers search_subscribers
-    select_vendor_locale task_draft_change try validate validate_admin validate_edit
+    select_vendor_locale task_draft_change try typed validate validate_admin validate_edit
     validate_import validate_invite validate_member validate_password
     validate_picker_upload validate_profile validate_readback validate_role
     validate_role_edit validate_segment validate_site validate_subscriber validate_tier

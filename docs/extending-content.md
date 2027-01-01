@@ -1263,6 +1263,35 @@ dates**, for a public holiday, then **By appointment only** and a **Note**.
 Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
 closed Sat–Sun*. The version history shows the same line for a saved value.
 
+**Fill the week in from text.** When the hours are already written somewhere, an
+email or a listing, paste them instead of typing them:
+
+1. Click **Paste opening hours** above the days, and paste the text:
+   `Mon-Fri 9-5, Sat 10am-2pm, closed Sunday`. A day per line works too.
+2. Click **Fill in the week**. The days that were blank are filled in.
+3. Read what is listed under the button, and check the times before you save.
+
+The text may be in English, Spanish or French, and may hold day names, lists and
+ranges (`Mon, Wed-Fri`), 12- and 24-hour times, hours in parts (`9-12, 1-5`),
+breaks (`9-5 (closed 12-1)`), `closed`, `24 hours` and `by appointment only`. The
+line above the days can be pasted into another location's field; its special
+dates have to be added by hand, as it only counts them.
+
+- **Nothing is guessed.** Text that cannot be read for certain is quoted with the
+  reason, and no day named in it is filled in. `9-5` runs from the morning to
+  the afternoon, but `9-12`, `1-5` and `6-2` could each be a morning or an
+  evening: write `9am-12pm`, `1-5pm` or `18:00-02:00`. In `Mon-Fri 9-5, except
+  Wed`, Wednesday is left for you, and in `Sat 10-2, every other week`, Saturday
+  is. A day given two different sets of hours, and text with the hours before the
+  days (`9-5 Mon-Fri`), are not read.
+- **A heading is not understood.** A line without a day, such as a name or
+  *Summer hours*, is listed as not taken into account, and the days under it are
+  filled in. Check whether it changes when those hours apply.
+- **Times already there are kept.** A day that has other times is listed with
+  both, and **Replace them with the text's** writes over those days only.
+- A day the text does not mention is left as it was. Special dates and the note
+  are never changed.
+
 ```json
 {
   "mon_opens": "09:00", "mon_closes": "17:00",
