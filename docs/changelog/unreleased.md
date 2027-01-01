@@ -61,6 +61,10 @@ carries the reasoning.
 
 - **Opening hours in structured data.** Public business hours are published as schema.org `Place` nodes with `openingHoursSpecification`, breaks and special dates included, on Kiln's pages and in the `json_ld` artifact. A location in a repeating group needs a text field called `name`, `title`, `location_name` or `location` to be named by. See [Business hours fields](../extending-content.md#business-hours-fields).
 
+<a id="business-hours-open-now"></a>
+
+- **Whether a place is open now.** `GET /api/content/:type/:slug/open-now` says, for each set of business hours a published document shows, whether the place is open at this moment and when that changes, with breaks, special dates, ranges, hours past midnight and clock changes counted. Without a time zone in the hours the answer is `unknown`; the server's own zone is never assumed. The editor shows the same under the hours (*Open now, until 5 pm*). The JavaScript and Elixir clients have `openNow()` and `open_now/3`. Kiln's own pages do not show it. See [Open now](../api.md#open-now).
+
 <a id="business-hours-bulk-special-date"></a>
 
 - **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit like any other, which a draft saves by itself. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.

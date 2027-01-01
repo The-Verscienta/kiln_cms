@@ -8172,6 +8172,16 @@ msgstr "Cerrada (plegada)"
 msgid "Closed all day"
 msgstr "Cerrado todo el día"
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed now"
+msgstr "Cerrado ahora"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed now, opens %{time}"
+msgstr "Cerrado ahora, abre: %{time}"
+
 #: lib/kiln_cms_web/security_log.ex
 #, elixir-autogen, elixir-format
 msgid "Closed the request"
@@ -22091,10 +22101,16 @@ msgstr "Abrir la bandeja"
 msgid "Open it"
 msgstr "Abrirlo"
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open now"
 msgstr "Abierto ahora"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Open now, until %{time}"
+msgstr "Abierto ahora, hasta: %{time}"
 
 #: lib/kiln_cms_web/live/registrations_live.ex
 #, elixir-autogen, elixir-format
@@ -32553,8 +32569,8 @@ msgstr "La lista pendiente cambió después de que cargaras la página. Revisa l
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "The place's own, such as Europe/London. Pick one from the list or type its name."
-msgstr "La del propio lugar, como Europe/London. Elige una de la lista o escribe su nombre."
+msgid "The place's own, such as Europe/London. Pick one from the list or type its name. Without it, nobody can be told whether the place is open now."
+msgstr "La del propio lugar, como Europe/London. Elige una de la lista o escribe su nombre. Sin ella no se puede decir si el lugar está abierto ahora."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
@@ -40945,6 +40961,11 @@ msgstr "edición de membresía"
 #, elixir-autogen, elixir-format
 msgid "membership removed"
 msgstr "membresía eliminada"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "midnight"
+msgstr "medianoche"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format

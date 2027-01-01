@@ -99,6 +99,7 @@ import type {
   Menu,
   MenuList,
   OpenApiComponentsDocument,
+  OpenNowResult,
   RelatedOptions,
   RelatedResult,
   ReleaseListOptions,
@@ -757,6 +758,30 @@ export class KilnClient {
       isObject,
       "application/json",
     )) as RelatedResult;
+  }
+
+  /**
+   * Whether each place a published document gives opening hours for is open at
+   * this moment: `GET /api/content/:type/:slug/open-now`. Ask when the page is
+   * shown, not when it is built. `status` is `"unknown"` for hours without a
+   * time zone. A document that is not published, is locked or is for an
+   * audience throws `KilnNotFoundError`, as does a server older than this route.
+   */
+  async openNow(
+    type: string,
+    slug: string,
+    options: Omit<RelatedOptions, "limit"> = {},
+  ): Promise<OpenNowResult> {
+    const params = new URLSearchParams();
+    appendLocale(params, options);
+    const path = `/api/content/${encodeURIComponent(type)}/${encodeURIComponent(slug)}/open-now`;
+    return (await this.request(
+      path,
+      params,
+      options.signal,
+      isObject,
+      "application/json",
+    )) as OpenNowResult;
   }
 
   // ── forms ─────────────────────────────────────────────────────────────────

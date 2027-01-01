@@ -404,6 +404,18 @@ defmodule KilnClientDeliveryTest do
     end
   end
 
+  describe "open_now/3" do
+    test "reads whether a document's places are open, with the locale" do
+      body = %{"type" => "page", "slug" => "shops", "locale" => "en", "places" => []}
+      stub(200, body)
+
+      assert {:ok, ^body} = KilnClient.open_now("page", "shops", locale: "en")
+
+      assert_received {:request, "GET", "/api/content/page/shops/open-now", %{"locale" => "en"},
+                       _, _}
+    end
+  end
+
   describe "form/2 and submit_form/3" do
     test "form reads the schema" do
       body = %{"slug" => "contact", "honeypot_field" => "website", "fields" => []}

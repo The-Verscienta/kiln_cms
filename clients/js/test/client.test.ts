@@ -791,6 +791,7 @@ describe("transport", () => {
     ["menu", (kiln) => kiln.menu("main"), notAnObject],
     ["locales", (kiln) => kiln.locales(), notAnObject],
     ["related", (kiln) => kiln.related("post", "hello"), notAnObject],
+    ["openNow", (kiln) => kiln.openNow("post", "hello"), notAnObject],
     ["form", (kiln) => kiln.form("contact"), notAnObject],
     ["contentAsOf", (kiln) => kiln.contentAsOf("post", "2026-01-01"), notAnObject],
     ["schema", (kiln) => kiln.schema(), notAnObject],

@@ -76,14 +76,63 @@ defmodule KilnCMS.Firing.Places do
   def nodes(%{values: values, definitions: definitions}, document, today) do
     if public?(document) and Enum.any?(definitions, &hours?/1) do
       from = Date.add(today, -1)
-      visible = visible(definitions, values)
 
-      (place(visible, values, Map.get(document, :title), from) ++
-         Enum.flat_map(visible, &nested(&1, Map.get(values, &1.name), from, 1)))
+      definitions
+      |> levels(values, Map.get(document, :title))
+      |> Enum.flat_map(&place(&1, from))
       |> Enum.take(@max_places)
     else
       []
     end
+  end
+
+  @typedoc """
+  One set of hours in a document: where it is in its custom fields (field names,
+  and positions in a list), the place's name by the rules above, or nil, and the
+  value.
+  """
+  @type hours :: %{
+          path: [String.t() | non_neg_integer()],
+          name: String.t() | nil,
+          value: map()
+        }
+
+  @doc """
+  Every set of hours a document shows the public, in the order they are in, at
+  most `max_places/0`. What is hidden, private or not public is left out as it is
+  of the `Place` nodes. Hours with no name, and two side by side, are not: each
+  says where it is, so nothing is guessed of it.
+  """
+  @spec hours(struct()) :: [hours()]
+  def hours(document) do
+    with true <- public?(document),
+         true <- document |> CustomFields.definitions() |> Enum.any?(&hours?/1) do
+      %{values: values, definitions: definitions} = CustomFields.resolve(document)
+
+      definitions
+      |> levels(values, Map.get(document, :title))
+      |> Enum.flat_map(&hours_in/1)
+      |> Enum.take(@max_places)
+    else
+      _none -> []
+    end
+  end
+
+  defp hours_in(level) do
+    for %{field_type: :business_hours, name: field} <- level.fields,
+        %{} = value <- [Map.get(level.values, field)],
+        do: %{path: level.path ++ [field], name: text(level.name), value: value}
+  end
+
+  # The document, and each row and item in it: the fields it shows, their
+  # values, what names it and where it is.
+  defp levels(definitions, values, name) do
+    fields = visible(definitions, values)
+
+    [
+      %{fields: fields, values: values, name: name, path: []}
+      | Enum.flat_map(fields, &nested(&1, Map.get(values, &1.name), [&1.name], 1))
+    ]
   end
 
   defp public?(document), do: Map.get(document, :audience) in [nil, :public]
@@ -105,40 +154,46 @@ defmodule KilnCMS.Firing.Places do
 
   defp hours?(_definition, _depth), do: false
 
-  defp nested(%{field_type: :group} = definition, value, from, depth) do
+  defp nested(%{field_type: :group} = definition, value, path, depth) do
     fields = FieldDefinition.group_fields(definition)
-    Enum.flat_map(rows(value), &row(fields, &1, from, depth))
+    Enum.flat_map(rows(value, path), fn {row, path} -> row(fields, row, path, depth) end)
   end
 
-  defp nested(%{field_type: :flexible} = definition, value, from, depth) do
+  defp nested(%{field_type: :flexible} = definition, value, path, depth) do
     if depth <= FieldDefinition.max_flexible_depth() do
       types = Map.new(FieldDefinition.item_types(definition), &{&1.name, &1})
 
-      for %{"_type" => type} = item <- rows(value),
+      for {%{"_type" => type} = item, path} <- rows(value, path),
           %{} = type <- [Map.get(types, type)],
-          node <- row(FieldDefinition.group_fields(type), item, from, depth + 1),
-          do: node
+          level <- row(FieldDefinition.group_fields(type), item, path, depth + 1),
+          do: level
     else
       []
     end
   end
 
-  defp nested(_definition, _value, _from, _depth), do: []
+  defp nested(_definition, _value, _path, _depth), do: []
 
-  defp rows(%{} = row), do: [row]
-  defp rows(rows) when is_list(rows), do: Enum.filter(rows, &is_map/1)
-  defp rows(_other), do: []
+  defp rows(%{} = row, path), do: [{row, path}]
+
+  defp rows(rows, path) when is_list(rows) do
+    for {%{} = row, index} <- Enum.with_index(rows), do: {row, path ++ [index]}
+  end
+
+  defp rows(_other, _path), do: []
 
   # An item's rules read its settings beside its content; the settings
   # themselves are presentation, and say nothing of the place.
-  defp row(fields, row, from, depth) do
+  defp row(fields, row, path, depth) do
     settings = if is_map(row["_settings"]), do: row["_settings"], else: %{}
 
     visible =
       fields |> visible(Map.merge(row, settings)) |> Enum.reject(&Map.get(&1, :item_setting))
 
-    place(visible, row, row_name(visible, row), from) ++
-      Enum.flat_map(visible, &nested(&1, Map.get(row, &1.name), from, depth))
+    [
+      %{fields: visible, values: row, name: row_name(visible, row), path: path}
+      | Enum.flat_map(visible, &nested(&1, Map.get(row, &1.name), path ++ [&1.name], depth))
+    ]
   end
 
   defp row_name(fields, row) do
@@ -159,7 +214,7 @@ defmodule KilnCMS.Firing.Places do
     |> Enum.sort_by(&{&1.position, &1.name})
   end
 
-  defp place(fields, values, name, from) do
+  defp place(%{fields: fields, values: values, name: name}, from) do
     with name when is_binary(name) <- text(name),
          [_ | _] = hours <-
            fields |> only(:business_hours, values) |> OpeningHours.specifications(from) do

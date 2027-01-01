@@ -24,6 +24,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.GroupRows
+  alias KilnCMSWeb.ContentEditor.HoursOpenNow
   alias KilnCMSWeb.ContentEditor.HoursPaste
   alias KilnCMSWeb.ContentEditor.StringParams
 
@@ -1275,6 +1276,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         {@summary}
       </p>
       <.live_component
+        module={HoursOpenNow}
+        id={HoursOpenNow.id(cf_id(@definition))}
+        value={@value}
+      />
+      <.live_component
         module={HoursPaste}
         id={HoursPaste.id(cf_id(@definition))}
         value={@value}
@@ -1384,7 +1390,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
             class="mt-1 text-xs text-base-content/70"
           >
             {gettext(
-              "The place's own, such as Europe/London. Pick one from the list or type its name."
+              "The place's own, such as Europe/London. Pick one from the list or type its name. Without it, nobody can be told whether the place is open now."
             )}
           </p>
         </div>

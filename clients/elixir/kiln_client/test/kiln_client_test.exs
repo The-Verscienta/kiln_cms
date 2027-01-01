@@ -755,6 +755,8 @@ defmodule KilnClientTest do
       {"locales/1", "/api/locales", ["null", "[]", "true"], quote(do: KilnClient.locales())},
       {"related/3", "/api/content/post/a/related", ["null", "[]"],
        quote(do: KilnClient.related("post", "a"))},
+      {"open_now/3", "/api/content/post/a/open-now", ["null", "[]"],
+       quote(do: KilnClient.open_now("post", "a"))},
       {"form/2", "/api/forms/contact", ["null", "[]"], quote(do: KilnClient.form("contact"))},
       {"restore_revision/4", "/api/content/post/p1/revisions/v1/restore",
        ["null", "{}", "[]", ~s({"data":[]})],

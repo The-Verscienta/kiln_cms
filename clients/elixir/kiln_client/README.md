@@ -220,9 +220,10 @@ end
 {:ok, %{"site_name" => name, "twitter_site" => handle, "social_image_url" => image}} =
   KilnClient.site()
 {:ok, %{"related" => related}} = KilnClient.related("post", "hello-world", limit: 3)
+{:ok, %{"places" => places}} = KilnClient.open_now("page", "our-shops")
 ```
 
-`menu/2`, `related/3` and `resolve_path/2` take `:locale`, plus
+`menu/2`, `related/3`, `open_now/3` and `resolve_path/2` take `:locale`, plus
 `fallback: false` to turn the site's fallback chain off and
 `:fallback_locale` to name one fallback. The result's `"locale"` says which
 translation answered.
