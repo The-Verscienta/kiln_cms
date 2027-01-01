@@ -469,3 +469,54 @@ test("a page that was never joined does not put typing over what was changed sin
   assert.equal(theirs.value, "Changed")
   assert.equal(lost, 1)
 })
+
+// What the server drew under an input in use, whose own value LiveView leaves alone.
+const drawUnder = (el, value) => noteRendered(el, {...el, defaultValue: value})
+
+test("a choice in use that never went out goes back to the server's, and is said to be lost", () => {
+  // The parent of a page, and a form of settings that LiveView doesn't send again.
+  const parent = input(form("content"), "parent", "A", {...element(AT_ONCE)})
+  const settings = form("settings", {...AT_ONCE, "phx-auto-recover": "ignore"})
+  const setting = input(settings, "setting", "A")
+  online = false
+  for (const el of [parent, setting]) {
+    document.activeElement = el
+    type(el, "B")
+  }
+  typing.refused()
+  online = true
+  drawUnder(parent, "A")
+  drawUnder(setting, "C")
+  typing.rejoined()
+  assert.deepEqual([parent.value, setting.value], ["A", "C"])
+  assert.deepEqual([lost, sent], [1, []])
+  // Leaving them sends nothing, until they are used again.
+  assert.deepEqual([typing.blurred(parent), typing.blurred(setting)], [false, false])
+  type(parent, "B")
+  assert.equal(typing.blurred(parent), true)
+})
+
+test("nothing is said of a choice in use that the server did take", () => {
+  const parent = input(form("content"), "parent", "A", {...element(AT_ONCE)})
+  document.activeElement = parent
+  online = false
+  type(parent, "B")
+  typing.refused()
+  online = true
+  drawUnder(parent, "B")
+  typing.rejoined()
+  assert.equal(parent.value, "B")
+  assert.deepEqual([lost, sent], [0, []])
+  assert.equal(typing.blurred(parent), true)
+})
+
+test("text in use that LiveView doesn't send again is said to be lost, and stays", () => {
+  const note = input(form("f", {"phx-change": "edit", "phx-auto-recover": "ignore"}), "note", "Old")
+  document.activeElement = note
+  type(note, "Typed")
+  typing.refused()
+  drawUnder(note, "Old")
+  typing.rejoined()
+  assert.equal(note.value, "Typed")
+  assert.equal(lost, 1)
+})

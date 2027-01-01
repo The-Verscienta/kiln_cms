@@ -169,11 +169,19 @@ export function heldTyping({push, lost, now = () => Date.now(), joined = () => t
   }
 
   // Whether what a refused page held has no place on the one that came back. An
-  // input of the same id and name in another form is not its place.
+  // input of the same id and name in another form is not its place. What LiveView
+  // doesn't send again is judged by what the server drew: an input in use keeps
+  // its text on the screen. A choice to be written at once goes back to the server's,
+  // so that leaving the input can't send it later, over somebody else's.
   const homeless = ([el, note]) => {
     const now = onPage(el, note)
     if (now?.form?.id !== note.form) return true
-    return !recovered(now) && `${valueOf(now)}` !== `${note.value}`
+    if (recovered(now) || drawn(now) === note.now) return false
+    if (writesAtOnce(now)) {
+      showServers(now)
+      putBack.add(now)
+    }
+    return true
   }
 
   const giveBack = (rejoined, gone = false) => {
@@ -251,7 +259,9 @@ export function heldTyping({push, lost, now = () => Date.now(), joined = () => t
     decided: () => giveBack(false),
     rejoined() {
       // What was kept for a hold as well is given back, or said to be lost, there.
-      const gone = !!refusal && (refusedDrafts || [...refusal].some(note => !held?.has(note[0]) && homeless(note)))
+      // Each of them is looked at, since some are put back.
+      const lacking = [...(refusal ?? [])].filter(note => !held?.has(note[0]) && homeless(note))
+      const gone = lacking.length > 0 || (!!refusal && refusedDrafts)
       refusal = null
       unsent.clear()
       giveBack(true, gone)
