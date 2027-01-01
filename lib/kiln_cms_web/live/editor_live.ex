@@ -1410,17 +1410,10 @@ defmodule KilnCMSWeb.EditorLive do
       when step in [:done, :undone] do
     opts = special_date_opts(socket)
 
-    # One that could not be read just now keeps what it wrote, to be tried again.
     results =
       for result <- state.results,
-          written = result[:written] || (result.status in [:saved, :held] and result) do
-        if step == :undone and is_nil(result[:written]) do
-          result
-        else
-          undone = written |> SpecialDates.undo_in_record(state.entry, opts) |> told()
-          if undone.reason == :unreadable, do: Map.put(undone, :written, written), else: undone
-        end
-      end
+          result = undo_special_date(result, step, state.entry, opts),
+          do: result
 
     {:noreply, special_date_written(socket, %{state | step: :undone, results: results})}
   end
@@ -1451,6 +1444,21 @@ defmodule KilnCMSWeb.EditorLive do
 
   defp special_date_opts(socket),
     do: [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
+
+  # nil for one with nothing to undo. One that could not be read just now keeps
+  # what was written, to be tried again.
+  defp undo_special_date(%{status: status} = written, :done, entry, opts)
+       when status in [:saved, :held] do
+    undone = written |> SpecialDates.undo_in_record(entry, opts) |> told()
+    if undone.reason == :unreadable, do: Map.put(undone, :written, written), else: undone
+  end
+
+  defp undo_special_date(_untouched, :done, _entry, _opts), do: nil
+
+  defp undo_special_date(%{written: written}, :undone, entry, opts),
+    do: undo_special_date(written, :done, entry, opts)
+
+  defp undo_special_date(undone, :undone, _entry, _opts), do: undone
 
   # The dialog needs no record; a page of them is a lot to keep.
   defp told(%{status: status} = result) when status in [:saved, :held] do

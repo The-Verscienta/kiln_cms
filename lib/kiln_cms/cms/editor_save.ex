@@ -55,22 +55,19 @@ defmodule KilnCMS.CMS.EditorSave do
   end
 
   defp noting(record, how, opts) do
-    case opts[:on_stored] do
-      nil ->
-        record
+    tell = opts[:on_stored] || fn _version, _how -> :ok end
 
-      tell ->
-        # Ahead of the hook that reads the grants.
-        record
-        |> Ash.Changeset.new()
-        |> Ash.Changeset.after_transaction(
-          fn _changeset, result ->
-            with {:ok, stored} <- result, do: tell.(stored.lock_version, how)
-            result
-          end,
-          prepend?: true
-        )
+    note = fn
+      _changeset, {:ok, stored} = result ->
+        tell.(stored.lock_version, how)
+        result
+
+      _changeset, result ->
+        result
     end
+
+    # Ahead of the hook that reads the grants.
+    record |> Ash.Changeset.new() |> Ash.Changeset.after_transaction(note, prepend?: true)
   end
 
   defp result({:ok, record}, how), do: {:ok, record, how}
