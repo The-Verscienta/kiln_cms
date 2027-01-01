@@ -537,7 +537,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     Map.put(value, "special", Enum.sort_by([entry | dated], &typed_date/1) ++ blank)
   end
 
-  defp one_day?(entry), do: blank_text?(Map.get(entry, "through"))
+  # As `cast/2` has it: with its last day still to be filled in, it is a range.
+  defp one_day?(entry), do: Map.get(entry, "through") == nil
 
   defp typed_date(entry) do
     case Map.get(entry, "date") do
@@ -952,7 +953,9 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         {:error,
          dgettext(
            "errors",
-           "%{day}: the last day is blank: add it, or remove it for a single day", day: first)}
+           "%{day}: the last day is blank: add it, or remove it for a single day",
+           day: first
+         )}
 
       _no_range ->
         {:error,

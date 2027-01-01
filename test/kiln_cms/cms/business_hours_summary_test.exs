@@ -109,6 +109,7 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
            "closed 2026-12-25 (Christmas Day)"},
           {%{"date" => "2026-12-24", "through" => "2027-01-02", "closed" => true},
            "closed 2026-12-24 – 2027-01-02"},
+          {%{"date" => "2026-12-24", "through" => "", "closed" => true}, "closed 2026-12-24"},
           {%{"date" => "2026-12-31", "opens" => "10:00", "closes" => "14:00"}, "2026-12-31 10–2"},
           {%{"date" => "2026-12-31", "opens" => "10:00"}, "check 2026-12-31"},
           {%{"date" => %{}, "note" => 3}, "check "}
