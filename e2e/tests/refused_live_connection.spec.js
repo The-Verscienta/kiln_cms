@@ -246,6 +246,38 @@ test("a form that was submitted and saved does not hold the page", async ({ page
   expect(seen).toEqual({ loads: [REFUSED_PAGE], questions: 0 });
 });
 
+// It is written at once, so it is not sent late, over a move somebody else made. The
+// field in use keeps its value through LiveView's patches.
+test("another parent chosen with nobody to take it goes back to what is saved", async ({ page, site }) => {
+  const parent = await newDraftPage(page);
+  site.drafts.push(parent);
+  const { open } = await openDraft(page, site);
+  await open();
+  await waitForLiveConnected(page);
+  await page.locator('#inspector-tabs button[phx-value-tab="settings"]').click();
+  const select = page.locator("#parent-select");
+  await expect(select).toBeVisible();
+  await withoutFallback(page);
+
+  site.proxy.cut();
+  await select.focus();
+  await select.selectOption(parent);
+  await expect(select).toBeFocused();
+  site.proxy.socketIp = UNLISTED;
+  site.proxy.restore();
+  await expect(notice(page)).toBeVisible();
+  await expect(select).toHaveValue(parent);
+
+  site.proxy.socketIp = LISTED;
+  await waitForLiveConnected(page);
+  await expect(notice(page)).toBeHidden();
+  await expect(page.locator("#flash-error")).toContainText("some could not be restored");
+  await expect(select).toHaveValue("");
+  await page.reload();
+  await waitForLiveConnected(page);
+  await expect(select).toHaveValue("");
+});
+
 // The page that comes back is a new one, without what a click had opened.
 test("what was typed into a form that does not come back is said to be lost", async ({ page, site }) => {
   await site.enforce();
