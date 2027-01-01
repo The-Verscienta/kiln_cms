@@ -19,7 +19,8 @@ You write, review and publish content in the Kiln editor.
 3. [Markdown](markdown.md): pasting and importing Markdown, and what it
    becomes.
 4. [The working copy](working-copy.md): editing a live document without
-   changing what readers see until you publish.
+   changing what readers see until you publish, and publishing the changes of
+   many records at once.
 5. [Content releases](content-releases.md): publishing several changes
    together, as one change at one moment.
 6. [Discussions](comments.md): comments on a block during review, resolved
@@ -45,8 +46,8 @@ You read Kiln's content from your own site or app, or extend Kiln itself.
    that they show it.
 5. [Extending the content model](extending-content.md): adding content types
    and fields, including reference fields that limit which records can be
-   picked and let editors create a missing one from the field, and flexible
-   content fields that hold items of different kinds.
+   picked and let editors create a missing one from the field, flexible
+   content fields that hold items of different kinds, and business hours.
 6. [The overlay contract](overlay-contract.md): what your own project may rely
    on across Kiln releases.
 7. [Plugins](plugin-extensibility.md): adding blocks, field types (lists

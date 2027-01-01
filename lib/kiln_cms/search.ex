@@ -9,6 +9,7 @@ defmodule KilnCMS.Search do
   """
   require Logger
 
+  alias KilnCMS.Limits
   alias KilnCMS.Search.Budget
   alias KilnCMS.Search.NameTerms
   alias KilnCMS.Search.RerankOrder
@@ -1212,6 +1213,7 @@ defmodule KilnCMS.Search do
   """
   @spec hybrid(atom() | String.t() | module(), String.t(), keyword()) :: [struct()]
   def hybrid(type, query, opts \\ []) when is_binary(query) do
+    query = Limits.cut_search(query)
     {hits, _report} = type |> search_resource() |> collect_legs(query, opts) |> fuse_legs(%{})
     hits
   end
@@ -2056,6 +2058,9 @@ defmodule KilnCMS.Search do
   end
 
   defp autocomplete_leg(c, prefix) do
+    # A correction can be longer than the word it replaces.
+    prefix = Limits.cut_search(prefix)
+
     similarity =
       if c.rank_keys?,
         do: [title_similarity: %{prefix: prefix}],
@@ -2637,6 +2642,7 @@ defmodule KilnCMS.Search do
   @spec semantic_neighbors(module() | atom() | Ash.Query.t(), String.t(), keyword()) ::
           {:ok, [neighbor()]} | {:error, term()}
   def semantic_neighbors(type, query, opts \\ []) when is_binary(query) do
+    query = Limits.cut_search(query)
     read_opts = Keyword.take(opts, [:actor, :authorize?, :tenant])
     locale = Keyword.get(opts, :locale) || KilnCMS.I18n.default_locale()
 
@@ -2802,7 +2808,7 @@ defmodule KilnCMS.Search do
     opts
     |> Keyword.get_lazy(:synonyms, fn -> Synonyms.alternates(args.query, read_opts[:tenant]) end)
     |> Enum.flat_map(fn alternate ->
-      args = %{args | query: alternate}
+      args = %{args | query: Limits.cut_search(alternate)}
 
       keyword =
         without_search_vector(resource, [], fn -> run_leg(resource, :search, args, read_opts) end)
@@ -2942,6 +2948,7 @@ defmodule KilnCMS.Search do
   """
   @spec rerank_records(String.t(), [struct()], keyword()) :: [struct()]
   def rerank_records(query, records, opts \\ []) when is_binary(query) and is_list(records) do
+    query = Limits.cut_search(query)
     hits = Enum.map(records, &{&1, hit_score(&1) || 0.0, hit_legs(&1)})
 
     with [_ | _] <- hits,
@@ -3123,6 +3130,7 @@ defmodule KilnCMS.Search do
   """
   @spec global_report(String.t(), keyword()) :: report()
   def global_report(query, opts \\ []) when is_binary(query) do
+    query = Limits.cut_search(query)
     started = System.monotonic_time(:microsecond)
     budget = Keyword.get(opts, :budget, query_budget())
     deadline = Budget.deadline(budget)
@@ -3503,6 +3511,7 @@ defmodule KilnCMS.Search do
   """
   @spec facets(String.t(), keyword()) :: %{categories: [map()], tags: [map()]}
   def facets(query, opts \\ []) when is_binary(query) do
+    query = Limits.cut_search(query)
     # `:tenant` scopes the multitenant content legs to the request's org (#336).
     read_opts = Keyword.take(opts, [:actor, :authorize?, :tenant])
     locale = Keyword.get(opts, :locale) || KilnCMS.I18n.default_locale()
@@ -3576,6 +3585,7 @@ defmodule KilnCMS.Search do
   """
   @spec suggest(String.t(), keyword()) :: String.t() | nil
   def suggest(query, opts \\ []) when is_binary(query) do
+    query = Limits.cut_search(query)
     # `:tenant` scopes the multitenant content legs to the request's org (#336).
     read_opts = Keyword.take(opts, [:actor, :authorize?, :tenant])
     locale = Keyword.get(opts, :locale) || KilnCMS.I18n.default_locale()
@@ -3621,7 +3631,8 @@ defmodule KilnCMS.Search do
   """
   @spec record_query(String.t(), non_neg_integer(), keyword()) :: :ok
   def record_query(query, result_count, opts \\ []) when is_binary(query) do
-    normalized = query |> String.trim() |> String.downcase()
+    # Cut as the search itself was: Organize's gaps embed what is recorded.
+    normalized = query |> Limits.cut_search() |> String.trim() |> String.downcase()
 
     if normalized != "" do
       locale = Keyword.get(opts, :locale) || KilnCMS.I18n.default_locale()

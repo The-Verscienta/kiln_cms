@@ -33,7 +33,7 @@ defmodule KilnCMS.Config.MailerTLS do
         "connection. Erlang refuses the two together, so every email sent with STARTTLS fails " <>
         "with tls_failed. In config/project.exs, remove `versions`, or add " <>
         ":\"tlsv1.3\" to it, then rebuild. " <>
-        "See docs/direct-email-delivery.md#troubleshooting."
+        "See docs/direct-email-delivery.md#mail-fails-with-tls_failed."
     end
   end
 

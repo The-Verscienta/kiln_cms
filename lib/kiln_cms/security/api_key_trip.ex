@@ -2,9 +2,10 @@ defmodule KilnCMS.Security.ApiKeyTrip do
   @moduledoc """
   A verified API key over a rate limit, as an audit event and the platform's
   `api_key_rate_limited` alert (#2245). Called from the refusal branch of
-  `KilnCMSWeb.Plugs.RateLimit` and `KilnCMSWeb.Plugs.GraphqlBatchLimit` for the
-  buckets an API key reaches: `:api` (JSON:API, `/api/*`, `/api/feed`,
-  `/mcp`, and the ActivityPub inbox, which authenticates no key), `:gql`
+  `KilnCMSWeb.Plugs.RateLimit`, `KilnCMSWeb.Plugs.GraphqlBatchLimit` and
+  `KilnCMSWeb.Plugs.McpBatchLimit` for the buckets an API key reaches: `:api`
+  (JSON:API, `/api/*`, `/api/feed`, `/mcp`, batches included, and the
+  ActivityPub inbox, which authenticates no key), `:gql`
   (`/gql`, batches included), `:media_upload`, `:media_transform` and
   `:plugin_endpoint`.
 

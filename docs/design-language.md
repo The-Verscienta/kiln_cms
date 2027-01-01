@@ -238,8 +238,8 @@ written as a function component or a raw `class="…"` in a template.
   compact inline control keep `.btn .btn-default` and shrink it with utilities
   (`px-2 py-0.5 text-xs`) — utilities outrank the kit.
   `.btn-danger-fill` / `.btn-warning-fill` are the solid second step of a
-  two-step confirm (the "Delete view" that actually deletes), never a first
-  click.
+  two-step confirm (the "Delete view" that actually deletes, or the red button
+  of the [confirmation dialog](#ux-patterns)), never a first click.
 - **Link-styled buttons** — `.btn-link` for an in-flow text action
   ("Dismiss", "Undo", "Change") that must stay a `<button>` because it fires an
   event rather than navigating. It supplies the reset, keyboard focus ring and

@@ -78,9 +78,11 @@
       "Before the first new node starts, and again before rolling back, check that no mail job queued before 1.11 is waiting (docs/releasing.md, Account mail that names its account)",
       "During a rolling deploy, don't add a webhook or change its URL until every node is upgraded",
       "If the rolling deploy takes longer than ten minutes, build with config :kiln_cms, :webhook_url_backfill_on_boot, false, and run KilnCMS.Webhooks.UrlBackfill.run/0 once the last old node has stopped",
-      "If a database backup or dump from before the upgrade may have been read, regenerate webhook URLs that are credentials (Slack, Teams, Discord, Zapier) at the provider and save them on the endpoints",
+      "If a database backup or dump from before the upgrade, or from its first ten minutes, may have been read, regenerate webhook URLs that are credentials (Slack, Teams, Discord, Zapier) at the provider and save them on the endpoints",
+      "After upgrading a staging clone, scrub it again: earlier scrubs kept production's webhook URLs",
       "Before rolling back, run KilnCMS.Webhooks.UrlBackfill.revert/0 as the last step before switching the image",
-      "In overlay code, read a webhook URL with KilnCMS.CMS.WebhookEndpoint.url/1, and don't filter or sort endpoints by url"
+      "In overlay code, read a webhook URL with KilnCMS.CMS.WebhookEndpoint.url/1, and don't filter or sort endpoints by url",
+      "Rename an overlay or plugin field type called business_hours: the name is Kiln's own now"
     ]
   }
 }

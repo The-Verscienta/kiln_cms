@@ -309,6 +309,21 @@ defmodule KilnCMS.Search.RerankTest do
     end
   end
 
+  # Scores by the length of the query it was handed.
+  defmodule QueryLengthReranker do
+    @behaviour KilnCMS.Search.Reranker
+    @impl true
+    def scores(query, docs), do: {:ok, Enum.map(docs, fn _ -> String.length(query) end)}
+  end
+
+  test "a union rerank reads no more of the query than the search did" do
+    put_search_env(reranker: QueryLengthReranker)
+    page = %KilnCMS.CMS.Page{id: Ash.UUID.generate(), title: "Tea", search_text: "tea"}
+
+    assert [hit] = Search.rerank_records(String.duplicate("a", 501), [page], mode: :replace)
+    assert Search.hit_score(hit) == 500
+  end
+
   describe "the text the reranker reads (#1938)" do
     test "is the title and the record's search_text, not the title alone" do
       record_reranks()

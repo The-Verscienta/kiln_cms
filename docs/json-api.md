@@ -436,7 +436,7 @@ GET /api/json/posts?filter[locale]=en&custom_filter[price][lte]=20&custom_sort=-
 - Records without the field are excluded by every comparison (they're SQL
   `NULL`), and a record whose stored value has another JSON type simply
   doesn't match — it can't error the query.
-- **Composite fields answer `null` only.** An `address`, `flexible`, `group`,
+- **Composite fields answer `null` only.** An `address`, `business_hours`, `flexible`, `group`,
   `json`, `range`, `key_value` or `link` field takes `null` (has a value, or
   not) and nothing else: any other operator is a `400` reading `custom field
   "office" (address) only supports null` (`(json) only supports null` on a

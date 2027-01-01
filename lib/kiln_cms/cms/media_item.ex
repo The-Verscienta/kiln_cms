@@ -762,7 +762,7 @@ defmodule KilnCMS.CMS.MediaItem do
     # Full-text search over filename + alt + caption. World-readable like the
     # default read (media is referenced by published content).
     read :search do
-      argument :query, :string, allow_nil?: false
+      argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
 
       # Exposed on the public API — bound the response like Content's :search.
       pagination offset?: true,
@@ -783,15 +783,16 @@ defmodule KilnCMS.CMS.MediaItem do
              )
 
       prepare fn query, _context ->
-        q = Ash.Query.get_argument(query, :query)
+                q = Ash.Query.get_argument(query, :query)
 
-        query
-        |> Ash.Query.sort([
-          {:search_rank, {%{query: q}, :desc}},
-          {:inserted_at, :desc}
-        ])
-        |> KilnCMS.CMS.Content.cap_unbounded()
-      end
+                query
+                |> Ash.Query.sort([
+                  {:search_rank, {%{query: q}, :desc}},
+                  {:inserted_at, :desc}
+                ])
+                |> KilnCMS.CMS.Content.cap_unbounded()
+              end,
+              only_when_valid?: true
 
       # `/mcp` (`search_media`) never lists a quarantined upload, whoever asks.
       prepare KilnCMS.CMS.Preparations.ExcludeQuarantinedOnMcp
@@ -1327,7 +1328,7 @@ defmodule KilnCMS.CMS.MediaItem do
                   ^arg(:query)
                 )
               ) do
-      argument :query, :string, allow_nil?: false
+      argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
     end
   end
 end

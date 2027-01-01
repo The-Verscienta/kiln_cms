@@ -69,8 +69,8 @@ its right. Like the page itself, they are for admins only.
    **Enabled** box. Change what you need and click **Save**, or **Cancel** to
    leave the rule as it was. A rule whose name you never typed takes its new
    sentence as its name.
-3. **Delete** is the red button labeled **Delete**. Your browser asks
-   *Delete this rule? Its actions stop running on content events.* Confirm,
+3. **Delete** is the red button labeled **Delete**. Kiln asks *Delete this
+   rule? Its actions stop running on content events.* Click **Delete rule**,
    and the rule leaves the list with the message *Rule deleted.*
 
 Disabling and deleting both reach events that already fired: each queued job

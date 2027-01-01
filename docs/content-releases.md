@@ -71,7 +71,7 @@ groups: **Planned** (open, scheduled, publishing, failed), **Published**, and
    **Scheduling only warns.** With a blocked item, pressing **Schedule** asks
    first (*1 item can't ship as it stands. Schedule anyway? Unless it is
    fixed first, the release will fail and nothing will go live.*); choose
-   **OK** to schedule it, or cancel and fix the item. The question comes with
+   **Schedule anyway**, or **Cancel** and fix the item. The question comes with
    the button, not the date field, so picking a date never triggers it. The
    difference is deliberate: a readiness verdict
    is about *right now*, and the entire point of a go-live date is that the
@@ -79,7 +79,9 @@ groups: **Planned** (open, scheduled, publishing, failed), **Published**, and
    forbid the normal way of working; scheduling over a known blocker in silence
    is how you get a 09:00 launch that was never going to ship.
 6. **Undo it.** A published release offers **Roll back**: every item it changed
-   returns to the state it was in before.
+   returns to the state it was in before. Kiln asks first; choose **Roll back**
+   again. If the rollback can't go through, the release stays **Published** and
+   its page says why ([Rollback](#rollback)).
 
 ### Who can do what
 
@@ -421,7 +423,7 @@ reserving their content against every other release.
 go-live to `failed` and a stuck rollback to `published`, after which the normal
 reopen-and-retry path works. Only use it when you know no publish is actually
 running — that is the one thing the system can't determine for you, which is why
-it is a button and not automatic.
+it is a button and not automatic. Kiln asks first; **Release claim** goes ahead.
 
 If you press it while a go-live is in fact still running, your choice stands:
 the worker's own transaction rolls back when it tries to mark the release
@@ -484,8 +486,8 @@ item's transition ran — the only moment those are knowable.
   back the body that was actually live rather than whatever it drifted into. An
   untouched record is simply republished — no needless extra version.
 
-An item whose content has since been **deleted outright** is recorded as undone
-and skipped. Failing on it would wedge the group: the release would return to
+An item whose content has since been **deleted** is recorded as undone and
+skipped. Failing on it would wedge the group: the release would return to
 `published`, the item would stay applied, and every retry would hit the same
 missing record — so one purged page would strand every *other* item of the
 release live, with no way to take the group down.
@@ -497,9 +499,15 @@ have, so it can't tell whether the document was live before. The release's page
 says why and names the document. Update Kiln again and roll the release back
 there, or unpublish and republish its documents by hand.
 
-Otherwise rollback runs in one transaction with the same all-or-nothing
-guarantee: if any item can't be restored, the release stays **Published** and
-nothing moves.
+A document that **could not be read**, because of a database error for example,
+refuses the rollback too. Try again once the cause is gone. Before 1.20 such an
+item was recorded as undone while its document stayed as the release had left it.
+
+Rollback runs in one transaction with the same all-or-nothing guarantee: if any
+item can't be restored, the release stays **Published** and nothing moves. Its
+page then says *The last rollback did not go through. It changed nothing.*, with
+the reason, and the document it stopped at if there is one. The notice goes away when you choose
+**Roll back** again.
 
 A custom field value its field no longer takes doesn't stop a rollback. The item
 goes back without it ([what a restore leaves
