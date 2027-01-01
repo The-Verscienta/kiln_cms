@@ -26966,6 +26966,11 @@ msgstr "Segundo factor eliminado"
 msgid "Second number"
 msgstr "Segundo número"
 
+#: lib/kiln_cms_web/security_log.ex
+#, elixir-autogen, elixir-format
+msgid "Second step at the single sign-on provider"
+msgstr "Segundo paso en el proveedor de inicio de sesión único"
+
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
 msgid "Second value"

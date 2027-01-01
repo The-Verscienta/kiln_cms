@@ -48,6 +48,7 @@ defmodule KilnCMSWeb.SecondFactorGate do
   use KilnCMSWeb, :verified_routes
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Accounts.OperatorSso
   alias KilnCMS.Accounts.Scoping.LookupError
   alias KilnCMS.Accounts.TwoFactorRequirement
   alias KilnCMS.Security.AuthEvents
@@ -224,15 +225,43 @@ defmodule KilnCMSWeb.SecondFactorGate do
   Whether the session's current token passed a second factor at sign-in (a
   code, a passkey step-up, or a passkey sign-in). A stale or absent marker
   is not.
+
+  So does a second step at the operator's provider that Kiln took in place of
+  its own prompt (ADR 0125), but only while `OIDC_MFA_MAX_AGE` is set: turning
+  it off withdraws that credit from open sessions on their next request. Asked
+  here, the question is whether the sign-in passed a second step at all; the
+  actions that want one in the last 15 minutes read Kiln's own
+  (`KilnCMSWeb.SignInMarker`'s `second_factor_at`) and never this.
   """
   @spec session_verified?(Plug.Conn.t() | map()) :: boolean()
-  def session_verified?(session) do
+  def session_verified?(session), do: session |> session_second_step() |> second_step_counts?()
+
+  @doc """
+  Which second step the session's current token passed at sign-in: `:kiln`
+  (a code, a passkey step-up, or a passkey sign-in), `:provider` (the
+  operator's provider's, ADR 0125), or `nil`. For a holder that keeps the
+  answer, such as the collab token, so that `second_step_counts?/1` can judge
+  it again later.
+  """
+  @spec session_second_step(Plug.Conn.t() | map()) :: :kiln | :provider | nil
+  def session_second_step(session) do
     case KilnCMSWeb.SignInMarker.read(session) do
-      %{second_factor_at: %DateTime{}} -> true
-      %{method: "passkey"} -> true
-      _password_only -> false
+      %{second_factor_at: %DateTime{}} -> :kiln
+      %{method: "passkey"} -> :kiln
+      %{provider: "operator", sso_second_factor_at: %DateTime{}} -> :provider
+      _password_only -> nil
     end
   end
+
+  @doc """
+  Whether a second step `session_second_step/1` returned counts now: the
+  provider's only while `OIDC_MFA_MAX_AGE` is set. `true` and `false` are
+  taken for `:kiln` and `nil`.
+  """
+  @spec second_step_counts?(:kiln | :provider | boolean() | nil) :: boolean()
+  def second_step_counts?(step) when step in [:kiln, true], do: true
+  def second_step_counts?(:provider), do: OperatorSso.accept_mfa?()
+  def second_step_counts?(_none), do: false
 
   defp confirmed_held?(user, org_id, opts) do
     if Keyword.get(opts, :fresh?, false) do

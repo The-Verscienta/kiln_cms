@@ -114,6 +114,9 @@ defmodule KilnCMSWeb.TwoFactorSetupLiveTest do
           %{"sign_in" => %{"jti" => jti, "method" => method}}
       end
 
+    # `:jti` stands for this sign-in's own (the recovery-code waiver names it).
+    extra_session = Map.new(extra_session, fn {k, v} -> {k, if(v == :jti, do: jti, else: v)} end)
+
     conn
     |> console_conn(site)
     |> Phoenix.ConnTest.init_test_session(Map.merge(marker, extra_session))
@@ -413,7 +416,7 @@ defmodule KilnCMSWeb.TwoFactorSetupLiveTest do
 
       {:ok, view, _html} =
         conn
-        |> signed_in(user, site, "password", %{"totp_recovery_login" => true})
+        |> signed_in(user, site, "password", %{"totp_recovery_login" => :jti})
         |> live(~p"/account/two-factor")
 
       assert has_element?(view, "#two-factor-recovery-login")

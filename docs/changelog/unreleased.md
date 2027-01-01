@@ -73,6 +73,15 @@ carries the reasoning.
 
 - **A boot warning for mailer TLS options that can't work together (#4074).** Since v1.19.0 Kiln sets `middlebox_comp_mode: false` on the operator's SMTP relay. Erlang refuses that option when TLS 1.3 is not among the `versions`, so a deployment that still forces TLS 1.2 in `config/project.exs` has every email sent with STARTTLS fail with `tls_failed`, which names neither option. Kiln now logs a warning at boot that names both and says what to change: remove `versions`, or add TLS 1.3 to it, and rebuild. It changes no option itself and never prints their values. See [Troubleshooting](../direct-email-delivery.md#mail-fails-with-tls_failed) and the [v1.19.0 upgrade note](v1.19.0.md#smtp-tls-override-upgrade).
 
+<a id="operator-sso-mfa"></a>
+
+- **The operator's single sign-on provider can stand in for Kiln's second step ([ADR 0125](../decisions/0125-the-operators-single-sign-on-provider-may-stand-in-for-kilns-second-step-off-by-default-and-never-for-the-recent-second-step-actions.md)).** Someone with a second factor who signs in through the `OIDC_*` provider was asked for Kiln's code even when the provider had just asked them for a second step. With `OIDC_MFA_MAX_AGE` set, Kiln takes the provider's word for it instead.
+  - **What it checks.** The ID token Kiln has just verified for this sign-in must have `mfa` in `amr` (a list of strings) and an integer `auth_time` no older than the setting and at most a minute ahead of Kiln's clock. Anything else, including a token with neither claim, is asked for Kiln's code. The claims are read from that token only, in `RegisterWithSso`, never from the userinfo endpoint, the stored claims or the browser.
+  - **The setting.** Whole seconds from 1 to 86400 (`43200` is 12 hours). Unset or blank is off. Any other value stops the boot with a message naming the variable. Read at start-up: a restart turns it on or off, with no rebuild.
+  - **What changes for people.** One code per sign-in. The security log's sign-in event says the second step came from the provider (`second_factor: "sso"`). A passkey-only person isn't sent through the passkey again afterwards. What it doesn't change is in the [Security entry](#operator-sso-mfa-limits).
+  - **Before turning it on**, check that your provider sends both claims; many send `amr` and `auth_time` only when asked. See [A second step at the provider](../sso.md#a-second-step-at-the-provider).
+  - No migration. Rolling back is safe: an older release asks for Kiln's code again.
+
 ## Changed
 
 <a id="touch-targets"></a>
@@ -159,3 +168,15 @@ carries the reasoning.
   - The delivery log stores the host and, for a longer path, its last four characters. A migration masks the rows already there, which can't be undone. A test ping is stored masked too, and the receiver still gets its full URL.
   - If the key is lost, the row says "URL unreadable", deliveries are refused, and an admin enters the URL again. On a Slack-format endpoint that replaces the unreadable signing secret too; on others, use **Rotate secret**. See [Mend an endpoint whose URL is unreadable](../webhooks.md#mend-an-endpoint-whose-url-is-unreadable).
   - The staging scrub gives every endpoint, inactive ones too, the address `https://webhook-<id>.invalid/` and a new signing secret.
+
+<a id="operator-sso-mfa-limits"></a>
+
+- **The provider's second step stands in for Kiln's prompt, and for nothing else.** This is what `OIDC_MFA_MAX_AGE` ([Added entry](#operator-sso-mfa)) does not change, and what it adds to protect the accounts it applies to.
+  - **Every refusal stays.** An account held after a restore is still refused, and a passkey-only account is still refused on a site's own host. A sign-in Kiln would not have prompted is unchanged.
+  - **Not for the 15-minute actions.** Resetting a colleague's two-step sign-in, changing a site's requirement and removing a passkey still ask for Kiln's own code, even a minute after the provider's. The session marker keeps the two apart (`second_factor_at` for Kiln's, `sso_second_factor_at` for the provider's).
+  - **The emailed code before a new factor.** While the setting is on, a session the provider's second step let in proves it can read the account's email before it adds any factor, though its account has one, and a missing mail relay is no way round it, nor is turning the setting off afterwards: otherwise a passkey added on the provider's word would reach the 15-minute actions. Other operator-SSO sessions, and SSO sessions from before the upgrade that name no provider, are asked as a password session is. Identity-provider sessions were not asked before (owner decision 1b on #2247), and still aren't while the setting is off or for a site's own provider, whose sessions now say so (`provider: "site"`).
+  - **Turning it off** keeps the emailed proof for sessions the provider's step already let in, and withdraws the rest of the credit at once. If the provider may be compromised, also use Sign out everyone on each site. Otherwise: an open passkey-only session goes through the passkey on its next page, and its collaborative-editing connection is refused at its next check. The collab token records where its second step came from (`"sf": "sso"`), which a node of the previous release reads as none.
+  - **A new sign-in starts clean.** It drops the previous sign-in's recovery-code waiver, so a sign-in on the provider's word can't replace the authenticator app without a code. Fixed for every sign-in, not only these.
+  - **The operator's provider only.** A site's own provider never stands in for Kiln's code.
+  - A stolen session at the provider now opens Kiln with its person's role for as long as the setting allows. Keep it short. Signing out at the provider still doesn't end a Kiln session; Kiln's idle limit does.
+

@@ -99,6 +99,10 @@ Every summary line below that was shortened links to its own entry there.
   Every email sent with STARTTLS then fails with `tls_failed`.
   ([#4074](https://github.com/The-Verscienta/kiln_cms/issues/4074) · [long form](docs/changelog/unreleased.md#mailer-tls-options-warning))
 
+- **`OIDC_MFA_MAX_AGE` lets a second step at the operator's single sign-on provider stand in for Kiln's own code. Off unless set.**
+  Whole seconds, 1 to 86400; Kiln skips its code only when the verified ID token has `mfa` in `amr` and a recent `auth_time`. A restart turns it on or off.
+  ([#4117](https://github.com/The-Verscienta/kiln_cms/pull/4117) · [long form](docs/changelog/unreleased.md#operator-sso-mfa))
+
 ### Changed
 
 - **On a touch screen, buttons, fields, checkboxes and radios are larger, on public pages too.**
@@ -145,6 +149,10 @@ Every summary line below that was shortened links to its own entry there.
 - **Webhook URLs are encrypted in the database, and the delivery log keeps only the masked form.**
   For Slack, Teams, Discord and Zapier the URL is the credential. The staging scrub now replaces every webhook URL and signing secret.
   ([#2794](https://github.com/The-Verscienta/kiln_cms/issues/2794) · [long form](docs/changelog/unreleased.md#webhook-urls-encrypted))
+
+- **With `OIDC_MFA_MAX_AGE` set, the provider's second step never counts for the actions that want one in the last 15 minutes, and a session it signed in proves its email before it adds a factor.**
+  Every refusal stays, and a site's own provider never gets it. Off, nothing changes.
+  ([#4117](https://github.com/The-Verscienta/kiln_cms/pull/4117) · [long form](docs/changelog/unreleased.md#operator-sso-mfa-limits))
 
 ## [1.19.1] - 2026-12-30
 

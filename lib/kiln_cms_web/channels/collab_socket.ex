@@ -140,9 +140,10 @@ defmodule KilnCMSWeb.CollabSocket do
 
   @doc """
   The token for `user`'s collab socket, bound to the browser session
-  `session_jti` it is minted for (#2490). `second_factor_verified?` is whether
-  that session passed a second factor at sign-in
-  (`KilnCMSWeb.SecondFactorGate.session_verified?/1`), which a passkey-only
+  `session_jti` it is minted for (#2490). `second_factor_verified?` is which
+  second step that session passed at sign-in
+  (`KilnCMSWeb.SecondFactorGate.session_second_step/1`; a boolean is taken
+  as Kiln's own or none), which a passkey-only
   account past its deadline needs (#2247).
 
   `stamp` is the page's admin allowlist stamp (`KilnCMSWeb.AdminAllowlist`,
@@ -152,7 +153,12 @@ defmodule KilnCMSWeb.CollabSocket do
   There is no clause without a session: a page that cannot name its session
   gets no token, and edits on its own.
   """
-  @spec token(KilnCMS.Accounts.User.t(), boolean(), String.t(), map() | nil) :: String.t()
+  @spec token(
+          KilnCMS.Accounts.User.t(),
+          :kiln | :provider | boolean() | nil,
+          String.t(),
+          map() | nil
+        ) :: String.t()
   def token(user, second_factor_verified?, session_jti, stamp \\ nil)
       when is_binary(session_jti) do
     # Signed, not encrypted, so the jti is readable in the page's DOM. That
@@ -162,25 +168,37 @@ defmodule KilnCMSWeb.CollabSocket do
     # the account that presents it. The stamp's address is the reader's own.
     Phoenix.Token.sign(KilnCMSWeb.Endpoint, "collab", %{
       "u" => user.id,
-      "sf" => second_factor_verified? == true,
+      "sf" => sf(second_factor_verified?),
       "j" => session_jti,
       "a" => stamp
     })
   end
 
+  # `true` for Kiln's own second step, `"sso"` for the operator's provider's
+  # (ADR 0125), judged again on each connect and re-check, so turning
+  # `OIDC_MFA_MAX_AGE` off withdraws it from a token already minted. A node of
+  # the previous release reads `"sso"` as no second step: refused, not let in.
+  defp sf(step) when step in [:kiln, true], do: true
+  defp sf(:provider), do: "sso"
+  defp sf(_none), do: false
+
+  defp step("sso"), do: :provider
+  defp step(true), do: :kiln
+  defp step(_none), do: nil
+
   defp claims(%{"u" => user_id, "sf" => verified?, "j" => jti} = claims) when is_binary(jti),
-    do: {user_id, verified? == true, jti, claims["a"]}
+    do: {user_id, step(verified?), jti, claims["a"]}
 
   # Legacy tokens, minted before #2490 with no session (and before #2247 with
   # the id alone, no second factor shown): accepted, per user as they always
   # were, for this release only — they live a day, so none survives the next
   # upgrade. Remove both clauses in the next release (#2490 follow-up).
   defp claims(%{"u" => user_id, "sf" => verified?} = claims) when not is_map_key(claims, "j"),
-    do: legacy({user_id, verified? == true, nil, nil})
+    do: legacy({user_id, step(verified? == true), nil, nil})
 
-  defp claims(user_id) when is_binary(user_id), do: legacy({user_id, false, nil, nil})
+  defp claims(user_id) when is_binary(user_id), do: legacy({user_id, nil, nil, nil})
 
-  defp claims(_malformed), do: {nil, false, nil, nil}
+  defp claims(_malformed), do: {nil, nil, nil, nil}
 
   defp legacy(claims) do
     Logger.info("Collab socket connect with a legacy collab token (no session)")
@@ -267,9 +285,10 @@ defmodule KilnCMSWeb.CollabSocket do
   the token's session never passed a second factor. Shared with
   `KilnCMSWeb.CollabChannel`'s periodic re-check.
   """
-  @spec refused?(KilnCMS.Accounts.User.t(), Ash.UUID.t(), boolean()) :: boolean()
-  def refused?(actor, org_id, second_factor_verified?) do
-    if second_factor_verified?,
+  @spec refused?(KilnCMS.Accounts.User.t(), Ash.UUID.t(), :kiln | :provider | boolean() | nil) ::
+          boolean()
+  def refused?(actor, org_id, second_step) do
+    if KilnCMSWeb.SecondFactorGate.second_step_counts?(second_step),
       do: KilnCMSWeb.SecondFactorGate.held?(actor, org_id, fresh?: true),
       else: KilnCMSWeb.SecondFactorGate.bearer_refused?(actor, org_id)
   end

@@ -28,6 +28,14 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
       identity link and the session token are written: the refusal rolls the
       upsert back and mints nothing. A takeover of a held unconfirmed account
       is refused by `User.:take_over_by_sso` itself.
+    * **The provider's second step, read here and nowhere else.** (ADR 0125)
+      With `OIDC_MFA_MAX_AGE` set, `KilnCMS.Accounts.OperatorSso.second_step/3`
+      reads `amr` and `auth_time` from the ID token in this action's
+      `oauth_tokens`, the token map the strategy's callback has just verified
+      (Assent strips both claims from `user_info`). A step it accepts is put on
+      the returned record as `:sso_second_factor_at` metadata, which
+      `KilnCMSWeb.AuthController` reads; it decides nothing else here. A site's
+      own provider (`RegisterWithSiteSso`) never sets it.
     * **Invite-only respected.** When `:registration_enabled` is false, SSO
       only signs in *known* accounts — matched by an already-linked provider
       identity (`iss`/`sub`) **or** by email — so an identity-linked employee
@@ -61,6 +69,7 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
   alias KilnCMS.Accounts.Errors.RestoreHeld
   alias KilnCMS.Accounts.Invitation
   alias KilnCMS.Accounts.Invitations
+  alias KilnCMS.Accounts.OperatorSso
   alias KilnCMS.Accounts.RestoreHold
   alias KilnCMS.AfterCommit
   alias KilnCMS.Security.Recorder
@@ -119,6 +128,16 @@ defmodule KilnCMS.Accounts.Changes.RegisterWithSso do
     |> maybe_set_name(info)
     |> Ash.Changeset.before_transaction(&take_over_unconfirmed(&1, email))
     |> Ash.Changeset.after_action(&refuse_held/2)
+    |> Ash.Changeset.after_action(&stamp_second_step/2)
+  end
+
+  # After the held refusal, so a refused sign-in carries nothing. The metadata
+  # rides the record to `AuthController.success/4`; nothing stores it.
+  defp stamp_second_step(changeset, record) do
+    case OperatorSso.second_step(Ash.Changeset.get_argument(changeset, :oauth_tokens)) do
+      {:ok, at} -> {:ok, Ash.Resource.put_metadata(record, :sso_second_factor_at, at)}
+      {:error, _refusal} -> {:ok, record}
+    end
   end
 
   # The same refusal for every address the invite-only gate turns away, with

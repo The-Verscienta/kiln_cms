@@ -507,7 +507,7 @@ defmodule KilnCMSWeb.CollabChannel do
            KilnCMSWeb.CollabSocket.refused?(
              actor,
              org.id,
-             socket.assigns[:second_factor_verified?] == true
+             socket.assigns[:second_factor_verified?]
            ) do
       {:ok, assign(socket, :actor, actor)}
     else

@@ -332,6 +332,7 @@ defmodule KilnCMSWeb.SecurityLog do
   def second_factor_label("totp"), do: gettext("Authenticator app")
   def second_factor_label("passkey"), do: gettext("Passkey")
   def second_factor_label("recovery"), do: gettext("Recovery code")
+  def second_factor_label("sso"), do: gettext("Second step at the single sign-on provider")
   def second_factor_label(_other), do: nil
 
   @doc """

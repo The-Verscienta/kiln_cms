@@ -398,8 +398,14 @@ defmodule KilnCMSWeb.SettingsLiveTest do
       conn =
         conn
         |> main_host_conn()
-        |> Phoenix.ConnTest.init_test_session(%{"totp_recovery_login" => true})
+        |> Phoenix.ConnTest.init_test_session(%{})
         |> AshAuthentication.Plug.Helpers.store_in_session(user)
+
+      # The waiver names the token it was earned with (`SignInMarker`).
+      {:ok, %{"jti" => jti}} =
+        AshAuthentication.Jwt.peek(Plug.Conn.get_session(conn, "user_token"))
+
+      conn = Plug.Test.init_test_session(conn, %{"totp_recovery_login" => jti})
 
       {:ok, lv, html} = live(conn, ~p"/editor/settings")
       assert html =~ "You signed in with a recovery code."

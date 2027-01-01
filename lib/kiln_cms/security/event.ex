@@ -202,7 +202,9 @@ defmodule KilnCMS.Security.Event do
   # `actor_*` / `target_*`, which erasure knows how to scrub.
   @metadata_keys %{
     # `second_factor` (#2826): which second factor the sign-in passed —
-    # "totp", "passkey" or "recovery". Absent for a one-factor sign-in.
+    # "totp", "passkey" or "recovery", or "sso" when the operator's provider's
+    # second step stood in for the prompt (ADR 0125). Absent for a one-factor
+    # sign-in.
     sign_in: ~w(method second_factor),
     # `second_factor` (#2826): which channel the refused step came through —
     # "totp" (the code form, recovery codes included) or "passkey". Absent
