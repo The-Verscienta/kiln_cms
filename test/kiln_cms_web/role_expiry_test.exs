@@ -917,8 +917,10 @@ defmodule KilnCMSWeb.RoleExpiryTest do
     # component is a decision to review: `ReferencePicker`, `ReferenceInline`,
     # `ReverseField` and `NavBadge` read again; `NotificationBell` reads the
     # person's own rows; the inspector's tabs keep nothing; `HoursPaste` reads
-    # no record and keeps the text typed into it; `SpecialDateDialog` reads
-    # nothing, and its page judges what it asks for when it asks.
+    # no record and keeps the text typed into it; `HoursOpenNow` reads none
+    # either, and says only what the input it is under holds, as its page hands
+    # it over; `SpecialDateDialog` reads nothing, and its page judges what it
+    # asks for when it asks.
     test "holds no component that has not been looked at" do
       {:ok, modules} = :application.get_key(:kiln_cms, :modules)
 
@@ -932,6 +934,7 @@ defmodule KilnCMSWeb.RoleExpiryTest do
             do: name
 
       assert Enum.sort(components) == [
+               "KilnCMSWeb.ContentEditor.HoursOpenNow",
                "KilnCMSWeb.ContentEditor.HoursPaste",
                "KilnCMSWeb.ContentEditor.InspectorHistoryComponent",
                "KilnCMSWeb.ContentEditor.InspectorPreviewComponent",
