@@ -651,6 +651,11 @@ msgstr ""
 msgid "has a term longer than %{line} characters"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "has a time zone but no hours: add hours or clear it"
+msgstr ""
+
 ## From Ecto.Changeset.unique_constraint/3
 msgid "has already been taken"
 msgstr ""

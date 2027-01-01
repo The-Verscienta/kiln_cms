@@ -558,10 +558,8 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
       assert has_element?(ctx.lv, "#custom-field-bhe_hours-mon", "Check the times")
     end
 
-    test "a range and a time zone that came by the API stay through a save", ctx do
-      # A field without them offers neither.
-      refute has_element?(ctx.lv, "#custom-field-bhe_hours-time-zone")
-
+    # Hours with a range and a time zone in every place, and the editor on them.
+    defp open_with_range(ctx) do
       hours = %{
         "mon_opens" => "09:00",
         "mon_closes" => "17:00",
@@ -585,7 +583,16 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
         |> AshAuthentication.Plug.Helpers.store_in_session(ctx.admin)
         |> live(~p"/editor/content/page/#{ctx.page.id}")
 
-      ctx = %{ctx | lv: lv}
+      %{ctx | lv: lv} |> Map.put(:hours, hours)
+    end
+
+    test "a range and a time zone that came by the API stay through a save", ctx do
+      # A field without them offers neither.
+      refute has_element?(ctx.lv, "#custom-field-bhe_hours-time-zone")
+
+      ctx = open_with_range(ctx)
+      lv = ctx.lv
+      hours = ctx.hours
 
       for {id, post, _read} <- special_places(ctx) do
         assert has_element?(lv, ~s(#custom-field-#{id}-time-zone[value="Europe/London"]))
@@ -600,6 +607,35 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
         assert read.(saved) ==
                  Map.merge(hours, %{"tue_opens" => "10:00", "tue_closes" => "12:00"})
       end
+    end
+
+    test "a last day or a time zone cleared to be retyped survives an autosave", ctx do
+      ctx = open_with_range(ctx)
+      stored = CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields
+
+      autosave = fn ->
+        send(ctx.lv.pid, :autosave)
+        render(ctx.lv)
+        CMS.get_page!(ctx.page.id, actor: ctx.admin).custom_fields
+      end
+
+      for {id, post, _read} <- special_places(ctx) do
+        through = &post.(%{"special" => %{"0" => %{"through" => &1}}})
+
+        # Never saved as a single day, which would open the rest of a closure.
+        change(ctx.lv, through.(""))
+        assert autosave.() == stored
+        assert has_element?(ctx.lv, "#custom-field-#{id}-special-0-through")
+        change(ctx.lv, through.("2031-01-02"))
+
+        change(ctx.lv, post.(%{"time_zone" => ""}))
+        autosave.()
+        assert has_element?(ctx.lv, "#custom-field-#{id}-time-zone")
+        change(ctx.lv, post.(%{"time_zone" => "Europe/London"}))
+        assert autosave.() == stored
+      end
+
+      assert save(ctx) == stored
     end
 
     test "a forged add or remove changes nothing", ctx do

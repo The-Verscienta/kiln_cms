@@ -653,6 +653,11 @@ msgstr "tiene una clave repetida (%{key})"
 msgid "has a term longer than %{line} characters"
 msgstr "tiene un término de más de %{line} caracteres"
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "has a time zone but no hours: add hours or clear it"
+msgstr "tiene zona horaria pero no horario: añada un horario o bórrela"
+
 msgid "has already been taken"
 msgstr "ya está en uso"
 

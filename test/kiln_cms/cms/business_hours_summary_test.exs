@@ -140,4 +140,14 @@ defmodule KilnCMS.CMS.BusinessHoursSummaryTest do
     assert change.(Map.put(week, "time_zone", "Europe/Paris"), week) =~ " · Europe/Paris"
     assert change.(old, nil) =~ "closed 2026-02-01; closed 2026-02-02"
   end
+
+  test "hours in a row show how many special dates there are, and the note" do
+    day = &%{"date" => "2026-12-2#{&1}", "closed" => true, "note" => "Winter holiday"}
+    hours = %{"note" => "Ring A", "special" => Enum.map(0..8, day)}
+    hours_field = %{name: "hours", label: "Hours", field_type: :business_hours, position: 0}
+    group = %{name: "places", field_type: :group, group_fields: [hours_field]}
+
+    assert FieldDisplay.display(group, [%{"hours" => hours}], FieldDisplay.empty_context()) ==
+             "Hours: 9 special dates · Ring A"
+  end
 end

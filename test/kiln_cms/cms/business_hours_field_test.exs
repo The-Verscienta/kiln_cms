@@ -368,18 +368,14 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
       assert BusinessHours.unsettled?(%{"special" => [winter, eve]})
     end
 
-    test "a blank last day is none, and 366 days is the longest" do
+    test "no last day is a single date, and 366 days is the longest" do
       closed = on("2026-12-24", closed: true)
-
-      for none <- ["", " ", nil],
-          do:
-            assert(special([Map.put(closed, "through", none)]) == {:ok, %{"special" => [closed]}})
-
+      assert special([Map.put(closed, "through", nil)]) == {:ok, %{"special" => [closed]}}
       assert {:ok, _} = special([range("2026-01-01", "2027-01-02")])
     end
 
     test "says what is wrong with it" do
-      for bad <- ["2026-12-24", "2026-12-23", "2027-12-26", "soon", "2027-02-30", 7, %{}] do
+      for bad <- ["2026-12-24", "2026-12-23", "2027-12-26", "", " ", "soon", "2027-02-30", 7, %{}] do
         assert special([range("2026-12-24", bad)]) ==
                  {:error,
                   "2026-12-24: the last day must be a date after it, at most 366 days later"}
@@ -412,7 +408,11 @@ defmodule KilnCMS.CMS.BusinessHoursFieldTest do
                {:error, "time zone must be a known name such as Europe/London"}
     end
 
-    assert cast(%{"time_zone" => "Europe/London"}) == {:error, "needs the hours of a day"}
+    assert cast(%{"time_zone" => "Europe/London"}) ==
+             {:error, "has a time zone but no hours: add hours or clear it"}
+
+    assert BusinessHours.unsettled?(Map.put(hours, "time_zone", ""))
+    refute BusinessHours.unsettled?(zoned)
   end
 
   test "a special date takes three breaks, by a weekday's rules" do

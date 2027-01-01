@@ -1262,7 +1262,8 @@ dates**, for a public holiday, then **By appointment only** and a **Note**.
 
 Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
 closed Sat–Sun*. The version history shows the same line for a saved value, and
-a comparison adds each special date that changed.
+a comparison adds each special date that changed. For hours in a repeating group
+or a flexible field it shows only how many special dates there are.
 
 ```json
 {
@@ -1304,7 +1305,8 @@ a comparison adds each special date that changed.
 - **Ranges of dates.** `through` makes an entry a range, such as a summer
   closure: the same hours, or `closed`, on every day from `date` to `through`,
   both included, at most 366 days later. Ranges may not overlap. A single date
-  inside a range wins for that day, its first day included. **A client that looks
+  inside a range wins for that day, its first day included. Leave `through` out
+  (or send `null`) for a single day; an empty text is refused. **A client that looks
   up a date has to check `through` too**, or it reads the range as one day. So
   far ranges and time zones are set through the APIs; the editor shows and keeps
   the ones it finds, but has no button to add one.

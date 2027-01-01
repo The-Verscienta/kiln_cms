@@ -55,6 +55,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     * An entry with `through`, a later date, is a range: it holds for each day
       from `date` to `through`, both included, at most 366 days on. Ranges do not
       overlap. A single date inside one, its first day included, wins for that
+      day. A blank `through` is refused, and only nil or no key makes an entry one
       day.
     * Any other key is refused, so an API client's `mon_open` is an error and
       not a day silently closed.
@@ -464,8 +465,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   @doc """
   Whether saving `value` would drop or move something the editor shows: a
-  special date that is blank or out of date order, or a break of a day or of a
-  special date (`moves_breaks?/2`).
+  special date that is blank or out of date order, a break of a day or of a
+  special date (`moves_breaks?/2`), or a time zone cleared to be retyped.
   """
   @spec unsettled?(term()) :: boolean()
   def unsettled?(value) do
@@ -473,7 +474,9 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     dates = for %{"date" => date} = entry when is_binary(date) <- entries, do: place(entry)
 
     Enum.any?(entries, &blank_special?/1) or dates != Enum.sort(dates) or
-      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil]))
+      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil])) or
+      (match?(%{"time_zone" => zone} when is_binary(zone), value) and
+         blank_text?(value["time_zone"]))
   end
 
   # A single date before a range that starts on it.
@@ -496,8 +499,14 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
          {:ok, special} <- special_dates(Map.get(parts, "special")),
          {:ok, time_zone} <- time_zone(Map.get(parts, "time_zone")) do
       case hours |> Map.merge(by_appointment) |> Map.merge(note) |> Map.merge(special) do
-        empty when empty == %{} -> {:error, dgettext("errors", "needs the hours of a day")}
-        hours -> {:ok, Map.merge(hours, time_zone)}
+        empty when empty == %{} and time_zone != %{} ->
+          {:error, dgettext("errors", "has a time zone but no hours: add hours or clear it")}
+
+        empty when empty == %{} ->
+          {:error, dgettext("errors", "needs the hours of a day")}
+
+        hours ->
+          {:ok, Map.merge(hours, time_zone)}
       end
     end
   end
@@ -802,23 +811,23 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     end
   end
 
+  # Blank is refused and not taken for a single date: a date input is blank
+  # while it is retyped, and an autosave would reopen the rest of a closure.
+  defp through(nil, _first), do: {:ok, %{}}
+
   defp through(value, first) do
-    if blank_text?(value) do
-      {:ok, %{}}
+    with {:ok, last} <- date(value),
+         true <- Date.diff(last, Date.from_iso8601!(first)) in 1..@range_max do
+      {:ok, %{"through" => Date.to_iso8601(last)}}
     else
-      with {:ok, last} <- date(value),
-           true <- Date.diff(last, Date.from_iso8601!(first)) in 1..@range_max do
-        {:ok, %{"through" => Date.to_iso8601(last)}}
-      else
-        _no_range ->
-          {:error,
-           dgettext(
-             "errors",
-             "%{day}: the last day must be a date after it, at most %{max} days later",
-             day: first,
-             max: @range_max
-           )}
-      end
+      _no_range ->
+        {:error,
+         dgettext(
+           "errors",
+           "%{day}: the last day must be a date after it, at most %{max} days later",
+           day: first,
+           max: @range_max
+         )}
     end
   end
 

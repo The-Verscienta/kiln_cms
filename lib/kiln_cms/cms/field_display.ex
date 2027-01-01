@@ -146,8 +146,11 @@ defmodule KilnCMS.CMS.FieldDisplay do
 
   defp display(nil, value, _context, _depth), do: format(value)
 
-  defp display(%{field_type: :business_hours}, %{} = value, _context, _depth),
-    do: hours_text(value, BusinessHours.special(value), @value_limit)
+  # In a row or an item the special dates stay a count: listed, they would push
+  # the rows after it past the limit.
+  defp display(%{field_type: :business_hours}, %{} = value, _context, depth),
+    do:
+      hours_text(value, if(depth == 0, do: BusinessHours.special(value), else: []), @value_limit)
 
   defp display(%{field_type: :select} = definition, value, _context, _depth) do
     value
