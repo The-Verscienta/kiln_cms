@@ -40,8 +40,9 @@ defmodule KilnCMS.HeadingAnchors do
   # closed — no quote, `<` or `&` can reach the attribute.
   @stripped ~r/[^\p{L}\p{M}\p{N}\p{Pc} -]/u
 
-  # `<main id="main">` in `Layouts.public`, the skip link's target.
-  @reserved_ids ~w(main)
+  # `<main id="main">` in `Layouts.public`, the skip link's target, and the ids of
+  # `Layouts.confirm_dialog/1`, which a public page has wherever it loads app.js.
+  @reserved_ids ~w(main confirm-dialog confirm-dialog-title confirm-dialog-body)
 
   @doc "The ids public page chrome uses, which no heading may take."
   @spec reserved_ids() :: [String.t()]

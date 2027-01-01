@@ -1232,6 +1232,7 @@ defmodule KilnCMSWeb.AccountsLive do
             email: @account.email
           )
         }
+        data-confirm-action={gettext("Approve and email")}
         disabled={@origin_refusal != nil}
         class="btn btn-sm btn-primary disabled:opacity-40"
       >
@@ -1428,6 +1429,8 @@ defmodule KilnCMSWeb.AccountsLive do
           type="button"
           phx-click="revoke_grant"
           data-confirm={gettext("End this temporary role now?")}
+          data-confirm-action={gettext("End it now")}
+          data-confirm-danger
           class="btn btn-sm btn-default"
         >
           {gettext("End it now")}
@@ -1617,6 +1620,8 @@ defmodule KilnCMSWeb.AccountsLive do
               email: @account.email
             )
           }
+          data-confirm-action={gettext("Lift sign-in pause")}
+          data-confirm-danger
           disabled={not @can_lift_pause_here? or not @standing_admin? or @origin_refusal != nil}
           aria-describedby="lift-sign-in-pause-hint"
           class="btn btn-sm btn-default disabled:opacity-40"
@@ -1634,6 +1639,8 @@ defmodule KilnCMSWeb.AccountsLive do
               email: @account.email
             )
           }
+          data-confirm-action={gettext("Reset two-step sign-in")}
+          data-confirm-danger
           disabled={reset_blocked(assigns) != nil or @origin_refusal != nil}
           aria-describedby="reset-second-factor-hint"
           class="btn btn-sm btn-default disabled:opacity-40"
@@ -1644,6 +1651,8 @@ defmodule KilnCMSWeb.AccountsLive do
           type="button"
           phx-click="sign_out_everywhere"
           data-confirm={gettext("Sign this account out of every browser and session?")}
+          data-confirm-action={gettext("Sign out everywhere")}
+          data-confirm-danger
           disabled={@origin_refusal != nil}
           class="btn btn-sm btn-default disabled:opacity-40"
         >
@@ -1850,6 +1859,8 @@ defmodule KilnCMSWeb.AccountsLive do
           phx-click="remove_account"
           phx-value-disposition="keep"
           data-confirm={gettext("Erase the account and leave its content where it is?")}
+          data-confirm-action={gettext("Delete, keep content")}
+          data-confirm-danger
           class="btn btn-sm btn-danger"
         >
           {gettext("Delete, keep content")}
@@ -1859,6 +1870,8 @@ defmodule KilnCMSWeb.AccountsLive do
           phx-click="remove_account"
           phx-value-disposition="archive"
           data-confirm={gettext("Erase the account and archive everything it wrote?")}
+          data-confirm-action={gettext("Delete, archive content")}
+          data-confirm-danger
           class="btn btn-sm btn-danger"
         >
           {gettext("Delete, archive content")}
@@ -1868,6 +1881,8 @@ defmodule KilnCMSWeb.AccountsLive do
           phx-click="remove_account"
           phx-value-disposition="trash"
           data-confirm={gettext("Erase the account and move everything it wrote to the trash?")}
+          data-confirm-action={gettext("Delete, trash content")}
+          data-confirm-danger
           class="btn btn-sm btn-danger"
         >
           {gettext("Delete, trash content")}

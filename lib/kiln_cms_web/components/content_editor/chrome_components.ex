@@ -446,6 +446,8 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
       phx-value-action="unpublish"
       phx-disable-with={gettext("Working…")}
       data-confirm={unpublish_confirm(@backlink_count)}
+      data-confirm-action={gettext("Unpublish")}
+      data-confirm-danger
       class="btn btn-sm btn-default"
     >
       {gettext("Unpublish")}
@@ -487,6 +489,8 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
                 "Discard the changes? The published text comes back in the editor; what you wrote is kept as a version."
               )
             }
+            data-confirm-action={gettext("Discard changes")}
+            data-confirm-danger
             class="w-full rounded px-3 py-1.5 text-left text-sm hover:bg-base-200"
           >
             {gettext("Discard the changes")}
@@ -498,6 +502,8 @@ defmodule KilnCMSWeb.ContentEditor.ChromeComponents do
             phx-click="workflow"
             phx-value-action="unpublish"
             data-confirm={unpublish_confirm(@backlink_count)}
+            data-confirm-action={gettext("Unpublish")}
+            data-confirm-danger
             class="w-full rounded px-3 py-1.5 text-left text-sm hover:bg-base-200"
           >
             {gettext("Unpublish")}

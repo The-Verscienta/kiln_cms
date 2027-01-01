@@ -512,6 +512,8 @@ defmodule KilnCMSWeb.BillingLive do
                     "Disconnect the payment provider? No new memberships can be sold until you reconnect. The stored keys are deleted for good."
                   )
                 }
+                data-confirm-action={gettext("Disconnect")}
+                data-confirm-danger
               >
                 {gettext("Disconnect")}
               </button>
@@ -653,6 +655,8 @@ defmodule KilnCMSWeb.BillingLive do
                           "Delete this tier? Retiring it is usually safer than deleting. A newsletter campaign queued to its segment that hasn't gone out yet won't be sent."
                         )
                       }
+                      data-confirm-action={gettext("Delete tier")}
+                      data-confirm-danger
                     >
                       {gettext("Delete")}
                     </button>

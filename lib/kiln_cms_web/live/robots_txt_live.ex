@@ -426,6 +426,8 @@ defmodule KilnCMSWeb.RobotsTxtLive do
             type="button"
             phx-click="reset"
             data-confirm={gettext("Remove every rule and preset? Every crawler will be allowed.")}
+            data-confirm-action={gettext("Reset robots.txt")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Reset robots.txt")}

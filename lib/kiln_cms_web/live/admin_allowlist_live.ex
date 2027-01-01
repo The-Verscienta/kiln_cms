@@ -658,6 +658,8 @@ defmodule KilnCMSWeb.AdminAllowlistLive do
                 "Turn the admin allowlist off? Anyone will be able to sign in from any network."
               )
             }
+            data-confirm-action={gettext("Turn off")}
+            data-confirm-danger
           >
             {gettext("Turn off")}
           </.button>

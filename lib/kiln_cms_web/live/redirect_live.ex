@@ -745,6 +745,8 @@ defmodule KilnCMSWeb.RedirectLive do
                     data-confirm={
                       gettext("Remove this path from the list? It returns if it's hit again.")
                     }
+                    data-confirm-action={gettext("Remove path")}
+                    data-confirm-danger
                     aria-label={gettext("Remove %{path} from the 404 list", path: missed.path)}
                     class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
@@ -967,6 +969,8 @@ defmodule KilnCMSWeb.RedirectLive do
                   phx-click="delete"
                   phx-value-id={redirect.id}
                   data-confirm={gettext("Delete this redirect? The old URL will 404.")}
+                  data-confirm-action={gettext("Delete redirect")}
+                  data-confirm-danger
                   aria-label={gettext("Delete redirect from %{path}", path: redirect.path)}
                   class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                 >

@@ -18,7 +18,7 @@
 // or one that re-hides the inline menu, fails the matching journey.
 const fs = require("fs");
 const path = require("path");
-const { test, expect, signInAsAdmin, newDraftPage, addBlock } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftPage, addBlock, acceptConfirm } = require("./fixtures");
 
 const PNG_PATH = path.join(__dirname, "../../priv/static/images/logo-mark.png");
 
@@ -27,8 +27,8 @@ async function deleteMedia(page, id) {
   await page.goto("/media");
   const card = page.locator(`li[id="media-${id}"]`);
   if ((await card.count()) === 0) return;
-  page.once("dialog", dialog => dialog.accept());
   await card.getByRole("button", { name: "Delete", exact: true }).click();
+  await acceptConfirm(page);
   await expect(card).toHaveCount(0);
 }
 

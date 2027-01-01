@@ -311,6 +311,7 @@ defmodule KilnCMSWeb.PasswordPolicyLive do
               disabled={!@check_enabled?}
               phx-click="reset"
               data-confirm={gettext("Go back to the default policy for this site?")}
+              data-confirm-action={gettext("Use the default")}
               class="btn btn-ghost btn-sm"
             >
               {gettext("Use the default")}

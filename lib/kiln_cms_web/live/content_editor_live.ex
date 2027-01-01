@@ -10651,6 +10651,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
               "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
             )
           }
+          data-confirm-action={gettext("Reload latest")}
+          data-confirm-danger
           class="btn btn-sm btn-warning-fill"
         >
           {gettext("Reload latest")}
@@ -10678,6 +10680,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
           )
         }
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
+        data-unsaved-action={gettext("Leave without saving")}
+        data-unsaved-dismiss={gettext("Keep editing")}
         data-reloads={@reloads}
         class="space-y-6"
       >
@@ -10863,6 +10867,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               type="button"
               phx-click="duplicate"
               data-confirm={duplicate_confirm(@save_state, @conflict)}
+              data-confirm-action={gettext("Duplicate")}
               class="btn btn-sm btn-ghost"
               title={gettext("Duplicate")}
             >
@@ -11245,6 +11250,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                             phx-click="remove_block"
                             phx-value-bid={bf[:id].value}
                             data-confirm={gettext("Delete this block? This can't be undone.")}
+                            data-confirm-action={gettext("Delete block")}
+                            data-confirm-danger
                             aria-label={gettext("Remove block")}
                             class="btn btn-ghost btn-sm p-1 hover:text-error"
                           >

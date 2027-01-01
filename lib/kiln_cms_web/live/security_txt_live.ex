@@ -296,6 +296,8 @@ defmodule KilnCMSWeb.SecurityTxtLive do
             type="button"
             phx-click="reset"
             data-confirm={gettext("Remove this site's security.txt? It will answer 404.")}
+            data-confirm-action={gettext("Remove security.txt")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Remove security.txt")}

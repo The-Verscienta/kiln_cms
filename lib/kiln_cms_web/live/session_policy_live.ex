@@ -459,6 +459,8 @@ defmodule KilnCMSWeb.SessionPolicyLive do
             type="submit"
             phx-disable-with={gettext("Signing out…")}
             data-confirm={gettext("Sign out everyone on this site now?")}
+            data-confirm-action={gettext("Sign out everyone")}
+            data-confirm-danger
             class="btn btn-danger"
           >
             {gettext("Sign out everyone")}

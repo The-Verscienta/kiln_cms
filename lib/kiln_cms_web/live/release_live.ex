@@ -870,6 +870,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                       type="button"
                       phx-click="remove_item"
                       data-confirm={gettext("Remove this item from the release?")}
+                      data-confirm-action={gettext("Remove item")}
+                      data-confirm-danger
                       phx-value-id={item.id}
                       aria-label={gettext("Remove from release")}
                       class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
@@ -960,6 +962,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                         count: @blocked_count
                       )
                   }
+                  data-confirm-action={gettext("Schedule anyway")}
+                  data-confirm-danger
                 >
                   {gettext("Schedule")}
                 </.button>
@@ -1011,6 +1015,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                     "Publish this release now? Every item goes live together — or, if any one fails, none of them do."
                   )
                 }
+                data-confirm-action={gettext("Publish now")}
                 class="btn btn-sm btn-primary w-full"
               >
                 {gettext("Publish now")}
@@ -1032,6 +1037,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                   "Roll this release back? Every item it changed returns to the state it was in before."
                 )
               }
+              data-confirm-action={gettext("Roll back")}
+              data-confirm-danger
               class="btn btn-sm btn-default mt-3 w-full"
             >
               {gettext("Roll back")}
@@ -1061,6 +1068,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                   "Only do this if the release is stuck — no publish is still running. It releases the claim so the release can be retried."
                 )
               }
+              data-confirm-action={gettext("Release claim")}
+              data-confirm-danger
               class="btn btn-sm btn-default mt-3 w-full"
             >
               {gettext("Release a stuck claim")}
@@ -1093,6 +1102,7 @@ defmodule KilnCMSWeb.ReleaseLive do
               type="button"
               phx-click="archive"
               data-confirm={archive_prompt(@release)}
+              data-confirm-action={gettext("Archive")}
               class="btn btn-sm btn-default mt-2 w-full"
             >
               {gettext("Archive")}
@@ -1102,6 +1112,8 @@ defmodule KilnCMSWeb.ReleaseLive do
               type="button"
               phx-click="delete"
               data-confirm={gettext("Delete this release? Its item list goes with it.")}
+              data-confirm-action={gettext("Delete release")}
+              data-confirm-danger
               class="btn btn-sm btn-ghost mt-2 w-full text-error"
             >
               {gettext("Delete")}

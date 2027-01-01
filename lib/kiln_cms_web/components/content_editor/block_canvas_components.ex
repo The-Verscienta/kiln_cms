@@ -1312,6 +1312,8 @@ defmodule KilnCMSWeb.ContentEditor.BlockCanvasComponents do
               phx-value-id={@block_id}
               phx-value-col={ci}
               data-confirm={gettext("Remove this column and its blocks?")}
+              data-confirm-action={gettext("Remove column")}
+              data-confirm-danger
               aria-label={gettext("Remove column")}
               class="btn btn-ghost btn-sm p-0.5 hover:text-error"
             >

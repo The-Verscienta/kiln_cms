@@ -479,6 +479,8 @@ defmodule KilnCMSWeb.IpBlockLive do
               phx-click="remove"
               phx-value-id={rule.id}
               data-confirm={gettext("Stop blocking %{cidr}?", cidr: rule.cidr)}
+              data-confirm-action={gettext("Stop blocking")}
+              data-confirm-danger
             >
               <.icon name="hero-trash" class="size-4" /> {gettext("Remove")}
             </.button>

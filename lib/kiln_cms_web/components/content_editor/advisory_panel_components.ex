@@ -272,6 +272,7 @@ defmodule KilnCMSWeb.ContentEditor.AdvisoryPanelComponents do
               data-confirm={
                 gettext("Replace everything in this block? You can undo it in the editor.")
               }
+              data-confirm-action={gettext("Replace block")}
               class="btn btn-default px-2 py-0.5 text-xs"
             >
               {gettext("Replace block")}

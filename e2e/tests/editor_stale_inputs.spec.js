@@ -23,6 +23,7 @@ const {
   save,
   deleteContentById,
   holdsAcross,
+  acceptConfirm,
 } = require("./fixtures");
 const { controlLine } = require("./connection_line");
 
@@ -187,8 +188,8 @@ test.describe("a focused input across another editor's save", () => {
       );
       expect(await saved(field)).toBe("From B");
 
-      page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", {name: "Reload latest"}).click();
+      await acceptConfirm(page);
       await expect(page.locator("#edit-conflict")).toHaveCount(0);
       // Nor the message that came with it, back at the top right (#4025).
       await expect(page.locator("#flash-error")).toHaveCount(0);
@@ -483,9 +484,8 @@ test.describe("a focused input across another editor's save", () => {
     await waitForLiveConnected(page);
     const row = page.locator("li").filter({has: page.locator(`code:text-is("${customField}")`)});
     customField = null;
-    page.removeAllListeners("dialog");
-    page.once("dialog", dialog => dialog.accept());
     await row.getByRole("button", {name: "Delete field"}).click();
+    await acceptConfirm(page);
     await expect(row).toHaveCount(0);
   });
 
@@ -758,8 +758,8 @@ test.describe("a focused input across another editor's save", () => {
     await halfType(page, UNPUBLISH);
     await peerSetsUnpublish();
     await expect(page.locator("#edit-conflict")).toBeVisible();
-    page.on("dialog", dialog => dialog.accept());
     await page.locator('button[phx-click="reload_conflict"]').click();
+    await acceptConfirm(page);
 
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
@@ -798,8 +798,8 @@ test.describe("a focused input across another editor's save", () => {
     restore();
     await expect(page.locator("#edit-conflict")).toBeVisible();
 
-    page.on("dialog", dialog => dialog.accept());
     await page.locator('button[phx-click="reload_conflict"]').click();
+    await acceptConfirm(page);
     await expect(page.locator("#edit-conflict")).toHaveCount(0);
     await expect(page.locator(UNPUBLISH)).toHaveValue(DATE);
     await expect(page.locator("#flash-error")).toHaveCount(0);

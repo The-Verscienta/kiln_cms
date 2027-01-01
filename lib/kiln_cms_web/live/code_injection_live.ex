@@ -265,6 +265,8 @@ defmodule KilnCMSWeb.CodeInjectionLive do
             variant="ghost"
             phx-click="reset"
             data-confirm={gettext("Remove this site's custom code entirely?")}
+            data-confirm-action={gettext("Remove code")}
+            data-confirm-danger
           >
             {gettext("Remove")}
           </.button>

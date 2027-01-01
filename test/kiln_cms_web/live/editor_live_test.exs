@@ -1126,7 +1126,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
       {:ok, lv, _html} =
         conn |> log_in(authed_user(:editor)) |> live(~p"/editor/content/page/#{page.id}")
 
-      refute render(lv) =~ "editing"
+      refute render(lv) =~ ~r"\d+ editing"
     end
 
     test "the roster shows a count and display names, not emails (#214)", %{conn: _conn} do
@@ -1144,7 +1144,7 @@ defmodule KilnCMSWeb.EditorLiveTest do
       {:ok, lv_a, _html} =
         build_conn() |> log_in(user_a) |> live(~p"/editor/content/page/#{page.id}")
 
-      refute render(lv_a) =~ "editing"
+      refute render(lv_a) =~ ~r"\d+ editing"
 
       {:ok, _lv_b, _html} =
         build_conn() |> log_in(user_b) |> live(~p"/editor/content/page/#{page.id}")

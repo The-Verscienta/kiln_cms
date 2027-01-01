@@ -18,6 +18,7 @@ const {
   save,
   deleteContentById,
   waitForLiveConnected,
+  acceptConfirm,
 } = require("./fixtures");
 const { startSplitProxy } = require("./split_proxy");
 
@@ -230,7 +231,10 @@ test("a form that was submitted and saved does not hold the page", async ({ page
   site.undo.unshift(async () => {
     await page.goto("/editor/security-txt");
     const remove = page.getByRole("button", { name: "Remove security.txt" });
-    if (await remove.count()) await remove.click();
+    if (await remove.count()) {
+      await remove.click();
+      await acceptConfirm(page);
+    }
     await expect(remove).toHaveCount(0);
   });
   await page.getByLabel("Preferred languages").fill("en");
@@ -291,6 +295,7 @@ test("what was typed into a form that does not come back is said to be lost", as
   site.undo.unshift(async () => {
     await page.goto("/editor/team");
     await page.getByRole("button", { name: `Delete role ${name}` }).click();
+    await acceptConfirm(page);
     await expect(page.getByRole("button", { name: `Delete role ${name}` })).toHaveCount(0);
   });
   // The form to add one, which does come back, has inputs of the same names.

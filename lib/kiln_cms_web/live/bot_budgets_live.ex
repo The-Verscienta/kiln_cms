@@ -395,6 +395,7 @@ defmodule KilnCMSWeb.BotBudgetsLive do
             type="button"
             phx-click="reset"
             data-confirm={gettext("Go back to the server's values for this site?")}
+            data-confirm-action={gettext("Use the server's values")}
             class="btn btn-ghost btn-sm"
           >
             {gettext("Use the server's values")}

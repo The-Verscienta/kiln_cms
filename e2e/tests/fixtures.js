@@ -340,9 +340,25 @@ async function deleteTagByName(page, name) {
   const row = page.locator("li").filter({ hasText: name }).first();
   if ((await row.count()) === 0) return;
 
-  page.once("dialog", dialog => dialog.accept());
   await row.getByRole("button", { name: `Delete ${name}` }).click();
+  await acceptConfirm(page);
   await base.expect(page.getByText(name, { exact: true })).toHaveCount(0);
+}
+
+// The dialog every `data-confirm` asks in (assets/js/confirm_dialog.js), while
+// it is open.
+const confirmDialog = page => page.locator("#confirm-dialog[open]");
+
+// Agree to the confirmation that the last click opened, and answer with what it
+// said. A control that stopped asking fails here, on the dialog that isn't
+// there.
+async function acceptConfirm(page) {
+  const dialog = confirmDialog(page);
+  await base.expect(dialog).toBeVisible();
+  const message = await dialog.locator("[data-confirm-title], [data-confirm-body]").allInnerTexts();
+  await dialog.locator("[data-confirm-accept]").click();
+  await base.expect(dialog).toHaveCount(0);
+  return message.join(" ").trim();
 }
 
 // The block inserter (#29) is a closed dropdown: its options only become
@@ -404,6 +420,8 @@ module.exports = {
   deleteContentByTitle,
   deleteContentById,
   deleteTagByName,
+  confirmDialog,
+  acceptConfirm,
   holdsAcross,
   EDIT_HREF,
   firstEditHref,

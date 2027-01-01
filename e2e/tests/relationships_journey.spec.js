@@ -8,7 +8,7 @@
 //
 // The journey is one test because every step builds on the last (the field,
 // then the records, then the connections the APIs read back).
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("relationships journey", () => {
   test.setTimeout(240_000);
@@ -40,8 +40,8 @@ test.describe("relationships journey", () => {
     for (const name of Object.values(types)) {
       const type = page.locator("li[id^='type-']").filter({ hasText: name });
       if (await type.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await type.getByRole("button", { name: "Archive content type" }).click();
+        await acceptConfirm(page);
         await expect(type).toHaveCount(0);
       }
     }
@@ -221,8 +221,8 @@ test.describe("relationships journey", () => {
       await page.goto("/editor/trash");
       const trashed = page.locator(`#trash-${types.spice}-${ids.salt}`);
       await expect(trashed).toBeVisible();
-      page.once("dialog", dialog => dialog.accept());
       await trashed.locator('button[phx-click="purge"]').click();
+      await acceptConfirm(page);
       await expect(page.locator("#flash-error")).toContainText("Ingredients");
       await expect(trashed).toBeVisible();
 
@@ -239,8 +239,8 @@ test.describe("relationships journey", () => {
       await expect(field).toContainText("are removed from the records");
 
       await page.goto("/editor/trash");
-      page.once("dialog", dialog => dialog.accept());
       await trashed.locator('button[phx-click="purge"]').click();
+      await acceptConfirm(page);
       await expect(trashed).toHaveCount(0);
 
       await page.goto(`/editor/content/${types.recipe}/${ids.cake}`);

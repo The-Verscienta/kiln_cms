@@ -2,7 +2,7 @@
 // The Branding page (#1810, #1811), in a real browser: a saved brand colour
 // repaints the console's own buttons without a manual reload, and an image
 // field can be filled by uploading a file right there.
-const {test, expect, signInAsAdmin} = require("./fixtures");
+const {test, expect, signInAsAdmin, acceptConfirm} = require("./fixtures");
 
 // A minimal valid 1x1 PNG (the same bytes the Elixir tests upload).
 const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP6zwAAAAcAAQL+pTXmAAAAAElFTkSuQmCC";
@@ -21,8 +21,8 @@ test.describe("branding", () => {
     await page.goto("/editor/branding");
     const reset = page.getByRole("button", {name: "Reset to defaults"});
     if (await reset.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await reset.click();
+      await acceptConfirm(page);
       await expect(page.getByText("Branding reset to the site defaults.")).toBeVisible();
     }
   });
