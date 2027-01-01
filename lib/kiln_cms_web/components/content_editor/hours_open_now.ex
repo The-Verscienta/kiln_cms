@@ -32,9 +32,13 @@ defmodule KilnCMSWeb.ContentEditor.HoursOpenNow do
   end
 
   defp text(%{"time_zone" => zone} = value, now) when is_binary(zone) do
-    with {:ok, %{"time_zone" => _zone} = hours} <- BusinessHours.cast(value, nil),
-         do: hours |> OpenNow.at(now) |> Summary.open_now(now) |> appointment(hours),
-         else: (_not_yet -> nil)
+    case BusinessHours.cast(value, nil) do
+      {:ok, %{"time_zone" => _zone} = hours} ->
+        hours |> OpenNow.at(now) |> Summary.open_now(now) |> appointment(hours)
+
+      _not_yet ->
+        nil
+    end
   end
 
   defp text(_value, _now), do: nil

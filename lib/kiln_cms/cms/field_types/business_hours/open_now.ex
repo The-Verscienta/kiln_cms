@@ -84,9 +84,13 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   # and may come after the first opening of the day it is on.
   defp next_opening(hours, today, local) do
     Enum.find_value(-1..@days_ahead, fn offset ->
-      hours
-      |> spans(today, local.time_zone, offset..(offset + 2))
-      |> Enum.find_value(fn {opens, _closes} -> if DateTime.after?(opens, local), do: opens end)
+      hours |> spans(today, local.time_zone, offset..(offset + 2)) |> first_after(local)
+    end)
+  end
+
+  defp first_after(spans, local) do
+    Enum.find_value(spans, fn {opens, _closes} ->
+      if DateTime.after?(opens, local), do: opens
     end)
   end
 
