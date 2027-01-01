@@ -22,8 +22,8 @@ defmodule KilnCMS.CMS.BusinessHoursOpeningHoursTest do
   end
 
   defp brief_one(%{"@type" => "OpeningHoursSpecification", "validFrom" => day} = spec) do
-    assert spec["validThrough"] == day
-    {day, spec["opens"], spec["closes"]}
+    dates = if spec["validThrough"] == day, do: day, else: {day, spec["validThrough"]}
+    {dates, spec["opens"], spec["closes"]}
   end
 
   defp day(day, times), do: Map.new(times, fn {part, time} -> {"#{day}_#{part}", time} end)
@@ -221,6 +221,127 @@ defmodule KilnCMS.CMS.BusinessHoursOpeningHoursTest do
     end
   end
 
+  describe "a range of dates" do
+    test "is one map over its days, across New Year too" do
+      value = %{
+        "special" => [
+          special("2026-12-24", through: "2027-01-02", closed: true),
+          special("2027-02-01", through: "2027-02-03", opens: "10:00", closes: "14:00")
+        ]
+      }
+
+      assert brief(value) == [
+               {{"2026-12-24", "2027-01-02"}, "00:00", "00:00"},
+               {{"2027-02-01", "2027-02-03"}, "10:00", "14:00"}
+             ]
+
+      assert brief(value, ~D[2027-01-02]) == brief(value)
+      assert [{{"2027-02-01", _}, _, _}] = brief(value, ~D[2027-01-03])
+    end
+
+    test "gives way to a single date inside it, at either end and between" do
+      value = fn date ->
+        %{
+          "special" => [
+            special(date, opens: "10:00", closes: "12:00"),
+            special("2026-12-24", through: "2026-12-28", closed: true)
+          ]
+        }
+      end
+
+      assert brief(value.("2026-12-26")) == [
+               {{"2026-12-24", "2026-12-25"}, "00:00", "00:00"},
+               {"2026-12-26", "10:00", "12:00"},
+               {{"2026-12-27", "2026-12-28"}, "00:00", "00:00"}
+             ]
+
+      assert [{"2026-12-24", "10:00", "12:00"}, {{"2026-12-25", "2026-12-28"}, _, _}] =
+               brief(value.("2026-12-24"))
+
+      assert [{{"2026-12-24", "2026-12-27"}, _, _}, {"2026-12-28", "10:00", "12:00"}] =
+               brief(value.("2026-12-28"))
+    end
+
+    test "says what runs over into its first day, and out of its last" do
+      # Every night resumes at 01:00 on the next day.
+      late = [opens: "18:00", closes: "02:00", break_from: "00:30", break_to: "01:00"]
+      week = week(~w(mon tue wed thu fri sat sun), late)
+      shut = special("2026-12-24", through: "2026-12-28", closed: true)
+
+      assert [
+               {{"2026-12-24", "2026-12-24"}, "01:00", "02:00"},
+               {{"2026-12-25", "2026-12-28"}, "00:00", "00:00"},
+               {{"2026-12-29", "2026-12-29"}, "18:00", "00:30"}
+             ] = week |> Map.put("special", [shut]) |> dated()
+
+      # Nights that only the range has: nothing runs into the first of them.
+      nights = special("2026-12-24", [{:through, "2026-12-26"} | late])
+
+      assert brief(%{"special" => [nights]}) == [
+               {"2026-12-24", "18:00", "00:30"},
+               {{"2026-12-25", "2026-12-26"}, "01:00", "02:00"},
+               {{"2026-12-25", "2026-12-26"}, "18:00", "00:30"},
+               {"2026-12-27", "01:00", "02:00"}
+             ]
+    end
+
+    test "says each day what its dates one by one would" do
+      hours = [
+        [closed: true],
+        [opens: "09:00", closes: "17:00"],
+        [opens: "18:00", closes: "02:00"],
+        [opens: "18:00", closes: "03:00", break_from: "00:30", break_to: "01:00"]
+      ]
+
+      week =
+        Map.merge(
+          week(~w(mon wed), Enum.at(hours, 1)),
+          week(~w(fri sat), Enum.at(hours, 3))
+        )
+
+      first = ~D[2026-12-28]
+
+      for range <- hours, next <- hours, single <- hours, at <- 0..6 do
+        entry = fn day, times -> first |> Date.add(day) |> Date.to_iso8601() |> special(times) end
+        single = entry.(at, single)
+
+        ranges = [
+          Map.put(entry.(0, range), "through", "2027-01-01"),
+          Map.put(entry.(5, next), "through", "2027-01-03")
+        ]
+
+        # The same dates written out, the single one in place of the range's.
+        days =
+          [single | for(d <- 0..4, do: entry.(d, range)) ++ for(d <- 5..6, do: entry.(d, next))]
+          |> Enum.uniq_by(& &1["date"])
+
+        assert week |> Map.put("special", [single | ranges]) |> by_day() ==
+                 week |> Map.put("special", days) |> by_day()
+      end
+    end
+  end
+
+  defp dated(value) do
+    for %{"validFrom" => from, "validThrough" => through} = spec <- specs(value),
+        do: {{from, through}, spec["opens"], spec["closes"]}
+  end
+
+  defp by_day(value) do
+    for {{from, through}, opens, closes} <- dated(value),
+        day <- Date.range(Date.from_iso8601!(from), Date.from_iso8601!(through)),
+        reduce: %{} do
+      days -> Map.update(days, day, [{opens, closes}], &Enum.sort([{opens, closes} | &1]))
+    end
+  end
+
+  test "a key this release does not know silences the hours" do
+    value = day("tue", opens: "09:00", closes: "17:00")
+    assert [_] = specs(Map.put(value, "time_zone", "Europe/London"))
+    assert specs(Map.put(value, "seasons", [])) == []
+    yearly = special("2026-12-25", closed: true, yearly: true)
+    assert specs(Map.put(value, "special", [yearly])) == []
+  end
+
   test "a note and by appointment are not hours" do
     assert specs(%{"by_appointment" => true, "note" => "Ring twice"}) == []
   end
@@ -260,7 +381,16 @@ defmodule KilnCMS.CMS.BusinessHoursOpeningHoursTest do
           %{"special" => [special("2026-12-25", [])]},
           %{"special" => [special("2026-12-25", closed: "yes")]},
           %{"special" => [special("2026-12-25", closed: true, opens: "09:00", closes: "17:00")]},
-          %{"special" => [special("2026-12-25", opens: "09:00")]}
+          %{"special" => [special("2026-12-25", opens: "09:00")]},
+          %{"special" => [special("2026-12-25", closed: true, through: "2026-12-25")]},
+          %{"special" => [special("2026-12-25", closed: true, through: "soon")]},
+          %{"special" => [special("2026-12-25", closed: true, through: 3)]},
+          %{
+            "special" => [
+              special("2026-12-25", closed: true, through: "2026-12-28"),
+              special("2026-12-28", closed: true, through: "2026-12-30")
+            ]
+          }
         ] do
       assert specs(bad) == [], inspect(bad)
       if is_map(bad) and map_size(bad) > 0 and not is_struct(bad), do: assert_whole(good, bad)

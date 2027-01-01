@@ -116,6 +116,26 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
     end
   end
 
+  @doc """
+  A special date or range and its hours: "closed 2026-12-25 (Christmas Day)".
+  The dates are as stored, so they read the same in every language.
+  """
+  @spec special_text(map()) :: String.t()
+  def special_text(%{} = entry) do
+    dates =
+      ["date", "through"] |> Enum.map(&entry[&1]) |> Enum.filter(&is_binary/1) |> Enum.join(" – ")
+
+    hours =
+      case BusinessHours.special_state(entry) do
+        :closed -> :closed
+        state when state in [:blank, :incomplete] -> :incomplete
+        _open -> day_hours(entry, nil)
+      end
+
+    note = entry["note"]
+    phrase(hours, dates) <> if(is_binary(note) and note != "", do: " (#{note})", else: "")
+  end
+
   # "9–5", "1–5 pm", "9 pm–5 am".
   defp period(from, to) do
     if twelve_hour?() do

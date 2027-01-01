@@ -327,7 +327,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
             :if={!Map.get(entry, :items)}
             old={entry.old}
             new={entry.new}
-            format={&FieldDisplay.display(Map.get(@definitions, entry.key), &1, @display)}
+            format={&entry_side(Map.get(@definitions, entry.key), entry, &1, @display)}
           />
         </dd>
       </div>
@@ -368,7 +368,7 @@ defmodule KilnCMSWeb.VersionDiffComponents do
             :if={!Map.get(entry, :items)}
             old={entry.old}
             new={entry.new}
-            format={&FieldDisplay.display(Map.get(@definitions, entry.key), &1, @display)}
+            format={&entry_side(Map.get(@definitions, entry.key), entry, &1, @display)}
           />
         </dd>
       </div>
@@ -378,6 +378,11 @@ defmodule KilnCMSWeb.VersionDiffComponents do
       <.value_pair old={@field.old} new={@field.new} />
     </p>
     """
+  end
+
+  defp entry_side(definition, entry, value, display) do
+    other = if value == entry.old, do: entry.new, else: entry.old
+    FieldDisplay.display_change(definition, value, other, display)
   end
 
   # The per-item diff of a flexible field (#2282): one row per item that was

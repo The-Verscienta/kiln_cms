@@ -33,6 +33,7 @@ defmodule KilnCMS.CMS.FieldDisplay do
   alias KilnCMS.CMS
   alias KilnCMS.CMS.Checks.LinkEndsReadable
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
   alias KilnCMS.CMS.ReferenceSnapshots
   alias KilnCMS.CMS.TextFormat
   alias KilnCMS.CMS.VersionDiff
@@ -42,6 +43,8 @@ defmodule KilnCMS.CMS.FieldDisplay do
   @type context :: %{media: %{String.t() => String.t()}, refs: %{String.t() => String.t()}}
 
   @value_limit 200
+  # A week of uneven hours takes most of the other limit by itself.
+  @hours_limit 600
   @max_rows 3
   @max_group_fields 8
   @max_items 10
@@ -93,6 +96,23 @@ defmodule KilnCMS.CMS.FieldDisplay do
   def display(definition, value, context), do: display(definition, value, context, 0)
 
   @doc """
+  `display/3` of one side of a change, `other` being the other side.
+
+  Business hours may hold sixty special dates, so the ones both sides have are
+  left out: what changed would be cut off behind them.
+  """
+  @spec display_change(struct() | nil, term(), term(), context()) :: String.t()
+  def display_change(%{field_type: :business_hours}, %{} = value, %{} = other, _context),
+    do:
+      hours_text(
+        value,
+        BusinessHours.special(value) -- BusinessHours.special(other),
+        @hours_limit
+      )
+
+  def display_change(definition, value, _other, context), do: display(definition, value, context)
+
+  @doc """
   One item of a flexible field (#2282) as text, led by its item type's label:
   what the per-item diff of `KilnCMS.CMS.VersionDiff` shows on each side. A
   `nil` item (the side where it did not exist) is `""`; an item of a type the
@@ -126,16 +146,11 @@ defmodule KilnCMS.CMS.FieldDisplay do
 
   defp display(nil, value, _context, _depth), do: format(value)
 
-  # The note is the only part the line leaves out, and the likeliest to be what
-  # changed.
-  defp display(%{field_type: :business_hours}, %{} = value, _context, _depth) do
-    [KilnCMS.CMS.FieldTypes.BusinessHours.Summary.line(value), value["note"]]
-    |> Enum.filter(&is_binary/1)
-    |> case do
-      [] -> format(value)
-      parts -> parts |> Enum.join(" · ") |> truncate()
-    end
-  end
+  # In a row or an item the special dates stay a count: listed, they would push
+  # the rows after it past the limit.
+  defp display(%{field_type: :business_hours}, %{} = value, _context, depth),
+    do:
+      hours_text(value, if(depth == 0, do: BusinessHours.special(value), else: []), @value_limit)
 
   defp display(%{field_type: :select} = definition, value, _context, _depth) do
     value
@@ -278,8 +293,24 @@ defmodule KilnCMS.CMS.FieldDisplay do
   defp blank?([]), do: true
   defp blank?(_value), do: false
 
-  defp truncate(text) when byte_size(text) <= @value_limit, do: text
-  defp truncate(text), do: String.slice(text, 0, @value_limit) <> "…"
+  # The week as one line, then what it leaves out.
+  defp hours_text(value, special, limit) do
+    [
+      BusinessHours.Summary.line(value),
+      value["time_zone"],
+      Enum.map_join(special, "; ", &BusinessHours.Summary.special_text/1),
+      value["note"]
+    ]
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> case do
+      [] -> format(value)
+      parts -> parts |> Enum.join(" · ") |> truncate(limit)
+    end
+  end
+
+  defp truncate(text, limit \\ @value_limit)
+  defp truncate(text, limit) when byte_size(text) <= limit, do: text
+  defp truncate(text, limit), do: String.slice(text, 0, limit) <> "…"
 
   # ── Target resolution ─────────────────────────────────────────────────────
 
