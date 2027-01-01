@@ -375,9 +375,60 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
     assert held("Acme\nChristmas week\nMon 10-2") ==
              [{["Acme", "Christmas week"], %{"mon" => "10:00-14:00"}}]
 
-    # A day left waiting under the one gets no hours from under the other.
-    text = "Christmas week:\nMon\nOpening hours:\n9-5"
-    assert {read(text), held(text)} == {%{}, []}
+    # A day still waiting for its hours takes them with it.
+    assert read("Christmas week:\nMon\nOpening hours:\n9-5") == %{}
+  end
+
+  test "a label on each day's hours is no heading" do
+    for {locale, heading, rest} <- [
+          {"en", "Christmas week", "Monday:\nHours: 10am-2pm\nTuesday:\nHours: 10am-2pm"},
+          {"en", "Christmas week", "Mon, hours 10am-2pm, Tue 10am-2pm"},
+          {"en", "Christmas week", "Mon 10-2\nTue\nHours: 10-2"},
+          {"es", "Semana de Navidad",
+           "Lunes\nHorario: 10:00-14:00\nMartes\nHorario: 10:00-14:00"},
+          {"fr", "Semaine de Noël", "Lundi\nHoraires : 10h-14h\nMardi\nHoraires : 10h-14h"}
+        ] do
+      days = all(~w(mon tue), "10:00-14:00")
+      assert {rest, read(rest, locale)} == {rest, days}
+      text = heading <> "\n" <> rest
+      assert {text, read(text, locale), held(text, locale)} == {text, %{}, [{[heading], days}]}
+    end
+  end
+
+  test "a heading made of days and dates holds what is under it" do
+    for {locale, text} <- [
+          {"en", "Until Friday\nMon-Thu 9-5"},
+          {"en", "Until Friday, Mon-Thu 9-5"},
+          {"en", "Closed until Mon\nTue-Fri 9-5"},
+          {"en", "Mon 3 to Fri 7\nMon-Fri 10-2"},
+          {"en", "Monday 24\nTue-Fri 10-2"},
+          {"en", "Mon 24/12\nTue-Fri 10-2"},
+          {"en", "Fri 1/5\nMon-Thu 10-2"},
+          {"es", "Hasta el viernes\nlunes a jueves 9:00-17:00"},
+          {"fr", "Mar : lun-ven 9h-17h"},
+          {"es", "Mar: lunes a viernes 9:00-17:00"}
+        ] do
+      assert {text, read(text, locale)} == {text, %{}}
+      assert [_held] = held(text, locale)
+    end
+
+    assert read("Wed by chance\nThu 9-5") == %{"thu" => "09:00-17:00"}
+    assert read("Mon-Fri 9-5\nexcept Wed\nSat 9-5") == all(~w(mon tue thu fri sat), "09:00-17:00")
+  end
+
+  test "decoration and a table's own heading hold nothing" do
+    for text <- [
+          "Day | Hours\nMon | 9am-5pm\nTue | 9am-5pm",
+          "Day\tHours\nMon\t9am-5pm\nTue\t9am-5pm",
+          "Opening hours\n=====\nMon-Tue 9am-5pm",
+          "**Opening hours**\nMon-Tue 9am-5pm",
+          "🕒 Opening hours!\nMon-Tue 9am-5pm",
+          "Hours - Mon-Tue 9-5",
+          "Mon 9-5\n---\nTue 9-5"
+        ] do
+      assert {text, read(text), held(text), unread(text)} ==
+               {text, all(~w(mon tue), "09:00-17:00"), [], []}
+    end
   end
 
   test "a heading that names a day" do
@@ -403,6 +454,21 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
 
     assert held("Mon-Fri 9-5, Sat 10-2, term time only") ==
              [{["term time only"], Map.put(week, "sat", "10:00-14:00")}]
+
+    for text <- ["Sat 10-2. Every other week.", "Sat 10-2; every other week"] do
+      assert {text, read(text)} == {text, %{}}
+      assert [{[_words], %{"sat" => "10:00-14:00"}}] = held(text)
+      assert {text, unread(text)} == {text, []}
+    end
+
+    # It may be about either side of the dash.
+    text = "Mon-Fri 9-5, term time only - Sat 10-2"
+    assert read(text) == %{}
+    assert held(text) |> Enum.map(&elem(&1, 1)) |> Enum.reduce(&Map.merge/2) |> map_size() == 6
+
+    # A break that came after the words is shown with them.
+    assert held("Mon 9am-5pm, every other week, closed 12-1pm") ==
+             [{["every other week", "closed 12-1pm"], %{"mon" => "09:00-17:00"}}]
 
     assert held("Mon 9-12\n1-5, summer only") ==
              [{["summer only"], %{"mon" => "09:00-17:00 -12:00-13:00"}}]
@@ -510,6 +576,10 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
           "Summer:",
           "Opening hours",
           "Exceptions:",
+          "Hours:",
+          "Until Fri",
+          "---",
+          "🕒",
           "2 special dates",
           "except",
           "9-5",
@@ -527,6 +597,12 @@ defmodule KilnCMS.CMS.BusinessHoursParserTest do
         read = Parser.parse(text, locale)
         doubtful = Enum.flat_map(read.unread, & &1.days)
         assert {text, Enum.filter(doubtful, &is_map_key(read.days, &1))} == {text, []}
+
+        # Whatever follows a heading it does not know, short of a neutral one.
+        for heading <- ["Zorble week\n", "Zorble week: "], not (text =~ ~r/hours/i) do
+          assert {heading <> text, %{}} ==
+                   {heading <> text, Parser.parse(heading <> text, locale).days}
+        end
 
         for group <- read.held do
           assert {text, group.headings != []} == {text, true}

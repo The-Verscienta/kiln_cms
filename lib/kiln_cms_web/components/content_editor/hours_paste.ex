@@ -259,7 +259,9 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
     held_days = Enum.flat_map(read.held, fn {_number, group} -> Map.keys(group.days) end)
     named = Enum.flat_map(read.unread, & &1.days) ++ held_days
     # Words with no day in them, such as a heading, held no day back.
-    {other, unread} = Enum.split_with(read.unread, &(&1.reason == :unknown and &1.days == []))
+    {other, unread} =
+      read |> unread() |> Enum.split_with(&(&1.reason == :unknown and &1.days == []))
+
     kept = still_kept(assigns)
 
     %{
@@ -286,6 +288,10 @@ defmodule KilnCMSWeb.ContentEditor.HoursPaste do
         )
     }
   end
+
+  # A day may be unread in one place and used from another.
+  defp unread(%{unread: unread, days: days}),
+    do: Enum.map(unread, &%{&1 | days: Enum.reject(&1.days, fn day -> is_map_key(days, day) end)})
 
   defp appointment(%{by_appointment: true}), do: [gettext("By appointment only")]
   defp appointment(_read), do: []

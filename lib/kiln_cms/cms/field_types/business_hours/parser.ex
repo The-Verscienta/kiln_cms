@@ -113,7 +113,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   @phrases [
     {:colon, " *:[ :]*"},
     {:skip, " +"},
-    {:line, "[\\n;•]"},
+    {:line, "[\\n•]"},
+    {:stop, ";"},
     {:bar, "[|\\t]"},
     {:comma, ","},
     {:paren_open, "\\("},
@@ -144,7 +145,9 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     {:title,
      "(?:nuestros? +)?horarios?(?: +(?:de apertura|de atencion(?: al (?:publico|cliente))?|comercial(?:es)?|habitual(?:es)?|normal(?:es)?|regular(?:es)?))*\\b"},
     {:title, "(?:nos +)?horaires?(?: +(?:d.ouverture|habituels?|normaux|normal))*\\b"},
-    {:title, "(?:nos +)?heures d.ouverture\\b"}
+    {:title, "(?:nos +)?heures d.ouverture\\b"},
+    # Over the first column of a table: "Day | Hours".
+    {:title, "(?:days?|dias?|jours?)(?= *[|\\t])"}
   ]
 
   # "9", "9:30", "9.30", "9h30", "9 h 30", "17h", "9am", "9 a.m.", "9a".
@@ -157,6 +160,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     pending: [],
     last: nil,
     before: :line,
+    sentence?: false,
     line: 0,
     said: [],
     unread: [],
@@ -262,6 +266,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     state =
       tokens
       |> chunks()
+      |> Enum.reject(&decoration?/1)
       |> Enum.flat_map(&split_heading/1)
       |> Enum.reduce_while(@start, &chunk/2)
 
@@ -403,9 +408,12 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
       nil ->
         [matched] = Regex.run(patterns.other, text)
-        {if(matched == ".", do: :line, else: :unknown), matched}
+        {sign(matched), matched}
     end
   end
+
+  defp sign("."), do: :stop
+  defp sign(other), do: if(other =~ ~r/[\p{L}\p{N}]/u, do: :unknown, else: :mark)
 
   # A comma inside brackets separates breaks, not days, and "lunch" there is
   # one. Elsewhere it may as well be a service: "Lunch 12-3".
@@ -418,7 +426,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
         {:paren_close, _, _} = token, _inside? ->
           {token, false}
 
-        {:line, _, _} = token, _inside? ->
+        {separator, _, _} = token, _inside? when separator in [:line, :stop] ->
           {token, false}
 
         {:comma, from, to}, true ->
@@ -439,10 +447,11 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   defp chunks(tokens) do
     {chunks, current, before} =
       Enum.reduce(tokens, {[], [], :line}, fn
-        {separator, _, _}, {chunks, [], before} when separator in [:comma, :bar, :line] ->
+        {separator, _, _}, {chunks, [], before} when separator in [:comma, :bar, :stop, :line] ->
           {chunks, [], widest(before, separator)}
 
-        {separator, _, _}, {chunks, current, before} when separator in [:comma, :bar, :line] ->
+        {separator, _, _}, {chunks, current, before}
+        when separator in [:comma, :bar, :stop, :line] ->
           {[{Enum.reverse(current), before} | chunks], [], separator}
 
         token, {chunks, current, before} ->
@@ -453,26 +462,37 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     Enum.reverse(chunks)
   end
 
-  defp widest(one, other), do: Enum.find([:line, :bar, :comma], &(&1 in [one, other]))
+  defp widest(one, other), do: Enum.find([:line, :stop, :bar, :comma], &(&1 in [one, other]))
+
+  # A rule or an emoji between the days says nothing of them.
+  defp decoration?({tokens, _before}),
+    do: Enum.all?(tokens, fn {token, _, _} -> token in [:mark, :dash, :and, :colon] end)
 
   # "Christmas week: Mon-Fri 10-2" is a heading and what is under it. Not so
   # "Lunch: 12-1", which says something of the days before it.
   defp split_heading({tokens, before}) do
     {ahead, days} = Enum.split_while(tokens, &(not match?({{:days, _}, _, _}, &1)))
     {tail, head} = ahead |> Enum.reverse() |> Enum.split_while(&(not parts?(&1, days)))
-    head = head |> Enum.reverse() |> plain() |> without_dash()
     body = plain(Enum.reverse(tail) ++ days)
+    # After a dash, "Mon 9-5, term time only - Sat 10-2", they may be about
+    # either side.
+    kind = if match?([{:dash, _, _} | _], head), do: :aside, else: :heading
+    head = head |> Enum.reverse() |> plain() |> without_dash()
 
     cond do
       # "From Monday 24 December:" on a line of its own.
       match?({:colon, _, _}, List.last(tokens)) and limits?(plain(tokens)) ->
         [{{:heading, plain(tokens)}, before}]
 
+      # "Mar : lun-ven 9h-17h" is March.
+      match?([{{:days, _}, _, _}, {:colon, _, _}, {{:days, _}, _, _} | _], tokens) ->
+        [{{:heading, [hd(tokens)]}, before} | chunk_of(tl(tl(tokens)), :stop)]
+
       limits?(head) and about_days?(untitled(body)) ->
-        [{{:heading, head}, before} | chunk_of(body, :line)]
+        [{{kind, head}, before} | chunk_of(body, :stop)]
 
       true ->
-        tokens |> plain() |> chunk_of(before)
+        chunk_of(tokens, before)
     end
   end
 
@@ -492,10 +512,23 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   defp limits?(tokens), do: items(untitled(tokens), []) == :error
 
   defp chunk_of([], _before), do: []
-  defp chunk_of(tokens, before), do: [{tokens, before}]
+  defp chunk_of(tokens, before), do: [{plain(tokens), before}]
 
   defp plain(tokens), do: Enum.reject(tokens, &match?({:colon, _, _}, &1))
-  defp untitled(tokens), do: Enum.reject(tokens, &match?({:title, _, _}, &1))
+
+  # Without the neutral headings, and the dash or the marks beside one.
+  defp untitled(tokens) do
+    case Enum.reject(tokens, &match?({:title, _, _}, &1)) do
+      ^tokens -> tokens
+      rest -> drop_marks(rest)
+    end
+  end
+
+  defp drop_marks(tokens) do
+    if Enum.all?(tokens, &mark?/1), do: [], else: Enum.drop_while(tokens, &mark?/1)
+  end
+
+  defp mark?({token, _, _}), do: token in [:mark, :dash]
 
   defp about_days?([]), do: true
   defp about_days?([{{:days, _}, _, _} | _]), do: true
@@ -616,8 +649,14 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   defp chunk({tokens, before}, state) do
     line = if before == :line, do: state.line + 1, else: state.line
-    read_chunk(tokens, %{state | before: before, line: line})
+    # A sentence starts as a line does, but is on the line of the one before it.
+    sentence? = before == :stop
+    before = if sentence?, do: :line, else: before
+    read_chunk(tokens, %{state | before: before, sentence?: sentence?, line: line})
   end
+
+  defp read_chunk({:aside, tokens}, state),
+    do: {:cont, state |> flush(false) |> aside(tokens)}
 
   defp read_chunk({:heading, tokens}, state) do
     state = flush(state, false)
@@ -635,7 +674,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   defp read_chunk(tokens, state) do
     case items(untitled(tokens), []) do
       {:ok, items} ->
-        state = if match?([{:title, _, _} | _], tokens), do: neutral_heading(state), else: state
+        state =
+          if Enum.any?(tokens, &match?({:title, _, _}, &1)) and not label?(items, state),
+            do: neutral_heading(state),
+            else: state
 
         cond do
           hours_first?(items, state) -> {:halt, :order}
@@ -648,6 +690,12 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
     end
   end
 
+  # In "Monday / Hours: 10-2 / Tuesday / Hours: 10-2" it is no heading, nor is
+  # one in the middle of a line.
+  defp label?([{{:days, _}, _, _} | _], state), do: state.before != :line
+  defp label?([], state), do: state.before != :line or state.pending != []
+  defp label?(_hours, _state), do: true
+
   # Days waiting under the last heading do not get hours from under this one.
   defp neutral_heading(%{section: section, under?: true} = state) when section != nil,
     do: %{(state |> flush() |> close()) | section: nil}
@@ -659,7 +707,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   defp heading(state, [{_, from, _} | _] = tokens, reported?) do
     {_, _, to} = List.last(tokens)
     # "Exceptions", and not "Except in August", is about the week above.
-    exception? = Enum.any?(tokens, &except?/1) and not Enum.any?(tokens, &unknown?/1)
+    exception? =
+      Enum.any?(tokens, &except?/1) and not Enum.any?(tokens, &match?({:unknown, _, _}, &1))
 
     piece = %{
       from: from,
@@ -859,8 +908,9 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
           {[], from}
       end
 
+    # With no day to it, it is about its line: "Mon 9-5, by chance, closed 12-1".
     last = if state.pending == [], do: nil, else: state.last
-    unread(%{state | pending: [], last: last}, days, :unknown, start, to)
+    unread(%{state | pending: [], last: last}, days, :unknown, start, to, days == [])
   end
 
   defp unread(state, days, reason, from, to, whole_line? \\ false) do
@@ -936,18 +986,21 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
   defp about_last?(words, state),
     do: more_hours?(words) and {state.pending, state.last} != {[], nil}
 
-  # Words before any day: "Summer hours", "Summer Mon-Fri 9-5", not "Mon by
-  # chance". With a number and no hours it may be a date: "Monday 24 December".
-  defp heading?(words, %{before: :line}) do
-    {ahead, days} = Enum.split_while(words, &(not match?({{:days, _}, _, _}, &1)))
+  # "Summer hours", "Summer Mon-Fri 9-5", "Until Friday", and with a number and
+  # no hours "Monday 24" or "Fri 1/5", which may be dates. Not "Mon by chance"
+  # or "except Wed", which are about that day.
+  defp heading?(_words, %{before: before}) when before != :line, do: false
+  defp heading?([{:except, _, _}, {{:days, _}, _, _} | _], _state), do: false
 
-    days == [] or Enum.any?(ahead, &unknown?/1) or
-      (Enum.any?(days, &unknown?/1) and Enum.any?(days, &time?/1) and not period?(days))
+  defp heading?([{{:days, _}, _, _} | _] = words, _state),
+    do: Enum.any?(words, &time?/1) and not period?(words)
+
+  defp heading?(words, _state) do
+    {ahead, days} = Enum.split_while(words, &(not match?({{:days, _}, _, _}, &1)))
+    days == [] or Enum.any?(ahead, &unknown?/1) or not period?(days)
   end
 
-  defp heading?(_words, _state), do: false
-
-  defp unknown?({token, _, _}), do: token == :unknown
+  defp unknown?({token, _, _}), do: token in [:unknown, :mark]
   defp except?({token, _, _}), do: token == :except
   defp time?({token, _, _}), do: match?({:time, _}, token)
 
@@ -956,13 +1009,29 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
     if about_last?(words, state),
       do: state |> refuse(from, to) |> heading(tokens, true),
-      else: state |> flush(false) |> heading(tokens, false)
+      else: state |> flush(false) |> unread_sentence(tokens)
   end
 
   defp unread_heading(state, tokens, words, days) do
     {from, to} = ends(words)
     state = state |> flush(false) |> unread(days, :unknown, from, to) |> heading(tokens, true)
     %{state | under?: period?(words)}
+  end
+
+  # "Sat 10-2. Every other week." may as well be about the line it is on.
+  defp unread_sentence(%{sentence?: true} = state, tokens), do: aside(state, tokens)
+  defp unread_sentence(state, tokens), do: heading(state, tokens, false)
+
+  # Words about the line before them, or what follows, or both.
+  defp aside(state, tokens) do
+    state = close(state)
+
+    if Enum.any?(state.said, &(state.line in &1.lines)) do
+      {from, to} = ends(tokens)
+      state |> unread([], :unknown, from, to, true) |> heading(tokens, true)
+    else
+      heading(state, tokens, false)
+    end
   end
 
   defp unread_words(state, tokens, words) do
@@ -1068,7 +1137,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Parser do
 
   defp empty?(group), do: group.days == %{} and not group.by_appointment
 
-  # What could not be read under a heading leaves the week outside it alone.
+  # Hours that could not be read under a heading leave the week outside it alone.
   defp beside(unread, days),
     do: Enum.map(unread, &%{&1 | days: Enum.reject(&1.days, fn day -> is_map_key(days, day) end)})
 
