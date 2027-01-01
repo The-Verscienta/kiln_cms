@@ -149,20 +149,43 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   end
 
   @doc """
-  What `OpenNow.at/2` said of `now`, for a reader: "Open now, until 5 pm",
-  "Closed now, opens Mon 9 am". `nil` when it is not known.
+  What `OpenNow.at/2` said of `now`, for a reader: "Open now, until 5 pm", "On a
+  break, reopens 1 pm", "Closed now, opens Mon 9 am". `nil` when it is not known.
   """
-  @spec open_now(OpenNow.status(), DateTime.t()) :: String.t() | nil
-  def open_now({:unknown, _reason}, _now), do: nil
-  def open_now({:open, nil}, _now), do: gettext("Open now")
+  @spec open_now(OpenNow.t(), DateTime.t()) :: String.t() | nil
+  def open_now(%OpenNow{changes_at: nil} = answer, _now) do
+    case answer do
+      %{status: :unknown} -> nil
+      %{status: :open} -> gettext("Open now")
+      %{status: :by_appointment} -> gettext("Open now by appointment only")
+      %{reason: :special_date} -> gettext("Closed today, a special date")
+      %{status: :closed} -> gettext("Closed now")
+    end
+  end
 
-  def open_now({:open, until}, now),
-    do: gettext("Open now, until %{time}", time: moment(until, now))
+  def open_now(%OpenNow{changes_at: changes_at} = answer, now) do
+    time = moment(changes_at, now)
 
-  def open_now({:closed, nil}, _now), do: gettext("Closed now")
+    case answer do
+      %{closing_soon: true} ->
+        gettext("Closing soon, at %{time}", time: time)
 
-  def open_now({:closed, opens}, now),
-    do: gettext("Closed now, opens %{time}", time: moment(opens, now))
+      %{status: :open} ->
+        gettext("Open now, until %{time}", time: time)
+
+      %{status: :by_appointment} ->
+        gettext("Open now by appointment only, until %{time}", time: time)
+
+      %{reason: :break} ->
+        gettext("On a break, reopens %{time}", time: time)
+
+      %{reason: :special_date} ->
+        gettext("Closed today, a special date, opens %{time}", time: time)
+
+      %{status: :closed} ->
+        gettext("Closed now, opens %{time}", time: time)
+    end
+  end
 
   # The day is said only when it is not today, and as a date once a weekday
   # could be either of two.

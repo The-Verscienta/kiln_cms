@@ -24,10 +24,19 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
     {:ok, now, 0} = DateTime.from_iso8601("#{date}T#{time}:00Z")
 
     case OpenNow.at(value, now) do
-      {status, %DateTime{} = at} -> {status, DateTime.to_iso8601(at)}
-      other -> other
+      %{status: :unknown, reason: reason} -> {:unknown, reason}
+      %{status: status, changes_at: nil} -> {status, nil}
+      %{status: status, changes_at: at} -> {status, DateTime.to_iso8601(at)}
     end
   end
+
+  defp answer(parts, date \\ @monday, time) do
+    {:ok, now, 0} = DateTime.from_iso8601("#{date}T#{time}Z")
+    parts |> value() |> OpenNow.at(now)
+  end
+
+  defp iso(nil), do: nil
+  defp iso(at), do: DateTime.to_iso8601(at)
 
   describe "a day's hours" do
     @day %{
@@ -194,7 +203,6 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
       for value <- [
             %{},
             %{"note" => "Ring the bell"},
-            %{"by_appointment" => true},
             %{"special" => [%{"date" => "2026-12-25", "closed" => true}]}
           ],
           do: assert(at(value, "12:00") == {:unknown, :no_hours})
@@ -211,10 +219,167 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
             value(Map.put(day, "season", "summer")),
             Map.put(day, "time_zone", "Mars/Olympus"),
             Map.put(day, "time_zone", 1),
+            value(Map.put(day, "by_appointment", "yes")),
             value(Map.put(day, "special", [%{"date" => "2026-12-25", "through" => ""}]))
           ],
           do: assert(ask(value, @monday, "12:00") == {:unknown, :unreadable})
     end
+  end
+
+  describe "why it is closed" do
+    @split %{
+      "mon_opens" => "18:00",
+      "mon_closes" => "03:00",
+      "mon_break_from" => "23:30",
+      "mon_break_to" => "00:30"
+    }
+
+    test "is a break only between one day's hours" do
+      assert %{status: :closed, reason: :break} = answer(@split, "23:30:00")
+      assert %{status: :closed, reason: :break} = answer(@split, ~D[2026-12-01], "00:29:59")
+      assert %{status: :open, reason: nil} = answer(@split, ~D[2026-12-01], "00:30:00")
+      assert %{status: :closed, reason: :outside_hours} = answer(@split, "17:59:59")
+      assert %{reason: :outside_hours} = answer(@split, ~D[2026-12-01], "03:00:00")
+
+      # From one day's closing to the next day's opening is no break.
+      assert %{reason: :outside_hours} = answer(week("09:00", "17:00"), "20:00:00")
+    end
+
+    test "is a special date only when that closes the whole day" do
+      hours =
+        Map.put(week("09:00", "17:00"), "special", [
+          %{"date" => "2026-12-24", "opens" => "10:00", "closes" => "12:00"},
+          %{"date" => "2026-12-25", "closed" => true},
+          %{"date" => "2026-12-28", "through" => "2026-12-31", "closed" => true}
+        ])
+
+      assert %{reason: :outside_hours} = answer(hours, ~D[2026-12-24], "13:00:00")
+      assert %{reason: :special_date} = answer(hours, ~D[2026-12-25], "13:00:00")
+      assert %{reason: :outside_hours} = answer(hours, ~D[2026-12-26], "08:00:00")
+      assert %{reason: :special_date} = answer(hours, ~D[2026-12-30], "13:00:00")
+    end
+  end
+
+  describe "closing soon" do
+    @day %{
+      "mon_opens" => "09:00",
+      "mon_closes" => "17:00",
+      "mon_break_from" => "12:00",
+      "mon_break_to" => "13:00"
+    }
+
+    test "is the last half hour, before a break too" do
+      for {time, soon?} <- [
+            {"11:29:59", false},
+            {"11:30:00", true},
+            {"11:59:59", true},
+            {"12:00:00", false},
+            {"13:00:00", false},
+            {"16:29:59", false},
+            {"16:30:00", true},
+            {"17:00:00", false}
+          ],
+          do: assert({time, answer(@day, time).closing_soon} == {time, soon?})
+    end
+
+    test "is not midnight when the next day goes on from it" do
+      refute answer(week("00:00", "00:00"), "23:45:00").closing_soon
+      assert answer(%{"mon_opens" => "09:00", "mon_closes" => "00:00"}, "23:45:00").closing_soon
+    end
+  end
+
+  describe "by appointment only" do
+    test "is never open" do
+      hours = Map.put(week("09:00", "17:00"), "by_appointment", true)
+      assert %{status: :by_appointment, closing_soon: false} = open = answer(hours, "16:45:00")
+      assert iso(open.changes_at) == "2026-11-30T17:00:00+00:00"
+      assert %{status: :closed, reason: :outside_hours} = answer(hours, "17:00:00")
+    end
+
+    test "with no times is at any time, and needs no time zone" do
+      assert %{status: :by_appointment, changes_at: nil, today: nil, valid_until: nil} =
+               OpenNow.at(%{"by_appointment" => true}, ~U[2026-11-30 12:00:00Z])
+
+      # Hours do: what the time is there decides.
+      hours = Map.put(week("09:00", "17:00"), "by_appointment", true)
+      assert ask(hours, @monday, "12:00") == {:unknown, :no_time_zone}
+    end
+
+    test "with no times gives way to a special date" do
+      closed = %{
+        "by_appointment" => true,
+        "special" => [%{"date" => "2026-12-25", "closed" => true}]
+      }
+
+      assert at(closed, ~D[2026-12-24], "12:00") == {:by_appointment, "2026-12-25T00:00:00+00:00"}
+      assert at(closed, ~D[2026-12-25], "12:00") == {:closed, "2026-12-26T00:00:00+00:00"}
+      assert answer(closed, ~D[2026-12-25], "12:00:00").reason == :special_date
+      assert %{status: :by_appointment, today: %{hours: []}} = answer(closed, "12:00:00")
+      assert ask(closed, ~D[2026-12-25], "12:00") == {:unknown, :no_time_zone}
+    end
+  end
+
+  describe "today" do
+    defp today(parts, date \\ @monday, time) do
+      %{date: date, source: source, hours: hours} = answer(parts, date, time).today
+      {Date.to_iso8601(date), source, for(h <- hours, do: {iso(h.opens), iso(h.closes)})}
+    end
+
+    test "has the hours that start with the day, and where they come from" do
+      hours =
+        Map.put(@split, "special", [
+          %{"date" => "2026-12-07", "opens" => "10:00", "closes" => "12:00"},
+          %{"date" => "2026-12-14", "through" => "2026-12-20", "closed" => true}
+        ])
+
+      assert today(hours, "12:00:00") ==
+               {"2026-11-30", :regular,
+                [
+                  {"2026-11-30T18:00:00+00:00", "2026-11-30T23:30:00+00:00"},
+                  {"2026-12-01T00:30:00+00:00", "2026-12-01T03:00:00+00:00"}
+                ]}
+
+      # Open from the night before, which Tuesday's own hours do not say.
+      assert %{status: :open} = answer(hours, ~D[2026-12-01], "01:00:00")
+      assert today(hours, ~D[2026-12-01], "01:00:00") == {"2026-12-01", :regular, []}
+
+      assert today(hours, ~D[2026-12-07], "12:00:00") ==
+               {"2026-12-07", :special_date,
+                [{"2026-12-07T10:00:00+00:00", "2026-12-07T12:00:00+00:00"}]}
+
+      assert today(hours, ~D[2026-12-14], "12:00:00") == {"2026-12-14", :special_range, []}
+    end
+
+    test "is the day it is there, at one instant in two places" do
+      hours = week("09:00", "17:00")
+
+      assert {"2026-12-01", :regular, [{"2026-12-01T09:00:00+09:00", _}]} =
+               hours |> Map.put("time_zone", "Asia/Tokyo") |> today("20:00:00")
+
+      assert {"2026-11-30", :regular, [{"2026-11-30T09:00:00-05:00", _}]} =
+               hours |> Map.put("time_zone", "America/New_York") |> today("20:00:00")
+    end
+
+    test "is not known without the time there" do
+      assert OpenNow.at(week("09:00", "17:00"), ~U[2026-11-30 12:00:00Z]).today == nil
+    end
+  end
+
+  test "the answer holds until the first thing in it changes" do
+    for {time, until} <- [
+          {"08:00:00", "2026-11-30T09:00:00+00:00"},
+          {"09:00:00", "2026-11-30T11:30:00+00:00"},
+          {"11:30:00", "2026-11-30T12:00:00+00:00"},
+          {"12:00:00", "2026-11-30T13:00:00+00:00"},
+          # Today is another day at midnight.
+          {"17:00:00", "2026-12-01T00:00:00+00:00"}
+        ],
+        do: assert({time, iso(answer(@day, time).valid_until)} == {time, until})
+
+    assert iso(answer(week("00:00", "00:00"), "12:00:00").valid_until) ==
+             "2026-12-01T00:00:00+00:00"
+
+    assert OpenNow.at(%{"note" => "Ring"}, ~U[2026-11-30 12:00:00Z]).valid_until == nil
   end
 
   describe "in the editor's words" do
@@ -230,6 +395,31 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
       assert words(day, ~D[2026-11-29], "12:00") == "Closed now, opens Mon 9 am"
       # A week on, "Mon" could be today.
       assert words(day, "18:00") == "Closed now, opens 2026-12-07 9 am"
+    end
+
+    test "a break, closing soon, a special date and appointments" do
+      assert words(@day, "12:30") == "On a break, reopens 1 pm"
+      assert words(@day, "16:45") == "Closing soon, at 5 pm"
+
+      closed =
+        Map.put(@day, "special", [%{"date" => "2026-12-14", "closed" => true}])
+
+      assert words(closed, ~D[2026-12-14], "12:00") ==
+               "Closed today, a special date, opens 2026-12-21 9 am"
+
+      over = %{
+        "special" => [
+          %{"date" => "2026-01-01", "opens" => "09:00", "closes" => "17:00"},
+          %{"date" => "2026-12-14", "closed" => true}
+        ]
+      }
+
+      assert words(over, ~D[2026-12-14], "12:00") == "Closed today, a special date"
+
+      assert words(Map.put(@day, "by_appointment", true), "10:00") ==
+               "Open now by appointment only, until 12 pm"
+
+      assert words(%{"by_appointment" => true}, "10:00") == "Open now by appointment only"
     end
 
     test "midnight, no end, no opening, and nothing" do

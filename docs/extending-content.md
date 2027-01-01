@@ -1387,7 +1387,8 @@ too long (at most 200)*;
 *may only have opens, closes and up to three breaks …* (an unknown key).
 
 **Is it open now?** Once the hours have a time zone, the editor says so under the
-week's line: *Open now, until 5 pm*, or *Closed now, opens Mon 9 am*. For your
+week's line: *Open now, until 5 pm*, *Closing soon, at 5 pm*, *On a break,
+reopens 1 pm* or *Closed now, opens Mon 9 am*. For your
 site, ask `GET /api/content/:type/:slug/open-now` when the page is shown, as a
 page or an artifact that says "open now" is wrong as soon as it is cached. See
 [Open now](api.md#open-now). Kiln's own pages do not show it.

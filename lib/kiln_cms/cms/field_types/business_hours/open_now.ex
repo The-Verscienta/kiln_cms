@@ -7,26 +7,39 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
 
   ## What it says
 
-    * `{:open, until}`: open, and when it next closes. Hours that follow on from
+  `:status` is one of
+
+    * `:open`. `:changes_at` is when it next closes. Hours that follow on from
       each other are one, so a place open past midnight, or all day after all
-      day, closes when the last of them ends. `nil` when it does not close within
-      a week.
-    * `{:closed, opens}`: closed, a break included, and when it next opens. `nil`
-      when it does not within a year.
-    * `{:unknown, reason}`: nothing may be said. `:no_time_zone` when the value
+      day, closes when the last of them ends; nil when that is not within a week.
+      `:closing_soon` is true for the last `closing_soon_minutes/0` of them, a
+      break being a closing too.
+    * `:by_appointment`: as open, for hours marked "by appointment only", so that
+      nothing says a visitor may walk in. A place with that mark and no times in
+      its week takes appointments on any day a special date does not change.
+    * `:closed`. `:changes_at` is when it next opens, nil when that is not within a
+      year. `:reason` is `:break`, between two of the same day's hours;
+      `:special_date`, when a special date or range closes it all day; and
+      `:outside_hours` otherwise.
+    * `:unknown`: nothing may be said. `:reason` is `:no_time_zone` when the value
       does not say what the time is there (the site's own zone is not assumed),
       `:no_hours` when it has no opening times at all, such as a note alone, and
       `:unreadable` for a value this release cannot read whole.
 
-  Both moments are in the place's time zone. A closing time is the first minute
-  it is closed.
+  `:today` is the date there, whether its hours are the week's or a special
+  date's, and those hours. They are the ones that start with that day: what runs
+  over from the night before counts for the status and is not among them. Nil when
+  the time there is not known.
+
+  `:valid_until` is the first moment any of this may be different, nil when only an
+  edit can change it.
+
+  Every moment is in the place's time zone. A closing time is the first minute it
+  is closed.
 
   Times a clock change skips or repeats are settled as Kiln's events are
   (`KilnCMS.Events.to_utc/2`): one that does not exist moves past the gap, and
   one that happens twice is the first.
-
-  It does not look at `by_appointment`: a caller that says "open" has to say that
-  too.
   """
 
   alias KilnCMS.CMS.FieldTypes.BusinessHours.OpeningHours
@@ -35,23 +48,72 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   # A closure may last 366 days after its first, so this finds the day after it.
   @days_ahead 370
   @open_days_ahead 8
+  @closing_soon_minutes 30
 
-  @type status ::
-          {:open, DateTime.t() | nil}
-          | {:closed, DateTime.t() | nil}
-          | {:unknown, :no_time_zone | :no_hours | :unreadable}
+  @type period :: %{opens: DateTime.t(), closes: DateTime.t()}
+
+  @type today :: %{
+          date: Date.t(),
+          source: :regular | :special_date | :special_range,
+          hours: [period()]
+        }
+
+  @type t :: %__MODULE__{
+          status: :open | :closed | :by_appointment | :unknown,
+          changes_at: DateTime.t() | nil,
+          closing_soon: boolean(),
+          reason:
+            :break
+            | :special_date
+            | :outside_hours
+            | :no_time_zone
+            | :no_hours
+            | :unreadable
+            | nil,
+          today: today() | nil,
+          valid_until: DateTime.t() | nil
+        }
+
+  @enforce_keys [:status]
+  defstruct [:status, :changes_at, :reason, :today, :valid_until, closing_soon: false]
+
+  @doc "How long before it closes a place is closing soon."
+  @spec closing_soon_minutes() :: pos_integer()
+  def closing_soon_minutes, do: @closing_soon_minutes
 
   @doc "What `value` says of the moment `now`."
-  @spec at(term(), DateTime.t()) :: status()
+  @spec at(term(), DateTime.t()) :: t()
   def at(value, %DateTime{} = now) do
     with {:ok, hours} <- OpeningHours.read(value),
-         {:hours, false} <- {:hours, OpeningHours.never_open?(hours)},
+         {:ok, appointment?} <- appointment(value),
+         {:ok, counted} <- counted(hours, appointment?),
          {:ok, local} <- local(value, now) do
-      status(hours, local)
+      counted |> answer(local, appointment?) |> with_today(hours, local)
     else
-      :error -> {:unknown, :unreadable}
-      {:hours, true} -> {:unknown, :no_hours}
-      {:unknown, _reason} = unknown -> unknown
+      :error -> unknown(:unreadable)
+      :any_time -> %__MODULE__{status: :by_appointment}
+      {:unknown, reason} -> unknown(reason)
+    end
+  end
+
+  defp unknown(reason), do: %__MODULE__{status: :unknown, reason: reason}
+
+  defp appointment(value) do
+    case Map.get(value, "by_appointment") do
+      nil -> {:ok, false}
+      mark when is_boolean(mark) -> {:ok, mark}
+      _other -> :error
+    end
+  end
+
+  # The hours to go by. Appointments with no times in the week are for any time,
+  # which needs no time zone unless a special date changes some of it.
+  defp counted(hours, appointment?) do
+    cond do
+      not appointment? and OpeningHours.never_open?(hours) -> {:unknown, :no_hours}
+      not appointment? or OpeningHours.weekly?(hours) -> {:ok, hours}
+      OpeningHours.special?(hours) -> {:ok, OpeningHours.all_week(hours)}
+      true -> :any_time
     end
   end
 
@@ -65,19 +127,77 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   defp local(%{"time_zone" => _not_a_zone}, _now), do: {:unknown, :unreadable}
   defp local(_value, _now), do: {:unknown, :no_time_zone}
 
-  defp status(hours, local) do
+  defp answer(hours, local, appointment?) do
     today = DateTime.to_date(local)
     # From the day before, whose hours may run into this one.
     yesterday = spans(hours, today, local.time_zone, -1..0)
 
     case Enum.find(yesterday, &during?(&1, local)) do
       nil ->
-        {:closed, next_opening(hours, today, local)}
+        %__MODULE__{
+          status: :closed,
+          changes_at: next_opening(hours, today, local),
+          reason: why_closed(hours, today, local)
+        }
 
       {_opens, closes} ->
         spans = spans(hours, today, local.time_zone, -1..@open_days_ahead)
-        {:open, spans |> closing(closes) |> within(local)}
+        changes_at = spans |> closing(closes) |> within(local)
+
+        if appointment?,
+          do: %__MODULE__{status: :by_appointment, changes_at: changes_at},
+          else: %__MODULE__{
+            status: :open,
+            changes_at: changes_at,
+            closing_soon: changes_at != nil and not DateTime.before?(local, soon(changes_at))
+          }
     end
+  end
+
+  defp soon(closes), do: DateTime.add(closes, -@closing_soon_minutes, :minute)
+
+  defp why_closed(hours, today, local) do
+    cond do
+      Enum.any?(-1..0, &on_break?(spans(hours, today, local.time_zone, &1..&1), local)) ->
+        :break
+
+      OpeningHours.source_on(hours, today) != :regular and
+          OpeningHours.periods_on(hours, today) == [] ->
+        :special_date
+
+      true ->
+        :outside_hours
+    end
+  end
+
+  # Whether `local`, which is in none of one day's hours, is between two of them.
+  defp on_break?(spans, local) do
+    Enum.any?(spans, fn {opens, _closes} -> DateTime.before?(opens, local) end) and
+      Enum.any?(spans, fn {opens, _closes} -> DateTime.after?(opens, local) end)
+  end
+
+  defp with_today(answer, hours, local) do
+    date = DateTime.to_date(local)
+
+    today = %{
+      date: date,
+      source: OpeningHours.source_on(hours, date),
+      hours:
+        for(
+          {opens, closes} <- spans(hours, date, local.time_zone, 0..0),
+          do: %{opens: opens, closes: closes}
+        )
+    }
+
+    soon = if answer.status == :open and answer.changes_at, do: soon(answer.changes_at)
+    midnight = moment(Date.add(date, 1), 0, local.time_zone)
+
+    valid_until =
+      [answer.changes_at, soon, midnight]
+      |> Enum.filter(&(&1 != nil and DateTime.after?(&1, local)))
+      |> Enum.min(DateTime)
+
+    %{answer | today: today, valid_until: valid_until}
   end
 
   # Three days at a time: what resumes after midnight belongs to the day before,
