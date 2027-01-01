@@ -4,17 +4,25 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   business hours: the chosen ones of the record open in the content editor, or
   all of them in the records ticked in the content list.
 
-  It holds what is typed and nothing else. A date that passes the field type's
-  own rules (`BusinessHours.cast_special/1`) is sent to the LiveView as
-  `{KilnCMSWeb.SpecialDateDialog, {:apply, entry, keys, replace?}}`, which makes
-  the change, as its actor, and answers with `results`. The dialog then says
-  what was changed, skipped and refused. `{…, :again}` asks for the form again.
+  It holds what is typed and nothing else. The LiveView makes the change, as its
+  actor, one step at a time (`step`):
+
+    * `:form` — a date that passes the field type's own rules
+      (`BusinessHours.cast_special/1`) is sent to it as `{KilnCMSWeb.SpecialDateDialog,
+      {:preview, entry, keys, replace?}}`.
+    * `:preview` — `results` say what each location would get and what would be
+      overwritten. `{…, :apply}` does it, `{…, :form}` goes back.
+    * `:done` — `results` say what was changed, skipped and refused. `{…, :undo}`
+      undoes it, `{…, :form}` starts on another date.
+    * `:undone` — `results` are those that were to be undone.
 
   Close is the LiveView's `special_date_close` event.
   """
   use KilnCMSWeb, :live_component
 
   alias KilnCMS.CMS.FieldTypes.BusinessHours
+  alias KilnCMS.CMS.FieldTypes.BusinessHours.Summary
+  alias KilnCMS.CMS.SpecialDates
   alias KilnCMSWeb.ContentEditor.Shared
 
   @blank %{"date" => "", "closed" => "true", "note" => "", "replace" => "false"}
@@ -41,7 +49,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
      )}
   end
 
-  # Anything new from the LiveView ends the run: results, or a notice.
+  # Anything new from the LiveView ends the run: a step, or a notice.
   @impl true
   def update(assigns, socket), do: {:ok, socket |> assign(assigns) |> assign(:running?, false)}
 
@@ -53,29 +61,39 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   def handle_event("add_break", _params, socket),
     do: {:noreply, update(socket, :breaks, &min(&1 + 1, length(@breaks)))}
 
-  # A second press while the first one runs, or just after it, would report that
-  # every location has the date already.
-  def handle_event("apply", _params, %{assigns: %{running?: running?, results: results}} = socket)
-      when running? or is_list(results),
+  # A second press while the LiveView works on the first one is none.
+  def handle_event(event, _params, %{assigns: %{running?: true}} = socket)
+      when event in ~w(preview apply undo back again),
       do: {:noreply, socket}
 
-  def handle_event("apply", %{"special_date" => %{} = params}, socket) do
+  def handle_event("preview", %{"special_date" => %{} = params}, socket) do
     socket = take(socket, params)
     keys = ticked(socket.assigns.places, socket.assigns.unticked)
 
     with {:ok, entry} <- entry(socket.assigns),
          :ok <- some(keys) do
-      send(self(), {__MODULE__, {:apply, entry, keys, socket.assigns.draft["replace"] == "true"}})
+      send(
+        self(),
+        {__MODULE__, {:preview, entry, keys, socket.assigns.draft["replace"] == "true"}}
+      )
+
       {:noreply, assign(socket, error: nil, running?: true)}
     else
       {:error, message} -> {:noreply, assign(socket, :error, message)}
     end
   end
 
+  def handle_event("apply", _params, socket), do: {:noreply, ask(socket, :apply)}
+  def handle_event("undo", _params, socket), do: {:noreply, ask(socket, :undo)}
+  def handle_event("back", _params, socket), do: {:noreply, ask(socket, :form)}
+
   # The next one starts blank, for the same places.
-  def handle_event("again", _params, socket) do
-    send(self(), {__MODULE__, :again})
-    {:noreply, assign(socket, draft: @blank, breaks: 1, error: nil, again?: true)}
+  def handle_event("again", _params, socket),
+    do: {:noreply, socket |> assign(draft: @blank, breaks: 1) |> ask(:form)}
+
+  defp ask(socket, what) do
+    send(self(), {__MODULE__, what})
+    assign(socket, error: nil, running?: true, again?: true)
   end
 
   # A hidden input posts nothing, so what it held is kept.
@@ -120,7 +138,8 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   attr :id, :string, required: true
   attr :count, :integer, default: nil, doc: "how many records are ticked, in the content list"
   attr :places, :list, default: nil, doc: "`SpecialDates.places/2` of the open record"
-  attr :results, :list, default: nil, doc: "`SpecialDates.record_result`s, once it has run"
+  attr :step, :atom, required: true, values: [:form, :preview, :done, :undone]
+  attr :results, :list, default: nil, doc: "`SpecialDates.record_result`s, from the preview on"
   attr :notice, :string, default: nil, doc: "why the last attempt changed nothing"
 
   @impl true
@@ -143,16 +162,18 @@ defmodule KilnCMSWeb.SpecialDateDialog do
         <%!-- There before it has anything to say, so that a screen reader
         announces what comes into it. --%>
         <div id={"#{@id}-summary"} role="status">
-          <.summary :if={@results} results={@results} list?={@count != nil} />
+          <.summary :if={@step != :form} step={@step} results={@results} list?={@count != nil} />
         </div>
         <.report
-          :if={@results}
+          :if={@step != :form}
           id={@id}
+          step={@step}
           results={@results}
           list?={@count != nil}
+          running?={@running?}
           myself={@myself}
         />
-        <.date_form :if={!@results} {assigns} />
+        <.date_form :if={@step == :form} {assigns} />
       </.modal>
     </div>
     """
@@ -166,7 +187,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
       id={"#{@id}-form"}
       phx-target={@myself}
       phx-change="change"
-      phx-submit="apply"
+      phx-submit="preview"
       class="flex min-h-0 flex-1 flex-col"
     >
       <div class="flex-1 space-y-4 overflow-y-auto p-4">
@@ -249,10 +270,9 @@ defmodule KilnCMSWeb.SpecialDateDialog do
         <button
           type="submit"
           disabled={@running?}
-          phx-disable-with={gettext("Adding…")}
           class="btn btn-sm btn-primary"
         >
-          {if @running?, do: gettext("Adding…"), else: gettext("Add the date")}
+          {gettext("Preview")}
         </button>
       </div>
     </form>
@@ -283,8 +303,70 @@ defmodule KilnCMSWeb.SpecialDateDialog do
 
   # ── What happened ──────────────────────────────────────────────────────────
 
+  attr :step, :atom, required: true
   attr :results, :list, required: true
   attr :list?, :boolean, required: true
+
+  defp summary(%{step: :preview} = assigns) do
+    assigns = assign(assigns, :tally, tally(assigns.results))
+
+    ~H"""
+    <div class="space-y-1 p-4 pb-0 text-sm">
+      <p class="font-medium">
+        {ngettext(
+          "%{count} location will change.",
+          "%{count} locations will change.",
+          @tally.changed
+        )}
+      </p>
+      <p :if={@tally.replaced > 0} class="font-medium">
+        {ngettext(
+          "%{count} existing entry will be overwritten.",
+          "%{count} existing entries will be overwritten.",
+          @tally.replaced
+        )}
+      </p>
+      <p :if={@tally.skipped + @tally.refused > 0}>
+        {ngettext(
+          "%{count} location will stay as it is.",
+          "%{count} locations will stay as they are.",
+          @tally.skipped + @tally.refused
+        )}
+      </p>
+      <p :if={@tally.failed > 0} class="text-error">
+        {ngettext(
+          "%{count} item can't be changed.",
+          "%{count} items can't be changed.",
+          @tally.failed
+        )}
+      </p>
+      <p>{gettext("Nothing has been changed yet.")}</p>
+    </div>
+    """
+  end
+
+  defp summary(%{step: :undone} = assigns) do
+    assigns = assign(assigns, :tally, tally(assigns.results))
+
+    ~H"""
+    <div class="space-y-1 p-4 pb-0 text-sm">
+      <p class="font-medium">
+        {ngettext(
+          "Undone at %{count} location.",
+          "Undone at %{count} locations.",
+          @tally.changed
+        )}
+      </p>
+      <p :if={@tally.failed > 0} class="text-error">
+        {ngettext(
+          "%{count} item could not be undone.",
+          "%{count} items could not be undone.",
+          @tally.failed
+        )}
+      </p>
+    </div>
+    """
+  end
 
   defp summary(assigns) do
     assigns =
@@ -325,11 +407,14 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   end
 
   attr :id, :string, required: true
+  attr :step, :atom, required: true
   attr :results, :list, required: true
   attr :list?, :boolean, required: true
+  attr :running?, :boolean, required: true
   attr :myself, :any, required: true
 
-  # The button that had the focus is gone with the form, so "Done" takes it.
+  # The button that had the focus is gone with the step before, so one here takes
+  # it: after the form "Back", which a second Enter may press without harm.
   defp report(assigns) do
     ~H"""
     <div class="flex min-h-0 flex-1 flex-col">
@@ -350,7 +435,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
                 else: gettext("An item that could not be read")}
             </span>
           </h3>
-          <p :for={message <- refusal(result)} class="text-error">{message}</p>
+          <p :for={message <- refusal(result, @step)} class="text-error">{message}</p>
           <p
             :if={result.status == :unchanged and result.places == []}
             class="text-base-content/70"
@@ -359,36 +444,74 @@ defmodule KilnCMSWeb.SpecialDateDialog do
           </p>
           <ul :if={result.status != :refused} class="space-y-0.5">
             <li
-              :for={%{place: place, outcome: outcome} <- result.places}
+              :for={%{place: place, outcome: outcome, was: was} <- shown(result.places, @step)}
               class="flex flex-wrap justify-between gap-x-3"
             >
               <span class="min-w-0 break-words">{place_label(place)}</span>
               <span class={if kind(outcome) == :changed, do: "", else: "text-base-content/70"}>
-                {outcome_text(outcome)}
+                {outcome_text(outcome, @step)}
+              </span>
+              <span :if={was} class="basis-full break-words text-xs text-base-content/70">
+                {was_text(outcome, @step, Summary.special_text(was))}
               </span>
             </li>
           </ul>
         </section>
       </div>
       <div class="flex justify-end gap-2 border-t border-base-content/10 p-4">
-        <button
-          type="button"
-          id={"#{@id}-again"}
-          phx-click="again"
-          phx-target={@myself}
-          class="btn btn-sm btn-default"
-        >
-          {gettext("Add another date")}
-        </button>
-        <button
-          type="button"
-          id={"#{@id}-done"}
-          phx-click="special_date_close"
-          phx-mounted={JS.focus()}
-          class="btn btn-sm btn-primary"
-        >
-          {gettext("Done")}
-        </button>
+        <%= if @step == :preview do %>
+          <button
+            type="button"
+            id={"#{@id}-back"}
+            phx-click="back"
+            phx-target={@myself}
+            phx-mounted={JS.focus()}
+            class="btn btn-sm btn-default"
+          >
+            {gettext("Back")}
+          </button>
+          <button
+            :if={Enum.any?(@results, &(&1.status == :ready))}
+            type="button"
+            id={"#{@id}-apply"}
+            phx-click="apply"
+            phx-target={@myself}
+            disabled={@running?}
+            class="btn btn-sm btn-primary"
+          >
+            {if @running?, do: gettext("Adding…"), else: gettext("Add the date")}
+          </button>
+        <% else %>
+          <button
+            :if={@step == :done and Enum.any?(@results, &(&1.status in [:saved, :held, :edited]))}
+            type="button"
+            id={"#{@id}-undo"}
+            phx-click="undo"
+            phx-target={@myself}
+            disabled={@running?}
+            class="btn btn-sm btn-ghost"
+          >
+            {gettext("Undo")}
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-again"}
+            phx-click="again"
+            phx-target={@myself}
+            class="btn btn-sm btn-default"
+          >
+            {gettext("Add another date")}
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-done"}
+            phx-click="special_date_close"
+            phx-mounted={JS.focus()}
+            class="btn btn-sm btn-primary"
+          >
+            {gettext("Done")}
+          </button>
+        <% end %>
       </div>
     </div>
     """
@@ -401,6 +524,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
 
     %{
       changed: Map.get(kinds, :changed, 0),
+      replaced: outcomes |> Enum.concat() |> Enum.count(&(&1.outcome == :replaced)),
       skipped: Map.get(kinds, :skipped, 0),
       refused: Map.get(kinds, :refused, 0),
       failed: Enum.count(results, &(&1.status in [:refused, :gone]))
@@ -410,6 +534,23 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   defp kind(outcome) when outcome in [:added, :replaced], do: :changed
   defp kind(outcome) when outcome in [:present, :full, :no_hours], do: :skipped
   defp kind(outcome) when outcome in [:not_allowed, :shared], do: :refused
+
+  # What was never changed has nothing to be undone.
+  defp shown(places, :undone), do: Enum.filter(places, &SpecialDates.changed?(&1.outcome))
+  defp shown(places, _step), do: places
+
+  defp was_text(:replaced, :preview, was),
+    do: gettext("Will be overwritten: %{entry}", entry: was)
+
+  defp was_text(:replaced, :done, was), do: gettext("Before: %{entry}", entry: was)
+  defp was_text(:replaced, :undone, was), do: gettext("Back again: %{entry}", entry: was)
+  defp was_text(_kept, _step, was), do: gettext("Keeps: %{entry}", entry: was)
+
+  defp outcome_text(:added, :preview), do: gettext("Date will be added")
+  defp outcome_text(:replaced, :preview), do: gettext("Entry will be replaced")
+  defp outcome_text(:added, :undone), do: gettext("Date removed")
+  defp outcome_text(:replaced, :undone), do: gettext("Earlier entry restored")
+  defp outcome_text(outcome, _step), do: outcome_text(outcome)
 
   defp outcome_text(:added), do: gettext("Date added")
   defp outcome_text(:replaced), do: gettext("Entry replaced")
@@ -421,6 +562,16 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   defp outcome_text(:no_hours), do: gettext("Skipped: has no business hours")
   defp outcome_text(:not_allowed), do: gettext("Refused: your role may not change this field")
   defp outcome_text(:shared), do: gettext("Refused: change it in the source language")
+
+  defp refusal(%{status: :gone}, :undone),
+    do: [gettext("This item no longer exists, so there was nothing to undo.")]
+
+  defp refusal(%{status: :refused, reason: :stale}, :undone),
+    do: [
+      gettext("This item has changed since, so nothing was undone.")
+    ]
+
+  defp refusal(result, _step), do: refusal(result)
 
   defp refusal(%{status: :refused, reason: :stale}),
     do: [gettext("Someone else just changed this item. Nothing was added; try again.")]

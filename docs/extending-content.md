@@ -1336,8 +1336,11 @@ each one's hours.
    opening and closing times and up to three breaks. A **Note** is optional.
 3. Under **Locations**, untick the ones to leave out. Each is called by its
    row's name field, or else by the first line of text in the row.
-4. Click **Add the date**. The dialog lists what happened at each location.
-5. Save the record. Until then nothing is stored.
+4. Click **Preview**. The dialog lists what each location would get, which ones
+   stay as they are, and every entry that would be overwritten. Nothing has
+   changed yet; **Back** returns to the form as you left it.
+5. Click **Add the date**. The dialog lists what happened at each location.
+6. Save the record. Until then nothing is stored.
 
 **In many records:** tick them in the content list (`/editor`), click **Add a
 special date** and fill in the same dialog. The date goes to every location with
@@ -1359,6 +1362,16 @@ Locations answer one by one, and the dialog says which were:
 - **A record that could not be saved** is listed with the reason, and none of
   its locations change: you may not edit it, someone else changed it at that
   moment, or something else in it needs fixing first.
+
+**Undo.** After adding, **Undo** in the dialog puts every location back as it
+was: an overwritten entry returns, an added one goes. It is there until you close
+the dialog or start on another date. In the content list each record is undone by
+a save of its own, as you, and one that someone changed since is left alone and
+said so. A published record with no other unpublished change has none again. Once
+the dialog is closed, restore an earlier version from a record's history.
+
+A location or record that changed between the preview and **Add the date** is
+not touched, so nothing is overwritten that the preview did not show.
 
 There is no bulk endpoint in the API. A client sends each record's
 `custom_fields` in a `PATCH`, with the new entry in `special`.

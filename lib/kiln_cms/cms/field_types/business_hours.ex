@@ -418,8 +418,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   @spec put_special(term(), map(), boolean()) ::
           {:ok, :added | :replaced, map()} | {:error, :no_hours | :present | :full}
   def put_special(value, %{"date" => date} = entry, replace?) do
-    entries = special(value)
-    {same, others} = Enum.split_with(entries, &(typed_date(&1) == date and one_day?(&1)))
+    {same, others} = split_special(value, date)
 
     cond do
       no_hours?(value) -> {:error, :no_hours}
@@ -429,6 +428,32 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
       true -> {:error, :present}
     end
   end
+
+  @doc "The entry `value` has for that one day, or nil."
+  @spec special_on(term(), String.t()) :: map() | nil
+  def special_on(value, date), do: value |> split_special(date) |> elem(0) |> List.first()
+
+  @doc """
+  Undoes `put_special/3`: `value` with `was`, the entry from before, in the
+  place of `entry`, or with neither when there was none. `:error` when `entry`
+  is not what it has for that date any more.
+  """
+  @spec take_special(term(), map(), map() | nil) :: {:ok, map()} | :error
+  def take_special(value, %{"date" => date} = entry, was) do
+    with {[now], others} <- split_special(value, date),
+         {:ok, ^entry} <- cast_special(now) do
+      cond do
+        was -> {:ok, put_entry(value, others, was)}
+        others == [] -> {:ok, Map.delete(value, "special")}
+        true -> {:ok, Map.put(value, "special", others)}
+      end
+    else
+      _changed -> :error
+    end
+  end
+
+  defp split_special(value, date),
+    do: Enum.split_with(special(value), &(typed_date(&1) == date and one_day?(&1)))
 
   # Entries with no date yet, in a form being filled in, stay at the end.
   defp put_entry(value, others, entry) do

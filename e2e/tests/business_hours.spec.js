@@ -148,6 +148,9 @@ test.describe("business hours in a repeating group", () => {
     await dialog.getByLabel("Date", { exact: true }).fill("2030-12-25");
     await dialog.getByLabel("Note").fill("Christmas Day");
     await dialog.getByLabel("Other locations: Hull").uncheck();
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    await expect(dialog.getByRole("status")).toContainText("2 locations will change.");
+    await expect(dialog.getByRole("button", { name: "Back" })).toBeFocused();
     await dialog.getByRole("button", { name: "Add the date" }).click();
     await expect(dialog.getByRole("status")).toContainText("2 locations changed.");
     await dialog.getByRole("button", { name: "Done" }).click();
@@ -168,9 +171,17 @@ test.describe("business hours in a repeating group", () => {
     await dialog.getByLabel("Closed all day").uncheck();
     await dialog.getByLabel("Opens").fill("10:00");
     await dialog.getByLabel("Closes").fill("14:00");
+    await dialog.getByLabel("Replace existing entries for this date").check();
+    await dialog.getByRole("button", { name: "Preview" }).click();
+    await expect(dialog.getByRole("status")).toContainText("2 existing entries will be overwritten.");
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByLabel("Replace existing entries for this date").uncheck();
+    await dialog.getByRole("button", { name: "Preview" }).click();
     await dialog.getByRole("button", { name: "Add the date" }).click();
     await expect(dialog.getByRole("status")).toContainText("1 location changed.");
     await expect(dialog.getByRole("status")).toContainText("2 locations skipped.");
+    await dialog.getByRole("button", { name: "Undo" }).click();
+    await expect(dialog.getByRole("status")).toContainText("Undone at 1 location.");
     await dialog.getByRole("button", { name: "Done" }).click();
   });
 });

@@ -1254,37 +1254,64 @@ defmodule KilnCMSWeb.ContentEditorLive do
       ),
       do: {:noreply, socket}
 
-  # One special date for the places ticked in the dialog. A group's row is
-  # named by its position, so if the places are no longer the ones on the
-  # dialog's list (a co-editor's save came in), nothing is changed.
+  # One special date for the places ticked in the dialog: first what it would
+  # do, then doing it, and undoing it if asked. A group's row is named by its
+  # position, so if anything is no longer as the dialog shows it (a co-editor's
+  # save came in), nothing is changed.
   def handle_info(
-        {KilnCMSWeb.SpecialDateDialog, {:apply, entry, keys, replace?}},
-        %{assigns: %{special_date: %{places: shown, results: nil}}} = socket
+        {KilnCMSWeb.SpecialDateDialog, {:preview, entry, keys, replace?}},
+        %{assigns: %{special_date: %{step: :form} = state}} = socket
       ) do
     {values, definitions, places} = special_date_places(socket)
 
-    if Enum.map(places, &Map.delete(&1, :hours?)) == Enum.map(shown, &Map.delete(&1, :hours?)) do
-      {changed, results} =
-        SpecialDates.add(values, definitions, entry, only: keys, replace?: replace?)
+    if Enum.map(places, &Map.delete(&1, :hours?)) ==
+         Enum.map(state.places, &Map.delete(&1, :hours?)) do
+      how = [only: keys, replace?: replace?]
+      {_changed, places} = SpecialDates.add(values, definitions, entry, how)
 
-      socket =
-        for {name, value} <- changed, value != values[name], reduce: socket do
-          socket -> put_custom_field_param(socket, name, value)
-        end
+      status =
+        if Enum.any?(places, &SpecialDates.changed?(&1.outcome)), do: :ready, else: :unchanged
 
-      record = socket.assigns.record
-      result = %{id: record.id, title: nil, status: :edited, places: results}
-      {:noreply, update(socket, :special_date, &%{&1 | results: [result], notice: nil})}
+      result = %{id: socket.assigns.record.id, title: nil, status: status, places: places}
+      state = Map.merge(state, %{step: :preview, entry: entry, how: how, notice: nil})
+      {:noreply, assign(socket, :special_date, %{state | results: [result]})}
     else
-      notice = gettext("The locations changed while this was open. Check them and try again.")
-
-      {:noreply,
-       socket |> open_special_date(places) |> update(:special_date, &%{&1 | notice: notice})}
+      {:noreply, special_date_moved(socket, places)}
     end
   end
 
   def handle_info(
-        {KilnCMSWeb.SpecialDateDialog, :again},
+        {KilnCMSWeb.SpecialDateDialog, :apply},
+        %{assigns: %{special_date: %{step: :preview, results: [shown]} = state}} = socket
+      ) do
+    {values, definitions, places} = special_date_places(socket)
+    {changed, results} = SpecialDates.add(values, definitions, state.entry, state.how)
+
+    if results == shown.places do
+      state = %{state | step: :done, results: [%{shown | status: :edited}]}
+      {:noreply, socket |> put_custom_fields(values, changed) |> assign(:special_date, state)}
+    else
+      {:noreply, special_date_moved(socket, places)}
+    end
+  end
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :undo},
+        %{assigns: %{special_date: %{step: :done, results: [done]} = state}} = socket
+      ) do
+    {values, definitions, _places} = special_date_places(socket)
+
+    {socket, result} =
+      case SpecialDates.take_out(values, definitions, state.entry, done.places) do
+        {:ok, before} -> {put_custom_fields(socket, values, before), done}
+        :error -> {socket, %{done | status: :refused} |> Map.put(:reason, :stale)}
+      end
+
+    {:noreply, assign(socket, :special_date, %{state | step: :undone, results: [result]})}
+  end
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :form},
         %{assigns: %{special_date: %{}}} = socket
       ) do
     {_values, _definitions, places} = special_date_places(socket)
@@ -5980,8 +6007,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
     end)
   end
 
-  defp open_special_date(socket, places),
-    do: assign(socket, :special_date, %{places: places, results: nil, notice: nil})
+  defp open_special_date(socket, places) do
+    state = %{places: places, step: :form, results: nil, notice: nil}
+    assign(socket, :special_date, state)
+  end
+
+  defp special_date_moved(socket, places) do
+    notice = gettext("The locations changed while this was open. Check them and try again.")
+    socket |> open_special_date(places) |> update(:special_date, &%{&1 | notice: notice})
+  end
+
+  defp put_custom_fields(socket, before, changed) do
+    for {name, value} <- changed, value != before[name], reduce: socket do
+      socket -> put_custom_field_param(socket, name, value)
+    end
+  end
 
   # The business hours this view may change, as the form holds them now. Every
   # field is looked at: one that can't be changed may still show or hide another.
@@ -11848,6 +11888,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
         module={KilnCMSWeb.SpecialDateDialog}
         id="special-date"
         places={@special_date.places}
+        step={@special_date.step}
         results={@special_date.results}
         notice={@special_date.notice}
       />

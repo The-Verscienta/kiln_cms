@@ -352,6 +352,13 @@ msgid_plural "%{count} entries in Spam were held because their human-verificatio
 msgstr[0] "%{count} réponse dans Spam a été retenue car sa vérification humaine a été effectuée sur un nom d'hôte que ce formulaire n'accepte pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 msgstr[1] "%{count} réponses dans Spam ont été retenues car leur vérification humaine a été effectuée sur un nom d'hôte que ce formulaire n'accepte pas. Si un site headless envoie ce formulaire, demandez à l'opérateur d'ajouter son nom d'hôte à CHALLENGE_HOSTNAMES. Les réponses retenues sont supprimées avec le reste de Spam : examinez-les avant leur suppression."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} existing entry will be overwritten."
+msgid_plural "%{count} existing entries will be overwritten."
+msgstr[0] "%{count} entrée existante sera écrasée."
+msgstr[1] "%{count} entrées existantes seront écrasées."
+
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} failed sign-ins in %{minutes} minutes on this site. Off by default."
@@ -464,10 +471,24 @@ msgstr[1] "%{count} éléments"
 
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
+msgid "%{count} item can't be changed."
+msgid_plural "%{count} items can't be changed."
+msgstr[0] "%{count} élément ne peut pas être modifié."
+msgstr[1] "%{count} éléments ne peuvent pas être modifiés."
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
 msgid "%{count} item could not be changed."
 msgid_plural "%{count} items could not be changed."
 msgstr[0] "%{count} élément n'a pas pu être modifié."
 msgstr[1] "%{count} éléments n'ont pas pu être modifiés."
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item could not be undone."
+msgid_plural "%{count} items could not be undone."
+msgstr[0] "La modification de %{count} élément n'a pas pu être annulée."
+msgstr[1] "La modification de %{count} éléments n'a pas pu être annulée."
 
 #: lib/kiln_cms_web/live/overview_live.ex
 #, elixir-autogen, elixir-format
@@ -517,6 +538,20 @@ msgid "%{count} location skipped."
 msgid_plural "%{count} locations skipped."
 msgstr[0] "%{count} lieu ignoré."
 msgstr[1] "%{count} lieux ignorés."
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} location will change."
+msgid_plural "%{count} locations will change."
+msgstr[0] "%{count} lieu sera modifié."
+msgstr[1] "%{count} lieux seront modifiés."
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} location will stay as it is."
+msgid_plural "%{count} locations will stay as they are."
+msgstr[0] "%{count} lieu restera tel quel."
+msgstr[1] "%{count} lieux resteront tels quels."
 
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
@@ -6107,11 +6142,17 @@ msgid "BACKUP_RCLONE_REMOTE_PRUNE is on, but nothing is pruned here: %{reason}"
 msgstr "BACKUP_RCLONE_REMOTE_PRUNE est activé, mais rien n'est purgé ici : %{reason}"
 
 #: lib/kiln_cms_web/components/block_components.ex
+#: lib/kiln_cms_web/components/special_date_dialog.ex
 #: lib/kiln_cms_web/controllers/form_html.ex
 #: lib/kiln_cms_web/live/setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Back"
 msgstr "Retour"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Back again: %{entry}"
+msgstr "Rétabli : %{entry}"
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
@@ -6437,6 +6478,11 @@ msgstr "Avant Vider la corbeille"
 #, elixir-autogen, elixir-format
 msgid "Before deleting a form"
 msgstr "Avant la suppression d’un formulaire"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Before: %{entry}"
+msgstr "Avant : %{entry}"
 
 #: lib/kiln_cms_web/live/search_palette_live.ex
 #, elixir-autogen, elixir-format
@@ -10308,6 +10354,16 @@ msgstr "Date ajoutée"
 msgid "Date and time"
 msgstr "Date et heure"
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Date removed"
+msgstr "Date retirée"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Date will be added"
+msgstr "La date sera ajoutée"
+
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #, elixir-autogen, elixir-format
 msgid "Dates"
@@ -11803,6 +11859,11 @@ msgstr "Chaque valeur n’est utilisée qu’une fois."
 msgid "Earlier changes are no longer kept."
 msgstr "Les modifications plus anciennes ne sont plus conservées."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Earlier entry restored"
+msgstr "Entrée précédente rétablie"
+
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Earliest date"
@@ -12676,6 +12737,11 @@ msgstr "ID de l'entrée"
 #, elixir-autogen, elixir-format
 msgid "Entry replaced"
 msgstr "Entrée remplacée"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Entry will be replaced"
+msgstr "L'entrée sera remplacée"
 
 #: lib/kiln_cms_web/live/backup_settings_live.ex
 #, elixir-autogen, elixir-format
@@ -16658,6 +16724,11 @@ msgid "Keeps its newest backup, and every one from the last %{days}"
 msgid_plural "Keeps its newest %{count} backups, and every one from the last %{days}"
 msgstr[0] "Conserve sa sauvegarde la plus récente, et toutes celles des derniers %{days}"
 msgstr[1] "Conserve ses %{count} sauvegardes les plus récentes, et toutes celles des derniers %{days}"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Keeps: %{entry}"
+msgstr "Conserve : %{entry}"
 
 #: lib/kiln_cms_web/live/field_sync_live.ex
 #, elixir-autogen, elixir-format
@@ -20643,6 +20714,11 @@ msgstr "Rien ne décrit l'installation à un inconnu."
 msgid "Nothing has asked for a URL this site can't serve."
 msgstr "Personne n'a demandé une URL que ce site ne peut pas servir."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing has been changed yet."
+msgstr "Rien n'a encore été modifié."
+
 #: lib/kiln_cms_web/live/federation_live.ex
 #, elixir-autogen, elixir-format
 msgid "Nothing has been delivered yet."
@@ -23035,6 +23111,7 @@ msgstr "Appuyez sur Test sur les deux destinations pour qu’elles puissent purg
 
 #: lib/kiln_cms_web/components/computed_builder_components.ex
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#: lib/kiln_cms_web/components/special_date_dialog.ex
 #: lib/kiln_cms_web/live/branding_live.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -33762,6 +33839,16 @@ msgstr "Ce n'est pas une image, donc rien ne lit ce texte à voix haute. Il s'af
 msgid "This item could not be checked just now. Try again."
 msgstr "Cet élément n'a pas pu être vérifié pour le moment. Réessayez."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "This item has changed since, so nothing was undone."
+msgstr "Cet élément a changé depuis, rien n'a donc été annulé."
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "This item no longer exists, so there was nothing to undo."
+msgstr "Cet élément n'existe plus, il n'y avait donc rien à annuler."
+
 #: lib/kiln_cms_web/live/media_live.ex
 #, elixir-autogen, elixir-format
 msgid "This item was moved to the trash or deleted."
@@ -35491,9 +35578,17 @@ msgid "Under-organized"
 msgstr "Peu organisé"
 
 #: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "Undo"
 msgstr "Annuler"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Undone at %{count} location."
+msgid_plural "Undone at %{count} locations."
+msgstr[0] "Annulé pour %{count} lieu."
+msgstr[1] "Annulé pour %{count} lieux."
 
 #: lib/kiln_cms_web/components/content_editor/reference_picker.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -37285,6 +37380,11 @@ msgstr "Pourquoi ?"
 #, elixir-autogen, elixir-format
 msgid "Width"
 msgstr "Largeur"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Will be overwritten: %{entry}"
+msgstr "Sera écrasé : %{entry}"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
