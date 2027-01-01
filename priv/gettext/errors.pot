@@ -40,7 +40,7 @@ msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "%{day}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"
+msgid "%{day}: may only have date, through, closed, opens, closes, up to three breaks (break_from to break_3_to) and note"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
@@ -60,7 +60,17 @@ msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
+msgid "%{day}: overlaps another range of special dates"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
 msgid "%{day}: the break must be between opening and closing time"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "%{day}: the last day must be a date after it, at most %{max} days later"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
@@ -641,6 +651,11 @@ msgstr ""
 msgid "has a term longer than %{line} characters"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "has a time zone but no hours: add hours or clear it"
+msgstr ""
+
 ## From Ecto.Changeset.unique_constraint/3
 msgid "has already been taken"
 msgstr ""
@@ -885,7 +900,7 @@ msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
-msgid "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note and special"
+msgid "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note, special and time_zone"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/link.ex
@@ -1452,6 +1467,11 @@ msgstr ""
 #: lib/kiln_cms/backups/destination_config/validations/adapter_settings.ex
 #, elixir-autogen, elixir-format
 msgid "this is, contains or is inside another destination; choose a place of its own"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
+msgid "time zone must be a known name such as Europe/London"
 msgstr ""
 
 #: lib/kiln_cms/events/recurrence.ex
