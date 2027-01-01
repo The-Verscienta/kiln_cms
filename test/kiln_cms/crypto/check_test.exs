@@ -72,7 +72,7 @@ defmodule KilnCMS.Crypto.CheckTest do
     test "reads the site, Postgres and the relay from the configuration it is given" do
       assert [
                {:tls, "Site (inbound)", "cms.example.com", 443},
-               {:postgres, "Postgres", "db.internal", 5433, :tls},
+               {:postgres, "Postgres", "db.internal", 5433, {:tls, []}},
                {:smtp, "SMTP relay", "smtp.example.com", 587, :starttls}
              ] =
                Check.targets(
@@ -94,6 +94,23 @@ defmodule KilnCMS.Crypto.CheckTest do
                  Check.targets(
                    site: site,
                    repo_config: [socket_dir: "/tmp"],
+                   mailer_config: [adapter: Swoosh.Adapters.Local],
+                   destinations: fn -> {:ok, []} end
+                 )
+      end
+    end
+
+    test "carries the repo's own middlebox flag and TLS versions, and nothing else of its ssl" do
+      for {ssl, expected} <- [
+            {true, []},
+            {[verify: :verify_none, cacertfile: "/ca.pem"], []},
+            {[verify: :verify_none, middlebox_comp_mode: false], [middlebox_comp_mode: false]},
+            {[versions: [:"tlsv1.2"], password: ~c"secret"], [versions: [:"tlsv1.2"]]}
+          ] do
+        assert [_site, {:postgres, _, "db", 5432, {:tls, ^expected}}, _smtp] =
+                 Check.targets(
+                   site: nil,
+                   repo_config: [hostname: "db", ssl: ssl],
                    mailer_config: [adapter: Swoosh.Adapters.Local],
                    destinations: fn -> {:ok, []} end
                  )
@@ -237,6 +254,24 @@ defmodule KilnCMS.Crypto.CheckTest do
 
         assert fix =~ "load balancer, CDN or reverse proxy"
       end
+
+      # #4075: browsers connect to an edge that leaves out TLS 1.3's optional
+      # middlebox-compatibility message, so the probe must not call it a refusal.
+      @tag :no_middlebox_hybrid
+      test "passes an edge that skips the middlebox message" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+
+        assert %Row{status: :pass, detail: "accepts x25519mlkem768"} =
+                 Check.probe({:tls, "Site (inbound)", "127.0.0.1", server.port}, 5_000)
+      end
+
+      @tag :no_middlebox_hybrid
+      test "still fails such an edge when it offers only classical groups" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519", "P-256"])
+
+        assert %Row{status: :fail, detail: "refuses x25519mlkem768" <> _} =
+                 Check.probe({:tls, "Site (inbound)", "127.0.0.1", server.port}, 5_000)
+      end
     end
 
     describe "the Postgres probe" do
@@ -244,14 +279,14 @@ defmodule KilnCMS.Crypto.CheckTest do
         port = upgrade_server(fn socket -> postgres_yes(socket) end, [@hybrid_tls])
 
         assert %Row{status: :pass} =
-                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, :tls}, 5_000)
+                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, {:tls, []}}, 5_000)
       end
 
       test "fails a server that doesn't offer TLS" do
         port = upgrade_server(fn socket -> postgres_no(socket) end, nil)
 
         assert %Row{status: :fail, detail: "the server does not offer TLS at all", fix: fix} =
-                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, :tls}, 5_000)
+                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, {:tls, []}}, 5_000)
 
         assert fix =~ "DATABASE_SSL=true"
       end
@@ -260,7 +295,7 @@ defmodule KilnCMS.Crypto.CheckTest do
         port = upgrade_server(fn socket -> postgres_answer(socket, "E") end, nil)
 
         assert %Row{status: :unreachable, detail: "unexpected answer" <> _} =
-                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, :tls}, 5_000)
+                 Check.probe({:postgres, "Postgres", "127.0.0.1", port, {:tls, []}}, 5_000)
       end
 
       test "fails a link Kiln opens in the clear even when the server accepts the hybrid" do
@@ -273,6 +308,95 @@ defmodule KilnCMS.Crypto.CheckTest do
                  "it accepts the hybrid, but Kiln connects without TLS (DATABASE_SSL=false)"
 
         assert fix =~ "Remove DATABASE_SSL=false"
+      end
+
+      # #4075: the probe waits for the middlebox message when Kiln's own
+      # connection does, so a pass means that connection gets through. Each
+      # case runs Postgrex's own options against the same kind of server.
+      @tag :no_middlebox_hybrid
+      test "fails a server that skips the middlebox message, and says that is why" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+
+        assert %Row{status: :fail, detail: detail, fix: fix} =
+                 postgres_probe(NoMiddleboxTLSServer.postgres_front!(server), [])
+
+        assert detail =~ "accepts x25519mlkem768, but leaves out"
+        assert detail =~ "Kiln's Postgres connection waits for"
+        refute detail =~ "refuses"
+        assert fix =~ "KilnCMS.Repo, ssl: [middlebox_comp_mode: false]"
+
+        refute postgrex_gets_through_tls?(NoMiddleboxTLSServer.postgres_front!(server), [])
+      end
+
+      @tag :no_middlebox_hybrid
+      test "passes such a server once the repo turns the message off" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+        ssl = [middlebox_comp_mode: false]
+
+        assert %Row{status: :pass, detail: "accepts x25519mlkem768"} =
+                 postgres_probe(NoMiddleboxTLSServer.postgres_front!(server), ssl)
+
+        assert postgrex_gets_through_tls?(NoMiddleboxTLSServer.postgres_front!(server), ssl)
+      end
+
+      @tag :no_middlebox_hybrid
+      test "still fails such a server when it offers only classical groups" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519", "P-256"])
+
+        for ssl <- [[], [middlebox_comp_mode: false]] do
+          assert %Row{status: :fail, detail: "refuses x25519mlkem768" <> _, fix: fix} =
+                   postgres_probe(NoMiddleboxTLSServer.postgres_front!(server), ssl)
+
+          assert fix =~ "ssl_groups"
+        end
+      end
+
+      test "fails a repo limited to TLS 1.2 even when the server accepts the hybrid" do
+        port = upgrade_server(fn socket -> postgres_yes(socket) end, [@hybrid_tls])
+
+        assert %Row{status: :fail, detail: detail, fix: fix} =
+                 postgres_probe(port, versions: [:"tlsv1.2"], middlebox_comp_mode: false)
+
+        assert detail =~ "Kiln's Postgres connection leaves out TLS 1.3"
+        assert fix =~ "Remove versions"
+      end
+
+      test "fails a repo whose groups leave out the hybrid" do
+        port = upgrade_server(fn socket -> postgres_yes(socket) end, [@hybrid_tls])
+
+        assert %Row{status: :fail, detail: detail, fix: fix} =
+                 postgres_probe(port, supported_groups: [:x25519, :secp256r1])
+
+        assert detail =~ "Kiln's Postgres connection leaves out x25519mlkem768 (supported_groups)"
+        assert fix =~ "Remove supported_groups"
+      end
+
+      # The message is not what stops these connections, so the row must not
+      # blame it.
+      @tag :no_middlebox_hybrid
+      test "names only the real cause when Kiln's connection has no TLS or no TLS 1.3" do
+        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
+
+        for {mode, cause} <- [
+              {:plain, "Kiln connects without TLS"},
+              {{:tls, [versions: [:"tlsv1.2"]]}, "leaves out TLS 1.3 (versions)"}
+            ] do
+          front = NoMiddleboxTLSServer.postgres_front!(server)
+
+          assert %Row{status: :fail, detail: detail, fix: fix} =
+                   Check.probe({:postgres, "Postgres", "127.0.0.1", front, mode}, 5_000)
+
+          assert detail =~ cause
+          refute detail =~ "waits for"
+          refute fix =~ "middlebox_comp_mode"
+        end
+      end
+
+      test "passes a repo whose versions include TLS 1.3" do
+        port = upgrade_server(fn socket -> postgres_yes(socket) end, [@hybrid_tls])
+
+        assert %Row{status: :pass} =
+                 postgres_probe(port, versions: [:"tlsv1.2", :"tlsv1.3"])
       end
     end
 
@@ -332,18 +456,6 @@ defmodule KilnCMS.Crypto.CheckTest do
                  Check.probe({:smtp, "SMTP relay", "127.0.0.1", front, :starttls}, 5_000)
       end
 
-      # The flag is the SMTP probe's alone: the site and Postgres probes keep
-      # OTP's default, as Kiln's own connections to them do.
-      @tag :no_middlebox_hybrid
-      test "the site probe does not take the flag" do
-        server = NoMiddleboxTLSServer.start!(groups: ["X25519MLKEM768"])
-
-        assert %Row{status: :fail, detail: detail} =
-                 Check.probe({:tls, "Site (inbound)", "127.0.0.1", server.port}, 5_000)
-
-        assert detail =~ "unexpected_message"
-      end
-
       test "goes straight to TLS on a relay with implicit TLS" do
         port = tls_server([@hybrid_tls])
 
@@ -382,6 +494,35 @@ defmodule KilnCMS.Crypto.CheckTest do
   end
 
   ## Servers
+
+  defp postgres_probe(port, ssl),
+    do: Check.probe({:postgres, "Postgres", "127.0.0.1", port, {:tls, ssl}}, 5_000)
+
+  # Kiln's own way in: Postgrex, with the repo's `ssl:` options. The server
+  # speaks TLS and no Postgres, so the connection never opens; what counts is
+  # whether it ends in the TLS handshake or after it.
+  defp postgrex_gets_through_tls?(port, ssl) do
+    options = [
+      hostname: "127.0.0.1",
+      port: port,
+      username: "kiln",
+      database: "kiln",
+      types: nil,
+      timeout: 2_000,
+      ssl: [verify: :verify_none] ++ ssl
+    ]
+
+    # In a process of its own: it makes its caller trap exits.
+    {:error, error} =
+      fn -> Postgrex.Protocol.connect(options) end |> Task.async() |> Task.await(10_000)
+
+    case Exception.message(error) do
+      # `s_server` got past the handshake and never answers a Postgres startup.
+      "ssl recv" <> _ -> true
+      "ssl connect: " <> reason -> not (reason =~ "middlebox_assert") and flunk(reason)
+      other -> flunk("not a TLS result: #{other}")
+    end
+  end
 
   defp ssh_target(server) do
     {:ok, target} =

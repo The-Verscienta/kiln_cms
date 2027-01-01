@@ -78,11 +78,15 @@ defmodule KilnCMS.ReadbackTest do
       assert check.propagation_id
       assert jobs() == []
 
-      deliver()
+      window = schedule_window(&deliver/0, 5)
 
       assert [%{state: :acknowledged, acknowledged_at: %DateTime{}} = check] = checks()
       assert [%{worker: "KilnCMS.Readback.CheckWorker", scheduled_at: first}] = jobs()
-      assert DateTime.diff(first, DateTime.utc_now()) in 3..7
+      assert DateTime.to_unix(first, :microsecond) in window
+      assert check.next_look_at == first
+
+      # Keep this look early even if the test pauses after delivery.
+      check = Ash.Seed.update!(check, %{next_look_at: DateTime.add(DateTime.utc_now(), 1, :hour)})
 
       serve(shows(page))
       assert {:ok, check} = look(check)
@@ -779,7 +783,7 @@ defmodule KilnCMS.ReadbackTest do
 
       serve(shows(page))
       assert {:ok, %{observations: [%{queue_delay_ms: late}]}} = look(check)
-      assert late in 90_000..100_000
+      assert late in 90_000..DateTime.diff(DateTime.utc_now(), check.next_look_at, :millisecond)
     end
   end
 

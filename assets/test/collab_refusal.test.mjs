@@ -44,9 +44,9 @@ function fakeClock(start = 1_000_000) {
 }
 
 // One page load: `calls` lists what the handler did, in order.
-function page({storage = fakeStorage(), clock = fakeClock(), unshared = false, unsaved = false, held = false} = {}) {
+function page({storage = fakeStorage(), clock = fakeClock(), unshared = false, unsaved = false, held = false, paused = false} = {}) {
   const calls = []
-  const state = {unshared, unsaved, held, frozen: false}
+  const state = {unshared, unsaved, held, paused, frozen: false}
   const handler = refusalHandler({
     storage,
     reload: () => calls.push("reload"),
@@ -58,6 +58,7 @@ function page({storage = fakeStorage(), clock = fakeClock(), unshared = false, u
     unshared: () => state.unshared,
     unsaved: () => state.unsaved,
     held: () => state.held,
+    paused: () => state.paused,
     freeze: on => (state.frozen = on),
     onAsked: callback => {
       state.ask = callback
@@ -238,4 +239,24 @@ test("an update waits until the server confirms it", () => {
   updates.push({update: "c"})
   updates.restart()
   assert.equal(updates.any(), false)
+})
+
+test("while the live connection is refused too, the page stays, and the save gets its moment after", () => {
+  const {handler, calls, state, clock} = page({unsaved: true, paused: true})
+  handler.refused()
+  clock.advance(10 * SAVE_WAIT_MS)
+  assert.deepEqual(calls, ["detach"])
+  state.paused = false
+  clock.advance(SAVE_WAIT_MS / 2)
+  assert.deepEqual(calls, ["detach"])
+  state.unsaved = false
+  clock.advance(1000)
+  assert.deepEqual(calls, ["detach", "reload"])
+})
+
+test("a held page is not left even when the collaboration code sees nothing to lose", () => {
+  const {handler, calls, clock} = page({paused: true})
+  handler.refused()
+  clock.advance(60_000)
+  assert.deepEqual(calls, ["detach"])
 })

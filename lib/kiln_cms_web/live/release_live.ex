@@ -742,7 +742,20 @@ defmodule KilnCMSWeb.ReleaseLive do
         class="mt-4 rounded-lg border border-error/30 bg-error/5 p-4 text-sm"
       >
         <p class="font-medium">{gettext("This release did not ship. Nothing went live.")}</p>
-        <p class="mt-1 text-base-content/70">{@release.failure_reason}</p>
+        <.failure_detail release={@release} items={@items} titles={@titles} />
+      </div>
+
+      <%!-- A rollback that failed puts the release back to published, so
+            without this the page looks as if nobody had pressed the button. --%>
+      <div
+        :if={@release.state == :published and @release.failure_reason}
+        id="release-rollback-failed"
+        class="mt-4 rounded-lg border border-error/30 bg-error/5 p-4 text-sm"
+      >
+        <p class="font-medium">
+          {gettext("The last rollback did not go through. It changed nothing.")}
+        </p>
+        <.failure_detail release={@release} items={@items} titles={@titles} />
       </div>
 
       <div class="mt-6 grid gap-6 lg:grid-cols-3">
@@ -857,6 +870,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                       type="button"
                       phx-click="remove_item"
                       data-confirm={gettext("Remove this item from the release?")}
+                      data-confirm-action={gettext("Remove item")}
+                      data-confirm-danger
                       phx-value-id={item.id}
                       aria-label={gettext("Remove from release")}
                       class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
@@ -947,6 +962,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                         count: @blocked_count
                       )
                   }
+                  data-confirm-action={gettext("Schedule anyway")}
+                  data-confirm-danger
                 >
                   {gettext("Schedule")}
                 </.button>
@@ -998,6 +1015,7 @@ defmodule KilnCMSWeb.ReleaseLive do
                     "Publish this release now? Every item goes live together — or, if any one fails, none of them do."
                   )
                 }
+                data-confirm-action={gettext("Publish now")}
                 class="btn btn-sm btn-primary w-full"
               >
                 {gettext("Publish now")}
@@ -1019,6 +1037,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                   "Roll this release back? Every item it changed returns to the state it was in before."
                 )
               }
+              data-confirm-action={gettext("Roll back")}
+              data-confirm-danger
               class="btn btn-sm btn-default mt-3 w-full"
             >
               {gettext("Roll back")}
@@ -1048,6 +1068,8 @@ defmodule KilnCMSWeb.ReleaseLive do
                   "Only do this if the release is stuck — no publish is still running. It releases the claim so the release can be retried."
                 )
               }
+              data-confirm-action={gettext("Release claim")}
+              data-confirm-danger
               class="btn btn-sm btn-default mt-3 w-full"
             >
               {gettext("Release a stuck claim")}
@@ -1080,6 +1102,7 @@ defmodule KilnCMSWeb.ReleaseLive do
               type="button"
               phx-click="archive"
               data-confirm={archive_prompt(@release)}
+              data-confirm-action={gettext("Archive")}
               class="btn btn-sm btn-default mt-2 w-full"
             >
               {gettext("Archive")}
@@ -1089,6 +1112,8 @@ defmodule KilnCMSWeb.ReleaseLive do
               type="button"
               phx-click="delete"
               data-confirm={gettext("Delete this release? Its item list goes with it.")}
+              data-confirm-action={gettext("Delete release")}
+              data-confirm-danger
               class="btn btn-sm btn-ghost mt-2 w-full text-error"
             >
               {gettext("Delete")}
@@ -1098,5 +1123,28 @@ defmodule KilnCMSWeb.ReleaseLive do
       </div>
     </Layouts.console>
     """
+  end
+
+  # Why a go-live or a rollback stopped, after the document it stopped at: the
+  # reason is written about the item and does not name it.
+  defp failure_detail(assigns) do
+    ~H"""
+    <p class="mt-1 text-base-content/70">
+      <span :if={name = failed_item_name(@release, @items, @titles)} class="font-medium">{name}:</span>
+      {@release.failure_reason}
+    </p>
+    """
+  end
+
+  # The type and id when the record can't be loaded, or `nil` when the failure
+  # was not about one item.
+  defp failed_item_name(%{failed_item_id: nil}, _items, _titles), do: nil
+
+  defp failed_item_name(%{failed_item_id: id}, items, titles) do
+    case {titles[id], Enum.find(items, &(&1.id == id))} do
+      {%{title: title}, _item} -> title
+      {_none, %{content_type: type, content_id: content_id}} -> "#{type} #{content_id}"
+      _gone -> nil
+    end
   end
 end

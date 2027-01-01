@@ -941,13 +941,10 @@ defmodule KilnCMS.Governance do
     }
   end
 
-  defp readback_endpoint(%{endpoint: %{url: url}}) when is_binary(url),
-    do: KilnCMS.Webhooks.display_url(url)
-
-  defp readback_endpoint(%{delivery: %{endpoint_url: url}}) when is_binary(url),
-    do: KilnCMS.Webhooks.display_url(url)
-
-  defp readback_endpoint(_check), do: nil
+  defp readback_endpoint(check) do
+    snapshot = with %{endpoint_url: url} <- check.delivery, do: url
+    KilnCMS.Webhooks.endpoint_label(check.endpoint, snapshot)
+  end
 
   @doc false
   # The chain's verdict on ONE version (#1928): the document's own verdict

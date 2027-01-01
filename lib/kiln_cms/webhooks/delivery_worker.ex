@@ -291,17 +291,33 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
   # at a receiver that verifies, and accepted at one that does not.
   defp deliver(endpoint, delivery_id, event, payload) do
     case WebhookEndpoint.secret(endpoint) do
-      nil -> {:error, "delivery failed: signing secret unreadable"}
-      secret -> post(endpoint, secret, delivery_id, event, payload)
+      nil ->
+        {:error, "delivery failed: signing secret unreadable"}
+
+      secret ->
+        deliver_to(WebhookEndpoint.url(endpoint), endpoint, secret, delivery_id, event, payload)
     end
   end
 
-  defp post(endpoint, secret, delivery_id, event, payload) do
-    case body(endpoint, delivery_id, event, payload) do
-      {:ok, body} -> post_body(endpoint, secret, delivery_id, event, body)
+  # The URL is encrypted under the same `SECRET_KEY_BASE` (#2794). There is
+  # nowhere to send to until an admin enters it again.
+  defp deliver_to(nil, _endpoint, _secret, _delivery_id, _event, _payload),
+    do: {:error, "delivery failed: endpoint URL unreadable"}
+
+  defp deliver_to(url, endpoint, secret, delivery_id, event, payload) do
+    case body(endpoint, delivery_id, event, with_live_url(payload, event, url)) do
+      {:ok, body} -> post_body(url, secret, delivery_id, event, body)
       {:error, reason} -> {:error, reason}
     end
   end
+
+  # A Kiln ping tells the receiver its own full URL. The ledger holds it masked
+  # (#2794), so it is put in here, before the body is signed. A Slack ping
+  # carries none, and its rendering prints none.
+  defp with_live_url(%{"endpoint_url" => _masked} = payload, "ping", url),
+    do: %{payload | "endpoint_url" => url}
+
+  defp with_live_url(payload, _event, _url), do: payload
 
   # The body is rendered here, at send time, by the endpoint's format (#2245),
   # and the signature below covers the body actually sent: Slack ignores the
@@ -343,7 +359,7 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
 
   defp with_site_name(payload, _endpoint), do: payload
 
-  defp post_body(endpoint, secret, delivery_id, event, body) do
+  defp post_body(url, secret, delivery_id, event, body) do
     # Headers are built here, at send time, from nothing the job stored: a job
     # enqueued before an upgrade goes out with the headers of the release that
     # runs it. That is how #1616 dropped the body-only `x-kilncms-signature`
@@ -359,7 +375,7 @@ defmodule KilnCMS.Webhooks.DeliveryWorker do
         {Webhooks.delivery_id_header(), delivery_id}
       ]
 
-    endpoint.url
+    url
     |> SafeFetch.post(body,
       headers: headers,
       tls_link: :webhooks,

@@ -22,11 +22,12 @@ It does not change when you edit the endpoint; an admin replaces it on purpose w
 **Rotate secret** ([Rotate a webhook signing secret](#rotate-a-webhook-signing-secret)
 below). Each row shows the secret masked
 until an admin reveals it ([Copy a webhook signing secret](#copy-a-webhook-signing-secret)
-below). The secret
-is stored encrypted with the app's vault key, which is derived from
-`SECRET_KEY_BASE`. Rotating that key leaves every endpoint's secret unreadable:
-the row says so, and deliveries are refused rather than sent unsigned.
-Rotate each endpoint's secret after that ([secrets rotation](secrets-rotation.md)). Toggling
+below). The secret and the URL
+are stored encrypted with the app's vault key, which is derived from
+`SECRET_KEY_BASE`. Replacing that key without
+[re-encrypting first](secrets-rotation.md) leaves every endpoint's secret and URL
+unreadable: the row says so, and deliveries are refused rather than sent unsigned
+([Mend an endpoint whose URL is unreadable](#mend-an-endpoint-whose-url-is-unreadable)). Toggling
 **Active** or editing an endpoint gives it a clean slate: its failure count
 resets (see [Auto-disable](#auto-disable) below).
 
@@ -215,7 +216,8 @@ The same masked form names an endpoint everywhere else it appears: the
 **Recent deliveries** table, the labels of the buttons read by screen readers
 (each names its endpoint, and **Redeliver** also the event and the time), a document's governance trail and its JSON and CSV exports,
 the "Retraction not delivered" notice, and the application log. The database
-and the delivery ledger keep the real URL. Every delivery, a redelivery
+keeps the URL itself only encrypted, and the delivery ledger stores the masked
+form (#2794). Every delivery, a redelivery
 included, is posted to the endpoint's current URL. Why every URL is treated
 as a credential, whatever the format, is argued in
 [ADR 0028](decisions/0028-webhook-urls-are-credentials-masked-wherever-they-are-shown-exported-or-logged.md).
@@ -240,6 +242,41 @@ What can go wrong:
   their buttons and the **Recent deliveries** table. The security log names an
   endpoint by the same characters, and the governance exports carry the whole
   `endpoint_id`. Or reveal both URLs.
+- **"URL unreadable"** in place of the URL: see the next section.
+
+**Backups from before the URLs were encrypted hold them in full.** So does any
+other dump of the database taken before the upgrade, in the endpoints and in the
+delivery log. If somebody may have read one, and the URL is the credential,
+regenerate the URL at the provider and save the new one on the endpoint as above.
+
+### Mend an endpoint whose URL is unreadable
+
+When the `SECRET_KEY_BASE` an endpoint was saved under is gone, its row shows
+"URL unreadable — it was encrypted under a SECRET_KEY_BASE this server no longer
+has. Edit the endpoint and enter the URL again." in place of the URL, without a
+**Reveal URL** button. Nothing is sent to it: each delivery fails with
+`delivery failed: endpoint URL unreadable`, or with `signing secret unreadable`
+while that is unreadable too, and counts toward [auto-disable](#auto-disable).
+Its name elsewhere is the masked URL a delivery recorded, or `••••`.
+
+If you still have the old key, don't re-enter anything: set it as
+`PREVIOUS_SECRET_KEY_BASE` and re-encrypt
+([secrets rotation](secrets-rotation.md)). Otherwise, as an admin:
+
+1. Get the URL from the receiver, or a new one from the chat tool. Kiln has no
+   other copy.
+2. On `/editor/webhooks`, click **Edit** on the row, type it into **Endpoint
+   URL** and click **Save**. The row shows the new URL masked. An empty field
+   leaves the URL unreadable.
+3. The signing secret was encrypted under the same key, so it is unreadable too,
+   and deliveries are refused with `delivery failed: signing secret unreadable`
+   until you replace it: click **Rotate secret** and give the receiver the new
+   one ([Rotate a webhook signing secret](#rotate-a-webhook-signing-secret)).
+   A [Slack-format endpoint](#slack-format-endpoints) has no such button and
+   needs none: saving its URL replaced the secret too.
+4. Click **Ping** and check that the delivery reads **Delivered**. If the
+   endpoint was auto-disabled, tick **Active** again and
+   [send what it missed](#recover-after-an-auto-disable).
 
 ## Slack-format endpoints
 
@@ -502,7 +539,8 @@ dedupe key. `data` shape depends on the event:
   or a silencing notice, told apart by `phase`. See
   [Security alert events](#security-alert-events).
 - **`ping`** — `{"message": "KilnCMS webhook test", "endpoint_url": "...", "sent_at": "<ISO 8601>"}`.
-  `endpoint_url` is the endpoint's full URL. A
+  `endpoint_url` is the endpoint's full URL. The delivery ledger stores it masked,
+  and the full one is put in as the ping is sent, before it is signed (#2794). A
   [Slack-format endpoint](#slack-format-endpoints) is not sent this envelope:
   its ping is a chat message naming the site, without the URL.
 
@@ -794,7 +832,10 @@ is updated on every attempt, not just the outcome. The row's id is the
   ([Recover after an auto-disable](#recover-after-an-auto-disable)).
 - A delivery whose endpoint secret can no longer be decrypted (see
   [Registering an endpoint](#registering-an-endpoint)) fails with
-  `delivery failed: signing secret unreadable` and is never sent.
+  `delivery failed: signing secret unreadable` and is never sent. One whose
+  endpoint URL can't be decrypted fails with
+  `delivery failed: endpoint URL unreadable`
+  ([how to mend it](#mend-an-endpoint-whose-url-is-unreadable)).
 
 ### Auto-disable
 
@@ -1331,7 +1372,7 @@ admin = Accounts.get_user_by_email!("you@example.com", authorize?: false)
 
 endpoint =
   CMS.list_webhook_endpoints!(actor: admin, tenant: site)
-  |> Enum.find(&(&1.url == "https://www.example.com/webhooks/kiln"))
+  |> Enum.find(&(CMS.WebhookEndpoint.url(&1) == "https://www.example.com/webhooks/kiln"))
 
 CMS.create_readback_target!(
   %{
@@ -1372,6 +1413,12 @@ config :kiln_cms, KilnCMS.Webhooks.SafeUrl,
 
 # Days a page check is kept (default 90); read when Kiln is built
 config :kiln_cms, :readback, retention_days: 90
+
+# Whether a boot queues the job that clears endpoint URLs still stored in
+# plaintext, ten minutes later (default true). Turn it off for a rolling deploy
+# that takes longer (docs/releasing.md, "Rolling back past encrypted webhook
+# URLs"). Set in config/project.exs; there is no environment variable
+config :kiln_cms, :webhook_url_backfill_on_boot, true
 ```
 
 ## Multi-tenancy
@@ -1388,6 +1435,29 @@ endpoint inside that site (`tenant:` set on the read) and pass the same
 `tenant:` to the write, as the console does. Ash takes a write's tenant from
 the caller's `tenant:`, else from the read that returned the record, so a
 record read without a tenant gives a write with none.
+
+**Read an endpoint's URL with `KilnCMS.CMS.WebhookEndpoint.url/1`, never as
+`endpoint.url`** (#2794). Until a later release drops the old plaintext column,
+that column can hold a newer URL than the encrypted one, and only `url/1` knows
+which counts. It returns `nil` for a URL that can't be decrypted. A query that
+selects its fields must select the two it needs, or it raises:
+
+```elixir
+alias KilnCMS.CMS
+alias KilnCMS.CMS.WebhookEndpoint
+
+query = Ash.Query.select(WebhookEndpoint, [:id | WebhookEndpoint.url_fields()])
+
+for endpoint <- CMS.list_webhook_endpoints!(query: query, actor: admin, tenant: site) do
+  {endpoint.id, WebhookEndpoint.url(endpoint)}
+end
+```
+
+An endpoint can't be filtered or sorted by `url` any more: the same URL encrypts
+to different bytes each time, so such a query is refused. Read the endpoints and
+compare in Elixir. Setting the URL has not changed: pass `url:` to
+`create_webhook_endpoint/2` or `update_webhook_endpoint/3`. To show or log one,
+pass it through `KilnCMS.Webhooks.display_url/1`.
 
 - **A release is strict.** Every release is compiled with strict tenancy
   (`config :kiln_cms, :strict_tenancy, true`): a read or write with no tenant

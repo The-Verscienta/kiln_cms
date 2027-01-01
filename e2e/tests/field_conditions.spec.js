@@ -7,7 +7,7 @@
 // `required` blocks a save while the rule holds, that a hidden field's stored
 // value still posts, and that the LiveView patch each keystroke brings does
 // not undo any of it.
-const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross } = require("./fixtures");
+const { test, expect, signInAsAdmin, newDraftContent, saveDraft, holdsAcross, acceptConfirm } = require("./fixtures");
 
 test.describe("conditional custom fields", () => {
   /** @type {string} */
@@ -36,8 +36,8 @@ test.describe("conditional custom fields", () => {
     for (const suffix of ["note", "extra", "kind"]) {
       const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${name}_${suffix}")`) });
       if (await field.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await field.getByRole("button", { name: "Delete field", exact: true }).click();
+        await acceptConfirm(page);
         await expect(field).toHaveCount(0);
       }
     }
@@ -45,8 +45,8 @@ test.describe("conditional custom fields", () => {
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: name });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

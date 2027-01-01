@@ -338,12 +338,17 @@ defmodule KilnCMS.Challenge.GateTest do
     end
 
     test "the outage lapses on its own" do
-      enable!(outage_window: 50)
+      window = 50
+      enable!(outage_window: window)
+      started = System.monotonic_time(:millisecond)
       Challenge.verify(Challenge.config(), "down", :sign_in)
-      assert Challenge.outage?()
+      finished = System.monotonic_time(:millisecond)
 
-      Process.sleep(60)
-      refute Challenge.outage?()
+      # The window may already have elapsed when the test resumes.
+      until = :persistent_term.get({Challenge, :outage_until})
+      assert until in (started + window)..(finished + window)
+      KilnCMS.Test.Eventually.eventually(fn -> not Challenge.outage?() end)
+      assert System.monotonic_time(:millisecond) >= until
     end
   end
 

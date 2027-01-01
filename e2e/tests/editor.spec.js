@@ -585,7 +585,7 @@ test.describe("editor journey", () => {
     // a fresh unfocused render. That can only pass if the browser actually sent
     // the change and the server actually stored it.
     await page.getByRole("button", { name: /^save draft$/i }).click();
-    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
 
     const reloaded = page.locator('select[phx-change="col_update_child"]').first();

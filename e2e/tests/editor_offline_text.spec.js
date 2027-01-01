@@ -17,6 +17,8 @@ const {
   save,
   deleteContentById,
   holdsAcross,
+  acceptConfirm,
+  confirmDialog,
 } = require("./fixtures");
 const { controlLine } = require("./connection_line");
 
@@ -31,6 +33,13 @@ const RICH = '[phx-hook="RichText"] .ProseMirror';
 
 const stamp = page => page.locator('input[name="_form_version"]').inputValue();
 const banner = page => page.locator("#edit-conflict");
+
+// Turn down the question that leaving with unsaved changes asks.
+async function stayHere(page) {
+  await expect(confirmDialog(page)).toContainText("Leave without saving?");
+  await confirmDialog(page).getByRole("button", { name: "Keep editing" }).click();
+  await expect(confirmDialog(page)).toHaveCount(0);
+}
 
 test.describe("text typed while the connection was down", () => {
   let id;
@@ -53,8 +62,8 @@ test.describe("text typed while the connection was down", () => {
       await page.goto("/editor/fields?type=page");
       await waitForLiveConnected(page);
       const row = page.locator("li").filter({ has: page.locator(`code:text-is("${field}")`) });
-      page.once("dialog", dialog => dialog.accept());
       await row.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(row).toHaveCount(0);
     }
   });
@@ -221,8 +230,8 @@ test.describe("text typed while the connection was down", () => {
     await expect(page.locator(TEXT)).toHaveValue(/More/);
     expect(await saved(CITATION)).toBe("");
 
-    page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button", { name: "Reload latest" }).click();
+    await acceptConfirm(page);
     await expect(page.locator(TITLE)).toHaveValue("Title by B");
     await expect(page.locator(CITATION)).toHaveValue("");
   });
@@ -432,13 +441,8 @@ test.describe("text typed while the connection was down", () => {
     const restore = await line.cut();
     await typeAndLeave(page, CITATION, "Typed offline");
     await dirty(page, false);
-    let asked = 0;
-    page.on("dialog", dialog => {
-      asked += 1;
-      return dialog.dismiss();
-    });
     await page.locator('a[data-phx-link][href="/editor"]').first().click();
-    expect(asked).toBe(1);
+    await stayHere(page);
     await expect(page.locator(CITATION)).toHaveValue("Typed offline");
     restore();
     await expect.poll(() => saved(CITATION)).toBe("Typed offline");
@@ -873,20 +877,15 @@ test.describe("text typed while the connection was down", () => {
     const restore = await line.cut();
     await typeWords(page, "Mine");
     await dirty(page, false);
-    let asked = 0;
-    page.on("dialog", dialog => {
-      asked += 1;
-      return dialog.dismiss();
-    });
     const leave = page.locator('a[data-phx-link][href="/editor"]').first();
     await leave.click();
-    expect(asked).toBe(1);
+    await stayHere(page);
     await expect(page.locator(RICH)).toHaveText("Mine");
     restore();
     await expect.poll(savedWords).toBe("Mine");
     await dirty(page, false);
     await leave.click();
+    // Unasked: an open question would have kept the page here.
     await expect(page).toHaveURL(/\/editor$/);
-    expect(asked).toBe(1);
   });
 });

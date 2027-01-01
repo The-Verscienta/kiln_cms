@@ -643,8 +643,8 @@ defmodule KilnCMS.Backups.MediaArchiveTest do
       for n <- 1..3, do: put(ctx.media, "f#{n}", String.duplicate("q", 400))
       plan = plan!(ctx, part_bytes: 500)
       [first | _] = archive!(plan, ctx)
+      File.touch!(first.path, System.os_time(:second) - 60)
       mtime = File.stat!(first.path, time: :posix).mtime
-      Process.sleep(1100)
 
       parts =
         archive!(plan, ctx,

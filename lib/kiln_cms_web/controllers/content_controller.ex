@@ -1052,7 +1052,10 @@ defmodule KilnCMSWeb.ContentController do
       # The public byline (#2044): the people its flagged `:reference`
       # fields name, resolved as firing resolves them. Cached with the
       # rest; a target's re-fire wave busts this record's keys.
-      bylines: KilnCMS.Firing.Bylines.for_document(record)
+      bylines: KilnCMS.Firing.Bylines.for_document(record),
+      # Its places with opening hours, for the JSON-LD. A cached one may still
+      # name a special date that ended since; the TTL drops it.
+      places: KilnCMS.Firing.Places.for_document(record)
     }
   end
 
@@ -1100,8 +1103,9 @@ defmodule KilnCMSWeb.ContentController do
          audiences,
          variant
        ) do
-    # A payload cached by a build from before #2044 has no `:bylines`.
-    bylines = Map.get(payload, :bylines, %{})
+    # What the page names of its fields: its byline and its places. A payload
+    # cached by an older build may have neither.
+    named = %{bylines: Map.get(payload, :bylines, %{}), places: Map.get(payload, :places, [])}
 
     # Resolve the type's SEO patterns (#805) here, ahead of the cache headers,
     # so `etag/1` below hashes the values a visitor will actually be served.
@@ -1178,7 +1182,7 @@ defmodule KilnCMSWeb.ContentController do
       if not private? and delivery_fresh?(conn, record, validators) do
         send_resp(conn, :not_modified, "")
       else
-        render_content_body(conn, template, record, blocks, translations, bylines, ct, variant)
+        render_content_body(conn, template, record, blocks, translations, named, ct, variant)
       end
 
     # Delivery-render duration telemetry (#206), tagged by content type and
@@ -1197,7 +1201,7 @@ defmodule KilnCMSWeb.ContentController do
   # all built from them. Only the final `render/3` sees the variant. That is
   # invariant 3 (`KilnCMS.Experiments`): a variant changes what a human reads,
   # never what a machine indexes.
-  defp render_content_body(conn, template, record, blocks, translations, bylines, ct, variant) do
+  defp render_content_body(conn, template, record, blocks, translations, named, ct, variant) do
     org = KilnCMSWeb.Tenant.current_org(conn)
     base_url = KilnCMSWeb.Tenant.base_url(org)
 
@@ -1227,8 +1231,11 @@ defmodule KilnCMSWeb.ContentController do
       feed_alternates(ct, org, base_url, locale(conn)) ++
         calendar_alternates(ct, org, base_url)
     )
-    |> assign(:json_ld, json_ld_script(StructuredData.document(record, ct, org, bylines)))
-    |> assign(:bylines, bylines)
+    |> assign(
+      :json_ld,
+      json_ld_script(StructuredData.document(record, ct, org, named.bylines, named.places))
+    )
+    |> assign(:bylines, named.bylines)
     |> assign(:experiment_variant, variant && variant.id)
     |> render_variant(template, record, blocks, variant, org.id)
   end

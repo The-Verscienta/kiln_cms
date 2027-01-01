@@ -688,6 +688,8 @@ defmodule KilnCMSWeb.ApiKeyLive do
                       phx-click="revoke"
                       phx-value-id={key.id}
                       data-confirm={gettext("Revoke this key? Clients using it will stop working.")}
+                      data-confirm-action={gettext("Revoke key")}
+                      data-confirm-danger
                       class="rounded px-2 py-1 text-xs text-base-content/70 hover:bg-base-200 hover:text-error"
                     >
                       {gettext("Revoke")}

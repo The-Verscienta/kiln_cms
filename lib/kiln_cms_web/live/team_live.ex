@@ -56,7 +56,7 @@ defmodule KilnCMSWeb.TeamLive do
   alias KilnCMSWeb.ScopeParams
   alias KilnCMSWeb.ScopePickers
 
-  import KilnCMSWeb.RoleDisplay, only: [role_label: 1, role_summary: 1]
+  import KilnCMSWeb.RoleDisplay, only: [invited_role_label: 1, role_label: 1, role_summary: 1]
 
   # How many readers the page lists at first, and adds per "Load more".
   @readers_page 50
@@ -1171,6 +1171,8 @@ defmodule KilnCMSWeb.TeamLive do
             phx-click="remove_member"
             phx-value-id={@membership.id}
             data-confirm={remove_confirm(@membership.user)}
+            data-confirm-action={gettext("Remove member")}
+            data-confirm-danger
             aria-label={gettext("Remove %{email}", email: @membership.user.email)}
             class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
           >
@@ -1418,7 +1420,7 @@ defmodule KilnCMSWeb.TeamLive do
                 <div class="min-w-0 space-y-1">
                   <span class="font-medium">{invitation.email}</span>
                   <p class="flex flex-wrap items-center gap-1 text-xs text-base-content/70">
-                    <.badge variant="outline">{role_label(invitation.role)}</.badge>
+                    <.badge variant="outline">{invited_role_label(invitation.role)}</.badge>
                     <span
                       :if={rejected_invite?(@rejected_invites, invitation)}
                       id={"invitation-rejected-#{invitation.id}"}
@@ -1445,6 +1447,7 @@ defmodule KilnCMSWeb.TeamLive do
                     phx-click="resend_invitation"
                     phx-value-id={invitation.id}
                     data-confirm={resend_confirm(@rejected_invites, invitation)}
+                    data-confirm-action={gettext("Resend")}
                     aria-label={gettext("Resend the invitation to %{email}", email: invitation.email)}
                     class="btn btn-sm btn-default"
                   >
@@ -1455,6 +1458,8 @@ defmodule KilnCMSWeb.TeamLive do
                     phx-click="revoke_invitation"
                     phx-value-id={invitation.id}
                     data-confirm={gettext("Revoke this invitation? Its link will stop working.")}
+                    data-confirm-action={gettext("Revoke invitation")}
+                    data-confirm-danger
                     aria-label={gettext("Revoke the invitation to %{email}", email: invitation.email)}
                     class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
@@ -1663,6 +1668,8 @@ defmodule KilnCMSWeb.TeamLive do
                     data-confirm={
                       gettext("Delete this role? Members keep their tier and direct scope.")
                     }
+                    data-confirm-action={gettext("Delete role")}
+                    data-confirm-danger
                     aria-label={gettext("Delete role %{name}", name: role.name)}
                     class="btn btn-sm btn-ghost text-base-content/70 hover:text-error"
                   >
@@ -1729,6 +1736,8 @@ defmodule KilnCMSWeb.TeamLive do
           phx-click="revoke_member_role"
           phx-value-id={@membership.id}
           data-confirm={gettext("End this temporary tier now?")}
+          data-confirm-action={gettext("End it now")}
+          data-confirm-danger
           class="btn btn-sm btn-default"
         >
           {gettext("End it now")}
@@ -1739,7 +1748,13 @@ defmodule KilnCMSWeb.TeamLive do
         :if={is_nil(grant_summary(@membership)) and grantable_tiers(@membership) == []}
         class="mt-3 text-sm text-base-content/70"
       >
-        {gettext("This member already holds the highest tier on this site.")}
+        <%= if RoleGrant.tier(@membership.role) do %>
+          {gettext("This member already holds the highest tier on this site.")}
+        <% else %>
+          {gettext(
+            "This member's tier is one this release of Kiln does not know, so it gives no access. Choose a tier before granting a temporary one."
+          )}
+        <% end %>
       </p>
 
       <form

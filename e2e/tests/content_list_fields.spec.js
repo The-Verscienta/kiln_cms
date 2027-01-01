@@ -11,7 +11,7 @@
 // own (one with two string fields) to cross the New menu's threshold, and
 // removes everything again afterwards.
 const fs = require("node:fs");
-const { test, expect, signInAsAdmin, waitForLiveConnected, newDraftContent, saveDraft } = require("./fixtures");
+const { test, expect, signInAsAdmin, waitForLiveConnected, newDraftContent, saveDraft, acceptConfirm } = require("./fixtures");
 
 test.describe("content list field columns", () => {
   /** @type {string} */
@@ -83,8 +83,8 @@ test.describe("content list field columns", () => {
         .locator('li[id^="field-"]')
         .filter({ has: page.locator(`code:text-is("${fieldName}")`) });
       if (await field.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await field.getByRole("button", { name: "Delete field" }).click();
+        await acceptConfirm(page);
         await expect(field).toHaveCount(0);
       }
     }
@@ -93,8 +93,8 @@ test.describe("content list field columns", () => {
       await page.goto("/editor/types");
       const type = page.locator("li[id^='type-']").filter({ hasText: name });
       if (await type.count()) {
-        page.once("dialog", dialog => dialog.accept());
         await type.getByRole("button", { name: "Archive content type" }).click();
+        await acceptConfirm(page);
         await expect(type).toHaveCount(0);
       }
     }
@@ -293,16 +293,16 @@ test.describe("content list field filter and sort", () => {
     await page.goto("/editor/fields");
     const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${fieldName}")`) });
     if (await field.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await field.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(field).toHaveCount(0);
     }
 
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: typeName });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });
@@ -463,16 +463,16 @@ test.describe("content list export", () => {
     await page.goto("/editor/fields");
     const field = page.locator('li[id^="field-"]').filter({ has: page.locator(`code:text-is("${fieldName}")`) });
     if (await field.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await field.getByRole("button", { name: "Delete field" }).click();
+      await acceptConfirm(page);
       await expect(field).toHaveCount(0);
     }
 
     await page.goto("/editor/types");
     const type = page.locator("li[id^='type-']").filter({ hasText: typeName });
     if (await type.count()) {
-      page.once("dialog", dialog => dialog.accept());
       await type.getByRole("button", { name: "Archive content type" }).click();
+      await acceptConfirm(page);
       await expect(type).toHaveCount(0);
     }
   });

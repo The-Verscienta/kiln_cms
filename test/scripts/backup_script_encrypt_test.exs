@@ -12,10 +12,9 @@ defmodule KilnCMS.Scripts.BackupScriptEncryptTest do
   test runs the real one where it is installed. `pg_dump` / `pg_restore` are
   stubbed as in `KilnCMS.Scripts.BackupScriptTest`.
 
-  `async: false`: it spawns processes and shares the tmp namespace with the
-  other backup tests.
+  Each test uses a private working directory and child environment.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias KilnCMS.Backups.{Checksum, Crypt}
   alias KilnCMS.Backups.Crypt.XWing

@@ -70,7 +70,10 @@ defmodule KilnCMS.Jobs.PrivateArgs do
 
   `KilnCMS.Mail` keeps its own mail-message keys (`KilnCMS.Mail.forget_body/1`,
   `KilnCMS.Mail.Scrub`) for the account mail it queues; this module covers
-  every other worker's.
+  every other worker's. `KilnCMS.Mail.DeliveryWorker` is therefore not
+  registered, as its finished rows keep their address for the delivery panel,
+  but it does cancel a job queued by a release before 1.11 through
+  `finishing/4`, with those keys (#3045).
   """
   import Ecto.Query, only: [from: 2]
 

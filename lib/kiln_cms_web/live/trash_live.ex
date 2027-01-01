@@ -527,6 +527,8 @@ defmodule KilnCMSWeb.TrashLive do
               data-confirm={
                 gettext("Permanently delete “%{title}”? This can't be undone.", title: record.title)
               }
+              data-confirm-action={gettext("Delete permanently")}
+              data-confirm-danger
               class="btn btn-sm btn-danger"
             >
               {gettext("Delete permanently")}

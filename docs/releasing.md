@@ -1771,8 +1771,10 @@ The cases that come up:
   by an upgrade. Expand and contract apply as for a column. **Expand:** the new release
   reads both shapes and writes the new one (release N). **Contract:** drop
   the old shape's reader no earlier than N+1 (#3445 removed the form mail
-  and automation readers, whose shapes v1.11 and v1.12 stopped writing, and
-  #3888 the workflow and task mail ones, which v1.11 stopped writing).
+  and automation readers, whose shapes v1.11 and v1.12 stopped writing,
+  #3888 the workflow and task mail ones, which v1.11 stopped writing, and
+  #3045 the account mail one, `KilnCMS.Mail.DeliveryWorker`'s, which v1.11
+  stopped writing too).
   When you remove one:
   - Give the old shape an explicit clause that ends the job visibly:
     `{:cancel, reason}` naming the release that wrote it. Never let it fall
@@ -2085,9 +2087,10 @@ stored text.
 | `User.role`, `OrgMembership.role` | is no tier: `KilnCMS.Accounts.RoleGrant.effective_role/1` answers `nil`, and the account has no access to the console or to anything a tier gives, on no roster and under no policy. A live temporary role this release knows still applies. An account with an unknown `User.role` and a membership keeps the membership's tier. |
 | `User.granted_role`, `OrgMembership.granted_role` | raises nothing: the standing role holds. The grant still ends on its date, and the expiry trigger clears it. |
 | `User.audiences`, `OrgMembership.audiences` | the unknown entry opens nothing; the entries this release knows still do. It stays while nothing rewrites the list. A change to the person's audiences under **Accounts**, or a paid membership starting or ending, writes the list again without it, and the `audiences_changed` event on the security log names what was dropped. |
-| `OrgMembership.status` | is not `:active`: the membership gives no tier, no audiences and no seat on a roster. Nobody can approve it here; **Accounts** shows it as awaiting approval. While the console shares an origin, a platform admin can't remove it, as with a pending one. |
-| `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** lists it as "No access". Revoking it works, and so does its expiry. |
-| `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out. |
+| `OrgMembership.status` | is not `:active`: the membership gives no tier, no audiences and no seat on a roster. Nobody can approve it here, and neither **Team** nor **Registrations** lists it. **Accounts** shows it as "No access" with the stored text. While the console shares an origin, a platform admin can't remove it, as with a pending one. |
+| `Invitation.role` | can't be accepted or re-sent: its link answers that the invitation is no longer valid. **Team** and **Registrations** show the stored text and that this release doesn't know it. Revoking it works, and so does its expiry. |
+| `state` of every content type | is not public. Delivery, the published reads of both APIs, search, feeds, the sitemap and webhooks all go by `state == :published`. Staff still read the record in the console and through the APIs. No scheduled job, transition, release or bulk action moves it. An edit is refused with a message that says why, and so are trashing it, restoring it from the trash and deleting it for good; only the system's own bookkeeping (search text, embeddings, computed fields) and the trash's deletion by age still write it. A release that holds it fails instead of shipping. Content exports leave it out, and say how many of each type they left out. |
+| `ReleaseItem.prior_state` | says neither that the record was live nor that it was down, so rolling its content release back is refused as a whole and nothing moves. An item whose content is gone is still recorded as undone. |
 | `audience` of every content type | is gated, and no reader holds it: not a visitor, not a member, and not an account whose own audiences hold the same stored text. It has no paywall teaser: its address answers 404 to a visitor. Staff read it. The editor offers the stored value, and saving anything else keeps it. Blocks that expand a record into another page treat it as public-only content would be on a gated host: nothing gated is expanded. |
 | `MediaItem.audience` | is gated, and no reader holds it. The file stays in private storage, and its download and stream answer 404 to everyone but staff. The media library shows the stored text. |
 | `Billing.MembershipTier.audience` | grants nothing, isn't on the join page and can't be bought. **Billing** lists it with a warning. A membership of it can still start and end, and other tiers grant as before. |
@@ -2141,10 +2144,10 @@ stored text.
   the OpenAPI enum will reject it. Accounts and memberships are in neither
   API. A write that names an unknown value is refused, and a filter that
   names it matches the stored text.
-- **One neighbour is still plain `:atom`**: `ReleaseItem.prior_state`. It isn't
-  on a triggered resource, so the test above doesn't cover it. A release item
-  records the state its record had, so a new workflow state needs
-  `prior_state` converted a release ahead as well.
+- **`ReleaseItem.prior_state` is converted too** (#4083), though it isn't on a
+  triggered resource, so the test above doesn't cover it. A release item records
+  the state its record had, so a new workflow state lands in this column as well
+  as in `state`. JSON:API answers the stored text, as above.
 
 **A column that decides what may be deleted** needs every reader to treat an
 `UnknownAtom` as "not mine, leave it". `Backups.Run.origin` is the example
@@ -2296,11 +2299,17 @@ downstream project's own domains are not checked.
 One widening needs the same two-release treatment although it adds no
 atom:
 
-- **`FieldDefinition.link_field_types/0`.** Link fields and group sub-fields
-  may only have these types. A sub-field row of a type the older release
-  filters out is missing from its parent's definition there, so a save of
-  the parent's value from the editor drops that key from each row: the
-  value-keeping write covers top-level fields only.
+- **`FieldDefinition.link_field_types/0`.** Link fields may only have these
+  types. A link field of a type the older release filters out is missing from
+  its parent's definition there, so a save of the parent's value from the
+  editor drops that key from each connection.
+
+  A group's or an item type's sub-fields (`row_field_types/0`) needed the same
+  up to v1.19. A later release **holds** the value of a sub-field of a type it
+  does not know (`KilnCMS.CMS.HeldSubFields`): it stays in its row, and a write
+  that would lose it is refused. Rolling back to v1.19 or earlier is still
+  unsafe for a `:business_hours` sub-field, which those releases drop from each
+  row they save.
 
 **The types that may be `multiple`** (`KilnCMS.CMS.ScalarLists.types/0`,
 `Changes.ClearMultiple.list_types/0`, which since v1.12.0
@@ -3001,6 +3010,70 @@ default, which an earlier release can write beside.
   once you upgrade. Put the addresses back then. Don't roll back the migration
   if you want to keep the choices: its `down` deletes them.
 
+### Rolling back past encrypted webhook URLs
+
+From the release after v1.19.1 (#2794), a webhook endpoint's URL is stored
+encrypted, in `webhook_endpoints.url_encrypted`. An earlier release reads only
+the plaintext column, `webhook_endpoints.url`. The
+`encrypt_webhook_endpoint_urls` migration fills the new column and leaves the
+old one, and `KilnCMS.Webhooks.UrlBackfill` empties the old one about ten
+minutes after the first new node boots. After that an earlier release finds no
+URL: every delivery fails with "blocked webhook URL: must be a valid URL with a
+host", and after 10 exhausted deliveries in a row the endpoint is
+[auto-disabled](webhooks.md#auto-disable). So **switching the image back is not
+enough: run `revert/0` first.**
+
+- **During a rolling deploy**, don't add an endpoint or change one's URL until
+  every node runs the new release. A URL saved on a new node is one the old
+  nodes can't read. An attempt that runs on an old node fails, and a delivery
+  that uses up its attempts there counts toward auto-disable. An endpoint
+  saved on an old node works on both. A test ping that a new node queued and an
+  old node sends carries a masked `endpoint_url`.
+- **When the rolling deploy takes longer than ten minutes**, set
+  `config :kiln_cms, :webhook_url_backfill_on_boot, false` in your overlay's
+  `config/project.exs` for that release; it is read from the built image, and there is
+  no environment variable. Once the last old node has stopped, run the pass
+  yourself:
+
+  ```bash
+  bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.UrlBackfill.run())'
+  ```
+
+  It prints how many rows it changed, such as
+  `%{encrypted: 3, ledger_masked: 0}`, and a second run prints zeros. Until you
+  run it, the URLs stay readable in the database. Remove the setting in the next
+  build.
+- **Before rolling back**, on a node still on the new release, as the last thing
+  before you switch the image:
+
+  ```bash
+  bin/kiln_cms rpc 'IO.inspect(KilnCMS.Webhooks.UrlBackfill.revert())'
+  ```
+
+  It writes each URL back in plaintext, takes the boot job out of the queue and
+  prints, say, `%{restored: 3, unreadable: 0}`. An endpoint counted as
+  `unreadable` was encrypted under a `SECRET_KEY_BASE` that is gone: enter its
+  URL again on the earlier release. Run it also when you roll back within the
+  first ten minutes: a URL saved on the new release is already encrypted only.
+- **After `revert/0`, save no endpoint's URL and boot no node on the new
+  release.** Saving a URL clears that endpoint's plaintext again, and a boot
+  queues the job that clears them all ten minutes later. If either happened, run
+  `revert/0` again.
+- **Leave the migrations in place.** The earlier release ignores the new column.
+- **After rolling back**, the delivery log stays masked. The full URLs in it are
+  gone, and no release needs them to deliver: a redelivery goes to the endpoint's
+  own URL. If you rolled back without `revert/0`, enter each URL again on the earlier
+  release and tick **Active**, or roll forward, run it, and roll back again.
+  Then [send what was missed](webhooks.md#recover-after-an-auto-disable).
+- **After rolling forward**, nothing needs doing. A URL changed on the earlier
+  release is the one that counts, and the first boot queues the job again.
+
+**Backups and dumps taken before the upgrade still hold every URL in full**, in
+the endpoints and in the delivery log. Encrypting the database doesn't change
+them. Where the URL is the credential and one of them may have been read,
+regenerate the URL at the provider and save it on the endpoint
+([See or change an endpoint URL](webhooks.md#see-or-change-an-endpoint-url)).
+
 ### Account mail that names its account
 
 From v1.11.0 (#3035), account mail
@@ -3011,30 +3084,83 @@ account it is for in a `"user_id"` key, and the worker sends it only while
 that account exists, is not erased, and still holds the job's address.
 Erasure withholds the account's jobs that have not finished: it removes their
 address and message and adds `"withheld": "erased"`. The address and the
-sealed message are still written as before, so both releases can send a
-job of the new shape. No migration is involved, and the `mail` queue needs no
-draining in either direction.
+sealed message are still written as before, so a release before v1.11.0 can
+send a job of the new shape. No migration is involved; the job args are the
+contract.
 
-- **During a rolling deploy**, an old node sends a new-shape job without the
-  account check, as it sent every account mail before. An erasure that
-  commits while old nodes run can therefore miss mail: a request served by an
-  old node that read the address before the erasure committed queues a job
-  with no account id, and a job of either shape that an old node picks up is
-  sent to the address it carries. The gap closes when the last old node
-  stops.
-- **A withheld job that an old node picks up** finds no message and is
+- **From the release that includes #3045** (after v1.19.1), a job without the
+  `"user_id"` key is **cancelled, not sent**. Only a release before v1.11.0
+  queued such jobs, and they say nothing of who they were for: the account
+  may have been erased since. This covers every mail that worker sends, so
+  invitations and newsletter confirmations too. The job is listed as a
+  delivery failure, badged "not sent", under the domain "unknown" on
+  `/editor/mail`, and on the site's `/editor/site-mail` if it was sent for a
+  site, with the reason "queued by a release before 1.11". Its address and
+  message are dropped from the row, so rolling back afterwards cannot resend
+  it either. A job whose `"user_id"` is `null` is mail to an address with no
+  account behind it, and is sent as before.
+- **Upgrading from a release before v1.11.0**, to have that mail sent:
+  - **Step through** a release from v1.12.0 to v1.15.1 first, and let the
+    `mail` and `default` queues drain on it. This is the way that works with
+    a rolling deploy. Any release from v1.11.0 to v1.19.1 sends these jobs,
+    but later ones already cancel other old jobs
+    ([workflow and task mail](#rolling-back-past-workflow-and-task-mail-jobs-that-carry-ids),
+    which also says what to do before v1.10.0).
+  - Or **stop all traffic**, leave an old node running until the `mail` queue
+    is drained, stop it, and only then start the new release. Draining while
+    old nodes still serve does not help: they keep queuing the old shape.
+- **Upgrading from v1.11.0 or later**, run the check below too. Old jobs are
+  only expected where the `mail` queue was paused for a long time, or after
+  restoring a backup taken before v1.11.0.
+- **The check must return 0 before the first new node starts**, and again
+  before an older node starts when you roll back:
+
+  ```sql
+  SELECT count(*) FROM oban_jobs
+  WHERE worker = 'KilnCMS.Mail.DeliveryWorker'
+    AND NOT args ? 'user_id' AND NOT args ? 'withheld'
+    AND state IN ('available', 'scheduled', 'retryable', 'executing', 'suspended');
+  ```
+
+  Every release from v1.11.0 to v1.19.1 still sends these jobs without
+  checking the account, and erasure on the new release no longer withholds
+  them. So while both run, or after a rollback, **an older node can mail
+  someone the new release has erased**. If the count isn't 0, let the queue
+  drain (resume it if it is paused). To have the jobs cancelled rather than
+  sent, stop every older node before the first new one starts.
+- **To find what was not sent** after the upgrade:
+
+  ```sql
+  SELECT id, args->>'org_id' AS org_id, inserted_at,
+         coalesce(cancelled_at, discarded_at) AS ended_at
+  FROM oban_jobs
+  WHERE worker = 'KilnCMS.Mail.DeliveryWorker'
+    AND args @> '{"unsent": true}';
+  ```
+
+  The row no longer says who the mail was for or what it was. People ask for
+  a new sign-in or reset link themselves; resend a pending invitation on
+  **Team** (`/editor/team`). The Pruner deletes the row 7 days after the job
+  ended.
+
+  Two rare cases. If an older node was lost after it sent such a mail but
+  before it dropped the message, the new release lists that mail as not sent,
+  although it went out. And dropping the address and message is best-effort:
+  if that update fails, the log says "Could not drop the private arguments",
+  both stay in the cancelled row until the Pruner deletes it, and the job is
+  missing from this list and from `/editor/site-mail`.
+- **An overlay or plugin that inserts `KilnCMS.Mail.DeliveryWorker` jobs
+  itself** must queue its mail with `KilnCMS.Mail.enqueue!/2` instead, which
+  always writes the `"user_id"` key. Without the key its mail is cancelled.
+- **While nodes of a release before v1.11.0 run** (stepping up from one, or
+  after rolling back to one), they send a new-shape job without the account
+  check, as they sent every account mail before. An erasure in that time can
+  miss mail. The gap closes when the last of them stops.
+- **A withheld job that such a node picks up** finds no message and is
   canceled with "message no longer available: the job carries no subject or
   body". Nothing is delivered. It shows as a delivery failure on
   `/editor/mail` under the domain "unknown" until the Pruner deletes the row,
   7 days later.
-- **Old-shape jobs** (no `"user_id"` key) are sent by a new node as before,
-  without the account check. Erasure withholds those not yet finished that
-  are addressed to the erased account's address, which also catches an
-  invitation or newsletter confirmation of the old shape to that address.
-  That branch is needed for one release only.
-- **After rolling back**, new-shape jobs still queued are sent by the old
-  release without the account check, and a withheld one is canceled as
-  above. Nothing else changes.
 
 ### Rolling back after a database restore
 

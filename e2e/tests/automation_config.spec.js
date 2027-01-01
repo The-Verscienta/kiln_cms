@@ -4,7 +4,7 @@
 // they save; what it cannot see is the browser half: the placeholder chips
 // are a client hook that edits the field at the caret, and only a real
 // `input` event proves phx-change picks the edit up.
-const { test, expect, signInAsAdmin } = require("./fixtures");
+const { test, expect, signInAsAdmin, acceptConfirm } = require("./fixtures");
 
 const form = page => page.locator("#new-rule-form");
 
@@ -38,8 +38,8 @@ test.describe("automation rule settings", () => {
 
     // Removed again: an enabled "email on every publish" rule left in the
     // shared e2e database would fire under every later spec that publishes.
-    page.once("dialog", dialog => dialog.accept());
     await row.getByRole("button", { name: "Delete rule" }).click();
+    await acceptConfirm(page);
     await expect(row).toHaveCount(0);
   });
 

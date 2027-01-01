@@ -13,6 +13,16 @@ read for a plugin contract:
 Releases are tagged `kiln_plugin-vX.Y.Z` in the
 [KilnCMS repository](https://github.com/The-Verscienta/kiln_cms).
 
+## Unreleased
+
+### Changed
+
+- **`Kiln.FieldType`'s docs cover fields inside rows.** From the KilnCMS release
+  after 1.19 a plugin type can be a sub-field of a repeating group or a flexible
+  field. A client hook's `data-field` is then the address of its cell; a hook
+  that sends `dataset.field` back unchanged, as the example does, needs no
+  change. Documentation only: no callback or return shape changed.
+
 ## 1.9.0
 
 ### Changed

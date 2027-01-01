@@ -90,7 +90,7 @@ defmodule KilnCMS.Webhooks.HealthNotice do
   end
 
   defp announce(event, endpoint) do
-    url = KilnCMS.Webhooks.display_url(endpoint.url)
+    url = KilnCMS.Webhooks.endpoint_label(endpoint, nil)
 
     Logger.warning(
       "Webhook endpoint #{endpoint.id} (#{url}) #{log_phrase(event)} after " <>

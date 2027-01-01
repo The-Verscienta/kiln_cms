@@ -195,6 +195,9 @@ defmodule KilnCMS.MixProject do
         # `mention_roster_member?/3`).
         "KilnCMS.Notifications.fetch_mention_roster/1",
         "KilnCMS.Notifications.mention_roster_member?/2",
+        # CHANGELOG history for 1.11.0, naming the function by the arity it had
+        # then; it now takes the account's id only (#3045).
+        "KilnCMS.Mail.withhold_pending/2",
         # Private — LiveJoinBudget's moduledoc names the reason
         # SignInLive.charge_here?/1 gives for the same connected-root-only
         # shape, not something callers outside SignInLive reach.
@@ -730,6 +733,7 @@ defmodule KilnCMS.MixProject do
     [
       preferred_envs: [
         precommit: :test,
+        "kiln.test.fast": :test,
         # Every reporter excoveralls ships, not just the two CI uses: the dep is
         # `only: :test`, so any one of them started in :dev fails on a missing
         # module rather than on anything a reader could act on.

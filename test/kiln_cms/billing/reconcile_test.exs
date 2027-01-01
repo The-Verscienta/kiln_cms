@@ -203,13 +203,14 @@ defmodule KilnCMS.Billing.ReconcileTest do
 
       before = DateTime.truncate(DateTime.utc_now(), :second)
       assert {:ok, _} = Subscriptions.reconcile(m)
+      finished = DateTime.utc_now()
 
       reloaded = reload(m)
       assert reloaded.status == :active
       assert DateTime.compare(reloaded.current_period_end, new_end) == :eq
       # Retrieval time, never an old event's `created`.
       assert DateTime.compare(reloaded.last_provider_event_at, before) in [:eq, :gt]
-      assert DateTime.diff(DateTime.utc_now(), reloaded.last_provider_event_at) < 5
+      assert DateTime.compare(reloaded.last_provider_event_at, finished) in [:lt, :eq]
 
       assert [event] = trail(m)
       assert event.kind == :renewed

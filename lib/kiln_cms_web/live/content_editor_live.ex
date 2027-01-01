@@ -51,6 +51,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
   alias KilnCMS.CMS.FieldDisplay
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMS.CMS.HiddenFields
   alias KilnCMS.CMS.Mentions
@@ -72,6 +73,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
   alias KilnCMS.Unsplash
   alias KilnCMSWeb.AccessHold
   alias KilnCMSWeb.ContentEditor.CardNotice
+  alias KilnCMSWeb.ContentEditor.CompositeParams
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.FieldEvents
   alias KilnCMSWeb.ContentEditor.FlexibleItems
@@ -3872,6 +3874,87 @@ defmodule KilnCMSWeb.ContentEditorLive do
   def handle_event("number_field_clear", params, socket),
     do: {:noreply, put_slider(socket, slider_target(params), :clear)}
 
+  # The buttons beside a business hours field's days, each naming its field or
+  # cell as a slider's do. They write only what the field already holds:
+  # Monday's times on other days, or no times on one.
+  def handle_event("hours_copy", %{"to" => to} = params, socket) when to in ["weekdays", "week"],
+    do: {:noreply, put_hours(socket, slider_target(params), {:copy, to})}
+
+  def handle_event("hours_clear", %{"day" => day} = params, socket) when is_binary(day),
+    do: {:noreply, put_hours(socket, slider_target(params), {:clear, day})}
+
+  # A blank break to type in, or one of a day's further breaks taken away: a
+  # weekday's (`day`) or a special date's (`entry`, its place in the list). An
+  # added one is asked for by the number it gets, so a second click sent before
+  # the first was answered adds nothing.
+  def handle_event("hours_break_add", %{"break" => number} = params, socket)
+      when number in ["2", "3"] do
+    target = slider_target(params)
+
+    case hours_day(params) do
+      :error ->
+        {:noreply, socket}
+
+      day ->
+        part =
+          case day do
+            {:special, index} -> "special-#{index}-break_#{number}_from"
+            day -> "#{day}_break_#{number}_from"
+          end
+
+        {:noreply,
+         socket
+         |> put_hours(target, {:add_break, day, String.to_integer(number)})
+         |> focus_hours_part(target, part)}
+    end
+  end
+
+  def handle_event("hours_break_remove", %{"break" => number} = params, socket)
+      when number in ["2", "3"] do
+    target = slider_target(params)
+
+    # The button that had the focus goes with the break.
+    case hours_day(params) do
+      :error ->
+        {:noreply, socket}
+
+      day ->
+        prefix =
+          case day do
+            {:special, index} -> "special-#{index}"
+            day -> day
+          end
+
+        {:noreply,
+         socket
+         |> put_hours(target, {:remove_break, day, String.to_integer(number)})
+         |> focus_hours_part(target, "#{prefix}-break-add")}
+    end
+  end
+
+  # Its special dates, one more or one less. `entry` is a place in that list;
+  # `index`, where there is one, is still the group row the field is in.
+  # On an add it is the place the new one gets, for the caret.
+  def handle_event("hours_special_add", params, socket) do
+    target = slider_target(params)
+    socket = put_hours(socket, target, :add_special)
+
+    case hours_day(params) do
+      {:special, index} -> {:noreply, focus_hours_part(socket, target, "special-#{index}-date")}
+      _no_place -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("hours_special_remove", %{"entry" => entry} = params, socket)
+      when is_binary(entry) do
+    target = slider_target(params)
+
+    {:noreply,
+     socket
+     |> put_hours(target, {:remove_special, entry})
+     |> focus_hours_part(target, "special-add")}
+  end
+
   # The items of a list field — a multiple select's terms, a multiple
   # string's phrases (the `TermPicker` hook, each item's ×, and a drag through
   # the shared `Sortable` hook): server-side edits of the form params, as a
@@ -5831,38 +5914,135 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # same gate as any other edit of the field (`custom_field_editable?/3`, asked
   # of the top-level field that holds the cell). One that is not there, or is
   # no slider, changes nothing.
-  defp put_slider(socket, {:field, name}, op) do
+  defp put_slider(socket, target, op) do
+    top_level? = match?({:field, _name}, target)
+
+    put_cell(socket, target, fn definition, _now ->
+      if top_level? and op == :clear and definition.required,
+        do: :error,
+        else: slider_value(definition, op)
+    end)
+  end
+
+  defp put_hours(socket, target, op) do
+    put_cell(socket, target, fn
+      %{field_type: :business_hours}, now -> hours_value(now, op)
+      _definition, _now -> :error
+    end)
+  end
+
+  # A Monday with no times is not copied: that would only clear the other days.
+  defp hours_value(now, {:copy, to}) do
+    days = if to == "weekdays", do: ~w(tue wed thu fri), else: BusinessHours.days() -- ["mon"]
+
+    if BusinessHours.day_state(now, "mon") == :closed,
+      do: :error,
+      else: {:ok, BusinessHours.copy_day(now, "mon", days)}
+  end
+
+  defp hours_value(now, {:clear, day}) do
+    if day in BusinessHours.days(),
+      do: {:ok, BusinessHours.clear_day(now, day)},
+      else: :error
+  end
+
+  defp hours_value(now, :add_special), do: BusinessHours.add_special(now)
+
+  defp hours_value(now, {:remove_special, entry}) do
+    case Integer.parse(entry) do
+      {index, ""} -> BusinessHours.remove_special(now, index)
+      _other -> :error
+    end
+  end
+
+  # A special date holds one day's times, under keys with no day in them.
+  defp hours_value(now, {op, {:special, index}, number}) do
+    with %{} = entry <- now |> BusinessHours.special() |> Enum.at(index),
+         {:ok, entry} <- change_break(entry, nil, op, number) do
+      BusinessHours.update_special(now, index, fn _old -> entry end)
+    else
+      _no_such_entry -> :error
+    end
+  end
+
+  defp hours_value(now, {op, day, number}) when op in [:add_break, :remove_break] do
+    if day in BusinessHours.days(), do: change_break(now, day, op, number), else: :error
+  end
+
+  defp change_break(value, day, :add_break, number) do
+    if BusinessHours.day_state(value, day) != :closed and
+         length(BusinessHours.break_numbers(value, day)) == number - 1,
+       do: {:ok, BusinessHours.add_break(value, day)},
+       else: :error
+  end
+
+  defp change_break(value, day, :remove_break, number) do
+    if number in BusinessHours.break_numbers(value, day),
+      do: {:ok, BusinessHours.remove_break(value, day, number)},
+      else: :error
+  end
+
+  # Whose break an event is about.
+  defp hours_day(%{"entry" => entry}) when is_binary(entry) do
+    case Integer.parse(entry) do
+      {index, ""} when index >= 0 -> {:special, index}
+      _other -> :error
+    end
+  end
+
+  defp hours_day(%{"day" => day}) when is_binary(day), do: day
+  defp hours_day(_params), do: :error
+
+  # The caret in a business hours input, by the id it has on the page
+  # (`InspectorComponents.group_cell_input/1`); an id that is not there does
+  # nothing.
+  defp focus_hours_part(socket, target, part) do
+    field =
+      case target do
+        {:field, name} -> name
+        {:cell, group, nil, sub} -> "#{group}-#{sub}"
+        {:cell, group, index, sub} -> "#{group}-#{index}-#{sub}"
+        {:item, address, sub} -> "#{FlexibleItems.dom_key(address)}-#{sub}"
+        :error -> nil
+      end
+
+    if field,
+      do: push_event(socket, "kiln:focus-field", %{field: "#{field}-#{part}"}),
+      else: socket
+  end
+
+  # What `fun` answers for the field or cell `target` names, given its
+  # definition and its value in the form now.
+  defp put_cell(socket, {:field, name}, fun) do
     definition = Enum.find(socket.assigns.field_definitions, &(&1.name == name))
 
     with %{} <- definition,
          true <- custom_field_editable?(socket, name, &(&1 == definition)),
-         false <- op == :clear and definition.required,
-         {:ok, value} <- slider_value(definition, op) do
+         {:ok, value} <- fun.(definition, GroupRows.posted(socket.assigns.form, name)) do
       put_custom_field_param(socket, name, value)
     else
       _unchanged -> socket
     end
   end
 
-  defp put_slider(socket, {:cell, name, index, sub}, op) do
+  defp put_cell(socket, {:cell, name, index, sub}, fun) do
     with true <- custom_field_editable?(socket, name, &(&1.field_type == :group)),
          %{} = definition <- Enum.find(socket.assigns.field_definitions, &(&1.name == name)),
          posted = GroupRows.posted(socket.assigns.form, name),
-         {:ok, updated} <-
-           GroupRows.update_cell(posted, definition, index, sub, &slider_value(&1, op)) do
+         {:ok, updated} <- GroupRows.update_cell(posted, definition, index, sub, fun) do
       put_custom_field_param(socket, name, updated)
     else
       _unchanged -> socket
     end
   end
 
-  defp put_slider(socket, {:item, address, sub}, op) do
+  defp put_cell(socket, {:item, address, sub}, fun) do
     update_flexible_item(socket, address, fn items, definition, id ->
-      FlexibleItems.update_value(items, definition, id, sub, &slider_value(&1, op))
+      FlexibleItems.update_value(items, definition, id, sub, fun)
     end)
   end
 
-  defp put_slider(socket, :error, _op), do: socket
+  defp put_cell(socket, :error, _fun), do: socket
 
   # What a slider's button stores: the field's minimum, or nothing. A cell is
   # cleared even when its sub-field is required, as its number box could be:
@@ -6168,15 +6348,21 @@ defmodule KilnCMSWeb.ContentEditorLive do
   # every blank row (`ApplyCustomFields`) — so a row added a moment ago, and
   # not typed into yet, would vanish. Each repeating group that posted a
   # blank row has its rows validated back onto the rebuilt form, which is
-  # the same value the save just stored, plus the rows on screen.
+  # the same value the save just stored, plus the rows on screen. So is a
+  # business hours field whose breaks or special dates the save dropped or put
+  # in order (`CompositeParams.pending/2`).
   defp keep_blank_group_rows(socket, previous_form) do
     params = AshPhoenix.Form.params(previous_form)
     definitions = socket.assigns.field_definitions
 
-    case Map.merge(
-           GroupRows.pending(params, definitions),
-           FlexibleItems.pending(params, definitions)
-         ) do
+    # A field two of these name is the same posted value in each.
+    pending =
+      params
+      |> GroupRows.pending(definitions)
+      |> Map.merge(FlexibleItems.pending(params, definitions))
+      |> Map.merge(CompositeParams.pending(params, definitions))
+
+    case pending do
       pending when map_size(pending) == 0 ->
         socket
 
@@ -8595,6 +8781,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
     |> merge_tag_params(socket)
     |> drop_blank_related(socket)
     |> ReferenceValues.normalize(socket.assigns.field_definitions)
+    |> CompositeParams.normalize(socket.assigns.field_definitions)
     |> GroupRows.normalize(socket.assigns.field_definitions)
     |> FlexibleItems.normalize(socket.assigns.field_definitions)
   end
@@ -10469,6 +10656,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
               "Reload the latest version? Unsaved changes to this document are discarded. Unsaved changes to related records are kept."
             )
           }
+          data-confirm-action={gettext("Reload latest")}
+          data-confirm-danger
           class="btn btn-sm btn-warning-fill"
         >
           {gettext("Reload latest")}
@@ -10496,6 +10685,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
           )
         }
         data-unsaved-message={gettext("You have unsaved changes. Leave without saving?")}
+        data-unsaved-action={gettext("Leave without saving")}
+        data-unsaved-dismiss={gettext("Keep editing")}
         data-reloads={@reloads}
         class="space-y-6"
       >
@@ -10681,6 +10872,7 @@ defmodule KilnCMSWeb.ContentEditorLive do
               type="button"
               phx-click="duplicate"
               data-confirm={duplicate_confirm(@save_state, @conflict)}
+              data-confirm-action={gettext("Duplicate")}
               class="btn btn-sm btn-ghost"
               title={gettext("Duplicate")}
             >
@@ -11063,6 +11255,8 @@ defmodule KilnCMSWeb.ContentEditorLive do
                             phx-click="remove_block"
                             phx-value-bid={bf[:id].value}
                             data-confirm={gettext("Delete this block? This can't be undone.")}
+                            data-confirm-action={gettext("Delete block")}
+                            data-confirm-danger
                             aria-label={gettext("Remove block")}
                             class="btn btn-ghost btn-sm p-1 hover:text-error"
                           >

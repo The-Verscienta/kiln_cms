@@ -914,6 +914,8 @@ defmodule KilnCMSWeb.BrandingLive do
             type="button"
             phx-click="reset"
             data-confirm={gettext("Reset this site to the default branding?")}
+            data-confirm-action={gettext("Reset to defaults")}
+            data-confirm-danger
           >
             {gettext("Reset to defaults")}
           </.button>

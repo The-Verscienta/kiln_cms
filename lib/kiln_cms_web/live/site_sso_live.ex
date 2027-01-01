@@ -352,6 +352,8 @@ defmodule KilnCMSWeb.SiteSsoLive do
               data-confirm={
                 gettext("Remove this site's provider? Its sign-in button goes away at once.")
               }
+              data-confirm-action={gettext("Remove provider")}
+              data-confirm-danger
             >
               {gettext("Remove")}
             </.button>
@@ -400,6 +402,8 @@ defmodule KilnCMSWeb.SiteSsoLive do
                   phx-click="remove_domain"
                   phx-value-id={domain.id}
                   data-confirm={gettext("Remove %{domain}?", domain: domain.domain)}
+                  data-confirm-action={gettext("Remove domain")}
+                  data-confirm-danger
                 >
                   {gettext("Remove")}
                 </.button>

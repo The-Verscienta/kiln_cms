@@ -374,6 +374,8 @@ defmodule KilnCMSWeb.FederationLive do
                 "Re-key this actor? The handle stays the same, but its signing key is replaced. Followers are sent the new key, and some remote servers may keep the old one until they re-fetch the actor. Deliveries to those servers fail until they do."
               )
             }
+            data-confirm-action={gettext("Re-key")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Re-key")}
@@ -386,6 +388,8 @@ defmodule KilnCMSWeb.FederationLive do
             data-confirm={
               gettext("Disable federation? Followers stop receiving posts; the identity is kept.")
             }
+            data-confirm-action={gettext("Disable federation")}
+            data-confirm-danger
             class="btn btn-ghost btn-sm"
           >
             {gettext("Disable federation")}
@@ -472,6 +476,8 @@ defmodule KilnCMSWeb.FederationLive do
                           "Block this actor? Its follow is removed and future follows are refused."
                         )
                       }
+                      data-confirm-action={gettext("Block actor")}
+                      data-confirm-danger
                       class="btn btn-ghost btn-sm"
                     >
                       {gettext("Block actor")}
@@ -486,6 +492,8 @@ defmodule KilnCMSWeb.FederationLive do
                           "Block this whole instance? Every follower on it is removed and future follows from it are refused."
                         )
                       }
+                      data-confirm-action={gettext("Block instance")}
+                      data-confirm-danger
                       class="btn btn-ghost btn-sm"
                     >
                       {gettext("Block instance")}
@@ -497,6 +505,8 @@ defmodule KilnCMSWeb.FederationLive do
                       data-confirm={
                         gettext("Remove this follower? It can follow again unless you block it.")
                       }
+                      data-confirm-action={gettext("Remove follower")}
+                      data-confirm-danger
                       class="btn btn-ghost btn-sm text-error"
                     >
                       {gettext("Remove")}

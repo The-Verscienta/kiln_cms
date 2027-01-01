@@ -20,6 +20,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
 
   alias KilnCMS.CMS.FieldConstraints
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMS.CMS.FieldTypes.BusinessHours
   alias KilnCMS.CMS.FieldWidgets
   alias KilnCMSWeb.ContentEditor.Conditional
   alias KilnCMSWeb.ContentEditor.GroupRows
@@ -504,6 +505,11 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   attr :placeholder, :string, default: nil
   # How a slider in a row or an item names its cell (`group_cell_input/1`).
   attr :slider_target, :map, default: nil
+
+  # Set on a cell in a row or an item, whose `definition` is named after its
+  # place on the page: the sub-field's own definition, which a field type's
+  # callbacks are handed, and the address its client hook names it by.
+  attr :cell, :map, default: nil
 
   # A gallery media field (`multiple: true`): the picked images as an ordered
   # strip of thumbnails, each carried by a hidden `name[]` input so the order on
@@ -1226,6 +1232,160 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     """
   end
 
+  # Business hours: a row per day, with the day and what its times amount to
+  # ("Closed", "Closes the next day") before them, rather than a grid of
+  # time inputs. Monday's times can be copied, and a day cleared, in one step.
+  # The first break has its inputs from the start; a second and a third are
+  # added to the day that needs them.
+  # The columns follow the width the field has, which a row of a group and the
+  # record's own panel do not share.
+  def custom_field_input(%{definition: %{field_type: :business_hours}} = assigns) do
+    parts = Map.new(field_type_parts(assigns, assigns.value), &{&1.key, &1})
+
+    assigns =
+      assigns
+      |> assign(:parts, parts)
+      |> assign(:summary, BusinessHours.Summary.line(assigns.value))
+      |> assign(
+        :days,
+        for(
+          day <- BusinessHours.days(),
+          do: hours_day(day, assigns.value, parts, assigns.name, assigns.definition)
+        )
+      )
+      |> assign(
+        :target,
+        assigns[:slider_target] || %{"phx-value-field" => assigns.definition.name}
+      )
+
+    ~H"""
+    <fieldset
+      id={cf_id(@definition)}
+      aria-required={@definition.required && "true"}
+      aria-describedby={@errors != [] && cf_errors_id(@definition)}
+      class={["@container min-w-0", @cell && "sm:col-span-2"]}
+    >
+      <legend class="mb-1 block text-sm font-medium">{@definition.label}</legend>
+      <p
+        :if={@summary}
+        id={"#{cf_id(@definition)}-summary"}
+        class="mb-1.5 text-sm text-base-content/70"
+      >
+        {@summary}
+      </p>
+      <div class="divide-y divide-base-content/10 rounded-lg border border-base-content/10">
+        <div
+          :for={day <- @days}
+          id={"#{cf_id(@definition)}-#{day.key}"}
+          role="group"
+          aria-labelledby={"#{cf_id(@definition)}-#{day.key}-name"}
+          class="p-2.5"
+        >
+          <div class="mb-1 flex min-h-7 items-center gap-2">
+            <span id={"#{cf_id(@definition)}-#{day.key}-name"} class="text-sm font-medium">
+              {day.name}
+            </span>
+            <span class={[
+              "ml-auto text-xs",
+              if(day.state in [:overnight, :incomplete],
+                do: "font-medium text-base-content",
+                else: "text-base-content/70"
+              )
+            ]}>
+              {hours_state(day.state)}
+            </span>
+            <button
+              :if={day.state != :closed}
+              type="button"
+              id={"#{cf_id(@definition)}-#{day.key}-clear"}
+              phx-click="hours_clear"
+              phx-value-day={day.key}
+              {@target}
+              aria-label={gettext("Clear the times of %{day}", day: day.name)}
+              title={gettext("Clear")}
+              class="-my-1.5 -mr-1 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+            >
+              <.icon name="hero-x-mark" class="size-4" />
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
+            <div :for={{part, column} <- day.times}>
+              <label
+                for={cf_part_id(@definition, part)}
+                class="mb-0.5 block text-xs text-base-content/70"
+              >
+                {column}
+              </label>
+              <input
+                id={cf_part_id(@definition, part)}
+                type="time"
+                name={"#{@name}[#{part.key}]"}
+                value={composite_part_value(@value, part.key)}
+                aria-label={part.label}
+                aria-invalid={@errors != [] && "true"}
+                class="field-input px-2!"
+              />
+            </div>
+          </div>
+          <.hours_breaks
+            id={"#{cf_id(@definition)}-#{day.key}"}
+            name={day.name}
+            breaks={day.breaks}
+            next={day.next_break}
+            target={Map.put(@target, "phx-value-day", day.key)}
+            errors={@errors}
+          />
+        </div>
+      </div>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button
+          :for={{to, text} <- hours_copies()}
+          type="button"
+          id={"#{cf_id(@definition)}-copy-#{to}"}
+          phx-click="hours_copy"
+          phx-value-to={to}
+          {@target}
+          disabled={hd(@days).state == :closed}
+          class="btn btn-sm btn-default"
+        >
+          {text}
+        </button>
+      </div>
+      <.hours_special
+        definition={@definition}
+        name={@name}
+        entries={BusinessHours.special(@value)}
+        errors={@errors}
+        target={@target}
+      />
+      <div class="mt-2 space-y-2">
+        <%!-- Hours that came with a time zone keep it through a save. --%>
+        <.hours_special_input
+          :if={is_map(@value) and is_map_key(@value, "time_zone")}
+          id={"#{cf_id(@definition)}-time-zone"}
+          type="text"
+          name={"#{@name}[time_zone]"}
+          label={gettext("Time zone")}
+          value={composite_part_value(@value, "time_zone")}
+          errors={@errors}
+        />
+        <.composite_part
+          :for={key <- ["by_appointment", "note"]}
+          definition={@definition}
+          part={@parts[key]}
+          name={@name}
+          value={@value}
+          errors={@errors}
+        />
+      </div>
+      <p :if={@definition.help_text} class="mt-1 text-xs text-base-content/70">
+        {@definition.help_text}
+      </p>
+      <.custom_field_errors_list definition={@definition} errors={@errors} />
+    </fieldset>
+    """
+  end
+
   # Everything else is registry-driven. A composite field type
   # (`Kiln.FieldType` declaring `input_parts/1`, e.g. `:geolocation`) renders a
   # labelled input per part; anything else renders a single `<input>`.
@@ -1244,8 +1404,324 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     "rounded p-1 text-base-content/70 transition hover:bg-error/10 hover:text-error"
   end
 
+  # A day's second and third break, each with its inputs and a way to take it
+  # out, and the button that adds one. Shared by a weekday and a special date.
+  attr :id, :string, required: true
+  attr :name, :string, required: true, doc: "what the day is called"
+  attr :breaks, :list, required: true
+  attr :next, :integer, required: true, doc: "the number the next break gets, or nil"
+  attr :target, :map, required: true
+  attr :errors, :list, required: true
+
+  defp hours_breaks(assigns) do
+    ~H"""
+    <div
+      :for={break <- @breaks}
+      id={"#{@id}-break-#{break.number}"}
+      class="mt-2 grid grid-cols-2 gap-2 @lg:grid-cols-4"
+    >
+      <div class="col-span-2 flex items-center gap-2 @lg:self-end @lg:pb-1.5">
+        <span class="text-xs text-base-content/70">
+          {gettext("Break %{number}", number: break.number)}
+        </span>
+        <button
+          type="button"
+          id={"#{@id}-break-#{break.number}-remove"}
+          phx-click="hours_break_remove"
+          phx-value-break={break.number}
+          {@target}
+          aria-label={gettext("Remove break %{number} of %{day}", number: break.number, day: @name)}
+          title={gettext("Remove")}
+          class="-my-1.5 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+        >
+          <.icon name="hero-x-mark" class="size-4" />
+        </button>
+      </div>
+      <div :for={input <- break.inputs}>
+        <label for={input.id} class="mb-0.5 block text-xs text-base-content/70">
+          {input.column}
+        </label>
+        <input
+          id={input.id}
+          type="time"
+          name={input.name}
+          value={input.value}
+          aria-label={input.label}
+          aria-invalid={@errors != [] && "true"}
+          class="field-input px-2!"
+        />
+      </div>
+    </div>
+    <button
+      :if={@next}
+      type="button"
+      id={"#{@id}-break-add"}
+      phx-click="hours_break_add"
+      phx-value-break={@next}
+      {@target}
+      aria-label={gettext("Add a break: %{day}", day: @name)}
+      class="btn btn-sm btn-ghost mt-2"
+    >
+      <.icon name="hero-plus" class="size-4" /> {gettext("Add a break")}
+    </button>
+    """
+  end
+
+  # The dates with hours of their own, under the week. An entry's inputs are
+  # named by its place in the list, `…[special][0][date]`, and its times are not
+  # drawn while it is closed all day (`CompositeParams` takes them off).
+  attr :definition, :map, required: true
+  attr :name, :string, required: true
+  attr :entries, :list, required: true
+  attr :errors, :list, required: true
+  attr :target, :map, required: true
+
+  defp hours_special(assigns) do
+    assigns =
+      assigns
+      |> assign(:id, "#{cf_id(assigns.definition)}-special")
+      |> assign(:full?, length(assigns.entries) >= BusinessHours.special_max())
+
+    ~H"""
+    <div id={@id} role="group" aria-labelledby={"#{@id}-title"} class="mt-4">
+      <p id={"#{@id}-title"} class="text-sm font-medium">{gettext("Special dates")}</p>
+      <p class="mb-1 text-xs text-base-content/70">
+        {gettext("Days with other hours, such as a public holiday. They replace the weekday's hours.")}
+      </p>
+      <div
+        :if={@entries != []}
+        class="divide-y divide-base-content/10 rounded-lg border border-base-content/10"
+      >
+        <div
+          :for={{entry, index} <- Enum.with_index(@entries)}
+          id={"#{@id}-#{index}"}
+          role="group"
+          aria-labelledby={"#{@id}-#{index}-name"}
+          class="space-y-2 p-2.5"
+        >
+          <div class="flex min-h-7 items-center gap-2">
+            <span id={"#{@id}-#{index}-name"} class="text-sm font-medium">
+              {gettext("Special date %{position}", position: index + 1)}
+            </span>
+            <span class="ml-auto text-xs text-base-content/70">
+              {hours_state(BusinessHours.special_state(entry))}
+            </span>
+            <button
+              type="button"
+              id={"#{@id}-#{index}-remove"}
+              phx-click="hours_special_remove"
+              phx-value-entry={index}
+              {@target}
+              aria-label={gettext("Remove special date %{position}", position: index + 1)}
+              title={gettext("Remove")}
+              class="-my-1.5 -mr-1 rounded p-1.5 text-base-content/70 transition-colors hover:bg-base-200 hover:text-error"
+            >
+              <.icon name="hero-trash" class="size-4" />
+            </button>
+          </div>
+          <div class="grid grid-cols-1 items-end gap-2 @sm:grid-cols-2">
+            <.hours_special_input
+              id={"#{@id}-#{index}-date"}
+              type="date"
+              name={"#{@name}[special][#{index}][date]"}
+              label={gettext("Date")}
+              value={composite_part_value(entry, "date")}
+              errors={@errors}
+            />
+            <%!-- Only a range has it. Not drawn, a save would make it one day. --%>
+            <.hours_special_input
+              :if={is_map_key(entry, "through")}
+              id={"#{@id}-#{index}-through"}
+              type="date"
+              name={"#{@name}[special][#{index}][through]"}
+              label={gettext("Last day")}
+              value={composite_part_value(entry, "through")}
+              errors={@errors}
+            />
+            <label class="flex min-h-9 items-center gap-2 text-xs text-base-content/70">
+              <input
+                id={"#{@id}-#{index}-closed"}
+                type="checkbox"
+                name={"#{@name}[special][#{index}][closed]"}
+                value="true"
+                checked={composite_part_checked?(entry, "closed")}
+                class="size-4 rounded border border-base-content/30 accent-primary"
+              />
+              {gettext("Closed all day")}
+            </label>
+          </div>
+          <div :if={not composite_part_checked?(entry, "closed")}>
+            <div class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
+              <.hours_special_input
+                :for={{part, column} <- hours_columns()}
+                id={"#{@id}-#{index}-#{part}"}
+                type="time"
+                name={"#{@name}[special][#{index}][#{part}]"}
+                label={column}
+                value={composite_part_value(entry, part)}
+                errors={@errors}
+              />
+            </div>
+            <.hours_breaks
+              id={"#{@id}-#{index}"}
+              name={gettext("Special date %{position}", position: index + 1)}
+              breaks={special_breaks(entry, "#{@id}-#{index}", "#{@name}[special][#{index}]")}
+              next={next_break(entry, nil)}
+              target={Map.put(@target, "phx-value-entry", index)}
+              errors={@errors}
+            />
+          </div>
+          <.hours_special_input
+            id={"#{@id}-#{index}-note"}
+            type="text"
+            name={"#{@name}[special][#{index}][note]"}
+            label={gettext("Note")}
+            value={composite_part_value(entry, "note")}
+            errors={@errors}
+            maxlength={BusinessHours.note_max()}
+          />
+        </div>
+      </div>
+      <button
+        type="button"
+        id={"#{@id}-add"}
+        phx-click="hours_special_add"
+        phx-value-entry={length(@entries)}
+        {@target}
+        disabled={@full?}
+        class="btn btn-sm btn-default mt-2"
+      >
+        <.icon name="hero-plus" class="size-4" /> {gettext("Add a date")}
+      </button>
+      <p :if={@full?} class="mt-1 text-xs text-base-content/70">
+        {gettext("That's the most this field holds: %{max} dates.", max: BusinessHours.special_max())}
+      </p>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :type, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, required: true
+  attr :errors, :list, required: true
+  attr :maxlength, :integer, default: nil
+
+  defp hours_special_input(assigns) do
+    ~H"""
+    <div>
+      <label for={@id} class="mb-0.5 block text-xs text-base-content/70">{@label}</label>
+      <input
+        id={@id}
+        type={@type}
+        name={@name}
+        value={@value}
+        maxlength={@maxlength}
+        aria-invalid={@errors != [] && "true"}
+        class="field-input px-2!"
+      />
+    </div>
+    """
+  end
+
+  defp hours_day(day, value, parts, input_name, definition) do
+    [1 | further] = BusinessHours.break_numbers(value, day)
+
+    %{
+      key: day,
+      name: BusinessHours.day_name(day),
+      state: BusinessHours.day_state(value, day),
+      times: for({part, column} <- hours_columns(), do: {parts["#{day}_#{part}"], column}),
+      breaks:
+        for number <- further do
+          %{
+            number: number,
+            inputs:
+              for {suffix, column} <- break_columns(number) do
+                part = Map.fetch!(parts, "#{day}_#{suffix}")
+
+                %{
+                  id: cf_part_id(definition, part),
+                  name: "#{input_name}[#{part.key}]",
+                  value: composite_part_value(value, part.key),
+                  label: part.label,
+                  column: column
+                }
+              end
+          }
+        end,
+      next_break: next_break(value, day)
+    }
+  end
+
+  defp special_breaks(entry, id, input_name) do
+    [1 | further] = BusinessHours.break_numbers(entry, nil)
+
+    for number <- further do
+      %{
+        number: number,
+        inputs:
+          for {part, column} <- break_columns(number) do
+            %{
+              id: "#{id}-#{part}",
+              name: "#{input_name}[#{part}]",
+              value: composite_part_value(entry, part),
+              label: break_label(part, number),
+              column: column
+            }
+          end
+      }
+    end
+  end
+
+  # A closed day has no break to add to; a day has three at most.
+  defp next_break(value, day) do
+    count = length(BusinessHours.break_numbers(value, day))
+    if BusinessHours.day_state(value, day) != :closed and count < 3, do: count + 1
+  end
+
+  defp hours_columns do
+    [
+      {"opens", gettext("Opens")},
+      {"closes", gettext("Closes")},
+      {"break_from", gettext("Break starts")},
+      {"break_to", gettext("Break ends")}
+    ]
+  end
+
+  # Their columns say "Break starts" as the first break's do.
+  defp break_label(part, number) do
+    if String.ends_with?(part, "_from"),
+      do: gettext("Break %{number} starts", number: number),
+      else: gettext("Break %{number} ends", number: number)
+  end
+
+  defp break_columns(number) do
+    [
+      {"break_#{number}_from", gettext("Break starts")},
+      {"break_#{number}_to", gettext("Break ends")}
+    ]
+  end
+
+  # A context of their own: elsewhere "Open" is a verb and "Closed" a list of
+  # things, which other languages word differently.
+  defp hours_state(:blank), do: nil
+  defp hours_state(:closed), do: pgettext("business hours", "Closed")
+  defp hours_state(:open), do: pgettext("business hours", "Open")
+  defp hours_state(:overnight), do: gettext("Closes the next day")
+  defp hours_state(:all_day), do: gettext("Open all day")
+  defp hours_state(:incomplete), do: gettext("Check the times")
+
+  defp hours_copies do
+    [
+      {"weekdays", gettext("Copy Monday to Tuesday–Friday")},
+      {"week", gettext("Copy Monday to every day")}
+    ]
+  end
+
   defp default_custom_field_input(assigns) do
-    case field_type_hook(assigns.definition) do
+    case field_type_hook(assigns) do
       nil ->
         bare_custom_field_input(assigns)
 
@@ -1256,8 +1732,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
         <div
           id={cf_hook_id(@definition)}
           phx-hook={@hook.hook}
-          data-field={@definition.name}
+          data-field={(@cell && @cell.address) || @definition.name}
           data-config={@hook.config}
+          class={@cell && composite_cell?(@cell.definition) && "sm:col-span-2"}
         >
           {bare_custom_field_input(assigns)}
         </div>
@@ -1984,23 +2461,26 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   end
 
   def group_cell_input(assigns) do
-    definition = %{
+    sub = %{
       assigns.sub
-      | name: cell_key(assigns),
-        required: false,
+      | required: false,
         # Said once, on the first row, rather than on every one.
         help_text: if(assigns.index in [nil, 0], do: assigns.sub.help_text)
     }
 
+    definition = %{sub | name: cell_key(assigns)}
+
     assigns =
       assigns
-      |> assign(:cell, definition)
+      |> assign(:definition, definition)
+      |> assign(:cell, %{definition: sub, address: cell_address(assigns)})
       |> assign(:target, slider_target(assigns))
       |> assign(:value, StringParams.input_value(definition, assigns.value))
 
     ~H"""
     <.custom_field_input
-      definition={@cell}
+      definition={@definition}
+      cell={@cell}
       name={@name}
       value={@value}
       errors={@errors}
@@ -2008,6 +2488,25 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     />
     """
   end
+
+  @doc """
+  Whether a sub-field's input is several inputs, which get a row or an item's
+  whole width.
+  """
+  @spec composite_cell?(map()) :: boolean()
+  def composite_cell?(sub), do: field_type_parts(%{definition: sub}, nil) != []
+
+  # What a cell's client hook names it by (`ContentEditor.FieldEvents`).
+  defp cell_address(%{at: at, sub: sub}) when is_binary(at), do: "#{at}/#{sub.name}"
+  defp cell_address(%{group: group, index: nil, sub: sub}), do: "#{group.name}/#{sub.name}"
+
+  defp cell_address(%{group: group, index: index, sub: sub}),
+    do: "#{group.name}/#{index}/#{sub.name}"
+
+  # The definition a field type's callbacks are handed: a cell's own, not the
+  # one renamed after its place on the page.
+  defp type_definition(%{cell: %{definition: definition}}), do: definition
+  defp type_definition(%{definition: definition}), do: definition
 
   # How a cell's "Set a value" and "Clear" name it to the editor
   # (`ContentEditorLive`, `number_field_set`): never by its input's name, which
@@ -2043,7 +2542,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
     do: ngettext("%{count} row", "%{count} rows", length(rows))
 
   defp bare_custom_field_input(assigns) do
-    case field_type_parts(assigns.definition, assigns[:value]) do
+    case field_type_parts(assigns, assigns[:value]) do
       [] -> scalar_custom_field_input(assigns)
       parts -> composite_custom_field_input(assign(assigns, :parts, parts))
     end
@@ -2054,7 +2553,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # may not be loaded yet). A raise or a malformed return renders the field
   # without its hook rather than taking the editor down: the plain inputs still
   # edit the value, only the convenience is lost.
-  defp field_type_hook(definition) do
+  defp field_type_hook(assigns) do
+    definition = type_definition(assigns)
+
     with module when not is_nil(module) <- KilnCMS.CMS.FieldTypes.get(definition.field_type),
          true <- Code.ensure_loaded?(module),
          true <- function_exported?(module, :input_hook, 1) do
@@ -2079,7 +2580,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   rescue
     exception ->
       Logger.warning(
-        "input_hook/1 for field #{inspect(definition.name)} raised: " <>
+        "input_hook/1 for field #{inspect(assigns.definition.name)} raised: " <>
           KilnCMS.FetchError.message(exception)
       )
 
@@ -2101,7 +2602,9 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # A type that also exports `input_parts/2` (a built-in extension, not part of
   # the plugin contract: `:address` follows its country) is handed the value
   # in the form, so its parts can change as the editor edits it.
-  defp field_type_parts(definition, value) do
+  defp field_type_parts(assigns, value) do
+    definition = type_definition(assigns)
+
     with module when not is_nil(module) <- KilnCMS.CMS.FieldTypes.get(definition.field_type),
          true <- Code.ensure_loaded?(module),
          true <- function_exported?(module, :input_parts, 1) do
@@ -2119,7 +2622,10 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # controls and only the legend names them all.
   defp composite_custom_field_input(assigns) do
     ~H"""
-    <fieldset aria-required={@definition.required && "true"}>
+    <fieldset
+      aria-required={@definition.required && "true"}
+      class={assigns[:cell] && "sm:col-span-2"}
+    >
       <legend class="mb-1 block text-sm font-medium">{@definition.label}</legend>
       <div class="grid grid-cols-2 gap-2">
         <div :for={part <- @parts}>
@@ -2262,7 +2768,7 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # registry; core types map below. A core number may draw as a range slider
   # (#2432, `FieldWidgets`) and carries its `prefix`/`suffix` beside the input.
   defp scalar_custom_field_input(assigns) do
-    {input_type, extra} = input_kind(assigns.definition)
+    {input_type, extra} = input_kind(type_definition(assigns))
     assigns = assigns |> assign(:input_type, input_type) |> assign(:extra, extra)
 
     case slider_state(assigns.definition, assigns.value) do
@@ -2617,7 +3123,15 @@ defmodule KilnCMSWeb.ContentEditor.InspectorComponents do
   # One part of a composite value: the stored/mid-edit map's entry for that key.
   # The value may still be the raw param map during a validate round-trip, so
   # accept string keys only (jsonb and form params both give strings).
-  defp composite_part_value(value, key) when is_map(value), do: Map.get(value, key)
+  # A part that is itself a map or a list (stored outside a save, or a forged
+  # post) draws as empty: no input can show it.
+  defp composite_part_value(value, key) when is_map(value) do
+    case Map.get(value, key) do
+      part when is_map(part) or is_list(part) -> nil
+      part -> part
+    end
+  end
+
   defp composite_part_value(_value, _key), do: nil
 
   # The current selection for a pick-list field: the stored snapshot's id, or

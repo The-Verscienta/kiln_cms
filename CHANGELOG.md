@@ -61,7 +61,43 @@ Long form: [docs/changelog/unreleased.md](docs/changelog/unreleased.md) —
 the Unreleased entries as they were written when each change merged.
 Every summary line below that was shortened links to its own entry there.
 
+### Upgrade notes
+
+- **After adding a business hours field to a repeating group or a flexible field, do not edit those records on v1.19 or earlier: the save drops the hours.**
+  `business_hours` is also a reserved field type name now; an overlay type of that name must be renamed.
+  ([long form](docs/changelog/unreleased.md#business-hours-rollback))
+
+- **Before you roll back past this release, run `KilnCMS.Webhooks.UrlBackfill.revert()` on a new node, or webhooks stop and are switched off. During a rolling deploy, don't add a webhook or change its URL.**
+  Backups and dumps from before the upgrade still hold full webhook URLs: if one may have been read, regenerate the URL at the provider and save it on the endpoint. Two migrations.
+  ([#2794](https://github.com/The-Verscienta/kiln_cms/issues/2794) · [long form](docs/changelog/unreleased.md#webhook-urls-encrypted-upgrade))
+- **Before the first node of this release starts, check that no mail job queued by a release before 1.11 is still waiting. Check again before you roll back.**
+  This release cancels such a job; an older node still sends it, even to someone erased since. From 1.10 or earlier, step through 1.12.0 to 1.15.1 first and let the `mail` and `default` queues drain there.
+  ([#3045](https://github.com/The-Verscienta/kiln_cms/issues/3045) · [long form](docs/changelog/unreleased.md#legacy-account-mail-args-removed-upgrade))
+- **If you generate an API client from the OpenAPI file, regenerate it: a release item's `prior_state` is now an enum, not a string.**
+  ([#4083](https://github.com/The-Verscienta/kiln_cms/issues/4083) · [long form](docs/changelog/unreleased.md#release-item-prior-state-upgrade))
+
+### Breaking
+
+- **Overlay code must read a webhook endpoint's URL with `KilnCMS.CMS.WebhookEndpoint.url/1`, and can't filter or sort endpoints by `url` any more.**
+  ([#2794](https://github.com/The-Verscienta/kiln_cms/issues/2794) · [long form](docs/changelog/unreleased.md#webhook-url-reader))
+
 ### Added
+
+- **A Business hours field type: a row per day, breaks, special dates, a note and "by appointment only".**
+  ([long form](docs/changelog/unreleased.md#business-hours))
+- **Public business hours appear in the page's JSON-LD as schema.org opening hours.**
+  ([long form](docs/changelog/unreleased.md#business-hours-json-ld))
+- **Repeating groups and flexible items take addresses, business hours, links and plugin field types.**
+  Each of a clinic's locations can have its own address and hours. A removed plugin's values stay in their rows.
+  ([long form](docs/changelog/unreleased.md#composite-sub-fields))
+
+- **The content list has an Unpublished changes view: published content edited since and not yet republished.**
+  Also a checkbox under **More filters**, to combine with the others.
+  ([long form](docs/changelog/unreleased.md#unpublished-changes-filter))
+
+- **Kiln warns at boot when the mailer's TLS options can't work together: TLS 1.2 only, next to an option that needs TLS 1.3.**
+  Every email sent with STARTTLS then fails with `tls_failed`.
+  ([#4074](https://github.com/The-Verscienta/kiln_cms/issues/4074) · [long form](docs/changelog/unreleased.md#mailer-tls-options-warning))
 
 - **`OIDC_MFA_MAX_AGE` lets a second step at the operator's single sign-on provider stand in for Kiln's own code. Off unless set.**
   Whole seconds, 1 to 86400; Kiln skips its code only when the verified ID token has `mfa` in `amr` and a recent `auth_time`. A restart turns it on or off.
@@ -74,16 +110,45 @@ Every summary line below that was shortened links to its own entry there.
   ([long form](docs/changelog/unreleased.md#touch-targets))
 - **Buttons, tabs, menu items and sidebar links show when they are pressed.**
   ([long form](docs/changelog/unreleased.md#pressed-states))
+- **Confirmations ask in Kiln's own dialog instead of the browser's box, and the button names the action.**
+  Destructive ones are red and start on Cancel. A browser test of your own that accepts a native dialog in the console has to click the button instead. In a plugin, add `data-confirm-action` beside `data-confirm`, or the button says "Continue".
+  ([long form](docs/changelog/unreleased.md#confirm-dialog))
 - **The system's Increase Contrast setting now strengthens secondary text, accents and borders.**
   ([long form](docs/changelog/unreleased.md#increase-contrast))
 
+- **Account mail, invitations and newsletter confirmations queued by a release before 1.11 are canceled instead of sent.**
+  They are listed as "not sent" on `/editor/mail` and, for a site's mail, `/editor/site-mail`. An overlay that inserts `KilnCMS.Mail.DeliveryWorker` jobs itself must use `KilnCMS.Mail.enqueue!/2`.
+  ([#3045](https://github.com/The-Verscienta/kiln_cms/issues/3045) · [long form](docs/changelog/unreleased.md#legacy-account-mail-args-removed))
+- **The API reference lists the values of a release item's `prior_state`.**
+  ([#4083](https://github.com/The-Verscienta/kiln_cms/issues/4083) · [long form](docs/changelog/unreleased.md#release-item-prior-state-values))
+
 ### Fixed
 
+- **An address or another field of several inputs is no longer refused because some of its inputs were not touched.**
+  ([long form](docs/changelog/unreleased.md#unused-part-markers))
 - **Secondary text across the console was too faint in the light theme.**
   It now reaches at least 4.5:1, WCAG AA; much of it was 4.1:1 and some 1.9:1.
   ([long form](docs/changelog/unreleased.md#console-muted-text))
 
+- **When the admin allowlist refuses a console page's live connection, the page now says why and keeps unsaved text.**
+  Before, it reloaded once and ended on "Access denied". Usual cause: a network with IPv4 and IPv6 of which only one is listed.
+  ([#4093](https://github.com/The-Verscienta/kiln_cms/issues/4093) · [long form](docs/changelog/unreleased.md#refused-live-connection))
+- **`mix kiln.crypto.check` no longer reports a site edge that leaves out TLS 1.3's optional middlebox message as refusing post-quantum key exchange.**
+  When that message is what stops the Postgres connection, the check says so and how to fix it.
+  ([#4075](https://github.com/The-Verscienta/kiln_cms/issues/4075) · [long form](docs/changelog/unreleased.md#crypto-check-middlebox))
+- **Rolling back a content release refuses, and says why, when an item's earlier state is one this version of Kiln doesn't know.**
+  The release page now shows why a rollback failed, and at which document.
+  ([#4083](https://github.com/The-Verscienta/kiln_cms/issues/4083) · [long form](docs/changelog/unreleased.md#release-rollback-unknown-state))
+- **Content exports say how many records they left out because this version doesn't know their state.**
+  ([#4084](https://github.com/The-Verscienta/kiln_cms/issues/4084) · [long form](docs/changelog/unreleased.md#export-unknown-state))
+- **The console shows an invitation's unknown tier, or an unknown membership status, as stored.**
+  ([#4084](https://github.com/The-Verscienta/kiln_cms/issues/4084) · [long form](docs/changelog/unreleased.md#unknown-tier-and-status))
+
 ### Security
+
+- **Webhook URLs are encrypted in the database, and the delivery log keeps only the masked form.**
+  For Slack, Teams, Discord and Zapier the URL is the credential. The staging scrub now replaces every webhook URL and signing secret.
+  ([#2794](https://github.com/The-Verscienta/kiln_cms/issues/2794) · [long form](docs/changelog/unreleased.md#webhook-urls-encrypted))
 
 - **With `OIDC_MFA_MAX_AGE` set, the provider's second step never counts for the actions that want one in the last 15 minutes, and a session it signed in proves its email before it adds a factor.**
   Every refusal stays, and a site's own provider never gets it. Off, nothing changes.

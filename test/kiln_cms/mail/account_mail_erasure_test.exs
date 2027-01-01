@@ -5,16 +5,18 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
   A `KilnCMS.Mail.DeliveryWorker` job can wait hours for a retry. Account
   mail now names its account (`"user_id"`), and the worker sends it only
   while that account still holds the address the job was queued to. Erasure
-  withholds the account's jobs not yet finished (`Mail.withhold_pending/2`),
-  in every state but the finished ones, and those queued by the release
-  before (no `"user_id"` key) by address.
+  withholds the account's jobs not yet finished (`Mail.withhold_pending/1`),
+  in every state but the finished ones. A job queued by a release before 1.11
+  (no `"user_id"` key) names no account, so it is never sent: the worker
+  cancels it (#3045).
 
   Jobs are queued the real way (the senders, `Mail.enqueue!/2`) and run by a
   drain; the legacy, executing and finished rows are written as an earlier
-  release, or a running attempt, leaves them. The "previous release" block
-  runs the rows through v1.10.1's `DeliveryWorker.perform/1`, which is
+  release, or a running attempt, leaves them. The "v1.10.1" block runs the
+  rows through that release's `DeliveryWorker.perform/1`, which is
   `Mail.open_args/1` (unchanged since) and its cancel: `old_release_perform/1`
-  below is that function.
+  below is that function. Releases from 1.11 reach the same two calls for a
+  row with no address, after asking the suppression lists.
   """
   use KilnCMS.DataCase, async: true
   use Oban.Testing, repo: KilnCMS.Repo
@@ -99,17 +101,28 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
     List.last(jobs_to(to_address))
   end
 
-  # A row as the release before #3035 queued it: no `"user_id"` key.
-  defp legacy!(to_address, state \\ "available") do
-    :ok = Mail.enqueue!(mail(to_address))
+  # A row as a release before 1.11 queued it: no `"user_id"` key.
+  defp legacy!(to_address, opts \\ []) do
+    :ok = Mail.enqueue!(mail(to_address), Keyword.take(opts, [:org_id]))
     job = List.last(jobs_to(to_address))
-    args = Map.delete(job.args, "user_id")
+    change = Keyword.get(opts, :change, & &1)
 
     Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
-      set: [args: args, state: state]
+      set: [
+        args: job.args |> Map.delete("user_id") |> change.(),
+        state: Keyword.get(opts, :state, "available")
+      ]
     )
 
     row(job.id)
+  end
+
+  defp cancelled_unsent?(job) do
+    row = row(job.id)
+
+    row.state == "cancelled" and row.args["unsent"] == true and
+      not Map.has_key?(row.args, "to") and message_gone?(row.args) and
+      List.last(row.errors)["error"] =~ "queued by a release before 1.11"
   end
 
   defp withheld?(job) do
@@ -455,47 +468,11 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       refute Jason.encode!(row(job.id).args) =~ to_string(person.email)
     end
 
-    test "a job queued by the release before, to the address, is withheld in any state" do
-      person = user()
-      old_address = address(person)
-
-      jobs =
-        for state <- ~w(available retryable executing) do
-          legacy!(old_address, state)
-        end
-
-      upper = legacy!(String.upcase(old_address))
-      erase!(person)
-
-      for job <- [upper | jobs], do: assert(withheld?(job))
-
-      for job <- [upper | jobs], do: set_state(job, "available")
-      drain()
-      assert sent_to(emails(), old_address) == []
-    end
-
-    test "an executing legacy job retried after the sweep sends nothing, on either release" do
-      person = user()
-      old_address = address(person)
-      job = legacy!(old_address, "executing")
-
-      erase!(person)
-      args = row(job.id).args
-
-      # This release: the withheld clause.
-      assert :ok = perform_job(DeliveryWorker, args)
-      # The release before: no message to open, so it cancels.
-      assert {:cancel, reason} = old_release_perform(args)
-      assert reason =~ "message no longer available"
-      assert emails() == []
-    end
-
     test "other people's jobs and mail to an address with no account are untouched" do
       person = user()
       bystander = user()
       erased_address = address(person)
 
-      bystanders_legacy = legacy!(address(bystander))
       bystanders = queue_for!(bystander)
       # A null `user_id`: an invitation to the address, say.
       :ok = Mail.enqueue!(mail(erased_address, "Invitation"))
@@ -503,7 +480,7 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
 
       erase!(person)
 
-      for job <- [bystanders_legacy, bystanders, address_mail] do
+      for job <- [bystanders, address_mail] do
         refute Map.has_key?(row(job.id).args, "withheld")
         assert is_binary(row(job.id).args["sealed"])
       end
@@ -511,7 +488,7 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
       drain()
       sent = emails()
       assert [_invitation] = sent_to(sent, erased_address)
-      assert [_legacy, _current] = sent_to(sent, address(bystander))
+      assert [_current] = sent_to(sent, address(bystander))
     end
 
     test "finished jobs for the account lose the address, matched by account" do
@@ -564,7 +541,159 @@ defmodule KilnCMS.Mail.AccountMailErasureTest do
     end
   end
 
-  describe "the release before, running this release's rows" do
+  describe "a job queued by a release before 1.11 (no `user_id` key, #3045)" do
+    test "is cancelled unsent, drops its address and message, and is listed" do
+      address = "legacy-#{unique()}@example.com"
+      job = legacy!(address)
+      drain()
+
+      assert emails() == []
+      assert cancelled_unsent?(job)
+      refute Jason.encode!(row(job.id).args) =~ address
+
+      assert [%{unsent: true, state: "cancelled", domain: "unknown", reason: reason}] =
+               Mail.recent_delivery_failures()
+
+      # The whole reason survives the panel's length limit.
+      assert reason =~ "queued by a release before 1.11"
+      assert reason =~ "ask for the link or invitation again"
+    end
+
+    test "sent for a site, it is listed on that site's panel" do
+      site = org("account-mail-legacy")
+      job = legacy!("legacy-#{unique()}@example.com", org_id: site.id)
+      drain()
+
+      assert cancelled_unsent?(job)
+      assert [%{unsent: true}] = Mail.recent_site_delivery_failures(site.id)
+    end
+
+    test "to an address erased since, it is sent nothing" do
+      person = user()
+      old_address = address(person)
+
+      jobs =
+        for state <- ~w(available scheduled retryable executing suspended),
+            do: legacy!(old_address, state: state)
+
+      upper = legacy!(String.upcase(old_address))
+      jobs = [upper | jobs]
+      erase!(person)
+
+      # Erasure does not look for it: the row says nothing of who it was for,
+      # and keeps its address until it runs.
+      for job <- jobs do
+        refute Map.has_key?(row(job.id).args, "withheld")
+        assert Map.has_key?(row(job.id).args, "to")
+        set_state(job, "available")
+      end
+
+      drain()
+
+      assert emails() == []
+      for job <- jobs, do: assert(cancelled_unsent?(job))
+    end
+
+    test "to an account still there, it is not sent either" do
+      person = user()
+      job = legacy!(address(person))
+      drain()
+
+      assert emails() == []
+      assert cancelled_unsent?(job)
+    end
+
+    test "to a suppressed address, it is cancelled rather than skipped" do
+      address = "legacy-#{unique()}@example.com"
+      job = legacy!(address)
+      {:ok, _row} = Mail.suppress_recipient(%{email: address}, actor: Mail.system())
+      drain()
+
+      assert cancelled_unsent?(job)
+    end
+
+    test "with its message in the clear, as before 1.0, it is cancelled too" do
+      for body <- ~w(html_body text_body) do
+        job =
+          legacy!("legacy-#{unique()}@example.com",
+            change: fn args ->
+              args |> Map.delete("sealed") |> Map.merge(%{"subject" => "Reset", body => "token"})
+            end
+          )
+
+        drain()
+        assert cancelled_unsent?(job)
+      end
+
+      assert emails() == []
+    end
+
+    test "a `user_id` that is neither an id nor null is not sent" do
+      job = legacy!("legacy-#{unique()}@example.com", change: &Map.put(&1, "user_id", 123))
+      drain()
+
+      assert emails() == []
+      assert cancelled_unsent?(job)
+    end
+
+    test "run again after its node was lost, it is cancelled again" do
+      job = legacy!("legacy-#{unique()}@example.com")
+      assert {:cancel, reason} = DeliveryWorker.perform(job)
+
+      # The keys are gone and the row is marked, but no outcome was recorded.
+      assert %{state: "available", args: %{"unsent" => true} = args} = row(job.id)
+      refute Map.has_key?(args, "to")
+      assert {:cancel, ^reason} = DeliveryWorker.perform(row(job.id))
+
+      drain()
+      assert cancelled_unsent?(job)
+      assert emails() == []
+    end
+
+    test "with its message already dropped, it is cancelled but not called unsent" do
+      # The release that queued it may have sent it before its node was lost.
+      job = legacy!("legacy-#{unique()}@example.com", change: &Map.delete(&1, "sealed"))
+      drain()
+
+      row = row(job.id)
+      assert row.state == "cancelled"
+      refute Map.has_key?(row.args, "unsent")
+      refute Map.has_key?(row.args, "to")
+      assert List.last(row.errors)["error"] =~ "message no longer available"
+      assert emails() == []
+    end
+
+    test "withheld by an erasure under an earlier release, it completes" do
+      job =
+        legacy!("legacy-#{unique()}@example.com",
+          change: &(&1 |> Map.drop(["to", "sealed"]) |> Map.put("withheld", "erased"))
+        )
+
+      drain()
+
+      assert row(job.id).state == "completed"
+      assert Mail.recent_delivery_failures() == []
+    end
+
+    test "mail with a null `user_id` is still sent" do
+      address = "nobody-#{unique()}@example.com"
+      :ok = Mail.enqueue!(mail(address))
+      drain()
+
+      assert [_mail] = sent_to(emails(), address)
+    end
+  end
+
+  describe "v1.10.1, running this release's rows" do
+    test "a row cancelled unsent has nothing to send" do
+      job = legacy!("legacy-#{unique()}@example.com")
+      assert {:cancel, _reason} = DeliveryWorker.perform(job)
+
+      assert {:cancel, reason} = old_release_perform(row(job.id).args)
+      assert reason =~ "message no longer available"
+      assert emails() == []
+    end
+
     test "a new-shape row opens and is addressed as before" do
       person = user()
       job = queue_for!(person)

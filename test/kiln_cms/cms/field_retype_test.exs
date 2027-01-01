@@ -34,6 +34,7 @@ defmodule KilnCMS.CMS.FieldRetypeTest do
     link: %{"url" => "https://a.example/"},
     range: %{"min" => 1, "max" => 5},
     address: %{"country" => "GB", "locality" => "London"},
+    business_hours: %{"mon_opens" => "09:00", "mon_closes" => "17:00"},
     geolocation: %{"lat" => 51.5, "lng" => -0.1},
     datetime_range: %{
       "start" => "2026-03-01T10:00:00",
@@ -116,6 +117,15 @@ defmodule KilnCMS.CMS.FieldRetypeTest do
            %{"key" => "locality", "value" => "London"}
          ]}
     },
+    business_hours: %{
+      json: :keep,
+      key_value:
+        {:rewrite,
+         [
+           %{"key" => "mon_closes", "value" => "17:00"},
+           %{"key" => "mon_opens", "value" => "09:00"}
+         ]}
+    },
     geolocation: %{json: :keep},
     datetime_range: %{json: :keep},
     recurrence: %{json: :keep}
@@ -136,6 +146,11 @@ defmodule KilnCMS.CMS.FieldRetypeTest do
       },
       attrs
     )
+  end
+
+  test "hours another type held as an object become business hours unchanged" do
+    hours = %{"mon_opens" => "09:00", "mon_closes" => "17:00", "note" => "Ring"}
+    assert convert(hours, :json, :business_hours) == {:keep, 0, 0}
   end
 
   defp list(type, attrs \\ %{}), do: field(type, Map.put(attrs, :multiple, true))

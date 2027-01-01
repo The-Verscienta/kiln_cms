@@ -120,7 +120,7 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       %{group: group, lv: lv}
     end
 
-    test "an admin adds sub-fields; the name follows the label; only plain types", ctx do
+    test "an admin adds sub-fields; the name follows the label; no nesting", ctx do
       ctx.lv |> element("#{panel(ctx.group)}-add") |> render_click()
       form = "#link-field-form-new-#{ctx.group.id}"
       assert has_element?(ctx.lv, form)
@@ -128,7 +128,11 @@ defmodule KilnCMSWeb.GroupFieldsAdminTest do
       assert has_element?(ctx.lv, "#{form} select option[value=float]")
       assert has_element?(ctx.lv, "#{form} select option[value=select]")
 
-      for type <- ~w(group reference media computed geolocation) do
+      for type <- ~w(geolocation address business_hours rating) do
+        assert has_element?(ctx.lv, "#{form} select option[value=#{type}]")
+      end
+
+      for type <- ~w(group reference media computed recurrence) do
         refute has_element?(ctx.lv, "#{form} select option[value=#{type}]")
       end
 

@@ -74,7 +74,9 @@ Full flow, recipe, and the serve step live in
       ([what they check](staging-environments.md#what-up-and-down-check-before-they-create-or-drop)).
 - [ ] Run `./scripts/staging.sh up` (dump → restore → migrate → **scrub**). With
       the default `KILN_BIN=mix`, export the variables a prod boot requires
-      (`SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET`) first, and
+      (`SECRET_KEY_BASE`, `TOKEN_SIGNING_SECRET`) first, with the
+      `SECRET_KEY_BASE` you will give the staging app
+      ([why](staging-environments.md#scrub-with-the-key-staging-will-use)), and
       `DATABASE_SSL=false` for a local Postgres without TLS. The script checks
       the prod config loads before it copies anything, runs Mix with
       `MIX_ENV=prod` when `MIX_ENV` is unset and refuses any other value,
@@ -86,8 +88,9 @@ Full flow, recipe, and the serve step live in
 - [ ] Confirm the scrub summary printed non-zero `users anonymized` and, if you
       set the admin vars, `staging admin: <email>`.
 - [ ] Serve it as a **second** Coolify app from the **same image/repo**, differing
-      only by: `DATABASE_URL` → the clone, a **fresh** `SECRET_KEY_BASE`, a staging
-      hostname, and outbound integrations left **off** (no `MAIL_MODE`; Meilisearch
+      only by: `DATABASE_URL` → the clone, the `SECRET_KEY_BASE`
+      the scrub ran with (never production's), a staging hostname, and outbound
+      integrations left **off** (no `MAIL_MODE`; Meilisearch
       `enabled: false`; `KilnCMS.Storage.Local`). Never give it production's
       `S3_*`, `KILN_PROVENANCE_PRIVATE_KEY` / `KILN_PROVENANCE_KEY_FILE` /
       `KILN_PROVENANCE_ML_DSA_KEY_FILE` (a mounted key signs as production, whatever the scrub removed) or

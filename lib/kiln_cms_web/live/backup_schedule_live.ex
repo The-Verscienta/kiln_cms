@@ -1534,6 +1534,8 @@ defmodule KilnCMSWeb.BackupScheduleLive do
           phx-value-id={@schedule.id}
           data-role="delete"
           data-confirm={delete_confirm(@schedule)}
+          data-confirm-action={gettext("Delete schedule")}
+          data-confirm-danger
           class="btn btn-sm btn-danger"
         >
           {gettext("Delete")}

@@ -10,8 +10,11 @@
 // answers with 1000. The text stays then as well, and each attempt waits longer
 // than the last, until the page has been joined.
 
+// A page held because its connection is refused has its own pace (./live_refusal.js).
+import {pageHeld} from "./leaving.js"
+
 // A second at first, 20 at most, give or take half: not every page at once.
-const wait = failed => Math.min(2 ** failed, 20) * (500 + Math.random() * 1000)
+export const wait = failed => Math.min(2 ** failed, 20) * (500 + Math.random() * 1000)
 
 export function keepUnsavedLine(liveSocket, hasUnsaved) {
   const {socket} = liveSocket
@@ -39,14 +42,14 @@ export function keepUnsavedLine(liveSocket, hasUnsaved) {
     if (liveSocket.main?.channel.state === "joined") closes = 0
   })
   socket.onClose(event => {
-    if (event?.code !== 1000) return
+    if (event?.code !== 1000 || pageHeld()) return
     closed = true
     closes += 1
     if (hasUnsaved()) connectIn(wait(closes - 1))
   })
 
   const typed = () => {
-    if (closed && !timer && hasUnsaved()) connectIn(closes > 1 ? wait(closes - 1) : 0)
+    if (closed && !timer && !pageHeld() && hasUnsaved()) connectIn(closes > 1 ? wait(closes - 1) : 0)
   }
   for (const name of ["input", "change", "kiln:typed"]) window.addEventListener(name, typed)
 }

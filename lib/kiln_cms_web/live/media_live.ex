@@ -1778,6 +1778,7 @@ defmodule KilnCMSWeb.MediaLive do
                 "Reprocess every image in the library? Originals are untouched — this rebuilds the responsive and modern-format variants in the background."
               )
             }
+            data-confirm-action={gettext("Reprocess images")}
             class="btn btn-sm btn-default"
           >
             <.icon name="hero-arrow-path" class="mr-1 size-4" />{gettext("Regenerate variants")}
@@ -2154,6 +2155,8 @@ defmodule KilnCMSWeb.MediaLive do
               phx-click="bulk_delete"
               disabled={MapSet.size(@selected_ids) == 0}
               data-confirm={bulk_delete_confirm(@media, @selected_ids, @usage_counts)}
+              data-confirm-action={gettext("Move to trash")}
+              data-confirm-danger
               class="btn btn-sm btn-danger ml-auto"
             >
               {gettext("Delete selected")}
@@ -2289,6 +2292,8 @@ defmodule KilnCMSWeb.MediaLive do
                 phx-click="delete"
                 phx-value-id={item.id}
                 data-confirm={delete_confirm(item, @usage_counts)}
+                data-confirm-action={gettext("Delete")}
+                data-confirm-danger
                 aria-label={gettext("Delete")}
                 class="absolute right-1 top-1 rounded bg-base-100/80 p-1 transition hover:text-error opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 focus-visible:opacity-100"
               >
@@ -2513,6 +2518,8 @@ defmodule KilnCMSWeb.MediaLive do
             data-confirm={
               gettext("Permanently delete %{name}? This can't be undone.", name: item.filename)
             }
+            data-confirm-action={gettext("Delete permanently")}
+            data-confirm-danger
             class="btn btn-sm btn-danger"
           >
             {gettext("Delete permanently")}
