@@ -2674,6 +2674,11 @@ msgstr "Un téléchargement peut atterrir dans un dossier Téléchargements sync
 msgid "A draft is waiting — replace the starter text with your own."
 msgstr "Un brouillon vous attend — remplacez le texte de départ par le vôtre."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "A draft saves this by itself. Otherwise, save the page to keep it."
+msgstr "Un brouillon l'enregistre de lui-même. Sinon, enregistrez la page pour le conserver."
+
 #: lib/kiln_cms_web/live/redirect_live.ex
 #, elixir-autogen, elixir-format
 msgid "A draft target starts redirecting once it's published."
@@ -26400,11 +26405,6 @@ msgstr "Enregistrer le secret"
 msgid "Save the corrected filters as a new view"
 msgstr "Enregistrer les filtres corrigés comme une nouvelle vue"
 
-#: lib/kiln_cms_web/components/special_date_dialog.ex
-#, elixir-autogen, elixir-format
-msgid "Save the page to keep the change."
-msgstr "Enregistrez la page pour conserver la modification."
-
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save the recipient below in a file on every node and point BACKUP_ENCRYPTION_RECIPIENT_FILE at it (the value is about 1,950 characters), or set BACKUP_ENCRYPTION_RECIPIENT to it. Then restart each node: this step turns Done once this server reads it."
@@ -34927,8 +34927,8 @@ msgstr "Pour envoyer les alertes vers un autre système, abonnez un point de ter
 
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
-msgid "To several locations at once. Nothing is stored until you save."
-msgstr "Pour plusieurs lieux à la fois. Rien n'est enregistré tant que vous n'enregistrez pas."
+msgid "To several locations of this item at once."
+msgstr "Pour plusieurs lieux de cet élément à la fois."
 
 #: lib/kiln_cms_web/live/field_definition_live.ex
 #, elixir-autogen, elixir-format

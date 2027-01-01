@@ -427,13 +427,20 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       click(lv, "#bulk-special-date")
       preview(lv, %{"date" => "2026-12-25"})
 
+      assert has_element?(lv, "#special-date-apply")
+
       # In the mailbox behind the run, as from someone who sees it take long.
       :sys.suspend(lv.pid)
       send(lv.pid, {KilnCMSWeb.SpecialDateDialog, :apply})
-      closing = Task.async(fn -> render_hook(lv, "special_date_close", %{}) end)
-      Process.sleep(50)
+
+      send(lv.pid, %Phoenix.Socket.Message{
+        topic: "lv:" <> lv.id,
+        event: "event",
+        ref: "waiting",
+        payload: %{"type" => "hook", "event" => "special_date_close", "value" => %{}}
+      })
+
       :sys.resume(lv.pid)
-      Task.await(closing)
 
       assert has_element?(lv, "#special-date-summary", "2 locations changed.")
       click(lv, "#special-date-done")
@@ -447,8 +454,20 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       click(lv, "#bulk-special-date")
       add(lv, %{"date" => "2026-12-25"})
 
-      error_reads(:page, fn -> click(lv, "#special-date-undo") end, only: 1)
-      assert has_element?(lv, "#special-date-report", "could not be checked just now")
+      assert has_element?(lv, "#special-date-undo")
+
+      unchecked = fn ->
+        click(lv, "#special-date-undo")
+        has_element?(lv, "#special-date-report", "could not be checked just now")
+      end
+
+      # The undo's own read of the record, not one of a list that is refreshing.
+      undoing? = fn ->
+        {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+        Enum.any?(stack, &match?({KilnCMS.CMS.SpecialDates, _name, _arity, _at}, &1))
+      end
+
+      assert error_reads(:page, unchecked, if: undoing?)
       click(lv, "#special-date-undo")
       assert has_element?(lv, "#special-date-summary", "Undone at 2 locations.")
       assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields

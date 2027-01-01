@@ -408,6 +408,29 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
       refute WorkingCopy.pending?(reload(live))
     end
 
+    test "a range and a time zone stay through preview, replace and undo", ctx do
+      range = %{"date" => "2026-12-25", "through" => "2027-01-02", "closed" => true}
+      hours = Map.merge(@week, %{"special" => [@closed, range], "time_zone" => "Europe/London"})
+      page = page!(ctx.admin, %{"sd_hours" => hours})
+      assert page.custom_fields["sd_hours"] == hours
+
+      shown = run(page, @short, ctx.admin, preview?: true, replace?: true)
+      assert [%{outcome: :replaced, was: @closed}] = shown.places
+
+      written = run(page, @short, ctx.admin, replace?: true)
+      assert reload(page).custom_fields["sd_hours"] == %{hours | "special" => [@short, range]}
+
+      opts = [actor: ctx.admin, tenant: ctx.org]
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @short, opts)
+      assert reload(page).custom_fields["sd_hours"] == hours
+
+      # With the range alone, the date is a new entry beside it.
+      only = page!(ctx.admin, %{"sd_hours" => %{hours | "special" => [range]}})
+      assert %{places: [%{outcome: :added, was: nil}]} = written = run(only, @short, ctx.admin)
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @short, opts)
+      assert reload(only).custom_fields["sd_hours"]["special"] == [range]
+    end
+
     test "undo is refused once the record changed, or to one who may not write it", ctx do
       page = page!(ctx.admin, %{"sd_hours" => @week})
       written = run(page, @closed, ctx.admin)
