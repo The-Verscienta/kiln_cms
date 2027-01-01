@@ -126,6 +126,16 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
                BusinessHours.put_special(%{"time_zone" => "Europe/London"}, @closed, false)
     end
 
+    test "a range whose last day is still to be filled in is not that one day" do
+      open = Map.put(@closed, "through", "")
+      value = Map.put(@week, "special", [open])
+
+      assert {:ok, :added, changed} = BusinessHours.put_special(value, @short, true)
+      assert Enum.sort(changed["special"]) == Enum.sort([open, @short])
+      assert BusinessHours.special_on(value, open["date"]) == nil
+      assert BusinessHours.take_special(changed, @short, nil) == {:ok, value}
+    end
+
     test "leaves a form that has the date twice, whose second would be lost" do
       value = Map.put(@week, "special", [@closed, @short])
       new = %{"date" => "2026-12-25", "closed" => true}

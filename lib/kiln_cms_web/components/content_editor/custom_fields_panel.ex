@@ -17,7 +17,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
   use KilnCMSWeb, :html
 
   import KilnCMSWeb.ContentEditor.InspectorComponents,
-    only: [custom_field_input: 1, custom_field_options: 2]
+    only: [custom_field_input: 1, custom_field_options: 2, hours_time_zones: 1]
 
   import KilnCMSWeb.ContentEditor.Shared, only: [custom_field_errors: 2, custom_field_value: 2]
   import KilnCMSWeb.BlockComponents, only: [field_width_class: 1]
@@ -124,6 +124,7 @@ defmodule KilnCMSWeb.ContentEditor.CustomFieldsPanel do
       aria-labelledby="custom-fields-heading"
       class="rounded-lg border border-base-content/10 bg-base-100"
     >
+      <.hours_time_zones :if={SpecialDates.hours?(@field_definitions)} />
       <header class="flex flex-wrap items-center justify-between gap-2 border-b border-base-content/10 px-4 py-3">
         <h2 id="custom-fields-heading" class="flex items-center gap-2 text-lg font-medium">
           <.icon name="hero-rectangle-stack" class="size-5 text-base-content/50" />

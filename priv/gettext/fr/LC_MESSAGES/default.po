@@ -4093,6 +4093,16 @@ msgstr "Ajouter un formulaire"
 msgid "Add a funnel"
 msgstr "Ajouter un entonnoir"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a last day"
+msgstr "Ajouter un dernier jour"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Add a last day: special date %{position}"
+msgstr "Ajouter un dernier jour : date spéciale %{position}"
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "Add a lifecycle rule to the bucket that aborts incomplete multipart uploads after a few days: Kiln aborts the uploads it recorded, but not one a crash left before it could record it."
@@ -10479,8 +10489,8 @@ msgstr "Jours avant une date"
 
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
-msgid "Days with other hours, such as a public holiday. They replace the weekday's hours."
-msgstr "Jours avec d'autres horaires, comme un jour férié. Ils remplacent les horaires de ce jour de la semaine."
+msgid "Days with other hours, such as a public holiday or a summer closure. They replace the weekday's hours."
+msgstr "Jours avec d'autres horaires, comme un jour férié ou une fermeture d'été. Ils remplacent les horaires du jour de la semaine."
 
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
@@ -14084,6 +14094,11 @@ msgstr "Fin de la vérification humaine…"
 #, elixir-autogen, elixir-format
 msgid "First backup"
 msgstr "Première sauvegarde"
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "First day"
+msgstr "Premier jour"
 
 #: lib/kiln_cms/cms/computed/recipes.ex
 #, elixir-autogen, elixir-format
@@ -25148,6 +25163,11 @@ msgstr "Retirer l'étiquette %{name}"
 msgid "Remove the date"
 msgstr "Retirer la date"
 
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the last day of special date %{position}"
+msgstr "Retirer le dernier jour de la date spéciale %{position}"
+
 #: lib/kiln_cms_web/live/webhook_live/readback_targets.ex
 #, elixir-autogen, elixir-format
 msgid "Remove the page address for %{type} at %{url}"
@@ -32530,6 +32550,11 @@ msgstr "Le prestataire de paiement, et les niveaux que les lecteurs peuvent ache
 #, elixir-autogen, elixir-format
 msgid "The pending list changed after you loaded the page. Review the new one, then confirm it."
 msgstr "La liste en attente a changé depuis le chargement de la page. Vérifiez la nouvelle, puis confirmez-la."
+
+#: lib/kiln_cms_web/components/content_editor/inspector_components.ex
+#, elixir-autogen, elixir-format
+msgid "The place's own, such as Europe/London. Pick one from the list or type its name."
+msgstr "Celui du lieu, comme Europe/London. Choisissez-en un dans la liste ou saisissez son nom."
 
 #: lib/kiln_cms_web/live/security_alerts_live.ex
 #, elixir-autogen, elixir-format

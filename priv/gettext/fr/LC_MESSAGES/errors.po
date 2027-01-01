@@ -83,6 +83,11 @@ msgstr "%{day} : la pause doit se situer entre l'ouverture et la fermeture"
 
 #: lib/kiln_cms/cms/field_types/business_hours.ex
 #, elixir-autogen, elixir-format
+msgid "%{day}: the last day is blank: add it, or remove it for a single day"
+msgstr "%{day} : le dernier jour est vide : ajoutez-le, ou retirez-le pour un seul jour"
+
+#: lib/kiln_cms/cms/field_types/business_hours.ex
+#, elixir-autogen, elixir-format
 msgid "%{day}: the last day must be a date after it, at most %{max} days later"
 msgstr "%{day} : le dernier jour doit être une date postérieure, au plus %{max} jours après"
 

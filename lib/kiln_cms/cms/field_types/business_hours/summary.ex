@@ -131,7 +131,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.Summary do
   @spec special_text(map()) :: String.t()
   def special_text(%{} = entry) do
     dates =
-      ["date", "through"] |> Enum.map(&entry[&1]) |> Enum.filter(&is_binary/1) |> Enum.join(" – ")
+      ["date", "through"]
+      |> Enum.map(&entry[&1])
+      |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
+      |> Enum.join(" – ")
 
     hours =
       case BusinessHours.special_state(entry) do
