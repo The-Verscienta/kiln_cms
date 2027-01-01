@@ -17,8 +17,10 @@ defmodule KilnCMSWeb.OpenNowController do
   alias KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow
   alias KilnCMS.Firing.Delivery
   alias KilnCMS.Firing.Places
+  alias KilnCMS.I18n.FieldFallback
   alias KilnCMSWeb.ApiError
   alias KilnCMSWeb.DeliveryLocale
+  alias KilnCMSWeb.Plugs.PublicCache
 
   @max_age_seconds 60
 
@@ -40,6 +42,9 @@ defmodule KilnCMSWeb.OpenNowController do
 
       conn
       |> put_resp_header("cache-control", "public, max-age=#{max_age(places, now)}")
+      # The CORS headers are there only for a request with an `Origin`, so a shared
+      # cache must not hand a browser the answer a server got without them.
+      |> PublicCache.put_vary(["origin"])
       |> DeliveryLocale.put_served(record.locale)
       |> json(%{
         type: type,
@@ -63,9 +68,11 @@ defmodule KilnCMSWeb.OpenNowController do
     end
   end
 
-  # The field definitions are read from the database, which the record, from the
-  # cache, may have outlived.
+  # An empty `:fallback` field is filled first, as it is for the page and the
+  # artifacts. Both steps read the database, which the record, from the cache, may
+  # have outlived.
   defp hours(record) do
+    {record, _inherited} = FieldFallback.fill(record)
     {:ok, Places.hours(record)}
   rescue
     error ->

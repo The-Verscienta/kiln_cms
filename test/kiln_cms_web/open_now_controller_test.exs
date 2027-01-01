@@ -71,6 +71,7 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
     assert {:ok, as_of, 0} = DateTime.from_iso8601(as_of)
     assert abs(DateTime.diff(DateTime.utc_now(), as_of)) < 60
     assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]
+    assert conn |> get_resp_header("vary") |> Enum.join(",") |> String.downcase() =~ "origin"
 
     assert body["places"] == [
              %{
@@ -160,6 +161,15 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
 
     assert [%{"errors" => [%{"code" => "not_found"}]}] = Enum.uniq(bodies)
     assert conn |> get("/api/content/no-such-type/x/open-now") |> json_response(404)
+  end
+
+  test "a translation has the hours it inherits", %{conn: conn, admin: admin} do
+    field!(admin, "hours", :business_hours, %{localization: :fallback})
+    page = page!(admin, %{"hours" => @all_day})
+    page!(admin, %{}, %{title: "La Corona", slug: page.slug, locale: "es"})
+
+    assert %{"locale" => "es", "places" => [%{"name" => "La Corona", "status" => "open"}]} =
+             json_response(ask(conn, page, "?locale=es"), 200)
   end
 
   test "follows the locale as the content does", %{conn: conn, admin: admin} do

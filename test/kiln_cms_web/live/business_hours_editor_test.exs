@@ -229,6 +229,9 @@ defmodule KilnCMSWeb.BusinessHoursEditorTest do
       type(ctx.lv, fields.(%{"time_zone" => "Europe/London"}))
       assert has_element?(ctx.lv, line, "Open now")
 
+      type(ctx.lv, fields.(%{"by_appointment" => "true"}))
+      assert has_element?(ctx.lv, line, "Open now (by appointment only)")
+
       # Not of hours that do not add up yet.
       type(ctx.lv, fields.(%{"mon_closes" => ""}))
       refute has_element?(ctx.lv, line, "now")

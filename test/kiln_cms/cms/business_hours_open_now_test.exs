@@ -87,6 +87,31 @@ defmodule KilnCMS.CMS.BusinessHoursOpenNowTest do
       assert at(two, "12:00") == {:open, "2026-12-01T11:00:00+00:00"}
     end
 
+    test "may resume after the next day has opened" do
+      late = %{
+        "fri_opens" => "18:00",
+        "fri_closes" => "04:00",
+        "fri_break_from" => "23:30",
+        "fri_break_to" => "02:00",
+        "sat_opens" => "01:00",
+        "sat_closes" => "10:00"
+      }
+
+      assert at(late, ~D[2026-12-05], "00:15") == {:closed, "2026-12-05T01:00:00+00:00"}
+      assert at(late, ~D[2026-12-04], "23:45") == {:closed, "2026-12-05T01:00:00+00:00"}
+
+      joined = %{
+        "fri_opens" => "18:00",
+        "fri_closes" => "03:00",
+        "fri_break_from" => "00:00",
+        "fri_break_to" => "02:00",
+        "sat_opens" => "00:00",
+        "sat_closes" => "02:00"
+      }
+
+      assert at(joined, ~D[2026-12-04], "20:00") == {:open, "2026-12-05T03:00:00+00:00"}
+    end
+
     test "that never stop have no closing time" do
       assert at(week("00:00", "00:00"), "12:00") == {:open, nil}
     end

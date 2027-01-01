@@ -150,6 +150,9 @@ test.describe("business hours in a repeating group", () => {
     await expect(id(0, "hours-special-0-date")).toHaveValue("2030-08-01");
     await expect(id(0, "hours-special-0-through")).toHaveValue("2030-08-15");
     await expect(id(0, "hours-time-zone")).toHaveValue("Europe/London");
+    // Which of the two depends on the hour; without a time zone, neither.
+    await expect(id(0, "hours-open-now")).toHaveText(/^\s*(Open|Closed) now, /);
+    await expect(id(1, "hours-open-now")).toBeHidden();
     await expect(id(0, "address-country")).toHaveValue("GB");
     await expect(id(0, "address-locality")).toHaveValue("Leeds");
     await expect(id(0, "hours-tue_opens")).toHaveValue("09:00");

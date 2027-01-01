@@ -80,10 +80,14 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
     end
   end
 
+  # Three days at a time: what resumes after midnight belongs to the day before,
+  # and may come after the first opening of the day it is on.
   defp next_opening(hours, today, local) do
-    -1..@days_ahead
-    |> Stream.flat_map(&spans(hours, today, local.time_zone, &1..&1))
-    |> Enum.find_value(fn {opens, _closes} -> if DateTime.after?(opens, local), do: opens end)
+    Enum.find_value(-1..@days_ahead, fn offset ->
+      hours
+      |> spans(today, local.time_zone, offset..(offset + 2))
+      |> Enum.find_value(fn {opens, _closes} -> if DateTime.after?(opens, local), do: opens end)
+    end)
   end
 
   # The end of the hours that follow on from each other, from `closes` on. Two
@@ -103,15 +107,19 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpenNow do
   defp during?({opens, closes}, local),
     do: not DateTime.after?(opens, local) and DateTime.after?(closes, local)
 
-  # The hours that belong to the days `offsets` from `today`, in order.
+  # The hours that belong to the days `offsets` from `today`, in the order they
+  # open.
   defp spans(hours, today, zone, offsets) do
-    for offset <- offsets,
-        date = Date.add(today, offset),
-        {start, stop} <- OpeningHours.periods_on(hours, date),
-        opens = moment(date, start, zone),
-        closes = moment(date, stop, zone),
-        DateTime.after?(closes, opens),
-        do: {opens, closes}
+    spans =
+      for offset <- offsets,
+          date = Date.add(today, offset),
+          {start, stop} <- OpeningHours.periods_on(hours, date),
+          opens = moment(date, start, zone),
+          closes = moment(date, stop, zone),
+          DateTime.after?(closes, opens),
+          do: {opens, closes}
+
+    Enum.sort_by(spans, &elem(&1, 0), DateTime)
   end
 
   defp moment(date, minute, zone) do

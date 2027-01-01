@@ -39493,6 +39493,7 @@ msgid "by"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#: lib/kiln_cms_web/components/content_editor/hours_open_now.ex
 #, elixir-autogen, elixir-format
 msgid "by appointment only"
 msgstr ""
