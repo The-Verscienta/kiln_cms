@@ -31,6 +31,8 @@ defmodule KilnCMS.CMS.SpecialDates do
   alias KilnCMS.I18n.FieldLocalization
   alias KilnCMS.I18n.SharedFields
 
+  @stored {__MODULE__, :stored}
+
   @name_fields ~w(name title location_name location)
 
   @typedoc """
@@ -58,7 +60,8 @@ defmodule KilnCMS.CMS.SpecialDates do
   @type outcome ::
           :added | :replaced | :present | :full | :no_hours | :not_allowed | :shared
 
-  @type result :: %{place: place(), outcome: outcome()}
+  @typedoc "`was` is the entry the place had for the date before, or nil."
+  @type result :: %{place: place(), outcome: outcome(), was: map() | nil}
 
   @doc "Whether any of `definitions` holds business hours, in a row or an item too."
   @spec hours?([map()]) :: boolean()
@@ -114,10 +117,39 @@ defmodule KilnCMS.CMS.SpecialDates do
     end)
   end
 
-  defp put(place, value, results, how) do
+  defp put(place, value, results, {entry, _replace?, _refuse} = how) do
+    was = BusinessHours.special_on(value, entry["date"])
     {value, outcome} = try_put(place, value, how)
-    {value, [%{place: place, outcome: outcome} | results]}
+    {value, [%{place: place, outcome: outcome, was: was} | results]}
   end
+
+  @doc """
+  Undoes `add/4`: `custom_fields` as they were at the places `results` says it
+  changed, and everything else as it is now. `:error`, and nothing is undone,
+  when one of them no longer has `entry`, or is no longer where it was: a row
+  is known by its position, and another may have taken it.
+  """
+  @spec take_out(map(), [map()], map(), [result()]) :: {:ok, map()} | :error
+  def take_out(custom_fields, definitions, entry, results) do
+    was = for %{outcome: outcome} = result <- results, changed?(outcome), do: result
+    was = Map.new(was, &{Map.delete(&1.place, :hours?), &1.was})
+
+    {fields, undone} =
+      walk(custom_fields, definitions, fn place, value, undone ->
+        with {:ok, before} <- Map.fetch(was, Map.delete(place, :hours?)),
+             {:ok, value} <- BusinessHours.take_special(value, entry, before) do
+          {value, [place.key | undone]}
+        else
+          :error -> {value, undone}
+        end
+      end)
+
+    if length(undone) == map_size(was), do: {:ok, fields}, else: :error
+  end
+
+  @doc "Whether `outcome` means the place has, or would have, the new entry."
+  @spec changed?(outcome()) :: boolean()
+  def changed?(outcome), do: outcome in [:added, :replaced]
 
   defp try_put(place, value, {entry, replace?, refuse}) do
     with {:ok, outcome, changed} <- BusinessHours.put_special(value, entry, replace?),
@@ -134,15 +166,18 @@ defmodule KilnCMS.CMS.SpecialDates do
   @typedoc """
   What happened to a record: written (`:saved`, or `:held` in a live document's
   working copy), `:unchanged` because no place took the date, `:refused` with
-  nothing written, or `:gone`.
+  nothing written, or `:gone`. `:ready` is a preview of one that would be
+  written. `version` is the record's lock version: as read for a preview, as
+  written otherwise. `record` is what the write gave back, if it did.
   """
   @type record_result :: %{
           kind: String.t(),
           id: String.t(),
           title: String.t() | nil,
-          status: :saved | :held | :unchanged | :refused | :gone,
+          status: :ready | :saved | :held | :unchanged | :refused | :gone,
           reason: EditorSave.refusal() | :unreadable | nil,
           record: struct() | nil,
+          version: integer() | nil,
           places: [result()]
         }
 
@@ -157,19 +192,79 @@ defmodule KilnCMS.CMS.SpecialDates do
 
   It starts from what the editor shows: the working copy of a live document
   with unpublished changes. Only the fields that changed are sent. Takes
-  `:actor`, `:tenant` and `:replace?`.
+  `:actor`, `:tenant` and `:replace?`, and:
+
+    * `:preview?` — say what it would do, and write nothing.
+    * `:version` — refuse the record (`:stale`) when it is no longer at this
+      lock version, the one a preview was made of.
   """
   @spec add_to_record(String.t(), String.t(), map(), keyword()) :: record_result()
   def add_to_record(kind, id, entry, opts) do
+    with_record(kind, id, opts, fn descriptor, record, result ->
+      view = WorkingCopy.view(record)
+      fields = view.custom_fields || %{}
+      definitions = definitions(record)
+      actor = Keyword.fetch!(opts, :actor)
+
+      {changed, places} =
+        add(fields, definitions, entry,
+          replace?: Keyword.get(opts, :replace?, false),
+          refuse: refusal(record, definitions, actor)
+        )
+
+      result = %{result | title: view.title, places: places}
+
+      case changes(changed, fields) do
+        none when none == %{} -> Map.put(result, :status, :unchanged)
+        changes -> write(changes, descriptor, record, opts, result)
+      end
+    end)
+  end
+
+  @doc """
+  Undoes what `add_to_record/4` wrote, as `written` tells it: each place it
+  changed gets back the entry it had for the date, or none. Through the same
+  writes, with the same answers, and only while the record is as that write
+  left it: one that changed since is refused (`:stale`). Takes `:actor` and
+  `:tenant`.
+
+  On a live record with no other unpublished change, that leaves none.
+  """
+  @spec undo_in_record(record_result(), map(), keyword()) :: record_result()
+  def undo_in_record(%{kind: kind, id: id, version: version} = written, entry, opts) do
+    with_record(kind, id, Keyword.put(opts, :version, version), fn descriptor, record, result ->
+      view = WorkingCopy.view(record)
+      fields = view.custom_fields || %{}
+      result = %{result | title: view.title, places: written.places}
+
+      case take_out(fields, definitions(record), entry, written.places) do
+        {:ok, before} -> before |> changes(fields) |> write(descriptor, record, opts, result)
+        :error -> saved({:error, :stale}, result)
+      end
+    end)
+  end
+
+  # Runs `fun` on the record, if the actor may write it and it is the version
+  # asked for, and answers why not otherwise.
+  defp with_record(kind, id, opts, fun) do
     actor = Keyword.fetch!(opts, :actor)
     tenant = Keyword.fetch!(opts, :tenant)
-    result = %{kind: kind, id: id, title: nil, reason: nil, record: nil, places: []}
+    result = blank(kind, id)
 
     with %{} = descriptor <- ContentTypes.get(kind, tenant),
          {:ok, record} <- ContentTypes.get_record(descriptor, id, actor: actor, tenant: tenant) do
-      if ContentTypes.can_write?(descriptor, record, actor, tenant: tenant),
-        do: add_to(record, descriptor, entry, actor, opts, result),
-        else: saved({:error, :forbidden}, %{result | title: record.title})
+      result = %{result | title: record.title, version: record.lock_version}
+
+      cond do
+        not ContentTypes.can_write?(descriptor, record, actor, tenant: tenant) ->
+          saved({:error, :forbidden}, result)
+
+        Keyword.get(opts, :version, record.lock_version) != record.lock_version ->
+          saved({:error, :stale}, result)
+
+        true ->
+          fun.(descriptor, record, result)
+      end
     else
       nil -> Map.put(result, :status, :gone)
       {:error, error} -> unread(error, result)
@@ -177,26 +272,25 @@ defmodule KilnCMS.CMS.SpecialDates do
   rescue
     error ->
       if Scoping.lookup_error?(error),
-        do: unreadable(kind, id),
+        do: unreadable(blank(kind, id)),
         else: reraise(error, __STACKTRACE__)
   end
 
-  defp add_to(record, descriptor, entry, actor, opts, result) do
-    view = WorkingCopy.view(record)
-    fields = view.custom_fields || %{}
-    definitions = definitions(record)
-
-    {changed, places} =
-      add(fields, definitions, entry,
-        replace?: Keyword.get(opts, :replace?, false),
-        refuse: refusal(record, definitions, actor)
-      )
-
-    changed
-    |> Map.reject(fn {name, value} -> value == fields[name] end)
-    |> save(descriptor, record, actor)
-    |> saved(%{result | title: view.title, places: places})
+  defp blank(kind, id) do
+    %{
+      kind: kind,
+      id: id,
+      title: nil,
+      status: :refused,
+      reason: nil,
+      record: nil,
+      version: nil,
+      places: []
+    }
   end
+
+  defp changes(changed, fields),
+    do: Map.reject(changed, fn {name, value} -> value == fields[name] end)
 
   # An id that is not one, and a record the actor may not read, are as gone as a
   # deleted one. A read that failed says nothing about the record.
@@ -206,27 +300,46 @@ defmodule KilnCMS.CMS.SpecialDates do
     Map.put(result, :status, :gone)
   end
 
-  defp unread(_error, result), do: unreadable(result.kind, result.id)
+  defp unread(_error, result), do: unreadable(result)
 
-  defp unreadable(kind, id) do
-    %{
-      kind: kind,
-      id: id,
-      title: nil,
-      status: :refused,
-      reason: :unreadable,
-      record: nil,
-      places: []
-    }
+  defp unreadable(result), do: Map.merge(result, %{status: :refused, reason: :unreadable})
+
+  defp write(changes, descriptor, record, opts, result) do
+    if opts[:preview?] do
+      Map.put(result, :status, :ready)
+    else
+      save(changes, descriptor, record, opts[:actor], result)
+    end
   end
 
-  defp save(changes, _descriptor, _record, _actor) when changes == %{}, do: :unchanged
+  # A membership that can't be read after the row is stored raises, and what was
+  # stored is still told: the person would look for a date that is there, and
+  # could not undo it.
+  defp save(changes, descriptor, record, actor, result) do
+    Process.delete(@stored)
+    note = fn version, how -> Process.put(@stored, {version, how}) end
 
-  defp save(changes, descriptor, record, actor),
-    do: EditorSave.save(descriptor, record, %{"custom_fields" => changes}, actor)
+    try do
+      descriptor
+      |> EditorSave.save(record, %{"custom_fields" => changes}, actor, on_stored: note)
+      |> saved(result)
+    rescue
+      error ->
+        case Process.get(@stored) do
+          {version, how} when is_exception(error) ->
+            unless Scoping.lookup_error?(error), do: reraise(error, __STACKTRACE__)
+            Map.merge(result, %{status: how, version: version})
 
-  defp saved(:unchanged, result), do: Map.put(result, :status, :unchanged)
-  defp saved({:ok, record, how}, result), do: Map.merge(result, %{status: how, record: record})
+          nil ->
+            reraise(error, __STACKTRACE__)
+        end
+    after
+      Process.delete(@stored)
+    end
+  end
+
+  defp saved({:ok, record, how}, result),
+    do: Map.merge(result, %{status: how, record: record, version: record.lock_version})
 
   defp saved({:error, reason}, result) do
     if is_list(reason), do: Enum.each(reason, &Scoping.raise_unreadable/1)

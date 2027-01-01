@@ -126,6 +126,12 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
                BusinessHours.put_special(%{"time_zone" => "Europe/London"}, @closed, false)
     end
 
+    test "leaves a form that has the date twice, whose second would be lost" do
+      value = Map.put(@week, "special", [@closed, @short])
+      new = %{"date" => "2026-12-25", "closed" => true}
+      assert {:error, :present} = BusinessHours.put_special(value, new, true)
+    end
+
     test "refuses a 61st date, and still replaces one of 60" do
       full =
         for day <- 0..59,
@@ -346,11 +352,101 @@ defmodule KilnCMS.CMS.SpecialDatesTest do
       assert reload(page).custom_fields["sd_hours"] == @week
     end
 
+    test "a date that was stored is told, whatever can't be read after it", ctx do
+      page = page!(ctx.admin, %{"sd_hours" => @week})
+      editor = user(:editor)
+      after_store = [if: fn -> Process.get({SpecialDates, :stored}) != nil end]
+
+      written = fail_reads(:org_membership, fn -> run(page, @closed, editor) end, after_store)
+      assert %{status: :saved, version: version} = written
+      assert %{lock_version: ^version} = stored = reload(page)
+      assert stored.custom_fields["sd_hours"]["special"] == [@closed]
+
+      opts = [actor: editor, tenant: ctx.org]
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @closed, opts)
+      assert reload(page).custom_fields == page.custom_fields
+    end
+
     test "a record whose read failed is not called gone", ctx do
       page = page!(ctx.admin, %{"sd_hours" => @week})
 
       assert %{status: :refused, reason: :unreadable} =
                error_reads(:page, fn -> run(page, @closed, ctx.admin) end)
+    end
+
+    test "a preview says what would happen, and writes nothing", ctx do
+      page = page!(ctx.admin, %{"sd_hours" => Map.put(@week, "special", [@closed])})
+      result = run(page, @short, ctx.admin, preview?: true, replace?: true)
+
+      assert %{status: :ready, record: nil, version: version} = result
+      assert [%{outcome: :replaced, was: @closed}] = result.places
+      assert version == page.lock_version
+      assert reload(page).custom_fields == page.custom_fields
+      assert reload(page).lock_version == version
+
+      # Not the record it was made of any more.
+      CMS.update_page!(page, %{title: "Renamed"}, actor: ctx.admin)
+      assert %{status: :refused, reason: :stale} = run(page, @short, ctx.admin, version: version)
+      assert reload(page).custom_fields == page.custom_fields
+    end
+
+    test "undo restores a draft, and leaves a live page with no unpublished change", ctx do
+      places = [%{"city" => "Leeds", "hours" => Map.put(@week, "special", [@closed])}]
+      page = page!(ctx.admin, %{"sd_hours" => @week, "sd_places" => places})
+      opts = [actor: ctx.admin, tenant: ctx.org]
+
+      written = run(page, @short, ctx.admin, replace?: true)
+      assert outcomes(written) |> Enum.sort() == [:added, :replaced]
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @short, opts)
+      assert reload(page).custom_fields == page.custom_fields
+
+      live = publish!(reload(page), ctx.admin)
+      written = run(live, @short, ctx.admin, replace?: true)
+      assert %{status: :held} = written
+      assert WorkingCopy.pending?(reload(live))
+      assert %{status: :held} = SpecialDates.undo_in_record(written, @short, opts)
+      refute WorkingCopy.pending?(reload(live))
+    end
+
+    test "a range and a time zone stay through preview, replace and undo", ctx do
+      range = %{"date" => "2026-12-25", "through" => "2027-01-02", "closed" => true}
+      hours = Map.merge(@week, %{"special" => [@closed, range], "time_zone" => "Europe/London"})
+      page = page!(ctx.admin, %{"sd_hours" => hours})
+      assert page.custom_fields["sd_hours"] == hours
+
+      shown = run(page, @short, ctx.admin, preview?: true, replace?: true)
+      assert [%{outcome: :replaced, was: @closed}] = shown.places
+
+      written = run(page, @short, ctx.admin, replace?: true)
+      assert reload(page).custom_fields["sd_hours"] == %{hours | "special" => [@short, range]}
+
+      opts = [actor: ctx.admin, tenant: ctx.org]
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @short, opts)
+      assert reload(page).custom_fields["sd_hours"] == hours
+
+      # With the range alone, the date is a new entry beside it.
+      only = page!(ctx.admin, %{"sd_hours" => %{hours | "special" => [range]}})
+      assert %{places: [%{outcome: :added, was: nil}]} = written = run(only, @short, ctx.admin)
+      assert %{status: :saved} = SpecialDates.undo_in_record(written, @short, opts)
+      assert reload(only).custom_fields["sd_hours"]["special"] == [range]
+    end
+
+    test "undo is refused once the record changed, or to one who may not write it", ctx do
+      page = page!(ctx.admin, %{"sd_hours" => @week})
+      written = run(page, @closed, ctx.admin)
+
+      reader = [actor: user(:editor, %{editable_types: ["post"]}), tenant: ctx.org]
+
+      assert %{status: :refused, reason: :forbidden} =
+               SpecialDates.undo_in_record(written, @closed, reader)
+
+      CMS.update_page!(reload(page), %{title: "Renamed"}, actor: ctx.admin)
+      opts = [actor: ctx.admin, tenant: ctx.org]
+
+      assert %{status: :refused, reason: :stale} =
+               SpecialDates.undo_in_record(written, @closed, opts)
+
+      assert reload(page).custom_fields["sd_hours"]["special"] == [@closed]
     end
 
     test "a record that is gone, and a type that does not exist", ctx do

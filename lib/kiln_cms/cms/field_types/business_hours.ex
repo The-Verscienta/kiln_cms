@@ -11,9 +11,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         "by_appointment" => true,
         "note" => "Ring the bell",
         "special" => [
-          %{"date" => "2026-12-25", "closed" => true, "note" => "Christmas Day"},
-          %{"date" => "2026-12-31", "opens" => "09:00", "closes" => "13:00"}
-        ]
+          %{"date" => "2026-12-31", "opens" => "09:00", "closes" => "13:00"},
+          %{"date" => "2027-08-02", "through" => "2027-08-15", "closed" => true}
+        ],
+        "time_zone" => "Europe/London"
       }
 
   The value is one object keyed by part, as every composite type's is, with only
@@ -25,8 +26,10 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
     * Days are `mon` to `sun`. A day with no times is **closed**.
     * Times are `"HH:MM"` on a 24-hour clock, in the place's own local time.
-      The value names no time zone. `H:MM` and `HH:MM:SS` are accepted; seconds
-      are dropped.
+      `H:MM` and `HH:MM:SS` are accepted; seconds are dropped.
+    * `time_zone` is the place's IANA time zone, present only when set. Nothing
+      fills it in: without one, what the time is there is not known. It is no
+      value on its own.
     * A closing time **earlier than** the opening time is on the next day
       (`18:00` to `02:00`). The editor says so beside the day, because it is
       also what a mistyped closing time looks like.
@@ -49,6 +52,11 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
       `note`. Those hours replace the weekday's completely. An entry with
       nothing in it is dropped, a date that has passed is kept, and the list is
       absent when empty.
+    * An entry with `through`, a later date, is a range: it holds for each day
+      from `date` to `through`, both included, at most 366 days on. Ranges do not
+      overlap. A single date inside one, its first day included, wins for that
+      day. A blank `through` is refused, and only nil or no key makes an entry one
+      day.
     * Any other key is refused, so an API client's `mon_open` is an error and
       not a day silently closed.
 
@@ -63,6 +71,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   use Kiln.FieldType
   use Gettext, backend: KilnCMSWeb.Gettext
 
+  alias KilnCMS.Events
+
   @days ~w(mon tue wed thu fri sat sun)
   @break_parts [
     {"break_from", "break_to"},
@@ -71,9 +81,12 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   ]
   @time_parts ~w(opens closes) ++ Enum.flat_map(@break_parts, &Tuple.to_list/1)
   @time_keys for day <- @days, part <- @time_parts, do: "#{day}_#{part}"
-  @keys @time_keys ++ ~w(by_appointment note special)
-  @special_keys ~w(date closed note) ++ @time_parts
+  @keys @time_keys ++ ~w(by_appointment note special time_zone)
+  @special_keys ~w(date through closed note) ++ @time_parts
   @special_max 60
+  @range_max 366
+  # The longest zone name there is has 32 characters.
+  @time_zone_max 64
   @note_max 200
   @truthy ~w(true 1 on yes)
   @falsy ~w(false 0 off no)
@@ -128,7 +141,14 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         |> Map.new(&{&1, time})
         |> Map.put("by_appointment", %{"type" => "boolean"})
         |> Map.put("note", note_schema())
-        |> Map.put("special", special_schema(time)),
+        |> Map.put("special", special_schema(time))
+        |> Map.put("time_zone", %{
+          "type" => "string",
+          "minLength" => 1,
+          "maxLength" => @time_zone_max,
+          "description" =>
+            "The place's IANA time zone, such as Europe/London. Without it, the zone is not known."
+        }),
       "additionalProperties" => false
     }
   end
@@ -138,10 +158,16 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   # One object, and not a `oneOf` of a closed and an open date: the Swift export
   # has no type for a union of plain objects, and would give raw JSON.
   defp special_schema(time) do
+    date = %{
+      "type" => "string",
+      "format" => "date",
+      "pattern" => "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+
     %{
       "type" => "array",
       "description" =>
-        "Dates with hours of their own, in date order, each date once. They replace the weekday's hours.",
+        "Dates and ranges of dates with hours of their own, in date order. They replace the weekday's hours; a single date wins over a range it is in.",
       "minItems" => 1,
       "maxItems" => @special_max,
       "items" => %{
@@ -151,11 +177,11 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         "properties" =>
           @time_parts
           |> Map.new(&{&1, time})
-          |> Map.put("date", %{
-            "type" => "string",
-            "format" => "date",
-            "pattern" => "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-          })
+          |> Map.put("date", date)
+          |> Map.put(
+            "through",
+            Map.put(date, "description", "The last day of a range that starts on date.")
+          )
           |> Map.put("closed", %{"type" => "boolean", "description" => "Closed all day."})
           |> Map.put("note", note_schema()),
         "required" => ["date"],
@@ -351,6 +377,17 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
     end
   end
 
+  @doc """
+  Whether every key of `value`, and of its special dates, is one this release
+  knows. A reader that is not sure must not state the hours: a key it cannot
+  read may say the place is closed.
+  """
+  @spec known_keys?(map()) :: boolean()
+  def known_keys?(value) do
+    Map.keys(value) -- @keys == [] and
+      Enum.all?(special(value), &(Map.keys(&1) -- @special_keys == []))
+  end
+
   @doc "The most special dates a value holds."
   @spec special_max() :: pos_integer()
   def special_max, do: @special_max
@@ -410,7 +447,8 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   Nothing changes, and the answer says why, when `value` holds no hours at all
   (`:no_hours`: one date would make a place that gives no hours look like one
   that does), when it already has that date (`:present`, unless `replace?` and
-  the two differ) and when it is full (`:full`).
+  the two differ, and always when a form being filled in has it twice) and when
+  it is full (`:full`).
 
   Only an entry for that one day is the same date. One that runs `through` a
   later day stays as it is beside it, as does everything else in `value`.
@@ -418,17 +456,51 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
   @spec put_special(term(), map(), boolean()) ::
           {:ok, :added | :replaced, map()} | {:error, :no_hours | :present | :full}
   def put_special(value, %{"date" => date} = entry, replace?) do
-    entries = special(value)
-    {same, others} = Enum.split_with(entries, &(typed_date(&1) == date and one_day?(&1)))
+    {same, others} = split_special(value, date)
 
     cond do
-      no_hours?(value) -> {:error, :no_hours}
-      same == [] and length(others) >= @special_max -> {:error, :full}
-      same == [] -> {:ok, :added, put_entry(value, others, entry)}
-      replace? and same != [entry] -> {:ok, :replaced, put_entry(value, others, entry)}
-      true -> {:error, :present}
+      no_hours?(value) ->
+        {:error, :no_hours}
+
+      same == [] and length(others) >= @special_max ->
+        {:error, :full}
+
+      same == [] ->
+        {:ok, :added, put_entry(value, others, entry)}
+
+      replace? and length(same) == 1 and same != [entry] ->
+        {:ok, :replaced, put_entry(value, others, entry)}
+
+      true ->
+        {:error, :present}
     end
   end
+
+  @doc "The entry `value` has for that one day, or nil."
+  @spec special_on(term(), String.t()) :: map() | nil
+  def special_on(value, date), do: value |> split_special(date) |> elem(0) |> List.first()
+
+  @doc """
+  Undoes `put_special/3`: `value` with `was`, the entry from before, in the
+  place of `entry`, or with neither when there was none. `:error` when `entry`
+  is not what it has for that date any more.
+  """
+  @spec take_special(term(), map(), map() | nil) :: {:ok, map()} | :error
+  def take_special(value, %{"date" => date} = entry, was) do
+    with {[now], others} <- split_special(value, date),
+         {:ok, ^entry} <- cast_special(now) do
+      cond do
+        was -> {:ok, put_entry(value, others, was)}
+        others == [] -> {:ok, Map.delete(value, "special")}
+        true -> {:ok, Map.put(value, "special", others)}
+      end
+    else
+      _changed -> :error
+    end
+  end
+
+  defp split_special(value, date),
+    do: Enum.split_with(special(value), &(typed_date(&1) == date and one_day?(&1)))
 
   # Entries with no date yet, in a form being filled in, stay at the end.
   defp put_entry(value, others, entry) do
@@ -493,17 +565,22 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   @doc """
   Whether saving `value` would drop or move something the editor shows: a
-  special date that is blank or out of date order, or a break of a day or of a
-  special date (`moves_breaks?/2`).
+  special date that is blank or out of date order, a break of a day or of a
+  special date (`moves_breaks?/2`), or a time zone cleared to be retyped.
   """
   @spec unsettled?(term()) :: boolean()
   def unsettled?(value) do
     entries = special(value)
-    dates = for %{"date" => date} when is_binary(date) <- entries, do: date
+    dates = for %{"date" => date} = entry when is_binary(date) <- entries, do: place(entry)
 
     Enum.any?(entries, &blank_special?/1) or dates != Enum.sort(dates) or
-      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil]))
+      moves_breaks?(value) or Enum.any?(entries, &moves_breaks?(&1, [nil])) or
+      (match?(%{"time_zone" => zone} when is_binary(zone), value) and
+         blank_text?(value["time_zone"]))
   end
+
+  # A single date before a range that starts on it.
+  defp place(%{"date" => date} = entry), do: {date, entry["through"] || ""}
 
   defp blank_special?(%{} = entry) when not is_struct(entry),
     do: entry |> Map.values() |> Enum.all?(&blank_text?/1)
@@ -519,10 +596,17 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
          {:ok, hours} <- hours(parts),
          {:ok, by_appointment} <- by_appointment(Map.get(parts, "by_appointment")),
          {:ok, note} <- note(Map.get(parts, "note")),
-         {:ok, special} <- special_dates(Map.get(parts, "special")) do
+         {:ok, special} <- special_dates(Map.get(parts, "special")),
+         {:ok, time_zone} <- time_zone(Map.get(parts, "time_zone")) do
       case hours |> Map.merge(by_appointment) |> Map.merge(note) |> Map.merge(special) do
-        empty when empty == %{} -> {:error, dgettext("errors", "needs the hours of a day")}
-        hours -> {:ok, hours}
+        empty when empty == %{} and time_zone != %{} ->
+          {:error, dgettext("errors", "has a time zone but no hours: add hours or clear it")}
+
+        empty when empty == %{} ->
+          {:error, dgettext("errors", "needs the hours of a day")}
+
+        hours ->
+          {:ok, Map.merge(hours, time_zone)}
       end
     end
   end
@@ -539,7 +623,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         {:error,
          dgettext(
            "errors",
-           "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note and special"
+           "may only have opens, closes and up to three breaks (break_from, break_to, break_2_from to break_3_to) for each day (mon_opens to sun_break_3_to), by_appointment, note, special and time_zone"
          )}
   end
 
@@ -720,6 +804,21 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   defp note(_value), do: {:error, dgettext("errors", "note must be text")}
 
+  defp time_zone(value) do
+    zone = if is_binary(value), do: String.trim(value), else: value
+
+    cond do
+      zone in [nil, ""] ->
+        {:ok, %{}}
+
+      is_binary(zone) and byte_size(zone) <= @time_zone_max and Events.known_time_zone?(zone) ->
+        {:ok, %{"time_zone" => zone}}
+
+      true ->
+        {:error, dgettext("errors", "time zone must be a known name such as Europe/London")}
+    end
+  end
+
   defp special_dates(nil), do: {:ok, %{}}
 
   defp special_dates(entries) when is_list(entries) do
@@ -742,27 +841,45 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
   defp special_entries(entries) do
     entries
-    |> Enum.reduce_while({:ok, %{}}, fn {entry, position}, {:ok, by_date} ->
-      with {:ok, %{"date" => date} = entry} <- special_entry(entry, position),
-           :ok <- unused(date, by_date) do
-        {:cont, {:ok, Map.put(by_date, date, entry)}}
-      else
+    |> Enum.reduce_while({:ok, []}, fn {entry, position}, {:ok, read} ->
+      case special_entry(entry, position) do
+        {:ok, entry} -> {:cont, {:ok, [entry | read]}}
         {:error, _message} = error -> {:halt, error}
       end
     end)
     |> case do
-      {:ok, by_date} ->
-        {:ok, %{"special" => by_date |> Map.values() |> Enum.sort_by(& &1["date"])}}
+      {:ok, read} ->
+        entries = Enum.sort_by(read, &place/1)
+        with :ok <- distinct(entries), do: {:ok, %{"special" => entries}}
 
       error ->
         error
     end
   end
 
-  defp unused(date, by_date) do
-    if Map.has_key?(by_date, date),
-      do: {:error, dgettext("errors", "%{day}: is in the special dates twice", day: date)},
-      else: :ok
+  # In order, so only neighbours can share a day: single dates with single
+  # dates, and ranges with ranges. A single date in a range is its exception.
+  defp distinct(entries) do
+    {ranges, singles} = Enum.split_with(entries, &is_map_key(&1, "through"))
+
+    with :ok <-
+           apart(singles, &(&1["date"] == &2["date"]), fn date ->
+             dgettext("errors", "%{day}: is in the special dates twice", day: date)
+           end) do
+      apart(ranges, &(&1["through"] >= &2["date"]), fn date ->
+        dgettext("errors", "%{day}: overlaps another range of special dates", day: date)
+      end)
+    end
+  end
+
+  defp apart(entries, clash?, message) do
+    entries
+    |> Enum.zip(Enum.drop(entries, 1))
+    |> Enum.find(fn {one, next} -> clash?.(one, next) end)
+    |> case do
+      nil -> :ok
+      {_one, next} -> {:error, message.(next["date"])}
+    end
   end
 
   # An entry is named by its date in what is wrong with it, or by its place in
@@ -772,27 +889,57 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
 
     with {:ok, date} <- special_date(Map.get(entry, "date"), position),
          :ok <- special_parts(entry, date),
+         {:ok, through} <- through(Map.get(entry, "through"), date),
          {:ok, hours} <- special_hours(entry, date),
          {:ok, note} <- special_note(entry, date) do
-      {:ok, hours |> Map.merge(note) |> Map.put("date", date)}
+      {:ok, hours |> Map.merge(note) |> Map.merge(through) |> Map.put("date", date)}
     end
   end
 
   defp special_entry(_entry, position), do: special_date(:invalid, position)
 
   defp special_date(value, position) do
-    date = if is_binary(value), do: String.trim(value), else: ""
+    case date(value) do
+      {:ok, date} ->
+        {:ok, Date.to_iso8601(date)}
 
-    with true <- Regex.match?(~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, date),
-         # A year nobody means, 0026 or 9999, is a slip of the keyboard.
-         {:ok, %Date{year: year}} when year in 1900..2999 <- Date.from_iso8601(date) do
-      {:ok, date}
-    else
-      _no_date ->
+      :error ->
         {:error,
          dgettext("errors", "special date %{position}: needs a date such as 2026-12-25",
            position: position
          )}
+    end
+  end
+
+  # Blank is refused and not taken for a single date: a date input is blank
+  # while it is retyped, and an autosave would reopen the rest of a closure.
+  defp through(nil, _first), do: {:ok, %{}}
+
+  defp through(value, first) do
+    with {:ok, last} <- date(value),
+         true <- Date.diff(last, Date.from_iso8601!(first)) in 1..@range_max do
+      {:ok, %{"through" => Date.to_iso8601(last)}}
+    else
+      _no_range ->
+        {:error,
+         dgettext(
+           "errors",
+           "%{day}: the last day must be a date after it, at most %{max} days later",
+           day: first,
+           max: @range_max
+         )}
+    end
+  end
+
+  defp date(value) do
+    text = if is_binary(value), do: String.trim(value), else: ""
+
+    with true <- Regex.match?(~r/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/, text),
+         # A year nobody means, 0026 or 9999, is a slip of the keyboard.
+         {:ok, %Date{year: year} = date} when year in 1900..2999 <- Date.from_iso8601(text) do
+      {:ok, date}
+    else
+      _no_date -> :error
     end
   end
 
@@ -803,7 +950,7 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours do
         {:error,
          dgettext(
            "errors",
-           "%{day}: may only have date, closed, opens, closes, up to three breaks (break_from to break_3_to) and note",
+           "%{day}: may only have date, through, closed, opens, closes, up to three breaks (break_from to break_3_to) and note",
            day: date
          )}
   end

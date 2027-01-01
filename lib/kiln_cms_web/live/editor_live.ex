@@ -1103,9 +1103,18 @@ defmodule KilnCMSWeb.EditorLive do
   # each record's own write decides who may.
   def handle_event("special_date_open", _params, socket) do
     keys = hours_keys(socket.assigns)
-    state = if keys != [], do: %{keys: keys, results: nil}
+    state = if keys != [], do: %{keys: keys, step: :form, results: nil, unseen?: false}
     {:noreply, assign(socket, special_date: state, confirming_bulk: nil)}
   end
+
+  # Pressed while the writes ran, before the report was on the screen: it stays,
+  # with its Undo, to be closed by someone who has seen it.
+  def handle_event(
+        "special_date_close",
+        _params,
+        %{assigns: %{special_date: %{unseen?: true}}} = socket
+      ),
+      do: {:noreply, socket}
 
   def handle_event("special_date_close", _params, socket),
     do: {:noreply, assign(socket, :special_date, nil)}
@@ -1420,48 +1429,119 @@ defmodule KilnCMSWeb.EditorLive do
   defp scheduled?(_record), do: false
 
   # One special date for the ticked rows, each through its own write as the
-  # actor (`SpecialDates.add_to_record/4`). The list is read again in a message
-  # of its own: `AccessHold` repeats one that failed for want of a membership,
-  # and the writes must not run twice for one click.
+  # actor (`SpecialDates.add_to_record/4`): first what it would do, then, when
+  # the person agrees, doing it to the records still as they were shown, and
+  # undoing it if they ask. The list is read again in a message of its own:
+  # `AccessHold` repeats one that failed for want of a membership, and the
+  # writes must not run twice for one click.
   @impl true
   def handle_info(
-        {KilnCMSWeb.SpecialDateDialog, {:apply, entry, _every_place, replace?}},
-        %{assigns: %{special_date: %{keys: keys, results: nil}}} = socket
+        {KilnCMSWeb.SpecialDateDialog, {:preview, entry, _every_place, replace?}},
+        %{assigns: %{special_date: %{step: :form, keys: keys} = state}} = socket
       ) do
-    opts = [actor: socket.assigns.actor, tenant: socket.assigns.current_org, replace?: replace?]
+    opts = [preview?: true, replace?: replace?] ++ special_date_opts(socket)
 
     results =
       for key <- keys do
         [kind, id] = String.split(key, ":", parts: 2)
-        result = SpecialDates.add_to_record(kind, id, entry, opts)
-        if result.record, do: broadcast_saved(result)
-        # The dialog needs no record; a page of them is a lot to keep.
-        %{result | record: nil}
+        SpecialDates.add_to_record(kind, id, entry, opts)
+      end
+
+    state = Map.merge(state, %{step: :preview, entry: entry, replace?: replace?})
+    {:noreply, assign(socket, :special_date, %{state | results: results})}
+  end
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :apply},
+        %{assigns: %{special_date: %{step: :preview} = state}} = socket
+      ) do
+    opts = [replace?: state.replace?] ++ special_date_opts(socket)
+
+    results =
+      for result <- state.results do
+        if result.status == :ready do
+          opts = [version: result.version] ++ opts
+          result.kind |> SpecialDates.add_to_record(result.id, state.entry, opts) |> told()
+        else
+          result
+        end
       end
 
     # A live record holds the date as an unpublished change now, on screen or not.
     held = for %{status: :held} = result <- results, do: "#{result.kind}:#{result.id}"
 
-    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
-
     {:noreply,
      socket
-     |> update(:special_date, &%{&1 | results: results})
-     |> update(:pending_keys, &MapSet.union(&1, MapSet.new(held)))}
+     |> update(:pending_keys, &MapSet.union(&1, MapSet.new(held)))
+     |> special_date_written(%{state | step: :done, results: results})}
   end
-
-  def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket),
-    do: {:noreply, refresh(socket)}
 
   def handle_info(:publish_changes_written, socket), do: {:noreply, refresh(socket)}
 
   def handle_info(
-        {KilnCMSWeb.SpecialDateDialog, :again},
-        %{assigns: %{special_date: %{}}} = socket
+        {KilnCMSWeb.SpecialDateDialog, :undo},
+        %{assigns: %{special_date: %{step: step} = state}} = socket
+      )
+      when step in [:done, :undone] do
+    opts = special_date_opts(socket)
+
+    results =
+      for result <- state.results,
+          result = undo_special_date(result, step, state.entry, opts),
+          do: result
+
+    {:noreply, special_date_written(socket, %{state | step: :undone, results: results})}
+  end
+
+  def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket) do
+    socket =
+      if socket.assigns.special_date,
+        do: update(socket, :special_date, &%{&1 | unseen?: false}),
+        else: socket
+
+    {:noreply, refresh(socket)}
+  end
+
+  def handle_info(
+        {KilnCMSWeb.SpecialDateDialog, :form},
+        %{assigns: %{special_date: %{} = state}} = socket
       ),
-      do: {:noreply, update(socket, :special_date, &%{&1 | results: nil})}
+      do: {:noreply, assign(socket, :special_date, %{state | step: :form, results: nil})}
 
   def handle_info({KilnCMSWeb.SpecialDateDialog, _closed}, socket), do: {:noreply, socket}
+
+  # What waits in the mailbox behind a long run was sent before its report could
+  # be seen; `:written` comes after all of that.
+  defp special_date_written(socket, state) do
+    send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
+    assign(socket, :special_date, %{state | unseen?: true})
+  end
+
+  defp special_date_opts(socket),
+    do: [actor: socket.assigns.actor, tenant: socket.assigns.current_org]
+
+  # nil for one with nothing to undo. One that could not be read just now keeps
+  # what was written, to be tried again.
+  defp undo_special_date(%{status: status} = written, :done, entry, opts)
+       when status in [:saved, :held] do
+    undone = written |> SpecialDates.undo_in_record(entry, opts) |> told()
+    if undone.reason == :unreadable, do: Map.put(undone, :written, written), else: undone
+  end
+
+  defp undo_special_date(_untouched, :done, _entry, _opts), do: nil
+
+  defp undo_special_date(%{written: written}, :undone, entry, opts),
+    do: undo_special_date(written, :done, entry, opts)
+
+  defp undo_special_date(undone, :undone, _entry, _opts), do: undone
+
+  # The dialog needs no record; a page of them is a lot to keep.
+  defp told(%{status: status} = result) when status in [:saved, :held] do
+    broadcast_saved(result)
+    %{result | record: nil}
+  end
+
+  defp told(result), do: result
 
   # As the SEO bulk editor does: an open editor of the record re-reads it, or
   # says it changed when it has edits of its own.
@@ -3611,6 +3691,7 @@ defmodule KilnCMSWeb.EditorLive do
         module={KilnCMSWeb.SpecialDateDialog}
         id="special-date"
         count={length(@special_date.keys)}
+        step={@special_date.step}
         results={@special_date.results}
         bulk_publish?={"publish_changes" in bulk_verbs(@tier, @editors_can_publish)}
       />

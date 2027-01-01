@@ -7,6 +7,7 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
 
   @moduletag :capture_log
 
+  import KilnCMS.Test.FailingReads, only: [error_reads: 3]
   import Phoenix.LiveViewTest
 
   alias KilnCMS.Accounts.User
@@ -72,8 +73,14 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
 
   defp click(lv, selector), do: lv |> element(selector) |> render_click()
 
-  defp add(lv, params),
+  defp preview(lv, params),
     do: lv |> form("#special-date-form", %{"special_date" => params}) |> render_submit()
+
+  # Both steps, when there is anything to change.
+  defp add(lv, params) do
+    preview(lv, params)
+    if has_element?(lv, "#special-date-apply"), do: click(lv, "#special-date-apply")
+  end
 
   defp stored(page, admin), do: CMS.get_page!(page.id, actor: admin)
 
@@ -234,6 +241,78 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       refute has_element?(lv, "#special-date-places", "sdd_day")
     end
 
+    test "shows what would change first, and goes back to what was typed", ctx do
+      click(ctx.lv, "#special-date-open")
+      params = %{"date" => "2026-12-25", "note" => "All shut", "replace" => "true"}
+      preview(ctx.lv, params)
+
+      assert has_element?(ctx.lv, "#special-date-summary", "3 locations will change.")
+
+      assert has_element?(
+               ctx.lv,
+               "#special-date-summary",
+               "1 existing entry will be overwritten."
+             )
+
+      overwritten = "Will be overwritten: closed 2026-12-25 (Ours)"
+      assert has_element?(ctx.lv, "#special-date-report", overwritten)
+      refute has_element?(ctx.lv, "#custom-field-sdd_places-0-hours-special-0-date")
+
+      click(ctx.lv, "#special-date-back")
+      assert has_element?(ctx.lv, ~s(#special-date-note[value="All shut"]))
+      assert has_element?(ctx.lv, ~s(#special-date-replace[checked]))
+
+      preview(ctx.lv, %{"replace" => "false"})
+      assert has_element?(ctx.lv, "#special-date-summary", "2 locations will change.")
+      assert has_element?(ctx.lv, "#special-date-report", "Keeps: closed 2026-12-25 (Ours)")
+    end
+
+    test "a change between the preview and the go-ahead is not overwritten", ctx do
+      click(ctx.lv, "#special-date-open")
+      preview(ctx.lv, %{"date" => "2026-12-25", "replace" => "true"})
+
+      render_hook(ctx.lv, "group_row_move", %{
+        "field" => "sdd_places",
+        "index" => "0",
+        "dir" => "down"
+      })
+
+      click(ctx.lv, "#special-date-apply")
+      assert has_element?(ctx.lv, "#special-date [role=alert]", "The locations changed")
+      assert has_element?(ctx.lv, "#special-date-form")
+    end
+
+    test "undo puts every location back as it was", ctx do
+      click(ctx.lv, "#special-date-open")
+      add(ctx.lv, %{"date" => "2026-12-25", "note" => "All shut", "replace" => "true"})
+      assert has_element?(ctx.lv, "#special-date-report", "Before: closed 2026-12-25 (Ours)")
+      click(ctx.lv, "#special-date-undo")
+      assert has_element?(ctx.lv, "#special-date-summary", "Undone at 3 locations.")
+      refute has_element?(ctx.lv, "#special-date-undo")
+
+      click(ctx.lv, "#special-date-undone")
+      ctx.lv |> form("#page-editor") |> render_submit()
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "undo gives no location the entry of one that took its place", ctx do
+      click(ctx.lv, "#special-date-open")
+      add(ctx.lv, %{"date" => "2026-12-25", "note" => "All shut", "replace" => "true"})
+
+      render_hook(ctx.lv, "group_row_move", %{
+        "field" => "sdd_places",
+        "index" => "1",
+        "dir" => "down"
+      })
+
+      click(ctx.lv, "#special-date-undo")
+      assert has_element?(ctx.lv, "#special-date-report", "so nothing was undone")
+      ctx.lv |> form("#page-editor") |> render_submit()
+      places = stored(ctx.page, ctx.admin).custom_fields["sdd_places"]
+      notes = for %{"hours" => %{"special" => [entry]}} <- places, do: entry["note"]
+      assert notes == ["All shut", "All shut", "All shut"]
+    end
+
     test "is not offered for one location, nor to a role that may not change the field", ctx do
       one = page!(ctx.admin, "One", [%{"city" => "Leeds", "hours" => @week}])
 
@@ -318,7 +397,8 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       render_hook(lv, "special_date_open", %{})
       add(lv, %{"date" => "2026-12-25"})
 
-      assert has_element?(lv, "#special-date-summary", "0 locations changed.")
+      assert has_element?(lv, "#special-date-summary", "0 locations will change.")
+      refute has_element?(lv, "#special-date-apply")
       assert has_element?(lv, "#special-date-result-#{ctx.page.id}", "permission")
       assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
     end
@@ -329,12 +409,87 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
       render_hook(lv, "toggle_select", %{"key" => "page"})
       click(lv, "#bulk-special-date")
 
-      again = {KilnCMSWeb.SpecialDateDialog, {:apply, @christmas, :all, false}}
       add(lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
-      send(lv.pid, again)
+      send(lv.pid, {KilnCMSWeb.SpecialDateDialog, :apply})
 
       assert has_element?(lv, "#special-date-summary", "2 locations changed.")
       assert has_element?(lv, "#special-date-summary", "2 locations skipped.")
+    end
+
+    test "previews without writing, leaves a record that changed since, and undoes", ctx do
+      other = page!(ctx.admin, "Other shops", [%{"city" => "Bath", "hours" => @week}])
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      for page <- [ctx.page, other], do: tick(lv, page)
+      click(lv, "#bulk-special-date")
+      preview(lv, %{"date" => "2026-12-25", "replace" => "true"})
+
+      assert has_element?(lv, "#special-date-summary", "4 locations will change.")
+      assert has_element?(lv, "#special-date-summary", "1 existing entry will be overwritten.")
+      assert stored(ctx.page, ctx.admin).lock_version == ctx.page.lock_version
+
+      CMS.update_page!(other, %{title: "Renamed"}, actor: ctx.admin)
+      click(lv, "#special-date-apply")
+      assert has_element?(lv, "#special-date-summary", "3 locations changed.")
+      assert has_element?(lv, "#special-date-result-#{other.id}", "Someone else just changed")
+      assert stored(other, ctx.admin).custom_fields == other.custom_fields
+      assert [%{"closed" => true} = entry] = hull_special(ctx)
+      refute entry["note"]
+
+      click(lv, "#special-date-undo")
+      assert has_element?(lv, "#special-date-summary", "Undone at 3 locations.")
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
+    end
+
+    test "what was pressed while the dates were written does not hide the report", ctx do
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      tick(lv, ctx.page)
+      click(lv, "#bulk-special-date")
+      preview(lv, %{"date" => "2026-12-25"})
+
+      assert has_element?(lv, "#special-date-apply")
+
+      # In the mailbox behind the run, as from someone who sees it take long.
+      :sys.suspend(lv.pid)
+      send(lv.pid, {KilnCMSWeb.SpecialDateDialog, :apply})
+
+      send(lv.pid, %Phoenix.Socket.Message{
+        topic: "lv:" <> lv.id,
+        event: "event",
+        ref: "waiting",
+        payload: %{"type" => "hook", "event" => "special_date_close", "value" => %{}}
+      })
+
+      :sys.resume(lv.pid)
+
+      assert has_element?(lv, "#special-date-summary", "2 locations changed.")
+      click(lv, "#special-date-done")
+      refute has_element?(lv, "#special-date")
+    end
+
+    test "an undo that could not check a record can be pressed again", ctx do
+      editor = authed_user(:editor)
+      lv = open(ctx.conn, editor, ~p"/editor")
+      tick(lv, ctx.page)
+      click(lv, "#bulk-special-date")
+      add(lv, %{"date" => "2026-12-25"})
+
+      assert has_element?(lv, "#special-date-undo")
+
+      unchecked = fn ->
+        click(lv, "#special-date-undo")
+        has_element?(lv, "#special-date-report", "could not be checked just now")
+      end
+
+      # The undo's own read of the record, not one of a list that is refreshing.
+      undoing? = fn ->
+        {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+        Enum.any?(stack, &match?({KilnCMS.CMS.SpecialDates, _name, _arity, _at}, &1))
+      end
+
+      assert error_reads(:page, unchecked, if: undoing?)
+      click(lv, "#special-date-undo")
+      assert has_element?(lv, "#special-date-summary", "Undone at 2 locations.")
+      assert stored(ctx.page, ctx.admin).custom_fields == ctx.page.custom_fields
     end
 
     test "is not offered for rows whose type has no business hours", ctx do

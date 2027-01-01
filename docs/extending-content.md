@@ -1261,7 +1261,9 @@ under a day adds a second and a third break. Below the week are **Special
 dates**, for a public holiday, then **By appointment only** and a **Note**.
 
 Above the days, one line reads the week back as it is typed: *Mon–Fri 9–5,
-closed Sat–Sun*. The version history shows the same line for a saved value.
+closed Sat–Sun*. The version history shows the same line for a saved value, and
+a comparison adds each special date that changed. For hours in a repeating group
+or a flexible field it shows only how many special dates there are.
 
 ```json
 {
@@ -1272,19 +1274,22 @@ closed Sat–Sun*. The version history shows the same line for a saved value.
   "note": "Ring the bell for the first floor",
   "special": [
     { "date": "2026-12-25", "closed": true, "note": "Christmas Day" },
-    { "date": "2026-12-31", "opens": "09:00", "closes": "13:00" }
-  ]
+    { "date": "2026-12-31", "opens": "09:00", "closes": "13:00" },
+    { "date": "2027-08-02", "through": "2027-08-15", "closed": true }
+  ],
+  "time_zone": "Europe/London"
 }
 ```
 
 - **One object.** The keys are `mon` to `sun`, each with `_opens`,
   `_closes`, `_break_from` and `_break_to` (and `_break_2_from` to
-  `_break_3_to`), plus `by_appointment`, `note` and `special`.
+  `_break_3_to`), plus `by_appointment`, `note`, `special` and `time_zone`.
   Only what is set is stored: a day with no times is **closed**, and
   `by_appointment` is there only when true. Any other key is refused.
-- **Times** are `HH:MM` on a 24-hour clock, in the place's own local time. The
-  value has no time zone; keep that in a field of its own if a page has to say
-  "open now".
+- **Times** are `HH:MM` on a 24-hour clock, in the place's own local time.
+- **Time zone.** `time_zone` is an IANA name such as `Europe/London`. It is
+  optional and never filled in: without it, the place's time zone is not known,
+  so do not tell visitors "open now". A time zone with no hours is refused.
 - **Past midnight.** A closing time earlier than the opening time is on the next
   day (`18:00` to `02:00`). `00:00` closes at midnight, `00:00` to `00:00` is
   open all day, and `24:00` is stored as `00:00`.
@@ -1297,6 +1302,14 @@ closed Sat–Sun*. The version history shows the same line for a saved value.
   have a note. It replaces that weekday's hours completely. A value holds at most
   60 dates, each once, stored in date order. A date that has passed stays until
   someone removes it.
+- **Ranges of dates.** `through` makes an entry a range, such as a summer
+  closure: the same hours, or `closed`, on every day from `date` to `through`,
+  both included, at most 366 days later. Ranges may not overlap. A single date
+  inside a range wins for that day, its first day included. Leave `through` out
+  (or send `null`) for a single day; an empty text is refused. **A client that looks
+  up a date has to check `through` too**, or it reads the range as one day. So
+  far ranges and time zones are set through the APIs; the editor shows and keeps
+  the ones it finds, but has no button to add one.
 - **Delivery and queries.** Served as JSON by every API (GraphQL's generic JSON
   value). `custom_filter` answers only "Empty or not" (`null`), and the field
   cannot be sorted. A `searchable` flag indexes the note
@@ -1319,7 +1332,10 @@ business results need, because nothing in the content says it is a business.
 *Monday: a break needs both a start and an end*; *Monday: the break must be
 between opening and closing time*; *Monday: opening and closing time must not be
 the same*; *Monday: breaks must not overlap or follow on from each other*;
-*2026-12-25: is in the special dates twice*; *note is too long (at most 200)*;
+*2026-12-25: is in the special dates twice*; *2026-12-25: the last day must be a
+date after it, at most 366 days later*; *2026-12-25: overlaps another range of
+special dates*; *time zone must be a known name such as Europe/London*; *note is
+too long (at most 200)*;
 *may only have opens, closes and up to three breaks …* (an unknown key).
 
 ### Add one special date to many locations
@@ -1336,8 +1352,12 @@ each one's hours.
    opening and closing times and up to three breaks. A **Note** is optional.
 3. Under **Locations**, untick the ones to leave out. Each is called by its
    row's name field, or else by the first line of text in the row.
-4. Click **Add the date**. The dialog lists what happened at each location.
-5. Save the record. Until then nothing is stored.
+4. Click **Preview**. The dialog lists what each location would get, which ones
+   stay as they are, and every entry that would be overwritten. Nothing has
+   changed yet; **Back** returns to the form as you left it.
+5. Click **Add the date**. The dialog lists what happened at each location.
+6. Save the record. A draft saves by itself moments later, like any other edit;
+   a published record waits for **Save**.
 
 **In many records:** tick them in the content list (`/editor`), click **Add a
 special date** and fill in the same dialog. The date goes to every location with
@@ -1363,6 +1383,16 @@ Locations answer one by one, and the dialog says which were:
 - **A record that could not be saved** is listed with the reason, and none of
   its locations change: you may not edit it, someone else changed it at that
   moment, or something else in it needs fixing first.
+
+**Undo.** After adding, **Undo** in the dialog puts every location back as it
+was: an overwritten entry returns, an added one goes. It is there until you close
+the dialog or start on another date. In the content list each record is undone by
+a save of its own, as you, and one that someone changed since is left alone and
+said so. Press **Undo** again for one that could not be read at that moment. A published record with no other unpublished change has none again. Once
+the dialog is closed, restore an earlier version from a record's history.
+
+A location or record that changed between the preview and **Add the date** is
+not touched, so nothing is overwritten that the preview did not show.
 
 There is no bulk endpoint in the API. A client sends each record's
 `custom_fields` in a `PATCH`, with the new entry in `special`.

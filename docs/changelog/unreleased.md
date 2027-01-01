@@ -51,7 +51,7 @@ carries the reasoning.
 
 <a id="business-hours"></a>
 
-- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and up to three breaks, special dates such as public holidays, a "by appointment only" mark and a note. The editor reads the week back as one line (*Mon–Fri 9–5, closed Sat–Sun*), says what each day's times come to, copies Monday to the weekdays or the whole week, and clears a day. The value is one object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with no time zone. See [Business hours fields](../extending-content.md#business-hours-fields).
+- **Business hours field type.** `:business_hours` holds a place's opening hours for the week: a row per day with opening, closing and up to three breaks, special dates such as public holidays, ranges of dates, a "by appointment only" mark and a note. The editor reads the week back as one line (*Mon–Fri 9–5, closed Sat–Sun*), says what each day's times come to, copies Monday to the weekdays or the whole week, and clears a day. The value is one object of `HH:MM` times (`mon_opens`, `mon_closes`, …) with an optional `time_zone`. Ranges and the time zone are set through the APIs for now; the editor keeps them. See [Business hours fields](../extending-content.md#business-hours-fields).
 
 <a id="business-hours-json-ld"></a>
 
@@ -59,8 +59,10 @@ carries the reasoning.
 
 <a id="business-hours-bulk-special-date"></a>
 
-- **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit that the next save stores. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.
+- **One special date can be added to many locations at once.** A public holiday had to be entered in each location's business hours. **Add a date to several locations**, above a record's custom fields, puts one date (closed, or with its own hours, and an optional note) into the ticked rows, items and fields of that record, as an edit like any other, which a draft saves by itself. **Add a special date**, on the content list's bulk bar, does it for every location of the ticked records.
   - Each record goes through the editor's own save as the person doing it: a draft's `:update`, a published record's working copy. Policies, field grants, shared translation fields, version history and the stale check apply as they do there.
+  - **Preview** first shows what each location would get and every entry that would be overwritten, and writes nothing. A record that changed after the preview is refused.
+  - **Undo**, in the dialog after adding, restores what each location had, through the same saves. A record changed since is left alone.
   - The dialog reports each location as changed, skipped (it has the date already, holds 60 dates, or has no business hours) or refused. An existing entry for the date is kept unless **Replace existing entries for this date** is ticked.
   - No migration, and no new API. See [Add one special date to many locations](../extending-content.md#add-one-special-date-to-many-locations).
 
