@@ -148,6 +148,10 @@ readable target to the main node under that property, and a `ProfilePage`
 names its person as `mainEntity` — see
 [Author profiles and bylines](author-profiles.md).
 
+**Opening hours.** A `:business_hours` field makes schema.org `Place` nodes at
+the end of the graph; see
+[Business hours fields](extending-content.md#business-hours-fields).
+
 **Structured-data blocks.** Four first-party blocks whose `:json_ld` renders
 expand the `@graph` (and which render meaningfully on *every* surface):
 

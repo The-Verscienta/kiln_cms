@@ -307,6 +307,39 @@ green "No vulnerabilities found" — a pass that verified nothing.
   `KILN_UPDATE_CONTRAST_BASELINE=1 mix test test/kiln_cms_web/muted_text_contrast_test.exs`.
   See [Muted text](docs/design-language.md#muted-text).
 
+### Run the suite in parallel locally
+
+Use `mix kiln.test.fast` for a full local run with the same default exclusions
+as `mix test`. It runs separate Elixir processes so even serial modules in
+different partitions can run concurrently. Each worker gets its own numbered
+Postgres database (`kiln_cms_test1`, etc.), temporary directory, upload roots
+and failure manifest. Leave `MIX_TEST_PARTITION` unset and run one matrix at a
+time per database server. The first run sets up the databases.
+
+```sh
+mix kiln.test.fast --partitions 4 --seed 123
+mix kiln.test.fast --partitions 4 --seed 123 --cover
+mix kiln.test.fast --partitions 1 test/kiln_cms_web/role_expiry_test.exs
+```
+
+The default is one worker per four online schedulers, with a minimum of one
+and a maximum of four. Choose 1–8 with `--partitions`. Reduce the count if
+memory or database connections are tight. Each worker's pool allows twice
+its scheduler count plus eight connections. Four workers with four schedulers
+each allow 64 connections in total. Coverage needs extra memory and disk.
+Use `--cover` on full runs to merge the raw coverage files and enforce the
+same minimum as CI. Keep running `mix precommit` and the separate
+`mix test --only table_lock` checks as usual.
+
+The command prints the seed, worker wall times and slowest modules and
+tests. Each run keeps logs and per-test JSONL files under
+`_build/test/kiln_runs/<run-id>/`. Compare `summary.json` across runs
+with the same seed and partition count. Module times sum test durations
+in microseconds, so concurrent tests can add up to more than wall time.
+For failures, inspect the numbered log and rerun the file with
+`mix test path/to/test.exs --seed 123`. Remove old run directories when
+you no longer need the logs and raw coverage data.
+
 ### Run the backup script tests under every shell and tar
 
 `scripts/backup.sh`, `restore.sh` and `staging.sh` support bash 3.2 (macOS's

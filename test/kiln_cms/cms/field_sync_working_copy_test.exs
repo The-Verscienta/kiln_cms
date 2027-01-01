@@ -847,16 +847,24 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
   end
 
   test "a reshape whose held rewrite fails is refused, and the field stays a list", ctx do
+    assert_failed_reshape(ctx, true, ["a", "b"], ["b"], "a single item")
+  end
+
+  test "a reshape whose held rewrite fails is refused, and the field stays single", ctx do
+    assert_failed_reshape(ctx, false, "a", "b", "a list")
+  end
+
+  defp assert_failed_reshape(ctx, multiple, live, held, description) do
     terms =
       field!(ctx.admin, %{
         name: "terms_#{System.unique_integer([:positive])}",
         field_type: :select,
         options: ["a", "b"],
-        multiple: true
+        multiple: multiple
       })
 
-    post = live_post(ctx.admin, %{terms.name => ["a", "b"]})
-    draft!(post, %{terms.name => ["b"]}, ctx.admin)
+    post = live_post(ctx.admin, %{terms.name => live})
+    draft!(post, %{terms.name => held}, ctx.admin)
 
     KilnCMS.Repo.query!(~s(UPDATE posts SET working_base = '"x"'::jsonb WHERE id = $1), [
       Ecto.UUID.dump!(post.id)
@@ -866,12 +874,12 @@ defmodule KilnCMS.CMS.FieldSyncWorkingCopyTest do
 
     {result, _log} =
       ExUnit.CaptureLog.with_log(fn ->
-        CMS.update_field_definition(terms, %{multiple: false}, actor: ctx.admin)
+        CMS.update_field_definition(terms, %{multiple: not multiple}, actor: ctx.admin)
       end)
 
     assert {:error, %Ash.Error.Invalid{errors: [%FieldValuesNotSynced{} = refused]}} = result
-    assert Exception.message(refused) =~ ~s(made #{inspect(terms.name)} a single item on)
-    assert reload_def(terms).multiple == true
+    assert Exception.message(refused) =~ ~s(made #{inspect(terms.name)} #{description} on)
+    assert reload_def(terms).multiple == multiple
     assert columns(post) == before
   end
 

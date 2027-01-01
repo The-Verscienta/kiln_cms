@@ -25,6 +25,7 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
   """
 
   alias KilnCMS.CMS.FieldDefinition
+  alias KilnCMSWeb.ContentEditor.CompositeParams
 
   @doc """
   Fold each repeating group's posted rows (a map keyed by position) into a
@@ -50,11 +51,12 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
 
   def normalize(params, _definitions), do: params
 
-  defp normalize_value(%{} = posted, %{multiple: true}) when not is_struct(posted) do
+  defp normalize_value(%{} = posted, %{multiple: true} = definition)
+       when not is_struct(posted) do
     posted
     |> Enum.flat_map(fn {key, row} ->
       case Integer.parse(to_string(key)) do
-        {index, ""} -> [{index, clean_row(row)}]
+        {index, ""} -> [{index, clean_row(row, definition)}]
         _marker -> []
       end
     end)
@@ -62,11 +64,25 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
     |> Enum.map(&elem(&1, 1))
   end
 
-  defp normalize_value(rows, %{multiple: true}) when is_list(rows),
-    do: Enum.map(rows, &clean_row/1)
+  defp normalize_value(rows, %{multiple: true} = definition) when is_list(rows),
+    do: Enum.map(rows, &clean_row(&1, definition))
 
-  defp normalize_value(%{} = row, _single) when not is_struct(row), do: clean_row(row)
+  defp normalize_value(%{} = row, definition) when not is_struct(row),
+    do: clean_row(row, definition)
+
   defp normalize_value(value, _definition), do: value
+
+  # A row as posted, its composite cells' own markers dropped too.
+  defp clean_row(row, definition) do
+    definition
+    |> FieldDefinition.group_fields()
+    |> Enum.reduce(clean_row(row), fn %{name: name} = sub, row ->
+      case row do
+        %{^name => value} -> Map.put(row, name, CompositeParams.clean(value, sub))
+        _absent -> row
+      end
+    end)
+  end
 
   defp clean_row(%{} = row) when not is_struct(row),
     do: Map.reject(row, fn {key, _value} -> String.starts_with?(to_string(key), "_") end)
@@ -161,7 +177,7 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
   `value`, a group's value as posted or stored, with what `fun` answers for the
   sub-field `sub_name` of one row: the row at `index` of a repeating group, or
   the one object of a single group, whose `index` is `nil`. `fun` gets the
-  sub-field's definition and returns `{:ok, new}` or `:error`.
+  sub-field's definition and its value now, and returns `{:ok, new}` or `:error`.
 
   `:error` for a row that is not there, an index on a single group or none on a
   repeating one, and a sub-field the group does not have, so an event naming a
@@ -172,12 +188,11 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
           map(),
           non_neg_integer() | nil,
           String.t(),
-          (map() -> {:ok, term()} | :error)
+          (map(), term() -> {:ok, term()} | :error)
         ) :: {:ok, [map()] | map()} | :error
   def update_cell(value, definition, index, sub_name, fun) do
-    with %{} = sub <-
-           Enum.find(FieldDefinition.group_fields(definition), &(&1.name == sub_name)),
-         {:ok, new} <- fun.(sub) do
+    with {:ok, sub} <- cell(value, definition, index, sub_name),
+         {:ok, new} <- fun.(sub, value |> rows() |> Enum.at(index || 0, %{}) |> Map.get(sub_name)) do
       put_cell(value, definition, index, sub_name, new)
     else
       _no_such_cell -> :error
@@ -196,6 +211,18 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
     do: {:ok, value |> row() |> Map.put(name, new)}
 
   defp put_cell(_value, _definition, _index, _name, _new), do: :error
+
+  @doc "The sub-field `sub_name` of the row at `index` (`update_cell/5`), if it is on the page."
+  @spec cell(term(), map(), non_neg_integer() | nil, String.t()) :: {:ok, map()} | :error
+  def cell(value, definition, index, sub_name) do
+    there? =
+      if definition.multiple == true,
+        do: is_integer(index) and index in 0..(length(rows(value)) - 1)//1,
+        else: is_nil(index)
+
+    sub = Enum.find(FieldDefinition.group_fields(definition), &(&1.name == sub_name))
+    if there? and sub, do: {:ok, sub}, else: :error
+  end
 
   @doc "Whether a repeating group already holds `max_items` rows."
   @spec full?([map()], map()) :: boolean()
@@ -226,10 +253,15 @@ defmodule KilnCMSWeb.ContentEditor.GroupRows do
 
   def pending(_params, _definitions), do: %{}
 
-  defp blank_row?(%{} = row),
-    do: Enum.all?(row, fn {_key, value} -> String.trim(to_string(value)) == "" end)
+  defp blank_row?(%{} = row) when not is_struct(row),
+    do: row |> Map.values() |> Enum.all?(&blank_value?/1)
 
   defp blank_row?(_row), do: true
+
+  # A composite cell (an address, business hours) is a map of its parts.
+  defp blank_value?(%{} = parts) when not is_struct(parts), do: blank_row?(parts)
+  defp blank_value?(items) when is_list(items), do: Enum.all?(items, &blank_value?/1)
+  defp blank_value?(value), do: String.trim(to_string(value)) == ""
 
   @doc """
   A group's validation messages sorted by where they belong, from the path

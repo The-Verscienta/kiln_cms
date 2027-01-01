@@ -33,14 +33,12 @@ defmodule KilnCMSWeb.BackupLiveTest do
   @moduletag :capture_log
 
   import Phoenix.LiveViewTest
+  import KilnCMS.SessionFixtures
 
   require Ecto.Query
 
-  alias KilnCMS.Accounts.User
   alias KilnCMS.Backups
   alias KilnCMS.Backups.Manifest
-
-  @password "password123456"
 
   setup do
     dir = Path.join(System.tmp_dir!(), "kiln_bkl_#{System.unique_integer([:positive])}")
@@ -60,32 +58,6 @@ defmodule KilnCMSWeb.BackupLiveTest do
     end)
 
     %{dir: dir}
-  end
-
-  defp authed_user(role) do
-    email = "backup-#{System.unique_integer([:positive])}@example.com"
-
-    Ash.Seed.seed!(User, %{
-      email: email,
-      hashed_password: Bcrypt.hash_pwd_salt(@password),
-      confirmed_at: DateTime.utc_now(),
-      role: role
-    })
-
-    strategy = AshAuthentication.Info.strategy!(User, :password)
-
-    {:ok, user} =
-      AshAuthentication.Strategy.action(
-        strategy,
-        :sign_in,
-        %{
-          "email" => email,
-          "password" => @password
-        },
-        []
-      )
-
-    user
   end
 
   defp log_in(conn, user) do

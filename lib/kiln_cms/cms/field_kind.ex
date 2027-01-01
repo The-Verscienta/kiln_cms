@@ -23,7 +23,7 @@ defmodule KilnCMS.CMS.FieldKind do
   | `:geolocation` | `:geolocation` (`lat`, `lng`, `label`, `zoom`)             |
   | `:list`      | any definition with `multiple: true`                         |
   | `:flexible_item` | `:flexible` (each item; the field is `multiple`, so it is served as a `:list` of them) |
-  | `:json`      | anything else: `:json`, `:range`, `:key_value`, `:link`, `:address`, `:computed`, `:datetime_range`, `:recurrence`, |
+  | `:json`      | anything else: `:json`, `:range`, `:key_value`, `:link`, `:address`, `:business_hours`, `:computed`, `:datetime_range`, `:recurrence`, |
   |              | and a plugin type that does not implement `c:Kiln.FieldType.graphql_kind/1` |
 
   Core types are mapped here directly. A `Kiln.FieldType` module (built-in or

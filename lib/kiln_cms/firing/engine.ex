@@ -161,6 +161,7 @@ defmodule KilnCMS.Firing.Engine do
       Map.new(surfaces, fn surface ->
         {surface, document |> compose(expanded, custom, surface) |> annotate(surface, inherited)}
       end)
+      |> put_places(document, custom, opts)
 
     if mode == :persist do
       persist(document, type, org_id, artifacts)
@@ -601,6 +602,26 @@ defmodule KilnCMS.Firing.Engine do
     do: Map.put(body, "inherited_fields", inherited)
 
   defp annotate(body, _surface, _inherited), do: body
+
+  # The places whose opening hours the document's fields hold, as nodes of their
+  # own at the end of the `:json_ld` graph (`KilnCMS.Firing.Places`). A document
+  # with none has the graph it always had, so `@format_version` does not move.
+  #
+  # A point-in-time read keeps the special dates that were ahead at the instant
+  # it asks for, which `fragments:` names, not those ahead today.
+  defp put_places(%{json_ld: %{"@graph" => _}} = artifacts, document, custom, opts) do
+    today =
+      case {Keyword.get(opts, :today), Keyword.get(opts, :fragments)} do
+        {%Date{} = today, _as_of} -> today
+        {_none, %DateTime{} = as_of} -> KilnCMS.CMS.Computed.Context.today(as_of)
+        _now -> KilnCMS.CMS.Computed.Context.today()
+      end
+
+    places = KilnCMS.Firing.Places.nodes(custom, document, today)
+    update_in(artifacts, [:json_ld, "@graph"], &(&1 ++ places))
+  end
+
+  defp put_places(artifacts, _document, _custom, _opts), do: artifacts
 
   # The document's robots flags (#2256), so a consumer rendering its own pages
   # can emit the directive. Additive and absent unless a flag is set — an

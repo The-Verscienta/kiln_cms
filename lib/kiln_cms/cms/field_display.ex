@@ -126,6 +126,17 @@ defmodule KilnCMS.CMS.FieldDisplay do
 
   defp display(nil, value, _context, _depth), do: format(value)
 
+  # The note is the only part the line leaves out, and the likeliest to be what
+  # changed.
+  defp display(%{field_type: :business_hours}, %{} = value, _context, _depth) do
+    [KilnCMS.CMS.FieldTypes.BusinessHours.Summary.line(value), value["note"]]
+    |> Enum.filter(&is_binary/1)
+    |> case do
+      [] -> format(value)
+      parts -> parts |> Enum.join(" · ") |> truncate()
+    end
+  end
+
   defp display(%{field_type: :select} = definition, value, _context, _depth) do
     value
     |> List.wrap()

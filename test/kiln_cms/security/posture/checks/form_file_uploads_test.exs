@@ -3,14 +3,9 @@ defmodule KilnCMS.Security.Posture.Checks.FormFileUploadsTest do
   `core.form_file_uploads` (#2263): silent while no form has a file field,
   Review while a form with one is not held to a human check, since it then
   takes no file.
-
-  `async: false`: one test sets the human-verification application env.
   """
-  use KilnCMS.DataCase, async: false
+  use ExUnit.Case, async: true
 
-  import KilnCMS.PostureFixtures, only: [context: 2]
-
-  alias KilnCMS.CMS
   alias KilnCMS.Security.Posture.Checks.FormFileUploads
 
   test "no file field anywhere is not applicable" do
@@ -40,6 +35,16 @@ defmodule KilnCMS.Security.Posture.Checks.FormFileUploadsTest do
     assert %{status: :warn, summary: two} = FormFileUploads.assess(3, 2, true)
     assert two =~ "2 forms have a file upload field"
   end
+end
+
+defmodule KilnCMS.Security.Posture.Checks.FormFileUploadsRunTest do
+  # Changes the human-verification application environment.
+  use KilnCMS.DataCase, async: false
+
+  import KilnCMS.PostureFixtures, only: [context: 2]
+
+  alias KilnCMS.CMS
+  alias KilnCMS.Security.Posture.Checks.FormFileUploads
 
   describe "run/1" do
     defp form!(org, attrs, fields) do

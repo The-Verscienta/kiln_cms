@@ -33,9 +33,11 @@ defmodule KilnCMS.CMS.FieldDefinition do
       the group is `multiple`) the group's value holds — "Unit" on each row of
       a `dosages` group. Values live inside the group's own value, not in a
       snapshot's `"link"` map, which is why this is a column of its own rather
-      than a second meaning of `link_of_id`. The same rules otherwise: only
-      `link_field_types/0`, no nesting, never listed by `for_type` or
-      `for_definition` — they load it into the group's `group_fields`; or
+      than a second meaning of `link_of_id`. It may be a plain type or a
+      `Kiln.FieldType` such as an address or a plugin's opening hours
+      (`row_field_types/0`), so a row can hold a composite value, but never
+      another group; it is never listed by `for_type` or `for_definition` —
+      they load it into the group's `group_fields`; or
     * `flex_of_id` — a `:flexible` definition (#2282), which makes the row an
       **item type** of that field: a `:group`-typed row ("hero", "quote") whose
       own sub-fields (`group_of_id` → the item type) are what one item of that
@@ -187,21 +189,40 @@ defmodule KilnCMS.CMS.FieldDefinition do
   def item_types(%{field_type: :flexible, item_types: types}) when is_list(types), do: types
   def item_types(_definition), do: []
 
-  # What a sub-field of an item type (`flex_of_id` parent) may be: the plain
-  # types, a `:flexible` field, so an item can hold a list of its own, and a
-  # single `:media` or `:reference` (ADR 0065). A group's rows keep the plain
-  # types until the editor has row pickers (group parity is a follow-up; the
-  # write path already handles both).
-  @item_field_types @link_field_types ++ [:flexible, :media, :reference]
+  # `Kiln.FieldType`s that speak about the whole record, so they mean nothing
+  # in one row of it: a formula over the document, and how often the record's
+  # own schedule repeats (`KilnCMS.Events`).
+  @record_level_types [:computed, :recurrence]
 
   @doc """
-  The field types a sub-field of an **item type** may have: the plain ones
-  (`link_field_types/0`), `:flexible` for nesting, and a single `:media` or
-  `:reference`. A plain `:group` keeps `link_field_types/0`; a `:flexible`
-  sub-field is allowed only under an item type, never in a plain group.
+  The field types a **group's** sub-field may have: the plain ones
+  (`link_field_types/0`) and every `Kiln.FieldType`, built-in or plugin, that
+  holds a value of its own — an address, a colour, a plugin's opening hours. A
+  composite one is edited in the row by the inputs the top-level field gets.
+
+  Not `:computed` or `:recurrence`, which are about the whole record.
+  """
+  @spec row_field_types() :: [atom()]
+  def row_field_types do
+    @link_field_types ++
+      ((KilnCMS.CMS.FieldTypes.names() -- KilnCMS.CMS.FieldTypes.core()) -- @record_level_types)
+  end
+
+  # What a sub-field of an item type (`flex_of_id` parent) may be besides: a
+  # `:flexible` field, so an item can hold a list of its own, and a single
+  # `:media` or `:reference` (ADR 0065). A group's rows have neither until the
+  # editor has row pickers (group parity is a follow-up; the write path already
+  # handles both).
+  @item_only_types [:flexible, :media, :reference]
+
+  @doc """
+  The field types a sub-field of an **item type** may have: a group's
+  (`row_field_types/0`), `:flexible` for nesting, and a single `:media` or
+  `:reference`. A `:flexible` sub-field is allowed only under an item type,
+  never in a plain group.
   """
   @spec item_field_types() :: [atom()]
-  def item_field_types, do: @item_field_types
+  def item_field_types, do: row_field_types() ++ @item_only_types
 
   # How many `:flexible` levels may nest: a top-level flexible field is level 1,
   # a flexible sub-field of one of its item types level 2, and so on. A
@@ -925,7 +946,7 @@ defmodule KilnCMS.CMS.FieldDefinition do
     validate KilnCMS.CMS.Validations.LinkField
 
     # A sub-field's parent is a top-level `:group` field of the same site, and
-    # the sub-field is one of the plain types.
+    # the sub-field is a type a row can hold (`row_field_types/0`).
     validate KilnCMS.CMS.Validations.GroupField
 
     # An item type's parent is a top-level or nested `:flexible` field of the

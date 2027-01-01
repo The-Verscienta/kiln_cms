@@ -14,10 +14,9 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   call logged, and a dump with no sidecar warns, or is refused under
   `RESTORE_REQUIRE_CHECKSUM=1`.
 
-  `async: false`: it spawns processes and rewrites `PATH` for the child only,
-  but shares the tmp namespace with the other script tests.
+  Each test uses a private working directory and child environment.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias KilnCMS.Backups.Checksum
   alias KilnCMS.Test.AgeStub
@@ -36,7 +35,12 @@ defmodule KilnCMS.Scripts.RestoreDbTest do
   unless System.find_executable("bash"), do: @moduletag(skip: "needs bash on PATH")
 
   setup do
-    tmp = Path.join(System.tmp_dir!(), "kiln_restore_db_#{System.unique_integer([:positive])}")
+    tmp =
+      Path.join(
+        System.tmp_dir!(),
+        "kiln_restore_db_#{System.pid()}_#{System.unique_integer([:positive])}"
+      )
+
     bin = Path.join(tmp, "bin")
     log = Path.join(tmp, "calls.log")
     File.mkdir_p!(bin)
