@@ -293,6 +293,49 @@ defmodule KilnCMSWeb.AdminAllowlistControllerTest do
     end
   end
 
+  describe "the page a refused live connection settles on (#4093)" do
+    test "names the cause to anyone the gate admits, and nothing else", %{conn: conn, site: site} do
+      CMS.save_site_admin_allowlist!(%{cidrs: []}, actor: member(site, :admin), tenant: site.id)
+
+      for user <- [nil, member(site, :editor)],
+          {query, title} <- [
+            {"", "The console can&#39;t connect from this network"},
+            {"?reason=unavailable", "Kiln can&#39;t check this connection right now"},
+            {"?reason=stale", "Kiln can&#39;t check this connection right now"},
+            {"?reason=%3Cb%3Eother", "The console can&#39;t connect from this network"},
+            {"?reason[]=stale", "The console can&#39;t connect from this network"}
+          ] do
+        conn = conn |> from(site, @me, user) |> get("/editor/connection-refused" <> query)
+        html = html_response(conn, 403)
+
+        # The tab and the heading say the same.
+        assert html =~ ~r/<title>\s*#{Regex.escape(title)}\s*<\/title>/
+        assert html =~ ~r/<h1[^>]*>\s*#{Regex.escape(title)}\s*<\/h1>/
+        assert html =~ ~s(href="/editor")
+        refute html =~ "203.0.113.7"
+        refute html =~ "other"
+        # Nothing on it connects or loads again.
+        refute html =~ "<script"
+        refute html =~ "http-equiv"
+        refute html =~ "data-phx"
+        assert get_resp_header(conn, "refresh") == []
+        assert get_resp_header(conn, "cache-control") |> Enum.join() =~ "no-store"
+      end
+    end
+
+    test "is behind the list itself", %{conn: conn, site: site} do
+      {:ok, _} =
+        KilnCMS.AdminAllowlistFixtures.apply_admin_allowlist(%{cidrs: ["203.0.113.0/24"]},
+          actor: member(site, :admin),
+          tenant: site.id,
+          context: %{client_ip: @me}
+        )
+
+      outside = conn |> from(site, {198, 51, 100, 9}, nil) |> get("/editor/connection-refused")
+      assert html_response(outside, 403) =~ "Not available from this network"
+    end
+  end
+
   test "with nothing pending it says so", %{conn: conn, site: site} do
     conn = confirm(conn, site, @me, member(site, :admin), DateTime.utc_now())
     assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "no pending list"

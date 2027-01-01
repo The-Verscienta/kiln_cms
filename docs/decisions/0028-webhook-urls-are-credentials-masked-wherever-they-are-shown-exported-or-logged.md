@@ -1,6 +1,7 @@
 # 0028. Webhook URLs are credentials, masked wherever they are shown, exported or logged
 
-- **Status** — accepted (2026-11-12).
+- **Status** — accepted (2026-11-12). Amended 2026-12-31 (#2794): URLs are
+  encrypted at rest and the delivery ledger is masked; see "Amendment".
 - **References** — [#2245](https://github.com/The-Verscienta/kiln_cms/issues/2245)
   (part 2, PR #2793), [#2796](https://github.com/The-Verscienta/kiln_cms/issues/2796);
   the open follow-up [#2794](https://github.com/The-Verscienta/kiln_cms/issues/2794)
@@ -122,3 +123,37 @@ apart, carries `endpoint_id`.
   deliveries fail until the URL is changed.
 - `SafeFetch` names a refused redirect by the origin it came from, not by its
   URL. Webhook deliveries follow no redirects.
+
+## Amendment (2026-12-31, #2794): the URL is encrypted at rest, and the ledger keeps the masked form
+
+The first Consequence above, that the URL is plaintext at rest, no longer
+holds. The decision stands and now reaches the database:
+
+- **The endpoint's URL is vault ciphertext** (`webhook_endpoints.url_encrypted`,
+  `KilnCMS.Keys.Vault.EncryptedString`), under the same key as its signing
+  secret. This is the first of three releases. The plaintext column stays, for
+  nodes of the previous release, and `KilnCMS.Webhooks.UrlBackfill` empties it
+  after the deploy. A later release stops reading it, and the one after drops
+  it. Until then `KilnCMS.CMS.WebhookEndpoint.url/1` is the one place that
+  decides between the two.
+- **The ledger stores `display_url/1`, not ciphertext.** "Rejected" says the
+  snapshot would be encrypted, not deleted. It is masked instead. Nothing
+  delivers to it, and what it is for, naming an endpoint after its deletion,
+  needs no more than every surface already shows. A second encrypted copy would
+  have to be re-encrypted on each key rotation and would outlive the URL's own
+  replacement. Masking the existing rows can't be undone.
+- **The Kiln ping still tells the receiver its full URL**, for the reason given
+  above. The stored payload is masked, and the worker puts the URL in as it
+  sends, before signing.
+- **A staging clone gets neither.** `KilnCMS.Staging.Scrub` gives every endpoint
+  an address under `.invalid` and a new signing secret.
+
+What it costs:
+
+- Losing `SECRET_KEY_BASE` now loses the URL as well as the secret. A delivery
+  to such an endpoint is refused, and an admin enters the URL again.
+- The column can't be filtered or sorted on.
+- Rolling back needs `KilnCMS.Webhooks.UrlBackfill.revert/0` first
+  ([releasing.md](../releasing.md#rolling-back-past-encrypted-webhook-urls)).
+- Backups and dumps taken before the upgrade still hold every URL in full. The
+  remedy is a new URL from the provider.

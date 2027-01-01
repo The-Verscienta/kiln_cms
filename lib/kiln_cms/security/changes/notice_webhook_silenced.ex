@@ -22,12 +22,14 @@ defmodule KilnCMS.Security.Changes.NoticeWebhookSilenced do
   use Ash.Resource.Change
 
   alias KilnCMS.Accounts.User
+  alias KilnCMS.CMS.Changes.StoreWebhookUrl
+  alias KilnCMS.CMS.WebhookEndpoint
   alias KilnCMS.Security.AlertGate
 
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn changeset, endpoint ->
-      case notice_change(changeset.action.name, changeset.data, endpoint) do
+      case notice_change(changeset.action.name, with_urls(changeset, endpoint), endpoint) do
         nil ->
           :ok
 
@@ -43,6 +45,13 @@ defmodule KilnCMS.Security.Changes.NoticeWebhookSilenced do
     end)
   end
 
+  # The endpoint before, holding the URL this write replaced (#2794): the
+  # caller's copy may miss one a node of the previous release wrote since.
+  defp with_urls(%{action: %{name: :update}} = changeset, endpoint),
+    do: %{changeset.data | url: StoreWebhookUrl.url_before(changeset, endpoint), legacy_url: nil}
+
+  defp with_urls(changeset, _endpoint), do: changeset.data
+
   @doc false
   # The notice `action` raises on `before` becoming `after_change`, or nil.
   @spec notice_change(atom(), map(), map()) :: String.t() | nil
@@ -51,7 +60,7 @@ defmodule KilnCMS.Security.Changes.NoticeWebhookSilenced do
   end
 
   defp change_for(:update, before, after_change) do
-    if before.url != after_change.url or
+    if WebhookEndpoint.url(before) != WebhookEndpoint.url(after_change) or
          (before.active == true and after_change.active != true) or
          security_events(before) -- security_events(after_change) != [],
        do: "webhook_changed"

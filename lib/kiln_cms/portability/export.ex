@@ -25,6 +25,15 @@ defmodule KilnCMS.Portability.Export do
 
   ## What is not exported
 
+  A record in a workflow state this release does not know (#3508): a newer
+  release wrote it, and the importer could only bring it back as a draft. An
+  export that names no `:states` says how many it left out, per type, in the
+  header (#4084), counted under the same actor and tenant as the records:
+
+      "kiln_export" => %{..., "left_out_unknown_state" => %{"page" => 2}}
+
+  The key is there only when something was left out, and the importer ignores it.
+
   Workflow history, versions, anchors, view counters, comments and form
   submissions. Those describe what happened to the content *on this site*; they
   are not the content, and several of them (anchors especially) would be
@@ -44,6 +53,7 @@ defmodule KilnCMS.Portability.Export do
   the most efficient data-exfiltration primitive in the system.
   """
 
+  alias KilnCMS.CMS.Content
   alias KilnCMS.CMS.ContentTypes
 
   @version 1
@@ -56,12 +66,6 @@ defmodule KilnCMS.Portability.Export do
   # JSON document.
   @page_size 200
 
-  # Every workflow state (`KilnCMS.CMS.Content`'s state machine). The default is
-  # all of them: an export is what people keep as a backup, and one that left
-  # out review queues and the archive without saying so would be a backup that
-  # restores less than it appears to hold.
-  @all_states [:draft, :in_review, :published, :archived]
-
   @typedoc "The JSON-serializable envelope."
   @type envelope :: %{required(String.t()) => term()}
 
@@ -71,8 +75,9 @@ defmodule KilnCMS.Portability.Export do
   Options:
 
     * `:actor` / `:tenant` — every read runs under them
-    * `:states` — which workflow states to include (default: all of them —
-      `[:draft, :in_review, :published, :archived]`)
+    * `:states` — which workflow states to include. Left out, every one this
+      release knows (`KilnCMS.CMS.Content.states/0`), and the header counts the
+      records in any other
     * `:locale` — restrict to one locale (default: all)
     * `:limit` — cap the number of records per type
   """
@@ -82,13 +87,15 @@ defmodule KilnCMS.Portability.Export do
 
     records = Enum.flat_map(resolved, &export_type(&1, opts))
 
+    header = %{
+      "version" => @version,
+      "exported_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "types" => Enum.map(resolved, &to_string(&1.type))
+    }
+
     {:ok,
      %{
-       "kiln_export" => %{
-         "version" => @version,
-         "exported_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
-         "types" => Enum.map(resolved, &to_string(&1.type))
-       },
+       "kiln_export" => Map.merge(header, left_out(resolved, opts)),
        "records" => records,
        "media" => media_manifest(records, opts)
      }}
@@ -102,10 +109,20 @@ defmodule KilnCMS.Portability.Export do
   """
   @spec to_json([atom() | String.t()] | :all, keyword()) :: {:ok, String.t()} | {:error, term()}
   def to_json(types \\ :all, opts \\ []) do
-    with {:ok, envelope} <- run(types, opts) do
-      Jason.encode(envelope, pretty: true)
-    end
+    with {:ok, envelope} <- run(types, opts), do: encode(envelope)
   end
+
+  @doc "An envelope from `run/2` as the JSON text `to_json/2` answers."
+  @spec encode(envelope()) :: {:ok, String.t()} | {:error, term()}
+  def encode(envelope), do: Jason.encode(envelope, pretty: true)
+
+  @doc """
+  How many records of each type an envelope left out because this release does
+  not know their state: `%{"page" => 2}`, or `%{}`.
+  """
+  @spec left_out_unknown_state(envelope()) :: %{String.t() => pos_integer()}
+  def left_out_unknown_state(%{"kiln_export" => header}),
+    do: Map.get(header, "left_out_unknown_state", %{})
 
   # ── Types ──────────────────────────────────────────────────────────────────
 
@@ -128,7 +145,10 @@ defmodule KilnCMS.Portability.Export do
   # ── Records ────────────────────────────────────────────────────────────────
 
   defp export_type(descriptor, opts) do
-    states = Keyword.get(opts, :states, @all_states)
+    # All of them by default: an export is what people keep as a backup, and one
+    # that left out review queues and the archive without saying so would be a
+    # backup that restores less than it appears to hold.
+    states = Keyword.get(opts, :states, Content.states())
 
     descriptor
     |> stream_records(states, opts)
@@ -184,6 +204,33 @@ defmodule KilnCMS.Portability.Export do
       # "Wrote N bytes" and exit 0. A truncated export that reports success is
       # the worst failure mode this feature has.
       if forbidden?(error), do: [], else: reraise(error, __STACKTRACE__)
+  end
+
+  # The records the default export can't carry (#4084). A caller that named its
+  # states asked for those and no others, so nothing was left out of that. The
+  # count is of what is there, so `:limit` does not cap it.
+  defp left_out(resolved, opts) do
+    counts =
+      if Keyword.has_key?(opts, :states),
+        do: %{},
+        else:
+          for(
+            descriptor <- resolved,
+            count = count_unknown(descriptor, opts),
+            count > 0,
+            into: %{},
+            do: {to_string(descriptor.type), count}
+          )
+
+    if counts == %{}, do: %{}, else: %{"left_out_unknown_state" => counts}
+  end
+
+  defp count_unknown(descriptor, opts) do
+    filter = [not: [state: [in: Content.states()]]] |> maybe_locale(opts[:locale])
+    ContentTypes.count!(descriptor, scope(opts) ++ [query: [filter: filter]])
+  rescue
+    # As for `page/4`: a type this actor may not read adds nothing to either.
+    error -> if forbidden?(error), do: 0, else: reraise(error, __STACKTRACE__)
   end
 
   defp forbidden?(%Ash.Error.Forbidden{}), do: true

@@ -3,6 +3,7 @@
 import {beforeEach, test} from "node:test"
 import assert from "node:assert/strict"
 
+import {noteRendered} from "../js/form_unsaved.js"
 import {changeCommand, heldTyping} from "../js/held_typing.js"
 
 let page
@@ -10,6 +11,7 @@ let sent
 let lost
 let clock
 let typing
+let online
 
 const element = attributes => ({
   getAttribute: name => attributes[name] ?? null,
@@ -63,6 +65,7 @@ beforeEach(() => {
   sent = []
   lost = 0
   clock = 0
+  online = true
   globalThis.document = {
     activeElement: null,
     getElementById: id =>
@@ -73,6 +76,7 @@ beforeEach(() => {
     push: el => sent.push([el.name, el.checked ?? el.value]),
     lost: () => lost++,
     now: () => clock,
+    joined: () => online,
   })
 })
 
@@ -331,4 +335,188 @@ test("an input typed into counts until the person goes to another page", () => {
   a.isConnected = true
   typing.left()
   assert.equal(typing.typedInto(), false)
+})
+
+test("a page that was never joined keeps all of its typing, however old", () => {
+  const settings = form("settings")
+  const head = input(settings, "site[head]", "")
+  type(head, "<meta>")
+  clock += 60_000
+  typing.undecided({all: true})
+  head.value = ""
+  typing.rejoined()
+  assert.equal(head.value, "<meta>")
+  assert.equal(sent.length, 1)
+})
+
+test("what is typed to search with need not count", () => {
+  const f = form("filter")
+  type(input(f, "q", "", {type: "search"}), "kiln")
+  assert.equal(typing.typedInto(), true)
+  assert.equal(typing.typedInto({refused: true}), false)
+  type(input(f, "name", ""), "Kiln")
+  assert.equal(typing.typedInto({refused: true}), true)
+})
+
+// A page that was joined, whose connection is then refused and later let in. The
+// new process draws only what `draws` puts on its page.
+const letInAfterRefusal = draws => {
+  for (const el of page.inputs) el.isConnected = false
+  page.inputs = []
+  draws()
+  typing.rejoined()
+}
+
+test("text in a form that only a click had opened is said to be lost after a refusal", () => {
+  const edit = form("edit-webhook-1")
+  type(input(edit, "webhook[url]", "", {id: "webhook_url"}), "https://example.com")
+  typing.refused()
+  letInAfterRefusal(() => {})
+  assert.equal(lost, 1)
+
+  // Said once: the next connection has nothing to do with it.
+  typing.rejoined()
+  assert.equal(lost, 1)
+})
+
+test("also when another form has an input of that id and name", () => {
+  type(input(form("edit-webhook-1"), "webhook[url]", "", {id: "webhook_url"}), "https://example.com")
+  typing.refused()
+  letInAfterRefusal(() => input(form("new-webhook-form"), "webhook[url]", "", {id: "webhook_url"}))
+  assert.equal(lost, 1)
+})
+
+test("and what is typed there while the connection is refused", () => {
+  const url = input(form("edit"), "url", "")
+  typing.refused()
+  type(url, "https://example.com")
+  letInAfterRefusal(() => {})
+  assert.equal(lost, 1)
+})
+
+test("a form that came back has lost nothing, and LiveView sends it", () => {
+  const settings = form("settings")
+  type(input(settings, "name", "Before"), "Typed")
+  type(input(settings, "q", "", {type: "search"}), "kiln")
+  typing.refused()
+  // The server may have put it in order.
+  letInAfterRefusal(() => input(form("settings"), "name", "typed"))
+  assert.deepEqual([lost, sent], [0, []])
+})
+
+test("unless LiveView does not recover it, and the text is not there", () => {
+  for (const [id, attributes] of [["", {"phx-change": "edit"}], ["f", {"phx-change": "edit", "phx-auto-recover": "ignore"}]]) {
+    const drawn = value => input(form(id, attributes), "a", value, {id: `${id}-a`})
+    lost = 0
+    type(drawn("Before"), "Typed")
+    typing.refused()
+    letInAfterRefusal(() => drawn("Before"))
+    assert.equal(lost, 1)
+
+    type(drawn("Before"), "Typed")
+    typing.refused()
+    letInAfterRefusal(() => drawn("Typed"))
+    assert.equal(lost, 1)
+  }
+})
+
+test("a form closed before the refusal, or a reconnect without one, says nothing", () => {
+  const closed = input(form("edit"), "a", "")
+  type(closed, "Typed")
+  closed.isConnected = false
+  typing.refused()
+  letInAfterRefusal(() => {})
+  assert.equal(lost, 0)
+
+  type(input(form("edit"), "a", ""), "Typed")
+  letInAfterRefusal(() => {})
+  assert.equal(lost, 0)
+})
+
+test("text the process alone had is said to be lost after a refusal", () => {
+  page.drafts = {}
+  typing.refused()
+  typing.rejoined()
+  assert.equal(lost, 1)
+})
+
+test("a change to be written at once counts when nobody was there to take it", () => {
+  const box = input(form("f", AT_ONCE), "on", "", {type: "text"})
+  type(box, "sent")
+  assert.equal(typing.typedInto({refused: true}), false)
+  online = false
+  type(box, "not sent")
+  assert.equal(typing.typedInto({refused: true}), true)
+  assert.equal(typing.typedInto(), false)
+  typing.refused()
+  letInAfterRefusal(() => {})
+  assert.equal(lost, 1)
+})
+
+test("a page that was never joined does not put typing over what was changed since", () => {
+  const settings = form("settings")
+  const [mine, theirs] = ["a", "b"].map(name => input(settings, name, "Before"))
+  type(mine, "Typed")
+  type(theirs, "Typed")
+  typing.undecided({all: true})
+  // Drawn by the join.
+  for (const [el, value] of [[mine, "Before"], [theirs, "Changed"]]) {
+    noteRendered(el, {...el, defaultValue: value})
+    el.value = value
+  }
+  typing.rejoined()
+  assert.deepEqual(sent, [["a", "Typed"]])
+  assert.equal(theirs.value, "Changed")
+  assert.equal(lost, 1)
+})
+
+// What the server drew under an input in use, whose own value LiveView leaves alone.
+const drawUnder = (el, value) => noteRendered(el, {...el, defaultValue: value})
+
+test("a choice in use that never went out goes back to the server's, and is said to be lost", () => {
+  // The parent of a page, and a form of settings that LiveView doesn't send again.
+  const parent = input(form("content"), "parent", "A", {...element(AT_ONCE)})
+  const settings = form("settings", {...AT_ONCE, "phx-auto-recover": "ignore"})
+  const setting = input(settings, "setting", "A")
+  online = false
+  for (const el of [parent, setting]) {
+    document.activeElement = el
+    type(el, "B")
+  }
+  typing.refused()
+  online = true
+  drawUnder(parent, "A")
+  drawUnder(setting, "C")
+  typing.rejoined()
+  assert.deepEqual([parent.value, setting.value], ["A", "C"])
+  assert.deepEqual([lost, sent], [1, []])
+  // Leaving them sends nothing, until they are used again.
+  assert.deepEqual([typing.blurred(parent), typing.blurred(setting)], [false, false])
+  type(parent, "B")
+  assert.equal(typing.blurred(parent), true)
+})
+
+test("nothing is said of a choice in use that the server did take", () => {
+  const parent = input(form("content"), "parent", "A", {...element(AT_ONCE)})
+  document.activeElement = parent
+  online = false
+  type(parent, "B")
+  typing.refused()
+  online = true
+  drawUnder(parent, "B")
+  typing.rejoined()
+  assert.equal(parent.value, "B")
+  assert.deepEqual([lost, sent], [0, []])
+  assert.equal(typing.blurred(parent), true)
+})
+
+test("text in use that LiveView doesn't send again is said to be lost, and stays", () => {
+  const note = input(form("f", {"phx-change": "edit", "phx-auto-recover": "ignore"}), "note", "Old")
+  document.activeElement = note
+  type(note, "Typed")
+  typing.refused()
+  drawUnder(note, "Old")
+  typing.rejoined()
+  assert.equal(note.value, "Typed")
+  assert.equal(lost, 1)
 })

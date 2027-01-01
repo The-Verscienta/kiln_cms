@@ -25,6 +25,11 @@
 // while it is up (`holdUploads`): LiveView draws the page for one, and that puts
 // every field but the focused one back to what the server has.
 
+// And a fourth, #refused-notice: the site's admin allowlist refuses the page's
+// live connection while it holds something unsaved (./live_refusal.js), which
+// says so through `kiln:live-refused`. It names the cause, so it comes at once and
+// keeps the other three down, which would blame the internet or the server.
+
 // A browser test may shorten this through `window.__lineTiming.notice` before
 // the page scripts run, like the liveness clock (liveness.js).
 const GRACE_MS = 2500
@@ -100,6 +105,7 @@ export function watchConnectionNotices(liveSocket, hasUnsaved = () => false) {
   // none.
   let troubleSince = null
   let timer = null
+  let refused = null
 
   function show(kind) {
     for (const [name, id] of Object.entries(NOTICES)) {
@@ -109,7 +115,7 @@ export function watchConnectionNotices(liveSocket, hasUnsaved = () => false) {
   }
 
   function check() {
-    const trouble = troubleOf(main())
+    const trouble = refused ? null : troubleOf(main())
 
     if (!trouble) {
       troubleSince = null
@@ -154,11 +160,25 @@ export function watchConnectionNotices(liveSocket, hasUnsaved = () => false) {
     })
   }
 
+  // A patch puts the notice back to hidden, but none comes while it is up.
+  window.addEventListener("kiln:live-refused", ({detail: {cause}}) => {
+    refused = cause
+    const el = document.getElementById("refused-notice")
+    if (el) {
+      el.querySelectorAll("[data-cause]").forEach(part => {
+        part.hidden = !part.dataset.cause.split(" ").includes(cause)
+      })
+      el.hidden = !cause
+    }
+    if (cause) undecided(false)
+    check()
+  })
+
   const undecided = on => {
     const el = undecidedNotice()
     if (el) el.hidden = !on
   }
-  window.addEventListener("phx:kiln:undecided", () => undecided(true))
+  window.addEventListener("phx:kiln:undecided", () => !refused && undecided(true))
   window.addEventListener("phx:kiln:decided", () => undecided(false))
   holdUploads()
 

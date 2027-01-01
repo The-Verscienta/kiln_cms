@@ -36,6 +36,7 @@ config :kiln_cms, :occurrence_backfill_on_boot, false
 config :kiln_cms, :legacy_audiences_migration_on_boot, false
 config :kiln_cms, :sync_exposure_backfill_on_boot, false
 config :kiln_cms, :totp_secret_backfill_on_boot, false
+config :kiln_cms, :webhook_url_backfill_on_boot, false
 config :kiln_cms, :erasure_backfill_on_boot, false
 config :kiln_cms, :section_layout_sweep_on_boot, false
 config :kiln_cms, :stranded_release_item_sweep_on_boot, false

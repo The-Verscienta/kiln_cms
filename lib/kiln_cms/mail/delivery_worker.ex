@@ -22,14 +22,21 @@ defmodule KilnCMS.Mail.DeliveryWorker do
   (`KilnCMS.Accounts.mail_recipient/1`). Otherwise the
   job drops its recipient and message (`KilnCMS.Mail.forget_message/1`) and
   completes: nothing went wrong, so it is not a delivery failure on
-  /editor/mail. A job erasure withheld (`KilnCMS.Mail.withhold_pending/2`,
+  /editor/mail. A job erasure withheld (`KilnCMS.Mail.withhold_pending/1`,
   `"withheld"`) completes the same way. The log line names the job and the
   reason, never the address. An account that cannot be read retries.
 
   A job with a `null` `"user_id"` is mail to an address with no account behind
-  it (an invitation, a newsletter confirmation), and a job with no
-  `"user_id"` key was queued by a release before #3035: both are sent as
-  before.
+  it (an invitation, a newsletter confirmation), and is sent.
+
+  A job with no `"user_id"` key was queued by a release before 1.11, and says
+  nothing of who it was for: the account may have been erased since. It is
+  never sent (#3045). It is cancelled, so it is listed as a delivery failure
+  on /editor/mail (and the site's /editor/site-mail) rather than completing
+  unsent, and its address and message are dropped from its row. Upgrading
+  from a release before 1.11 means stepping through one that still sends
+  these jobs first (`docs/releasing.md`, "Account mail that names its
+  account").
 
   ## The suppression lists are checked when it is sent (#3446)
 
@@ -55,13 +62,25 @@ defmodule KilnCMS.Mail.DeliveryWorker do
   require Logger
 
   alias KilnCMS.Accounts
+  alias KilnCMS.Jobs.PrivateArgs
   alias KilnCMS.Mail
+
+  # The cancel reason of a pre-1.11 job, shown on /editor/mail and
+  # /editor/site-mail (first line, at most 240 characters with Oban's prefix;
+  # no address).
+  @legacy_shape "queued by a release before 1.11, whose job args this release no longer " <>
+                  "reads: mail not sent by this release; ask for the link or invitation again"
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"withheld" => reason}} = job) do
     Logger.info("Mail job #{job.id} not sent: withheld (#{inspect(reason)})")
     :ok
   end
+
+  # A job the legacy clause below cancelled, run again: the cancel dropped the
+  # message and marked the row (`PrivateArgs.finishing/4`), but the node was
+  # lost before Oban recorded it. Still unsent, so cancelled again.
+  def perform(%Oban.Job{args: %{"unsent" => true}}), do: {:cancel, @legacy_shape}
 
   def perform(%Oban.Job{args: %{"user_id" => user_id}} = job) when is_binary(user_id) do
     case recipient(user_id, job.args) do
@@ -81,7 +100,29 @@ defmodule KilnCMS.Mail.DeliveryWorker do
     end
   end
 
-  def perform(%Oban.Job{} = job), do: send_unless_suppressed(job)
+  # Mail to an address with no account behind it.
+  def perform(%Oban.Job{args: %{"user_id" => nil}} = job), do: send_unless_suppressed(job)
+
+  # No account id to check: queued by a release before 1.11 (#3035). Never
+  # sent (#3045), as the account it was for may be erased. Cancelled, not
+  # completed, so the unsent mail is listed as a delivery failure. The address
+  # goes with the message: erasure does not look for these rows.
+  def perform(%Oban.Job{args: args} = job)
+      when is_map_key(args, "sealed") or is_map_key(args, "html_body") or
+             is_map_key(args, "text_body") do
+    PrivateArgs.finishing(job, Mail.message_keys(), [unsent: true], fn ->
+      {:cancel, @legacy_shape}
+    end)
+  end
+
+  # The same, but its message is already gone: the release that queued it
+  # dropped the message once it was done with it, and the node was lost before
+  # Oban recorded the outcome. The mail may have gone out, so it is not marked
+  # unsent. Nothing is left to send.
+  def perform(%Oban.Job{} = job) do
+    Mail.forget_message(job)
+    {:cancel, Mail.describe_open_error(:body_unavailable)}
+  end
 
   defp send_unless_suppressed(%Oban.Job{args: args} = job) do
     case not_suppressed(args["to"], args["org_id"], job) do

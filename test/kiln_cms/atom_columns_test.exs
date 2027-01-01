@@ -46,9 +46,6 @@ defmodule KilnCMS.AtomColumnsTest do
     "KilnCMS.CMS.Post.Version.version_action_name" => :paper_trail,
     "KilnCMS.CMS.Entry.Version.version_action_name" => :paper_trail,
     "KilnCMS.CMS.SiteCodeInjection.Version.version_action_name" => :paper_trail,
-    # A content `state`, captured before a release item's transition: the
-    # states are a fixed set every release has.
-    "KilnCMS.CMS.ReleaseItem.prior_state" => :closed_set_without_one_of,
     # Link kinds, written by code (`:related`, `:reference`, …), open by design
     # so a new kind needs no migration.
     "KilnCMS.CMS.RelatedLink.kind" => :written_by_code,

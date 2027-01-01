@@ -41,6 +41,7 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   """
   use Ash.Resource.Change
 
+  alias KilnCMS.CMS.Changes.StoreWebhookUrl
   alias KilnCMS.CMS.WebhookEndpoint
   alias KilnCMS.Security.Changes.Record
   alias KilnCMS.Security.Changes.RecordAudienceChange
@@ -66,7 +67,7 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   defp changed?(endpoint, %{action: %{type: :update}} = changeset) do
     before = before(endpoint, changeset)
 
-    before.url != endpoint.url or before.active != endpoint.active or
+    before.url != WebhookEndpoint.url(endpoint) or before.active != endpoint.active or
       events(before) != events(endpoint)
   end
 
@@ -75,7 +76,8 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   # The endpoint without this write. A field the write did not touch is taken as
   # the update returned it, so it never counts as changed.
   defp before(endpoint, changeset) do
-    for field <- [:url, :active, :events], into: %{} do
+    for field <- [:active, :events],
+        into: %{url: StoreWebhookUrl.url_before(changeset, endpoint)} do
       source =
         if Ash.Changeset.changing_attribute?(changeset, field),
           do: changeset.data,
@@ -94,7 +96,7 @@ defmodule KilnCMS.Security.Changes.RecordWebhookEndpointChange do
   defp metadata(:update, before, endpoint) do
     old = events(before)
     new = events(endpoint)
-    repointed? = before.url != endpoint.url
+    repointed? = before.url != WebhookEndpoint.url(endpoint)
 
     endpoint
     |> sensitive_events(if(repointed?, do: nil, else: before))

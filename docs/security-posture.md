@@ -700,9 +700,16 @@ algorithm, so a server that can't use it has to refuse:
 | Link | What it connects to | Passes when |
 |---|---|---|
 | Site (inbound) | The site's own host (`PHX_HOST`) on 443 | The edge in front of Kiln accepts `x25519mlkem768` |
-| Postgres | The database host, after Postgres's TLS request | Postgres accepts `x25519mlkem768`, and `DATABASE_SSL` is not `false` |
+| Postgres | The database host, after Postgres's TLS request | Postgres accepts `x25519mlkem768`, `DATABASE_SSL` is not `false`, and the handshake suits the TLS options of Kiln's own connection (below) |
 | SMTP relay | `SMTP_HOST`, after `EHLO` and `STARTTLS` | The relay accepts `x25519mlkem768`, and `SMTP_TLS` is not `false` |
 | Each enabled SFTP backup destination | The server's SSH port | The server accepts `mlkem768x25519-sha256` |
+
+TLS 1.3 has an optional message, for old middleboxes, that some servers leave
+out. The site and relay probes don't wait for it, because browsers and Kiln's
+relay connection don't either. Kiln's Postgres connection does wait for it,
+unless you turn that off, so the Postgres probe follows your setting and
+fails when Kiln's own connection would stop there. No probe checks the
+certificate, so a **PASS** doesn't cover a wrong `DATABASE_SSL_CACERTFILE`.
 
 Each line is **PASS**, **FAIL**, **UNREACHABLE** (the probe couldn't get far
 enough to tell) or **SKIPPED**. The table is followed by one fix per failure,
@@ -737,6 +744,8 @@ What a row's **DETAIL** says, and what to do:
 |---|---|
 | "accepts x25519mlkem768" or "accepts mlkem768x25519-sha256" | **PASS**: that server completed the handshake with only the hybrid offered. |
 | "refuses x25519mlkem768 (TLS alert …)", or "closed the connection during the handshake (likely refusing x25519mlkem768)" | **FAIL**: the server, or whatever terminates TLS in front of it, doesn't support the hybrid. For the site, turn on X25519MLKEM768 at the load balancer, CDN or reverse proxy; for Postgres, run it against OpenSSL 3.5 or later (on Postgres 18, add X25519MLKEM768 to `ssl_groups`); for the relay, ask the mail provider. |
+| "accepts x25519mlkem768, but leaves out TLS 1.3's optional middlebox-compatibility message, which Kiln's Postgres connection waits for" | **FAIL**: the server is fine, but Kiln's own connection to it would fail. Usually a proxy in front of Postgres. Set `middlebox_comp_mode: false` for the database ([how](post-quantum.md#a-database-proxy-that-leaves-out-the-middlebox-message)). |
+| "…; Kiln's Postgres connection leaves out TLS 1.3 (versions)" or "… x25519mlkem768 (supported_groups)" | **FAIL** even if the server accepts the hybrid: the `ssl` options your `config/project.exs` sets on `KilnCMS.Repo` keep Kiln off it. Remove the option named in brackets. |
 | "…; Kiln connects without TLS (DATABASE_SSL=false)" or "(SMTP_TLS=false)" | **FAIL** even if the server accepts the hybrid: Kiln itself sends that traffic in the clear. Remove the setting. |
 | "the server does not offer TLS at all" | **FAIL**: Postgres answered the TLS request with no. Turn on `ssl` in `postgresql.conf`. |
 | "the relay does not offer STARTTLS" | **FAIL**: use a relay, or a port, that offers STARTTLS. |
