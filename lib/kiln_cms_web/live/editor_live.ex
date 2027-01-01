@@ -16,11 +16,13 @@ defmodule KilnCMSWeb.EditorLive do
 
   alias KilnCMS.Accounts
   alias KilnCMS.CMS
+  alias KilnCMS.CMS.BulkPublishChanges
   alias KilnCMS.CMS.ContentTypes
   alias KilnCMS.CMS.Errors.ReleaseFull
   alias KilnCMS.CMS.ListFields
   alias KilnCMS.CMS.SavedView
   alias KilnCMS.CMS.SpecialDates
+  alias KilnCMS.CMS.WorkingCopy
   alias KilnCMS.Compliance
   alias KilnCMS.Compliance.Settings
   alias KilnCMS.I18n
@@ -31,6 +33,7 @@ defmodule KilnCMSWeb.EditorLive do
   alias KilnCMSWeb.EditorLive.ListScope
   alias KilnCMSWeb.EditorLive.PersonFilter
   alias KilnCMSWeb.Presence
+  alias KilnCMSWeb.PublishChangesComponents
 
   import KilnCMSWeb.ComplianceComponents, only: [compliance_grade_badge: 1]
 
@@ -74,6 +77,12 @@ defmodule KilnCMSWeb.EditorLive do
      # and which types have business hours, learnt as rows of them are ticked.
      |> assign(:special_date, nil)
      |> assign(:hours_kinds, %{})
+     # Rows seen live with unpublished changes (`learn_pending/2`), and the bulk
+     # "Publish changes": what the open question was asked about, and what the
+     # last run refused.
+     |> assign(:pending_keys, MapSet.new())
+     |> assign(:publish_plan, nil)
+     |> assign(:publish_refused, [])
      # The Export disclosure (#2293): the matching count is read when it opens
      # (`:unknown` until then), never with the list; the private-fields
      # opt-in rewrites the download links.
@@ -241,6 +250,7 @@ defmodule KilnCMSWeb.EditorLive do
       {:ok, {{items, cursors}, {total, capped?}}} ->
         socket
         |> assign(:items, items)
+        |> learn_pending(items)
         |> assign(:trashable, trashable(socket, items))
         |> assign_column_labels(items, FieldCells.empty())
         |> assign(:cursors, cursors)
@@ -1021,7 +1031,7 @@ defmodule KilnCMSWeb.EditorLive do
         do: MapSet.delete(selected, key),
         else: MapSet.put(selected, key)
 
-    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds()}
+    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds() |> drop_plan()}
   end
 
   def handle_event("toggle_select_all", _params, socket) do
@@ -1033,7 +1043,7 @@ defmodule KilnCMSWeb.EditorLive do
         do: MapSet.difference(socket.assigns.selected, keys),
         else: MapSet.union(socket.assigns.selected, keys)
 
-    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds()}
+    {:noreply, socket |> assign(:selected, selected) |> learn_hours_kinds() |> drop_plan()}
   end
 
   # Every bulk verb goes through the same two-step confirmation (audit
@@ -1044,7 +1054,29 @@ defmodule KilnCMSWeb.EditorLive do
   # renders from) opens it: a crafted phx-value naming publish or delete as an
   # editor would otherwise open a confirm bar for an action policy then refuses
   # on every row.
+  #
+  # "Publish changes" is the one that reads the records first: the question says
+  # how many have changes, and the run publishes the versions it was asked about.
+  def handle_event("bulk", %{"action" => "publish_changes"}, socket) do
+    %{selected: selected, actor: actor, current_org: org} = socket.assigns
+    socket = assign(socket, :publish_refused, [])
+
+    if BulkPublishChanges.may_publish?(actor, org) do
+      plan =
+        selected
+        |> Enum.filter(&(&1 =~ ":"))
+        |> Enum.map(&(&1 |> String.split(":", parts: 2) |> List.to_tuple()))
+        |> BulkPublishChanges.plan(actor: actor, tenant: org)
+
+      {:noreply, ask_publish_changes(socket, plan)}
+    else
+      {:noreply, put_flash(socket, :error, publish_changes_forbidden())}
+    end
+  end
+
   def handle_event("bulk", %{"action" => verb}, socket) when is_binary(verb) do
+    socket = drop_plan(socket)
+
     if verb in bulk_verbs(socket.assigns.tier, socket.assigns.editors_can_publish) do
       confirming = if MapSet.size(socket.assigns.selected) > 0, do: verb
 
@@ -1061,7 +1093,10 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   def handle_event("cancel_bulk", _params, socket),
-    do: {:noreply, assign(socket, :confirming_bulk, nil)}
+    do: {:noreply, assign(socket, confirming_bulk: nil, publish_plan: nil)}
+
+  def handle_event("close_publish_report", _params, socket),
+    do: {:noreply, assign(socket, :publish_refused, [])}
 
   # One special date for the business hours in every ticked row. It takes the
   # edit permission, not the publish one, so it is no `bulk_actions/2` verb:
@@ -1123,6 +1158,37 @@ defmodule KilnCMSWeb.EditorLive do
 
   def handle_event("add_to_release", _params, socket),
     do: {:noreply, put_flash(socket, :error, gettext("Pick a release first."))}
+
+  # A second press of a button the first one already took away.
+  def handle_event("confirm_bulk", _params, %{assigns: %{confirming_bulk: nil}} = socket),
+    do: {:noreply, socket}
+
+  # The list is read again in a message of its own, as after a special date:
+  # `AccessHold` repeats an event that failed for want of a membership, and this
+  # run must not be repeated for one click.
+  def handle_event(
+        "confirm_bulk",
+        _params,
+        %{assigns: %{confirming_bulk: "publish_changes", publish_plan: [_ | _] = plan}} = socket
+      ) do
+    %{actor: actor, current_org: org} = socket.assigns
+    asked = assign(socket, confirming_bulk: nil, publish_plan: nil)
+
+    case BulkPublishChanges.run(plan, actor: actor, tenant: org) do
+      {:ok, results} ->
+        for %{status: :published} = result <- results, do: broadcast_saved(result)
+        send(self(), :publish_changes_written)
+
+        {:noreply,
+         asked
+         |> assign(:selected, MapSet.new())
+         |> assign(:publish_refused, PublishChangesComponents.refused(results, actor, org))
+         |> put_flash(:info, PublishChangesComponents.summary(results))}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(asked, :error, publish_changes_forbidden())}
+    end
+  end
 
   def handle_event("confirm_bulk", _params, socket) do
     verb = socket.assigns.confirming_bulk
@@ -1297,6 +1363,7 @@ defmodule KilnCMSWeb.EditorLive do
   defp append_page(socket, page, cursors) do
     socket
     |> assign(:items, socket.assigns.items ++ page)
+    |> learn_pending(page)
     |> assign(:trashable, MapSet.union(socket.assigns.trashable, trashable(socket, page)))
     |> assign(:cursors, cursors)
     |> assign(:more?, more?(cursors))
@@ -1372,12 +1439,21 @@ defmodule KilnCMSWeb.EditorLive do
         %{result | record: nil}
       end
 
+    # A live record holds the date as an unpublished change now, on screen or not.
+    held = for %{status: :held} = result <- results, do: "#{result.kind}:#{result.id}"
+
     send(self(), {KilnCMSWeb.SpecialDateDialog, :written})
-    {:noreply, update(socket, :special_date, &%{&1 | results: results})}
+
+    {:noreply,
+     socket
+     |> update(:special_date, &%{&1 | results: results})
+     |> update(:pending_keys, &MapSet.union(&1, MapSet.new(held)))}
   end
 
   def handle_info({KilnCMSWeb.SpecialDateDialog, :written}, socket),
     do: {:noreply, refresh(socket)}
+
+  def handle_info(:publish_changes_written, socket), do: {:noreply, refresh(socket)}
 
   def handle_info(
         {KilnCMSWeb.SpecialDateDialog, :again},
@@ -1737,6 +1813,46 @@ defmodule KilnCMSWeb.EditorLive do
   defp hours_keys(%{selected: selected, hours_kinds: kinds}),
     do: Enum.filter(selected, &(&1 =~ ":" and kinds[selected_kind(&1)] == true))
 
+  # Which rows are live with unpublished changes, as last seen on screen: a
+  # ticked row can be on another page or under another filter by now. It only
+  # decides whether "Publish changes" is offered; the action reads each record.
+  defp learn_pending(socket, items) do
+    {pending, rest} = Enum.split_with(items, fn {_kind, row} -> WorkingCopy.pending?(row) end)
+    keys = fn rows -> MapSet.new(rows, fn {kind, row} -> "#{kind}:#{row.id}" end) end
+
+    update(socket, :pending_keys, fn known ->
+      known |> MapSet.difference(keys.(rest)) |> MapSet.union(keys.(pending))
+    end)
+  end
+
+  defp pending_count(%{selected: selected, pending_keys: pending}),
+    do: selected |> MapSet.intersection(pending) |> MapSet.size()
+
+  defp ask_publish_changes(socket, plan) do
+    if Enum.any?(plan, &(&1.status == :pending)) do
+      socket
+      |> clear_flash()
+      |> assign(confirming_bulk: "publish_changes", publish_plan: plan)
+    else
+      socket
+      |> assign(confirming_bulk: nil, publish_plan: nil)
+      |> put_flash(:error, gettext("None of the selected items has unpublished changes."))
+    end
+  end
+
+  # The question names a count of the rows ticked when it was asked, so another
+  # tick takes it away.
+  defp drop_plan(%{assigns: %{publish_plan: nil}} = socket), do: socket
+  defp drop_plan(socket), do: assign(socket, confirming_bulk: nil, publish_plan: nil)
+
+  # Every editor may publish the changes of a record they open; many at once
+  # takes the publish permission.
+  defp publish_changes_forbidden do
+    gettext(
+      "Only an admin can publish the changes of many items at once on this site. Open an item to publish its changes."
+    )
+  end
+
   defp selected_kind(key), do: key |> String.split(":", parts: 2) |> hd()
 
   # The selected drafts a bulk Publish would put up with a takedown already
@@ -1866,6 +1982,7 @@ defmodule KilnCMSWeb.EditorLive do
        when tier == :admin or (tier == :editor and editors_can_publish) do
     [
       {"publish", gettext("Publish")},
+      {"publish_changes", gettext("Publish changes")},
       {"unpublish", gettext("Unpublish")},
       {"archive", gettext("Archive")},
       {"unarchive", gettext("Unarchive")}
@@ -1889,6 +2006,7 @@ defmodule KilnCMSWeb.EditorLive do
   end
 
   defp bulk_verb_label("publish"), do: gettext("Publish")
+  defp bulk_verb_label("publish_changes"), do: gettext("Publish changes")
   defp bulk_verb_label("submit"), do: gettext("Submit for review")
   defp bulk_verb_label("unpublish"), do: gettext("Unpublish")
   defp bulk_verb_label("archive"), do: gettext("Archive")
@@ -2031,6 +2149,7 @@ defmodule KilnCMSWeb.EditorLive do
       |> assign_views()
       |> assign(:selected_count, MapSet.size(assigns.selected))
       |> assign(:hours_count, length(hours_keys(assigns)))
+      |> assign(:pending_count, pending_count(assigns))
       |> assign_export()
       |> assign(:compiled_types, Enum.filter(assigns.content_types, &(&1.source == :compiled)))
       |> assign(:dynamic_types, Enum.filter(assigns.content_types, &(&1.source == :dynamic)))
@@ -2813,6 +2932,7 @@ defmodule KilnCMSWeb.EditorLive do
             <div :if={@selected_count > 0} id="bulk-actions" class="ml-auto flex flex-wrap gap-2">
               <button
                 :for={{verb, label} <- bulk_actions(@tier, @editors_can_publish)}
+                :if={verb != "publish_changes" or @pending_count > 0}
                 type="button"
                 phx-click="bulk"
                 phx-value-action={verb}
@@ -3084,8 +3204,13 @@ defmodule KilnCMSWeb.EditorLive do
             ]}
           >
             <span id="bulk-confirm-prompt">
-              {bulk_confirm_prompt(@confirming_bulk, @selected_count)}
+              <%= if @publish_plan do %>
+                {PublishChangesComponents.confirm_prompt(@publish_plan)}
+              <% else %>
+                {bulk_confirm_prompt(@confirming_bulk, @selected_count)}
+              <% end %>
             </span>
+            <PublishChangesComponents.confirm_rest :if={@publish_plan} plan={@publish_plan} />
             <div
               :if={@confirming_bulk == "publish" and @bulk_expiring != []}
               id="bulk-confirm-expiring"
@@ -3120,6 +3245,7 @@ defmodule KilnCMSWeb.EditorLive do
               <button
                 type="button"
                 phx-click="confirm_bulk"
+                phx-disable-with={@publish_plan && gettext("Publishing…")}
                 phx-mounted={JS.focus()}
                 class={[
                   "btn btn-sm",
@@ -3133,6 +3259,11 @@ defmodule KilnCMSWeb.EditorLive do
               </button>
             </div>
           </div>
+
+          <PublishChangesComponents.report
+            :if={@publish_refused != []}
+            refused={@publish_refused}
+          />
 
           <ul class="divide-y divide-base-content/10 overflow-hidden rounded-b-[inherit]">
             <li
@@ -3473,6 +3604,7 @@ defmodule KilnCMSWeb.EditorLive do
         id="special-date"
         count={length(@special_date.keys)}
         results={@special_date.results}
+        bulk_publish?={"publish_changes" in bulk_verbs(@tier, @editors_can_publish)}
       />
     </Layouts.console>
     """

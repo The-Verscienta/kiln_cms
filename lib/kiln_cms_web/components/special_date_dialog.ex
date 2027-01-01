@@ -37,7 +37,8 @@ defmodule KilnCMSWeb.SpecialDateDialog do
        again?: false,
        places: nil,
        results: nil,
-       notice: nil
+       notice: nil,
+       bulk_publish?: false
      )}
   end
 
@@ -121,6 +122,11 @@ defmodule KilnCMSWeb.SpecialDateDialog do
   attr :count, :integer, default: nil, doc: "how many records are ticked, in the content list"
   attr :places, :list, default: nil, doc: "`SpecialDates.places/2` of the open record"
   attr :results, :list, default: nil, doc: "`SpecialDates.record_result`s, once it has run"
+
+  attr :bulk_publish?, :boolean,
+    default: false,
+    doc: "whether this person may publish many items' changes from the content list"
+
   attr :notice, :string, default: nil, doc: "why the last attempt changed nothing"
 
   @impl true
@@ -143,7 +149,12 @@ defmodule KilnCMSWeb.SpecialDateDialog do
         <%!-- There before it has anything to say, so that a screen reader
         announces what comes into it. --%>
         <div id={"#{@id}-summary"} role="status">
-          <.summary :if={@results} results={@results} list?={@count != nil} />
+          <.summary
+            :if={@results}
+            results={@results}
+            list?={@count != nil}
+            bulk_publish?={@bulk_publish?}
+          />
         </div>
         <.report
           :if={@results}
@@ -236,9 +247,15 @@ defmodule KilnCMSWeb.SpecialDateDialog do
           hint={gettext("Otherwise a location that already has this date keeps its own hours.")}
         />
         <p :if={@count} class="text-xs text-base-content/70">
-          {gettext(
-            "On a published item the date waits as an unpublished change until you open it and choose Publish changes."
-          )}
+          <%= if @bulk_publish? do %>
+            {gettext(
+              "On a published item the date waits as an unpublished change. To put it on the site, keep the items ticked and choose Publish changes in the list."
+            )}
+          <% else %>
+            {gettext(
+              "On a published item the date waits as an unpublished change until you open it and choose Publish changes."
+            )}
+          <% end %>
         </p>
         <p :if={@error} id={"#{@id}-error"} role="alert" class="text-sm text-error">{@error}</p>
       </div>
@@ -285,6 +302,7 @@ defmodule KilnCMSWeb.SpecialDateDialog do
 
   attr :results, :list, required: true
   attr :list?, :boolean, required: true
+  attr :bulk_publish?, :boolean, required: true
 
   defp summary(assigns) do
     assigns =
@@ -310,7 +328,14 @@ defmodule KilnCMSWeb.SpecialDateDialog do
           @tally.failed
         )}
       </p>
-      <p :if={@held > 0}>
+      <p :if={@held > 0 and @bulk_publish?}>
+        {ngettext(
+          "%{count} published item has the date as an unpublished change. It is still ticked: choose Publish changes in the list to put the date on the site.",
+          "%{count} published items have the date as an unpublished change. They are still ticked: choose Publish changes in the list to put the date on the site.",
+          @held
+        )}
+      </p>
+      <p :if={@held > 0 and not @bulk_publish?}>
         {ngettext(
           "%{count} published item has the date as an unpublished change. Open it and choose Publish changes to put the date on the site.",
           "%{count} published items have the date as an unpublished change. Open each and choose Publish changes to put the date on the site.",

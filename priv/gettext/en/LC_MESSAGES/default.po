@@ -476,6 +476,27 @@ msgid_plural "%{count} items need your approval"
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item no longer exists."
+msgid_plural "%{count} items no longer exist."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item refused: the reason is above the list."
+msgid_plural "%{count} items refused: the reasons are above the list."
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item skipped: it has no unpublished changes."
+msgid_plural "%{count} items skipped: they have no unpublished changes."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms/security/posture/checks/api_keys.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} key can write content as an administrator."
@@ -679,6 +700,13 @@ msgid_plural "%{count} other records link here. Readers will no longer be able t
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} other selected item has no unpublished changes and stays as it is."
+msgid_plural "%{count} other selected items have no unpublished changes and stay as they are."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} page"
@@ -788,6 +816,13 @@ msgstr[1] ""
 #, elixir-autogen, elixir-format
 msgid "%{count} published document scanned"
 msgid_plural "%{count} published documents scanned"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} published item has the date as an unpublished change. It is still ticked: choose Publish changes in the list to put the date on the site."
+msgid_plural "%{count} published items have the date as an unpublished change. They are still ticked: choose Publish changes in the list to put the date on the site."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -5154,6 +5189,7 @@ msgstr ""
 msgid "An interval this release doesn't know (%{value})"
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "An item that could not be read"
@@ -7985,6 +8021,7 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -16383,6 +16420,11 @@ msgstr ""
 msgid "It replaces the list that was waiting for confirmation."
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "It was changed after you chose Publish changes. Check it, then publish its changes again."
+msgstr ""
+
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "It was never known whether the endpoint answered the webhook, so the page was not looked at."
@@ -20321,6 +20363,11 @@ msgstr ""
 msgid "None"
 msgstr ""
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "None of the selected items has unpublished changes."
+msgstr ""
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "None of them"
@@ -21101,6 +21148,11 @@ msgstr ""
 msgid "On a published item the date waits as an unpublished change until you open it and choose Publish changes."
 msgstr ""
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "On a published item the date waits as an unpublished change. To put it on the site, keep the items ticked and choose Publish changes in the list."
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
@@ -21507,6 +21559,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/calendar_live.ex
 #, elixir-autogen, elixir-format
 msgid "Only an admin can move the unpublish date of a live page on this site."
+msgstr ""
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only an admin can publish the changes of many items at once on this site. Open an item to publish its changes."
 msgstr ""
 
 #: lib/kiln_cms_web/workflow_messages.ex
@@ -23423,6 +23480,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format, fuzzy
 msgid "Publish changes"
 msgstr ""
@@ -23442,6 +23500,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Publish on go-live"
 msgstr ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Publish the unpublished changes of %{count} item? Everything waiting on it goes live immediately, including what other people saved."
+msgid_plural "Publish the unpublished changes of %{count} items? Everything waiting on them goes live immediately, including what other people saved."
+msgstr[0] ""
+msgstr[1] ""
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -23524,6 +23589,13 @@ msgstr ""
 msgid "Published post"
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Published the changes of %{count} item."
+msgid_plural "Published the changes of %{count} items."
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published to the witness"
@@ -23585,6 +23657,7 @@ msgstr ""
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Publishing…"
 msgstr ""
@@ -30969,6 +31042,18 @@ msgstr ""
 msgid "The change stopped before it finished. Check the field's type in the list, then try again."
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The change touches a safety field. Open it to publish and say how much the change matters."
+msgstr ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The changes of %{count} item were not published"
+msgid_plural "The changes of %{count} items were not published"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "The check didn't finish. Try again."
@@ -31710,6 +31795,11 @@ msgstr ""
 #: lib/kiln_cms_web/form_redirect_messages.ex
 #, elixir-autogen, elixir-format
 msgid "The list of allowed redirect sites couldn't be read, so this address couldn't be checked. Nothing was saved. Try again."
+msgstr ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The live page was changed after this draft was saved. Open it to choose which version to keep."
 msgstr ""
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
@@ -33757,6 +33847,7 @@ msgstr ""
 msgid "This isn't an image, so nothing reads this out. It's shown because a value was set — clear it if it doesn't belong."
 msgstr ""
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "This item could not be checked just now. Try again."
@@ -34242,6 +34333,11 @@ msgstr ""
 #: lib/kiln_cms_web/live/bot_budgets_live.ex
 #, elixir-autogen, elixir-format
 msgid "This site asks for %{site}%, above what the server now allows."
+msgstr ""
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "This site asks why for every change to this type. Open it to publish and give a reason."
 msgstr ""
 
 #: lib/kiln_cms_web/live/security_txt_live.ex

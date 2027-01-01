@@ -123,7 +123,7 @@ Paths verified against `lib/kiln_cms_web/router.ex`. Note `/media`, which is
 | Area | Where | Tier | What testers exercise |
 |---|---|---|---|
 | Overview | `/editor/overview` | editor | the landing dashboard — what's mine, what's due |
-| Content list | `/editor` | editor | browse content, status + title filter, bulk actions (publish, unpublish and archive are admin) |
+| Content list | `/editor` | editor | browse content, status + title filter, bulk actions (publish, publish changes, unpublish and archive are admin) |
 | Block editor | `/editor/content/:type/:id` | editor | edit the block tree (rich text, heading, image, quote, embed, gallery, accordion, columns), links, autosave, save |
 | Media library | `/media` | editor | upload media, browse, insert into content, alt text |
 | Taxonomy | `/editor/taxonomy` | editor | create terms/tag groups, assign to content |

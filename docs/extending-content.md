@@ -1342,9 +1342,13 @@ each one's hours.
 **In many records:** tick them in the content list (`/editor`), click **Add a
 special date** and fill in the same dialog. The date goes to every location with
 business hours in each ticked record, and each record is saved as you. A draft
-is changed at once. A published record keeps the date as an unpublished change,
-which whoever may publish puts on the site by opening the record and choosing
-**Publish changes**. The list's own **Publish** is for drafts and skips it.
+is changed at once. A published record keeps the date as an unpublished change.
+The records stay ticked, so someone who may publish then clicks **Publish
+changes** on the same bar to put the date on the site for all of them
+([Publish the changes of many records at once](working-copy.md#publish-the-changes-of-many-records-at-once)).
+An editor on a site where only admins publish opens each record and chooses
+**Publish changes** there. The list's own **Publish** is for drafts and skips
+published records.
 
 Locations answer one by one, and the dialog says which were:
 

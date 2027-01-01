@@ -18,8 +18,11 @@ defmodule KilnCMS.CMS.ChangeNotes do
   `KilnCMS.CMS.SiteEditorialSettings`, set on the Safety fields page). For
   those types the editor shows a **Why this change?** input next to Save and
   refuses a draft's Save and a Publish changes without one. It does that by
-  setting the `require_change_note` context marker on those two writes. No
-  other writer is refused for leaving a note out — an API client, an MCP tool,
+  setting the `require_change_note` context marker on those two writes. The
+  content list's bulk **Publish changes** sets it too: it has no input to ask
+  with, so it refuses such a record and points at the editor
+  (`KilnCMS.CMS.BulkPublishChanges`). No other writer is refused for leaving a
+  note out — an API client, an MCP tool,
   the reverse field, a scheduled publish — the posture
   `KilnCMS.CMS.Severity` takes with severities: asking is the editor's job,
   and a write that cannot ask must not fail for it.

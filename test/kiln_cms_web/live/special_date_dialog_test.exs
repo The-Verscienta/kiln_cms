@@ -291,6 +291,25 @@ defmodule KilnCMSWeb.SpecialDateDialogTest do
                WorkingCopy.view(live).custom_fields["sdd_places"]
     end
 
+    test "someone who may publish then puts the date on the site from the list", ctx do
+      live = page!(ctx.admin, "Live shops", [%{"city" => "Bath", "hours" => @week}])
+      CMS.publish_page!(live, %{}, actor: ctx.admin)
+
+      lv = open(ctx.conn, ctx.admin, ~p"/editor")
+      tick(lv, live)
+      click(lv, "#bulk-special-date")
+      assert has_element?(lv, "#special-date-form", "keep the items ticked")
+      add(lv, %{"date" => "2026-12-25", "note" => "Christmas Day"})
+      assert has_element?(lv, "#special-date-summary", "It is still ticked")
+      click(lv, "#special-date-done")
+
+      click(lv, ~s(#bulk-actions button[phx-value-action="publish_changes"]))
+      click(lv, ~s(button[phx-click="confirm_bulk"]))
+
+      assert [%{"hours" => %{"special" => [@christmas]}}] =
+               stored(live, ctx.admin).custom_fields["sdd_places"]
+    end
+
     test "reports a record the editor may not change, and leaves it alone", ctx do
       editor = authed_user(:editor, %{editable_types: ["post"]})
       lv = open(ctx.conn, editor, ~p"/editor")

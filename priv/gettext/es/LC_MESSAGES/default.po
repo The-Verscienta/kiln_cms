@@ -476,6 +476,27 @@ msgid_plural "%{count} items need your approval"
 msgstr[0] "%{count} elemento necesita su aprobación"
 msgstr[1] "%{count} elementos necesitan su aprobación"
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item no longer exists."
+msgid_plural "%{count} items no longer exist."
+msgstr[0] "%{count} elemento ya no existe."
+msgstr[1] "%{count} elementos ya no existen."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item refused: the reason is above the list."
+msgid_plural "%{count} items refused: the reasons are above the list."
+msgstr[0] "%{count} elemento rechazado: el motivo está encima de la lista."
+msgstr[1] "%{count} elementos rechazados: los motivos están encima de la lista."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} item skipped: it has no unpublished changes."
+msgid_plural "%{count} items skipped: they have no unpublished changes."
+msgstr[0] "%{count} elemento omitido: no tiene cambios sin publicar."
+msgstr[1] "%{count} elementos omitidos: no tienen cambios sin publicar."
+
 #: lib/kiln_cms/security/posture/checks/api_keys.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} key can write content as an administrator."
@@ -679,6 +700,13 @@ msgid_plural "%{count} other records link here. Readers will no longer be able t
 msgstr[0] "%{count} registro más enlaza aquí. Los lectores ya no podrán seguir ese enlace. ¿Despublicar?"
 msgstr[1] "%{count} registros más enlazan aquí. Los lectores ya no podrán seguir esos enlaces. ¿Despublicar?"
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} other selected item has no unpublished changes and stays as it is."
+msgid_plural "%{count} other selected items have no unpublished changes and stay as they are."
+msgstr[0] "%{count} elemento seleccionado más no tiene cambios sin publicar y queda como está."
+msgstr[1] "%{count} elementos seleccionados más no tienen cambios sin publicar y quedan como están."
+
 #: lib/kiln_cms_web/live/taxonomy_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{count} page"
@@ -790,6 +818,13 @@ msgid "%{count} published document scanned"
 msgid_plural "%{count} published documents scanned"
 msgstr[0] "%{count} documento publicado analizado"
 msgstr[1] "%{count} documentos publicados analizados"
+
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} published item has the date as an unpublished change. It is still ticked: choose Publish changes in the list to put the date on the site."
+msgid_plural "%{count} published items have the date as an unpublished change. They are still ticked: choose Publish changes in the list to put the date on the site."
+msgstr[0] "%{count} elemento publicado tiene la fecha como cambio sin publicar. Sigue marcado: elija Publicar cambios en la lista para poner la fecha en el sitio."
+msgstr[1] "%{count} elementos publicados tienen la fecha como cambio sin publicar. Siguen marcados: elija Publicar cambios en la lista para poner la fecha en el sitio."
 
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
@@ -5154,6 +5189,7 @@ msgstr "Un enlace importado es una fila con una URL y sin archivo en Kiln, así 
 msgid "An interval this release doesn't know (%{value})"
 msgstr "Una periodicidad que esta versión no conoce (%{value})"
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "An item that could not be read"
@@ -7985,6 +8021,7 @@ msgstr "Clientes que se identifican como herramientas o bots: curl, python-reque
 #: lib/kiln_cms_web/components/content_editor/advisory_panel_components.ex
 #: lib/kiln_cms_web/components/core_components.ex
 #: lib/kiln_cms_web/components/layouts.ex
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/live/in_context_edit_live.ex
 #: lib/kiln_cms_web/live/presentation_live.ex
 #, elixir-autogen, elixir-format
@@ -16383,6 +16420,11 @@ msgstr "Puede que pertenezca a otro sitio, o que tu registro aquí siga pendient
 msgid "It replaces the list that was waiting for confirmation."
 msgstr "Sustituye a la lista que estaba pendiente de confirmación."
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "It was changed after you chose Publish changes. Check it, then publish its changes again."
+msgstr "Se modificó después de que eligiera Publicar cambios. Revíselo y vuelva a publicar sus cambios."
+
 #: lib/kiln_cms_web/live/governance_live/readback_panel.ex
 #, elixir-autogen, elixir-format
 msgid "It was never known whether the endpoint answered the webhook, so the page was not looked at."
@@ -20321,6 +20363,11 @@ msgstr "Nodo"
 msgid "None"
 msgstr "Ninguno"
 
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "None of the selected items has unpublished changes."
+msgstr "Ninguno de los elementos seleccionados tiene cambios sin publicar."
+
 #: lib/kiln_cms_web/components/scope_pickers.ex
 #, elixir-autogen, elixir-format
 msgid "None of them"
@@ -21101,6 +21148,11 @@ msgstr "En una máquina que nunca toque este servidor, con age 1.3 o posterior, 
 msgid "On a published item the date waits as an unpublished change until you open it and choose Publish changes."
 msgstr "En un elemento publicado, la fecha queda como cambio sin publicar hasta que lo abra y elija Publicar cambios."
 
+#: lib/kiln_cms_web/components/special_date_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "On a published item the date waits as an unpublished change. To put it on the site, keep the items ticked and choose Publish changes in the list."
+msgstr "En un elemento publicado, la fecha queda como cambio sin publicar. Para ponerla en el sitio, deje los elementos marcados y elija Publicar cambios en la lista."
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "On every node, save the new key as a new file beside the old one, readable only by the user Kiln runs as, and point BACKUP_ENCRYPTION_KEY_FILE at it. Don't overwrite the old file: older backups need it. Or switch to recipient mode: unset BACKUP_ENCRYPTION_KEY and BACKUP_ENCRYPTION_KEY_FILE and set the recipient below, beside any offline one already listed. Then restart each node. Until you do, the old key still gets every new backup."
@@ -21508,6 +21560,11 @@ msgstr "En este sitio, solo un administrador puede mover una fecha de publicaci�
 #, elixir-autogen, elixir-format
 msgid "Only an admin can move the unpublish date of a live page on this site."
 msgstr "En este sitio, solo un administrador puede mover la fecha de despublicación de una página publicada."
+
+#: lib/kiln_cms_web/live/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Only an admin can publish the changes of many items at once on this site. Open an item to publish its changes."
+msgstr "En este sitio, solo un administrador puede publicar los cambios de varios elementos a la vez. Abra un elemento para publicar sus cambios."
 
 #: lib/kiln_cms_web/workflow_messages.ex
 #, elixir-autogen, elixir-format
@@ -23423,6 +23480,7 @@ msgstr "¿Publicar %{count} elemento(s) seleccionado(s)? Se publican en el sitio
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Publish changes"
 msgstr "Publicar cambios"
@@ -23442,6 +23500,13 @@ msgstr "Publicar ahora"
 #, elixir-autogen, elixir-format
 msgid "Publish on go-live"
 msgstr "Publicar al lanzarse"
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Publish the unpublished changes of %{count} item? Everything waiting on it goes live immediately, including what other people saved."
+msgid_plural "Publish the unpublished changes of %{count} items? Everything waiting on them goes live immediately, including what other people saved."
+msgstr[0] "¿Publicar los cambios sin publicar de %{count} elemento? Todo lo que tiene pendiente se publica inmediatamente, incluido lo que guardaron otras personas."
+msgstr[1] "¿Publicar los cambios sin publicar de %{count} elementos? Todo lo que tienen pendiente se publica inmediatamente, incluido lo que guardaron otras personas."
 
 #: lib/kiln_cms_web/live/release_live.ex
 #, elixir-autogen, elixir-format
@@ -23524,6 +23589,13 @@ msgstr "Documentos publicados sin vía de acceso: ningún enlace relacionado, ca
 msgid "Published post"
 msgstr "Entrada publicada"
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "Published the changes of %{count} item."
+msgid_plural "Published the changes of %{count} items."
+msgstr[0] "Se publicaron los cambios de %{count} elemento."
+msgstr[1] "Se publicaron los cambios de %{count} elementos."
+
 #: lib/kiln_cms_web/live/governance_live.ex
 #, elixir-autogen, elixir-format
 msgid "Published to the witness"
@@ -23585,6 +23657,7 @@ msgstr "Publicando el lanzamiento…"
 
 #: lib/kiln_cms_web/components/content_editor/chrome_components.ex
 #: lib/kiln_cms_web/live/content_editor_live.ex
+#: lib/kiln_cms_web/live/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "Publishing…"
 msgstr "Publicando…"
@@ -30969,6 +31042,18 @@ msgstr "No se pudo guardar el cambio."
 msgid "The change stopped before it finished. Check the field's type in the list, then try again."
 msgstr "El cambio se detuvo antes de terminar. Comprueba el tipo del campo en la lista y vuelve a intentarlo."
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The change touches a safety field. Open it to publish and say how much the change matters."
+msgstr "El cambio toca un campo de seguridad. Ábralo para publicarlo e indicar cuánto importa el cambio."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The changes of %{count} item were not published"
+msgid_plural "The changes of %{count} items were not published"
+msgstr[0] "No se publicaron los cambios de %{count} elemento"
+msgstr[1] "No se publicaron los cambios de %{count} elementos"
+
 #: lib/kiln_cms_web/live/backup_destinations_live.ex
 #, elixir-autogen, elixir-format
 msgid "The check didn't finish. Try again."
@@ -31711,6 +31796,11 @@ msgstr "La lista admite como máximo %{max} entradas."
 #, elixir-autogen, elixir-format
 msgid "The list of allowed redirect sites couldn't be read, so this address couldn't be checked. Nothing was saved. Try again."
 msgstr "No se pudo leer la lista de sitios de redirección permitidos, así que no se pudo comprobar esta dirección. No se guardó nada. Vuelve a intentarlo."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "The live page was changed after this draft was saved. Open it to choose which version to keep."
+msgstr "La página publicada se modificó después de guardar este borrador. Ábralo para elegir qué versión conservar."
 
 #: lib/kiln_cms_web/live/content_editor_live.ex
 #, elixir-autogen, elixir-format
@@ -33757,6 +33847,7 @@ msgstr "Es tu propia cuenta. Restablece tu inicio de sesión en dos pasos en Con
 msgid "This isn't an image, so nothing reads this out. It's shown because a value was set — clear it if it doesn't belong."
 msgstr "Esto no es una imagen, así que nadie lo lee en voz alta. Se muestra porque se estableció un valor: bórralo si no corresponde."
 
+#: lib/kiln_cms_web/components/publish_changes_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "This item could not be checked just now. Try again."
@@ -34243,6 +34334,11 @@ msgstr "Este sitio como actor de ActivityPub: quién lo sigue, cómo van las ent
 #, elixir-autogen, elixir-format
 msgid "This site asks for %{site}%, above what the server now allows."
 msgstr "Este sitio pide %{site}%, por encima de lo que el servidor permite ahora."
+
+#: lib/kiln_cms_web/components/publish_changes_components.ex
+#, elixir-autogen, elixir-format
+msgid "This site asks why for every change to this type. Open it to publish and give a reason."
+msgstr "Este sitio pide el motivo de cada cambio en este tipo. Ábralo para publicarlo e indicar el motivo."
 
 #: lib/kiln_cms_web/live/security_txt_live.ex
 #, elixir-autogen, elixir-format
