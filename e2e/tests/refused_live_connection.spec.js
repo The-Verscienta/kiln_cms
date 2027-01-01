@@ -336,11 +336,15 @@ test("text the collaboration room has not confirmed holds the page too", async (
   expect(seen).toEqual({ loads: [], questions: 0 });
   await expect(editor).toContainText("Only in this tab");
 
+  // The room refused the page as well, so once the text is saved, which the autosave
+  // sees to, it loads itself again to join it (#3941). Nothing is pressed here: that
+  // load can come at any moment after a save, over whatever the test does next.
+  const loaded = page.waitForEvent("load", { timeout: 60_000 });
   site.proxy.socketIp = LISTED;
   await expect(notice(page)).toBeHidden({ timeout: 35_000 });
+  await loaded;
+  expect(seen).toEqual({ loads: [path], questions: 0 });
   await waitForLiveConnected(page);
-  await expect(editor).toContainText("Only in this tab");
-  await save(page);
   // From another load, without the room.
   await site.post("/dev/e2e-collab", { enabled: false });
   await page.goto(site.proxy.url + path);
