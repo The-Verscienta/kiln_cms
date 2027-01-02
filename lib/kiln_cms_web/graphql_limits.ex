@@ -389,8 +389,21 @@ defmodule KilnCMSWeb.GraphqlLimits do
     do: query_complexity(args, child_complexity, info)
 
   defp filter_price(args, source) do
-    custom_condition_count(args) * @custom_condition_cost + native_filter_cost(args, source) +
-      custom_text_cost(args) + custom_sort_cost(args)
+    native_filter_cost(args, source) + custom_arguments_cost(args)
+  end
+
+  @doc """
+  What `custom_where`, `custom_filter` and `custom_sort` add to a list's price
+  for the custom fields they name: `#{@custom_condition_cost}` per condition, 1
+  per `#{@native_bytes_per_point}` bytes of their text, and
+  `#{@custom_condition_cost}` per sort key past the first
+  `#{@max_custom_sort_keys}`, a `_native:` key included. A `_native` map of
+  `custom_filter` is left to `native_filter_cost/2` or `built_in_filter_cost/2`.
+  """
+  @spec custom_arguments_cost(map()) :: non_neg_integer()
+  def custom_arguments_cost(args) when is_map(args) do
+    custom_condition_count(args) * @custom_condition_cost + custom_text_cost(args) +
+      custom_sort_cost(args)
   end
 
   # The text of the custom field conditions, at the built-in filters' rate.
@@ -983,15 +996,23 @@ defmodule KilnCMSWeb.GraphqlLimits do
   defp group_members(_other), do: []
 
   # Every leaf condition prices alike, however deep a group (#2445) nests it.
+  # GraphQL's input keys are atoms, an `/mcp` tool call's are strings.
   defp condition_count(nodes) when is_list(nodes),
     do: nodes |> Enum.map(&condition_count/1) |> Enum.sum()
 
   defp condition_count(node) when is_map(node) do
-    groups = Enum.filter([:_or, :_and, :_not], &(Map.get(node, &1) != nil))
+    # A group's members may be a map keyed by position, as the read takes one.
+    members =
+      for key <- [:_or, :_and, "_or", "_and"],
+          group = Map.get(node, key),
+          do: group_members(group)
+
+    negated = for key <- [:_not, "_not"], group = Map.get(node, key), do: group
+    groups = members ++ negated
 
     if groups == [],
       do: 1,
-      else: groups |> Enum.map(&condition_count(Map.fetch!(node, &1))) |> Enum.sum()
+      else: groups |> Enum.map(&condition_count/1) |> Enum.sum()
   end
 
   defp condition_count(_other), do: 0

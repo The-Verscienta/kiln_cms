@@ -281,7 +281,9 @@ build if a resource is ever registered without that authorizer.
   sort are held to fixed caps when the client subscribes
   (`GraphqlLimits.SubscriptionFilter`). JSON:API prices the filters on built-in
   fields the same way and refuses a request over 200 with `400`
-  `filter_too_complex` (`KilnCMSWeb.Plugs.JsonApiFilterLimit`). A custom-field value (`fields(names:)`) is priced at the most
+  `filter_too_complex` (`KilnCMSWeb.Plugs.JsonApiFilterLimit`), and an `/mcp` tool
+  call over it, sort keys included, is refused as a tool error
+  (`KilnCMSWeb.Mcp.ArgumentLimit`; until 1.20.0 it had no limit). A custom-field value (`fields(names:)`) is priced at the most
   expensive type its selection covers, once per name, without looking the name
   up, so a refusal says nothing about which fields exist. One response key may
   not ask for two different fields, or for one field with two sets of
@@ -296,6 +298,11 @@ build if a resource is ever registered without that authorizer.
   `/gql` requests: the socket had no limits, a batch was one request whatever
   it carried, a batched body got past the introspection block, and a socket
   could send any number of documents once connected.
+- **MCP batches** — clients of protocol versions before 2025-06-18 may send
+  `/mcp` a JSON array of messages. It may carry 10 at most, and each is charged
+  to `:api` (`KilnCMSWeb.Plugs.McpBatchLimit`), notifications and malformed
+  ones included. From 1.15.1 until 1.20.0 a batch was charged as one request
+  whatever it carried. A valid API key was needed, and the policies applied to every call.
 - **HTTPS / HSTS** — `force_ssl` with `x_forwarded_proto` rewriting in
   `config/prod.exs`.
 - **Post-quantum key exchange on outbound links (#3817, #3818, #3820,

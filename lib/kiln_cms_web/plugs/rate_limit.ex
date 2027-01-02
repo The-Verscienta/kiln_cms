@@ -97,8 +97,8 @@ defmodule KilnCMSWeb.Plugs.RateLimit do
 
   @doc """
   Answers `conn` with this plug's 429 and halts it. Public for a plug that
-  charges a bucket again after this one has (`KilnCMSWeb.Plugs.GraphqlBatchLimit`),
-  so its refusal is the same response.
+  charges a bucket again after this one has (`KilnCMSWeb.Plugs.GraphqlBatchLimit`,
+  `KilnCMSWeb.Plugs.McpBatchLimit`), so its refusal is the same response.
   """
   @spec deny(Plug.Conn.t(), non_neg_integer()) :: Plug.Conn.t()
   def deny(conn, retry_after_ms) do

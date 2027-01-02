@@ -18,7 +18,9 @@ security alerts ([Slack-format endpoints](#slack-format-endpoints)). The format
 is fixed once the endpoint is added: to change it, add a new endpoint.
 After you add it, the list shows the endpoint's URL masked
 ([See or change an endpoint URL](#see-or-change-an-endpoint-url)).
-It does not change when you edit the endpoint; an admin replaces it on purpose with
+The signing secret does not change when you edit the endpoint (only a
+[Slack-format endpoint](#mend-an-endpoint-whose-url-is-unreadable) whose secret is
+unreadable gets a new one with its URL); an admin replaces it on purpose with
 **Rotate secret** ([Rotate a webhook signing secret](#rotate-a-webhook-signing-secret)
 below). Each row shows the secret masked
 until an admin reveals it ([Copy a webhook signing secret](#copy-a-webhook-signing-secret)
@@ -113,9 +115,10 @@ do this in order:
    receiver can't do this, skip to step 3 and expect the gap described below.
 2. Open **Webhooks** in the console navigation (`/editor/webhooks`) and find
    the endpoint's row.
-3. Click **Rotate secret**. The browser asks: "Rotate this signing secret?
+3. Click **Rotate secret**. Kiln asks: "Rotate this signing secret?
    Deliveries start using the new secret now, and the old one stops working,
-   so update the receiver with the new secret." Click **OK**.
+   so update the receiver with the new secret." Click **Rotate secret** in the
+   dialog.
 4. The page says "Signing secret replaced. Copy the new secret into your
    receiver; the old one no longer works." and the row's secret is already
    revealed, with **Copy** beside it and, under it, "Update your receiver
@@ -244,10 +247,13 @@ What can go wrong:
   `endpoint_id`. Or reveal both URLs.
 - **"URL unreadable"** in place of the URL: see the next section.
 
-**Backups from before the URLs were encrypted hold them in full.** So does any
-other dump of the database taken before the upgrade, in the endpoints and in the
-delivery log. If somebody may have read one, and the URL is the credential,
-regenerate the URL at the provider and save the new one on the endpoint as above.
+**Backups from before the URLs were encrypted hold them in full**, in the
+endpoints and in the delivery log. That includes the one a boot takes just before
+the upgrade's migrations, and a backup taken in the ten minutes or so before the
+old plaintext copy is cleared
+([which backups hold them](backups.md#webhook-urls-in-backups-and-after-a-restore)).
+If somebody may have read one, and the URL is the credential, regenerate the URL
+at the provider and save the new one on the endpoint as above.
 
 ### Mend an endpoint whose URL is unreadable
 
@@ -267,7 +273,9 @@ If you still have the old key, don't re-enter anything: set it as
    other copy.
 2. On `/editor/webhooks`, click **Edit** on the row, type it into **Endpoint
    URL** and click **Save**. The row shows the new URL masked. An empty field
-   leaves the URL unreadable.
+   leaves the URL unreadable. Kiln can't tell whether it is the same URL as
+   before, so the security log records a changed URL, and an endpoint subscribed
+   to `security.*` events sends a [silencing notice](security-alerts.md#silencing-notices).
 3. The signing secret was encrypted under the same key, so it is unreadable too,
    and deliveries are refused with `delivery failed: signing secret unreadable`
    until you replace it: click **Rotate secret** and give the receiver the new
@@ -314,7 +322,7 @@ setup is in [Send alerts to Slack](security-alerts.md#send-alerts-to-slack).
   credential**. That is why the row shows no signing secret and no **Rotate
   secret** button, and why the URL is masked
   ([ADR 0028](decisions/0028-webhook-urls-are-credentials-masked-wherever-they-are-shown-exported-or-logged.md)). If the URL leaks, regenerate it
-  in Slack, then delete the endpoint and add the new URL.
+  in Slack, then **Edit** the endpoint and save the new URL.
 - **Failures are ordinary.** Slack answers `400 invalid_payload`, `403`,
   `404 channel_not_found` or `410 channel_is_archived` when it can't post;
   those are retried and count toward [auto-disable](#auto-disable) like any
@@ -338,8 +346,9 @@ auto-disabled: there is no need to disable it first.
 2. Click **Delete** on the endpoint's row. If you already have the endpoint
    open under **Edit**, the form's **Delete webhook** button, to the right of
    **Save** and **Cancel**, does the same.
-3. The browser asks: "Delete this webhook? Queued deliveries, including
-   retractions, won't be sent. Delivery history is kept." Click **OK**.
+3. Kiln asks: "Delete this webhook? Queued deliveries, including
+   retractions, won't be sent. Delivery history is kept." Click **Delete** in
+   the dialog.
 4. The page says "Webhook deleted." and the endpoint's row is gone.
 
 What deleting does:
@@ -1074,6 +1083,14 @@ Delivery rows are retained for **30 days**, then pruned by a nightly job (per
 org, so one site's retention sweep never touches another's history). A failed
 retraction is the exception: it is kept, because it is on the document's
 governance trail.
+
+**The log keeps an endpoint's URL masked only** (#2794). Each row stores the
+host and, for a longer path, its last four characters, and so does the payload of
+a test ping. Rows from before the upgrade were masked by its migration, which
+can't be undone; a full URL that an older node writes during a rolling deploy is
+masked by a job afterwards. While the endpoint exists, its rows show the
+URL it has now, masked, also those sent before you changed it. Once it is
+deleted, or its URL can't be read, they show the copy stored with the delivery.
 
 After a rollback, a delivery can have a status only the newer release knows.
 It is shown with its stored status and no **Redeliver**. It isn't sent, and it

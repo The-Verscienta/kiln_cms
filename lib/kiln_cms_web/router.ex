@@ -242,6 +242,9 @@ defmodule KilnCMSWeb.Router do
   pipeline :mcp do
     plug :accepts, ["json"]
     plug KilnCMSWeb.Plugs.RateLimit, :api
+    # A batched body (a JSON array of messages) is refused past a size, and
+    # every message in it after the first is charged to `:api` as well.
+    plug KilnCMSWeb.Plugs.McpBatchLimit, :api
 
     plug KilnCMSWeb.Plugs.RequireApiKey
 
@@ -1162,7 +1165,9 @@ defmodule KilnCMSWeb.Router do
       protocol_version_statement: "2024-11-05",
       otp_app: :kiln_cms,
       instructions: @mcp_instructions,
-      tool_definition_transformer: &KilnCMSWeb.Mcp.ToolDefinitions.transform/3
+      tool_definition_transformer: &KilnCMSWeb.Mcp.ToolDefinitions.transform/3,
+      # A cap on what one call filters and sorts by.
+      tool_argument_transformer: &KilnCMSWeb.Mcp.ArgumentLimit.check/3
   end
 
   # The running schema for GraphQL codegen: public where introspection is on,

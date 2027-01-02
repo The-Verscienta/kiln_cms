@@ -337,6 +337,15 @@ fails at boot and nothing sends an alert:
   *"this site's signing key is unreadable"*. Before #1487 it failed with
   *"federation is not enabled"*.
 - **Billing**: the provider call fails at the point of use.
+- **Webhooks** (#2794): `/editor/webhooks` shows *"URL unreadable"* and the
+  signing secret as unreadable, and each delivery in the ledger fails with
+  *"delivery failed: signing secret unreadable"*, or *"endpoint URL
+  unreadable"* once the secret is replaced. Nothing is sent. The site's admins
+  are told when the first delivery runs out of retries, and again when 10 in a
+  row switch the endpoint off ([auto-disable](webhooks.md#auto-disable)). After
+  you restore the old secret, tick **Active** again on one that was switched
+  off; if the secret is gone,
+  [enter each URL again](webhooks.md#mend-an-endpoint-whose-url-is-unreadable).
 - **A site's own object storage** (#1559): `/editor/site-storage` shows *"The
   saved secret access key can't be read"*, an upload is refused with
   `site_storage_unavailable` (API) or an error in the media library, and each
@@ -491,8 +500,8 @@ afterwards signs new URLs but does not make the old ones verify again.
    the next rotation then leaves them alone.
 6. **Restart.** Boot `raise`s on an *unset* `SECRET_KEY_BASE`, but not on a
    blank one; see the note under `TOKEN_SIGNING_SECRET` step 4. Everyone is
-   signed out (see [What breaks](#what-breaks)). Mail, social, billing and
-   federation keep working, because the vault reads through the window.
+   signed out (see [What breaks](#what-breaks)). Mail, social, billing,
+   webhooks and federation keep working, because the vault reads through the window.
    Every sign-in budget and sign-in pause starts again. On more than one
    node, a rolling restart leaves nodes on both values for a while, and each
    budget is counted on two rows until the last old node stops: up to twice
@@ -961,7 +970,7 @@ verify the feature.
 | Backup encryption key (`BACKUP_ENCRYPTION_KEY` or `BACKUP_ENCRYPTION_KEY_FILE`; an offline key in `BACKUP_ENCRYPTION_RECIPIENT`) | Make a new key, put it on every node and on cron's line as a new file, restart, and keep the old key as long as a backup encrypted to it is left ([Backup encryption keys](#backup-encryption-keys)) | Yes: old backups open with the old key, new ones with the new key | **Backups → Settings** shows the new short id, and `bin/backup verify` on a new backup prints an `ok decrypt` line |
 | `ADMIN_PASSWORD` / `EDITOR_PASSWORD` | Seed-only; change the password in the app, not the variable | — | — |
 | Webhook endpoint secrets (`KilnCMS.CMS.WebhookEndpoint`) | Per-endpoint, in the database, vault-encrypted — so they move with the rest of the vault when you re-encrypt (*Data at rest*, under `SECRET_KEY_BASE` above). *Rotate secret* at `/editor/webhooks` only to mint a *new* secret; it takes effect at once, with no overlap | Consumer-dependent — a consumer verifying signatures will reject deliveries until it has the new secret | A delivery succeeds; `consecutive_failures` stays at 0 |
-| Webhook endpoint URLs (`KilnCMS.CMS.WebhookEndpoint`), where the URL is the credential | Per-endpoint, in the database, vault-encrypted (#2794), so they move with the rest of the vault too. Regenerate the URL at the provider, then **Edit** the endpoint at `/editor/webhooks`, enter the new URL and click **Save**. Do this as well when a database backup or dump from before the URLs were encrypted may have been read: it holds them in full | Provider-dependent. Deliveries, retries included, go to the new URL from the save on | **Ping** the endpoint: the delivery succeeds, and the message arrives |
+| Webhook endpoint URLs (`KilnCMS.CMS.WebhookEndpoint`), where the URL is the credential | Per-endpoint, in the database, vault-encrypted (#2794), so they move with the rest of the vault too. Regenerate the URL at the provider, then **Edit** the endpoint at `/editor/webhooks`, enter the new URL and click **Save**. Do this as well when a database backup or dump from before the URLs were encrypted may have been read: it holds them in full ([which ones](backups.md#webhook-urls-in-backups-and-after-a-restore)) | Provider-dependent. Deliveries, retries included, go to the new URL from the save on | **Ping** the endpoint: the delivery succeeds, and the message arrives |
 | API keys (`kiln_…`) | Create a new key at `/editor/api-keys`, hand it to the consumer, then click **Revoke** on the old one once its **Last used** date stops moving. If the old key was limited to networks, enter the same ones on the new key: they are not copied. A drafts-only (`draft_write`) key minted with a **Self-rotation** window at `/editor/api-keys` rotates itself: the service calls `POST /api/keys/rotate` with it and gets a new key limited to the same networks, and the old one is revoked in the same step | Overlap is under your control — both keys work until you revoke one. A self-rotated key has none: the old key stops working when the new one is issued | The consumer's requests still succeed |
 
 ---

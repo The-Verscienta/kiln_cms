@@ -157,8 +157,10 @@ notices and logs show the same masked form
 Two places can still hold full URLs. The older plaintext column,
 `webhook_endpoints.url`, is emptied by a job that runs about ten minutes after
 the first boot of the release that encrypts them. A database backup or dump
-taken before that still holds every URL in full, in the endpoints and in the
-delivery log. If one of those may have been read, get a new URL from the
+taken before that still holds every endpoint's URL in full, and one taken before
+the upgrade's migrations, as the boot's own backup is, also those in the
+delivery log
+([which backups](backups.md#webhook-urls-in-backups-and-after-a-restore)). If one of those may have been read, get a new URL from the
 provider and save it on the endpoint.
 
 - **Disable:** delete the webhook endpoint(s) in `/editor/webhooks` (admin only).

@@ -888,6 +888,8 @@ top-level query params — `?query=<text>&locale=<code>` (plus optional
 `category_id`, `author_id`, `state`, `tag_ids` facets on keyword search).
 Semantic search requires the embedding model (`KilnCMS.Search.semantic?`); when
 it's unavailable the endpoint returns an empty result set rather than an error.
+The text (`query`, or `prefix` for autocomplete) may be 500 characters; a longer
+one is refused with `400`. `GET /api/search` shortens it instead.
 
 All requests use the JSON:API media type:
 
@@ -1936,13 +1938,17 @@ curl 'https://cms.example.com/api/content/page/our-shops/open-now'
 - Special dates, ranges of dates, breaks and hours past midnight are counted. A
   time that a clock change skips moves to just after the change, and one that
   happens twice is the first.
-- `places` is empty for a document with no hours. Hours in a private field, or in
-  one its condition hides, are left out.
+- `places` is empty for a document with no hours. Hours in a field its condition
+  hides are left out, and at most 100 places are listed.
+- Unlike the page's JSON-LD, the answer lists a row without a name (`name` is
+  `null`) and two hours fields side by side. Use `path` to tell them apart.
 - A draft, a [locked document](#password-protected-content) and one for an
   audience answer `404`, whatever the credential. `locale`, `fallback` and
   `fallback_locale` work as on the artifact ([Locale fallback](#locale-fallback)).
 - The answer is `Cache-Control: public` for at most 60 seconds, less when any of
   it changes sooner.
+- A locale the site doesn't have is a `400`. While the database can't be reached
+  the answer is `503` `temporarily_unavailable` with `Retry-After: 2`.
 
 ## Schema discovery (typed clients)
 

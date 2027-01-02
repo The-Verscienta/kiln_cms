@@ -190,6 +190,17 @@ Anyone who can reach the console (editor or admin on the site) can do this.
   and an unknown role grants nothing. As a platform admin, choose a role for them
   on their account page or on **Team**, or roll forward
   ([New values in an atom column](releasing.md#new-values-in-an-atom-column)).
+  A temporary role can't be granted until they have a role Kiln knows.
+- **After a rollback, a site on someone's account page reads "No access" with a
+  word in brackets**, such as "No access (suspended)". The word is the status a
+  newer release gave their membership. This release doesn't know it, so the
+  membership gives no tier and no audiences, and nobody can approve it here. The
+  person is on neither **Team** nor **Registrations**. Roll forward to get the
+  membership back.
+- **After a rollback, a pending invitation reads "(not known to this release)"**
+  after its tier, on **Team** and **Registrations**. It can't be accepted or sent
+  again on this release. Revoke it and invite the person again with a tier this
+  release has, or roll forward.
 
 ### When someone is turned away from a console page
 
@@ -2756,9 +2767,9 @@ them 20 more attempts: send a password reset instead.
    is paused after too many attempts. Lifting it does what the emailed unlock
    link does: it resets the attempts and nothing else, and is recorded in this
    site's security log."
-3. Click **Lift sign-in pause**. Your browser asks "Lift the sign-in pause on
+3. Click **Lift sign-in pause**. A dialog asks "Lift the sign-in pause on
    sam@example.com? Anyone who knows the password can then try it again right
-   away." Confirm.
+   away." Click **Lift sign-in pause** in the dialog.
 4. The page says "Sign-in pause lifted." and the **Sign-in paused** badge goes
    away. If the pause had already ended, it says "This account's sign-in
    wasn't paused. Its sign-in attempts were reset anyway."
@@ -2864,11 +2875,11 @@ factor until they set up a new one, wherever no site requires one.
    their authenticator app, recovery codes and passkeys, signs them out
    everywhere and emails them; recorded in this site's security log. You
    confirm with your own second factor."
-3. Click **Reset two-step sign-in**. Your browser asks "Reset two-step
+3. Click **Reset two-step sign-in**. A dialog asks "Reset two-step
    sign-in for sam@example.com? Their authenticator app, recovery codes and
    passkeys are removed and every session ends. Until they set up a new
    factor, their password alone signs in wherever no site requires one."
-   Confirm.
+   Click **Reset two-step sign-in** in the dialog.
 4. If you verified your own second factor in the last 15 minutes, the reset
    happens now. Otherwise a box asks "Confirm it's you to reset this
    account's two-step sign-in": type the code from your authenticator app

@@ -359,8 +359,31 @@ unreadable and every delivery there is refused, a **Ping** included. Nothing lea
 the rest of the clone works. To mend it, run the scrub again with the application's key:
 it replaces every URL and secret that does not open.
 
+**A second scrub also undoes your test setup.** It switches every endpoint off again, and
+an endpoint you pointed at a staging receiver gets its `.invalid` address and a new
+secret back. An endpoint that still has that address, readable under this key, is left
+alone.
+
 This matters most where the scrub runs inside production's container or on its host,
 whose environment holds production's `SECRET_KEY_BASE`: set staging's for that command.
+
+### Migrate an older clone before you scrub it
+
+The scrub works on the tables of the release it comes from. A clone or restored backup
+from an earlier release has to be migrated first, or the scrub can stop at a column that
+isn't there yet, such as `webhook_endpoints.url_encrypted` (#2794), with the clone only
+partly scrubbed. `staging.sh up` migrates before it scrubs. `staging.sh scrub` doesn't:
+run the migrations yourself first, with the same variables as the scrub:
+
+```bash
+# From a checkout:
+MIX_ENV=prod DATABASE_URL="$STAGING_DATABASE_URL" mix ecto.migrate
+
+# Or from a release. The clone is a copy, so it needs no backup of its own:
+DATABASE_URL="$STAGING_DATABASE_URL" BACKUP_BEFORE_MIGRATE=false /app/bin/migrate
+```
+
+If a scrub did stop part-way, migrate and run it again: it does what is left.
 
 ## Running the scrub
 

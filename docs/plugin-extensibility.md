@@ -1283,14 +1283,21 @@ agility of a live marketplace while staying compile-time-safe:
   and `cast/2` still validates what they fill in. `mix kiln.plugins.doctor`
   checks every named hook was actually bundled.
 
+  Since 1.20 a plugin's type can also be a sub-field of a group's rows or of a
+  flexible field's items, with the same inputs, hook and `cast/2`. Nothing
+  declares it: every plugin type is offered there. The callbacks get the
+  sub-field's own definition. The hook's element then carries the address of its
+  cell in `data-field` (`locations/2/hours`) instead of the field's name, so
+  send `dataset.field` back unchanged and don't parse it.
+
   Two implementations ship in-tree and are written against exactly this
   contract rather than special-cased in the host, so they double as reference
   examples: `KilnCMS.CMS.FieldTypes.Geolocation` (#428, composite) and
   `KilnCMS.CMS.FieldTypes.Computed` (#429, derived). Every in-tree type's name
   is reserved: since 1.9 that includes `email`, `telephone`, `color`,
   `slug`, `time`, `json`, `range`, `key_value` and `link`, since 1.11
-  `address`, and `geolocation`, `computed`, `datetime_range` and
-  `recurrence` before them. The core types are reserved too, and 1.11 adds
+  `address`, since 1.20 `business_hours`, and `geolocation`, `computed`,
+  `datetime_range` and `recurrence` before them. The core types are reserved too, and 1.11 adds
   `flexible` to them (`KilnCMS.CMS.FieldTypes.reserved/0` lists both).
   `mix kiln.plugins.doctor` rejects a plugin that claims one ("field type
   :address collides with a built-in field type"), so a plugin or overlay

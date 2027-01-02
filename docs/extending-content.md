@@ -109,7 +109,7 @@ UI" workflow, scoped to fields.
   and delivered is the same whichever input is chosen, and the schema export
   reports a chosen one as `x-kiln-widget`. A group's sub-field, or a flexible
   item type's, has the same choice where its row can draw it (a select, plain
-  text, a number with both bounds, an item's reference), and so does a link
+  text, a number with both bounds, an item's reference, a plugin type's own), and so does a link
   field that is a select or plain text. See
   [Choose how editors fill in a field](#choose-how-editors-fill-in-a-field).
 - **Number options (`step`, `prefix`, `suffix`)**: an `:integer` or `:float`
@@ -1233,9 +1233,11 @@ region** and **Postal code**.
   "Empty or not" (`null`). `multiple` is cleared and validation constraints
   are refused.
 
-**Not yet:** a schema.org
-`PostalAddress` in the JSON-LD output, and looking up coordinates for a
-`:geolocation` field.
+**In the JSON-LD.** An address beside opening hours becomes the `PostalAddress`
+of the place they belong to ([Business hours fields](#business-hours-fields),
+"Search engines"). An address with no hours beside it is not in the JSON-LD.
+
+**Not yet:** looking up coordinates for a `:geolocation` field.
 
 **What can go wrong.** *needs a country* (a part is given without one);
 *country must be an ISO 3166-1 alpha-2 code (like GB or US)*; *postal code is
@@ -1248,16 +1250,21 @@ administrative_area and postal_code* (an unknown key).
 
 A `:business_hours` field holds a place's opening hours for the week. Pick
 **Business hours** as the field type in `/editor/fields` (an admin task). For
-one set of hours per location, add it to a repeating group instead: create a
-**Group** field that is a list (*Other locations*), then under **Fields in each
-row** add **Business hours** beside the location's name and **Address**.
+one set of hours per location, use a repeating group instead:
+
+1. Create a field of type **Group** (*Locations*) and choose **Repeating rows**
+   under **Holds**.
+2. Under **Fields in each row**, click **Add a field** and add a **String** field
+   with the machine name `name`. It names each location for search engines.
+3. Add a **Business hours** field the same way, and an **Address** if you want one.
 
 The editor shows a row per day with **Opens**, **Closes**, **Break starts** and
 **Break ends**, and beside the day what its times come to: *Closed*, *Open*,
 *Open all day*, *Closes the next day* or *Check the times*. **Copy Monday to
 Tuesday–Friday** and **Copy Monday to every day** fill in the rest of the week,
-replacing the times there, and the × beside a day clears it. **Add a break**
-under a day adds a second and a third break. Below the week are **Special
+replacing the times there; they work once Monday has times. The × beside a day
+clears it. **Add a break**, under a day that has times, adds a second and a third
+break. Below the week are **Special
 dates**, then **Time zone**, **By appointment only** and a **Note**.
 
 **Close for a holiday or a few weeks.** Under **Special dates**:
@@ -1313,6 +1320,9 @@ dates have to be added by hand, as it only counts them.
   both, and **Replace them with the text's** writes over those days only.
 - A day the text does not mention is left as it was. Special dates and the note
   are never changed.
+- Text longer than 2,000 characters is not read at all. Paste it in parts.
+
+**The stored value:**
 
 ```json
 {
@@ -1362,6 +1372,26 @@ dates have to be added by hand, as it only counts them.
   cannot be sorted. A `searchable` flag indexes the note
   and the notes of the special dates.
 
+**Write it over an API.** Send the same object under the field's name. In a
+repeating group each row has its own, and a write replaces all the rows, so send
+every one:
+
+```bash
+curl -X PATCH "https://cms.example.com/api/json/pages/$ID" \
+  -H 'content-type: application/vnd.api+json' \
+  -H "authorization: Bearer $KILN_API_KEY" \
+  -d '{"data": {"type": "page", "id": "'$ID'", "attributes": {"custom_fields": {
+        "locations": [
+          {"name": "Leeds",
+           "address": {"country": "GB", "locality": "Leeds"},
+           "hours": {"mon_opens": "09:00", "mon_closes": "17:00",
+                     "time_zone": "Europe/London"}},
+          {"name": "York",
+           "hours": {"sat_opens": "10:00", "sat_closes": "14:00",
+                     "time_zone": "Europe/London"}}
+        ]}}}}'
+```
+
 **Search engines.** Public hours go into the page's JSON-LD, and into the fired
 `json_ld` artifact, as a schema.org `Place` with `openingHoursSpecification`. A
 record's own hours make a place named by its title. In a repeating group or a
@@ -1372,19 +1402,23 @@ dates are listed until they are over: a page drops one within the hour, a fired
 artifact the next time the document is fired. The note and "by appointment only" have no
 schema.org equivalent and are not included. Nothing is stated when it would be a
 guess: two hours fields side by side, a field hidden by its condition, or a page
-that is not public. The type is `Place` and not `LocalBusiness`, which Google's
+that is not public. One document names at most 100 places. The type is `Place` and not `LocalBusiness`, which Google's
 business results need, because nothing in the content says it is a business.
 
 **What can go wrong.** *Monday: needs both an opening and a closing time*;
 *Monday: a break needs both a start and an end*; *Monday: the break must be
 between opening and closing time*; *Monday: opening and closing time must not be
 the same*; *Monday: breaks must not overlap or follow on from each other*;
+*2026-12-25: needs an opening and a closing time, or to be closed all day*;
+*special date 1: needs a date such as 2026-12-25*;
 *2026-12-25: is in the special dates twice*; *2026-12-25: the last day must be a
 date after it, at most 366 days later*; *2026-12-25: the last day is
 blank: add it, or remove it for a single day*; *2026-12-25: overlaps another range of
-special dates*; *time zone must be a known name such as Europe/London*; *note is
-too long (at most 200)*;
-*may only have opens, closes and up to three breaks …* (an unknown key).
+special dates*; *time zone must be a known name such as Europe/London*; *has a time zone but no
+hours: add hours or clear it*; *note is too long (at most 200)*;
+*may only have opens, closes and up to three breaks …* (an unknown key). In a row, the message starts with the row it is about: `Hours
+(locations[1].hours) Monday: needs both an opening and a closing time`, rows
+counted from 0.
 
 **Is it open now?** Once the hours have a time zone, the editor says so under the
 week's line: *Open now, until 5 pm*, *Closing soon, at 5 pm*, *On a break,
@@ -3175,6 +3209,7 @@ chosen input. A sub-field offers only what a row can draw:
 | Text, `format: :plain` | **Several lines**, **One line** | `textarea`, `single_line` |
 | Number (integer or float) | **Number box**, **Slider** (only once the sub-field has both a minimum and a maximum) | `number`, `slider` |
 | A relationship (item types only) | **Search as you type**, **Dropdown list** | `autocomplete`, `dropdown` |
+| A plugin type that offers a choice | the plugin's own | the plugin's names |
 | Anything else | none | `nil` |
 
 - **A slider works per row.** It behaves as it does
@@ -3200,7 +3235,8 @@ chosen input. A sub-field offers only what a row can draw:
   item type's member) object.
 - **Older releases refuse it on import.** 1.17.x and older offer a sub-field
   no input. 1.18.x offers one for a select and plain text, but not the number
-  and relationship inputs above, nor any on a link field. A field sync file
+  and relationship inputs above, nor any on a link field. 1.19.x and older take
+  no plugin type as a sub-field at all. A field sync file
   that carries an input the importing release doesn't offer is refused with
   *this field has no choice of editor input*. Clear the input (choose the
   default card) before exporting for such a release. An older release reading
@@ -4301,9 +4337,9 @@ the field. You need the admin role.
    *Recipe*, of type *star_rating*." (the content type that owns it, and the
    type name as stored). A group sub-field or link field of an unknown type
    is listed here too, "On" the group or reference field it belongs to.
-2. Choose **Delete** on the field. The browser asks *Delete this field and
+2. Choose **Delete** on the field. A dialog asks *Delete this field and
    the values records hold in it? This can't be undone.*
-3. Confirm. You see *Field deleted.*, the row is gone, and the value is
+3. Click **Delete field**. You see *Field deleted.*, the row is gone, and the value is
    removed from every record of that type. The section disappears with its
    last field.
 

@@ -379,8 +379,8 @@ are.
 **Leaving the page asks first.** While any tab holds an unsaved value,
 reloading or closing the browser tab brings up the browser's own "leave
 site?" prompt, and clicking a link within Kiln, such as **← All forms**, asks
-*You have unsaved changes. Leave without saving?* Confirm and every unsaved
-value is lost; cancel to stay and save.
+*You have unsaved changes. Leave without saving?* in Kiln's own dialog. **Leave
+without saving** loses every unsaved value; **Keep editing** stays on the page.
 
 **It does not ask when a temporary admin role ends.** If that role was what let
 you into the builder, the page closes at that moment and unsaved values are
@@ -621,8 +621,8 @@ under the field again. It is opt-in: nothing changes until you click.
 1. Rename the field (above). The panel says how many entries keep the old
    key, and shows **Rename the key in these 3 entries too** under it (*…in
    this entry too* for one).
-2. Click it. The browser asks you to confirm, naming the count and both
-   keys. Click **OK**.
+2. Click it. A dialog asks you to confirm, naming the count and both
+   keys. Click **Move values**.
 3. The panel says *Renamed the key “email” to “work_email” in 3 entries.*
    The entries now read `{"work_email": "…"}`, exactly as if they had been
    received after the rename.
@@ -2337,8 +2337,9 @@ the site that holds their email address (#2265). You need the **admin** role.
 1. Open **Forms** (`/editor/forms`) and click **Form settings**.
 2. Under **Erase a visitor's entries**, type the address in **Email
    address**.
-3. Click **Delete entries**. The browser asks *Delete every entry on this
-   site that holds this address? This can't be undone.* Confirm.
+3. Click **Delete entries**. A dialog asks *Delete every entry on this
+   site that holds this address? This can't be undone.* Click **Delete entries**
+   in it.
 4. The message says how many went, for example *Deleted 3 entries that held
    that address.*, and the box is emptied.
 

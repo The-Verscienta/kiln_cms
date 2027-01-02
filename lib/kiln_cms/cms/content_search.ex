@@ -34,7 +34,7 @@ defmodule KilnCMS.CMS.ContentSearch do
       argument :query, :string do
         allow_nil? false
         description "What to search for."
-        constraints max_length: 500
+        constraints KilnCMS.Limits.search_text()
       end
 
       argument :limit, :integer do

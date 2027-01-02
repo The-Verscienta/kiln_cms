@@ -168,8 +168,10 @@ in one go, for example after
 2. Click **Publish changes**. The button is there once a ticked record is live
    with unpublished changes. **Publish**, next to it, is for drafts and leaves
    these changes alone.
-3. Check the count and click **Publish changes** again to confirm. Everything
-   waiting on each record goes live, including what other people saved.
+3. Check the count and click **Publish changes** again to confirm, or **Cancel**.
+   Everything waiting on each record goes live, including what other people saved.
+4. Read the message, for example *Published the changes of 38 items. 2 items
+   refused: the reasons are above the list.*
 
 It is offered to whoever may **Publish**: admins, and editors where
 **Team → Publishing** lets them. Other editors publish changes one record at a
@@ -200,6 +202,7 @@ reason:
   ([When the live page changes under a draft](#when-the-live-page-changes-under-a-draft)).
 - **You may not change it, or something on it needs fixing first.** The message
   says which.
+- **It could not be checked just now.** Kiln could not read it. Try again.
 
 There is no bulk endpoint in the API, and the working copy is not part of it. To
 publish changes together, all or nothing, use a
@@ -427,9 +430,17 @@ your text and tries again by itself, at most about 30 seconds apart. If you
 were signed out, or may no longer edit the content, the page takes you away and
 the unsaved text goes with it.
 
-If you close the tab or follow a link while the page holds text that is not
-saved, typed offline or not, you are asked first: *You have unsaved changes.
-Leave without saving?* (closing the tab shows the browser's own question).
+**If the site's [admin allowlist](admin-allowlist.md#what-a-refused-visitor-sees)
+refuses the connection**, for example because it comes from an address that isn't
+listed, a page with unsaved text stays open. A notice says *The console can't
+connect from this network*. Keep the page open: it tries again by itself, and your
+text can be saved once it is let in. **Leave this page** gives up on the text, after the browser asks.
+
+If you follow a link while the page holds text that is not saved, typed offline
+or not, Kiln asks first: *You have unsaved changes. Leave without saving?* Choose
+**Leave without saving**, or **Keep editing** to stay. Closing or reloading the tab
+shows the browser's own question instead. A link opened in another tab or window
+(⌘, Ctrl or Shift and a click) asks nothing, since this page stays.
 
 **Some things can't be put back.** You then see *The connection dropped before
 all of your changes were saved, and some could not be restored. Check your

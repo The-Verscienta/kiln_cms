@@ -17645,7 +17645,7 @@
       "url": "https://github.com/The-Verscienta/kiln_cms/blob/main/LICENSE"
     },
     "title": "KilnCMS Headless API",
-    "version": "1.19.1"
+    "version": "1.20.0"
   },
   "openapi": "3.0.0",
   "paths": {
@@ -19691,6 +19691,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -19839,6 +19840,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -20390,6 +20392,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -20644,6 +20647,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -20889,6 +20893,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -21143,6 +21148,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -23218,6 +23224,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -24309,6 +24316,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -24457,6 +24465,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -24998,6 +25007,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -25252,6 +25262,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -25497,6 +25508,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -25751,6 +25763,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -28035,6 +28048,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -28183,6 +28197,7 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -28724,6 +28739,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -28978,6 +28994,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -29223,6 +29240,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
@@ -29477,6 +29495,7 @@
             "name": "query",
             "required": true,
             "schema": {
+              "maxLength": 500,
               "type": "string"
             },
             "style": "form"
