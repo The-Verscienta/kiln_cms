@@ -315,7 +315,7 @@ API key that this server has verified goes over one of these rate limits:
 
 | Limit (`bucket`) | Covers |
 |---|---|
-| `api` | JSON:API and the REST routes under `/api`, the change feed (`/api/feed`), MCP (`/mcp`) and the ActivityPub inbox (`POST /actor/inbox`) |
+| `api` | JSON:API and the REST routes under `/api`, the change feed (`/api/feed`), MCP (`/mcp`, including a batch over its message budget) and the ActivityPub inbox (`POST /actor/inbox`) |
 | `gql` | `/gql`, including a batch over its operation budget |
 | `media_upload` | Uploads and imports under `/api/media` |
 | `media_transform` | Image transforms, `/media/:id/t/...` |
@@ -1417,8 +1417,9 @@ ways.
   (`remember/2`, called by `KilnCMSWeb.Plugs.ApiKeyAuth` and, on `/mcp`, by
   `KilnCMSWeb.Plugs.RememberApiKey` once `KilnCMSWeb.Plugs.RequireApiKey` has
   verified the key) and `note/2`, called from the refusal
-  branch of `KilnCMSWeb.Plugs.RateLimit` and
-  `KilnCMSWeb.Plugs.GraphqlBatchLimit`, and by the two places that check a
+  branch of `KilnCMSWeb.Plugs.RateLimit`,
+  `KilnCMSWeb.Plugs.GraphqlBatchLimit` and
+  `KilnCMSWeb.Plugs.McpBatchLimit`, and by the two places that check a
   limit themselves rather than through the plug:
   `KilnCMSWeb.MediaTransformController` (`:media_render`) and
   `KilnCMSWeb.FeedStream.JoinBudget` (`:feed_join`). `buckets/0` lists the

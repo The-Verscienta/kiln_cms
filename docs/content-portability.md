@@ -268,6 +268,10 @@ the JSON header carries the same counts:
 "kiln_export": { "version": 1, "left_out_unknown_state": { "page": 2 } }
 ```
 
+```console
+Warning: left out 2 record(s) in a state this release of Kiln does not know (page: 2). A newer release wrote them; export them with that release.
+```
+
 The key is there only when something was left out, and the importer ignores it. A
 CSV has no header, so for CSV the warning is the only notice. To export those
 records, run the export on the newer release.

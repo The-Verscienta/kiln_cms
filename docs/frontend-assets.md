@@ -144,12 +144,12 @@ reference an external vendor'd script `src` or link `href` in the layouts."*
 ### Which script a page loads
 
 `app.js` carries LiveView, the Phoenix socket, the console's hooks, Sortable
-and topbar: about 258 KB minified, 81 KB gzipped, in three requests. A
+and topbar: about 304 KB minified, 97 KB gzipped, in four requests. A
 signed-out visitor reading a page uses none of it. `public.js` carries only
 what those pages use (the human-verification mount for public forms, the
 `data-method`/`data-confirm` helpers from `phoenix_html` (there a `data-confirm`
 still asks in the browser's own box; Kiln's dialog comes with `app.js`), and the ⌘K / Ctrl-K
-shortcut to the console's search): about 6.4 KB minified, 2.5 KB gzipped, in
+shortcut to the console's search): about 6.6 KB minified, 2.6 KB gzipped, in
 one request.
 
 `KilnCMSWeb.Layouts.js_bundle_path/1` picks the script. A page gets
@@ -216,7 +216,7 @@ would look different, so a check is the only thing that notices.
 
    ```text
    bundle     files  min (B)  gzip (B)  budget (min / gzip)
-   public.js      1    6,433     2,505       12,000 / 5,000
+   public.js      1    6,587     2,565       12,000 / 5,000
    ```
 
 3. To check `app.js` as well, install the npm packages
@@ -229,8 +229,8 @@ would look different, so a check is the only thing that notices.
 
    ```text
    bundle     files  min (B)  gzip (B)  budget (min / gzip)
-   public.js      1    6,433     2,505       12,000 / 5,000
-   app.js         3  257,699    80,732        reported only
+   public.js      1    6,587     2,565       12,000 / 5,000
+   app.js         4  304,326    97,135        reported only
    ```
 
 The task builds into `_build/asset_budget/<profile>/`, never `priv/static`,

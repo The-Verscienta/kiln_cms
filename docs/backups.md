@@ -46,7 +46,8 @@ data or capability:
 > database-stored key material (e.g. the DKIM private key) with a key **derived
 > from `secret_key_base`**. A database restore booted under a *different*
 > `SECRET_KEY_BASE` comes up fine, but every database-stored key is
-> unrecoverable. Store it with the same care as the dumps — a dump without it
+> unrecoverable, and so is every webhook endpoint's URL and signing secret:
+> nothing is delivered until you enter them again. Store it with the same care as the dumps — a dump without it
 > is only a partial backup. Keep the value the backup was made under. A new
 > value stops browser session cookies from decrypting, but the sign-in
 > tokens and API keys stored in the database are signed or hashed
@@ -5316,9 +5317,9 @@ service endpoint, as a platform admin:
    For AWS you can use the bucket region's endpoint instead
    (`https://s3.eu-west-1.amazonaws.com`, [Settings for each provider](#settings-for-each-provider)).
    To start afresh somewhere else, choose any other bucket or prefix.
-3. Click **Delete** on the row. The browser asks "Delete the destination
+3. Click **Delete** on the row. Kiln asks "Delete the destination
    Offsite S3? Backups stop being sent to it; the files already there stay,
-   and are no longer pruned." Confirm, and the page says "Destination
+   and are no longer pruned." Click **Delete destination**, and the page says "Destination
    deleted." Delete it, don't only disable it: a disabled destination's
    files are still there, so a new one at the same place would still be refused.
 4. Click **Add a destination**, pick **S3-compatible storage**, and enter
@@ -10676,6 +10677,43 @@ account (a database error), not that the account was refused.
   (`send_email` with a literal `to`). The address is not tied to an account,
   so there is no hold to check.
 
+### Webhook URLs in backups and after a restore
+
+A webhook endpoint's URL is stored encrypted (#2794), under a key derived from
+`SECRET_KEY_BASE`. Releases up to v1.19.1 stored it in plaintext.
+
+**These backups hold the URLs in full**, and for Slack, Teams, Discord or Zapier
+the URL is enough to post to the channel:
+
+- every backup taken before the upgrade, in the endpoints and in the delivery
+  log. That includes the one
+  [the upgrade's own boot takes](#what-a-boot-does-before-it-migrates) before it
+  migrates;
+- one taken after the upgrade but before the old plaintext copy is cleared,
+  about ten minutes after the first boot, or when you run
+  `KilnCMS.Webhooks.UrlBackfill.run()` yourself if you turned the boot job off;
+- one taken after `KilnCMS.Webhooks.UrlBackfill.revert()`, which writes the
+  plaintext back for a rollback.
+
+Nothing rewrites a backup already taken. If one may have been read, regenerate
+the URL at the provider and
+[save it on the endpoint](webhooks.md#see-or-change-an-endpoint-url). Otherwise
+they go as your retention deletes them; remember the off-site copies and any
+backup you keep as a recovery point.
+
+**After a restore:**
+
+- **Of an older backup, into this release:** nothing to do. The boot migrates
+  it, which encrypts the URLs and masks the delivery log, and clears the
+  plaintext about ten minutes later.
+- **With another `SECRET_KEY_BASE`:** each row at `/editor/webhooks` says "URL
+  unreadable". Restart with the key the backup was made under, or
+  [enter the URLs again](webhooks.md#mend-an-endpoint-whose-url-is-unreadable).
+- **Of a backup made on this release, into v1.19.1 or earlier:** that release
+  finds no URL, and 10 failed deliveries in a row switch an endpoint off. Start this release on the
+  restored database first, run `revert()`, and then switch
+  ([Rolling back past encrypted webhook URLs](releasing.md#rolling-back-past-encrypted-webhook-urls)).
+
 ### Exit codes and the status line
 
 Success is **exit 0 and, as the last line on stdout, exactly one of these**:
@@ -11060,7 +11098,9 @@ A drill succeeds with exit 0 and the same
 sanity check as exit 2. A drill tests the real restore, not whether an
 archive can be restored unchanged. To go further and boot a real instance
 against the drill DB, **scrub it first** — it contains production PII and
-webhook config: `STAGING_DATABASE_URL=… ./scripts/staging.sh scrub` (the
+webhook config: `STAGING_DATABASE_URL=… ./scripts/staging.sh scrub` (for a
+dump from an earlier release,
+[migrate it first](staging-environments.md#migrate-an-older-clone-before-you-scrub-it); the
 staging tooling exists precisely for "serve a prod clone safely" —
 [staging-environments.md](staging-environments.md)). Then drop it with
 `STAGING_DATABASE_URL=… ./scripts/staging.sh down`, which drops it on the

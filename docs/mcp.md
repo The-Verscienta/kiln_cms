@@ -907,7 +907,22 @@ curl -s https://your-kiln-host/mcp \
   not be authorized right now. Try again shortly." is different: the membership
   became unreadable during the call, and a write may have been stored. Read the
   record, or search for it, before you call a create tool again.
-- Requests ride the `:api` rate-limit bucket.
+- Requests ride the `:api` rate-limit bucket. A batched body (a JSON array of
+  messages, which protocol versions before 2025-06-18 allow) is charged once
+  per message and may carry 10 at most. A larger one is refused with `400` and
+  JSON-RPC error `-32600`, and none of it runs. Over the rate limit the answer
+  is `429` with `Retry-After`.
+- <a id="how-much-one-tool-call-may-filter-by"></a>**How much one tool call may
+  filter by.** `filter`, `sort`, `custom_filter`, `custom_where` and
+  `custom_sort` may cost 200 together in one call, at the prices
+  [GraphQL](headless-graphql-api.md#query-cost) charges: 1 per condition or sort
+  key on a built-in field, 5 per condition on a custom field, 5 per
+  relationship, 5 per `custom_sort` key past the fifth, and more for a long
+  `in` list or a long value. Over that, or through more than three
+  relationships, the call answers `isError: true` with the price and reads
+  nothing. Send one `in` list in place of many `or` conditions.
+- The `query` of `search_content` and `search_media` may be 500 characters. A
+  longer one answers `isError: true`.
 - A `tools/call` naming one of the four [Live writes](#live-writes) tools
   from a key that is not offered it emits the `:telemetry` event
   `[:kiln_cms, :mcp, :live_write_refused]`, measurement `%{count: 1}`,

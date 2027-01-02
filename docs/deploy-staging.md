@@ -125,7 +125,8 @@ Full flow, recipe, and the serve step live in
 ## 4. Safety callouts
 
 - [ ] **Never run the scrub against production.** It anonymizes every account,
-      purges API keys/tokens/search queries, de-activates webhooks, drops the
+      purges API keys/tokens/search queries, de-activates webhooks and replaces
+      their URLs and signing secrets, drops the
       mail settings (incl. the DKIM private key), deletes the backup history
       and both security logs (the sites' and the instance's), pauses every
       in-app backup schedule and clears its ping URL, and deletes every queued job, newsletter
@@ -159,6 +160,14 @@ Full flow, recipe, and the serve step live in
       clone started with production's `SECRET_KEY_BASE` could write to and
       delete from production's buckets and sign as production. Run
       `./scripts/staging.sh scrub` against it.
+- [ ] **Re-scrub a clone made before 1.20 before you share it.** An older scrub
+      only switched the webhook endpoints off. It kept production's webhook
+      URLs, readable in the database, and for Slack, Teams, Discord or Zapier
+      the URL alone is enough to post to the channel (#2794). Redeploy the
+      clone on this release, or
+      [migrate it](staging-environments.md#migrate-an-older-clone-before-you-scrub-it),
+      then run `./scripts/staging.sh scrub` with the clone's own
+      `SECRET_KEY_BASE`.
 - [ ] A **distinct staging `SECRET_KEY_BASE`** is what invalidates cloned session
       cookies and prod-signed preview tokens — generate a fresh one, don't reuse
       prod's.

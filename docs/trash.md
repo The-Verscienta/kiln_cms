@@ -21,10 +21,10 @@ There are three places to do it. All three run the same soft delete.
 2. Click the row's **⋯** button (*More actions*, shown on hover or focus).
    The row menu opens.
 3. Click **Move to trash**, the last item, below a divider and in red.
-4. The browser asks to confirm: *Move “Title” to trash? Admins can restore it
-   from Trash for 30 days.* For a published document the prompt adds that it
+4. Kiln asks to confirm: *Move “Title” to trash? Admins can restore it
+   from Trash for 30 days.* For a published document the dialog adds that it
    comes off the live site now, and that restoring it puts it back on the
-   site. Click **OK**.
+   site. Click **Move to trash**, or **Cancel** to leave it where it is.
 5. The row leaves the list and the flash reads *Moved “Title” to trash.* If the
    row was ticked for a bulk action, it drops out of the selection; the rest of
    the selection stays.
@@ -35,7 +35,7 @@ There are three places to do it. All three run the same soft delete.
 2. In the inspector rail, choose the **Settings** tab and scroll to the
    **Trash** section at the end. Its note says what trashing this document
    will do.
-3. Click **Move to trash** and confirm the same prompt as above.
+3. Click **Move to trash** and confirm in the same dialog as above.
 4. Kiln saves any edit still waiting for autosave first, so the copy in the
    trash is the one you were looking at. It then trashes the document and
    takes you back to the content list with *Moved “Title” to trash.* If that
@@ -61,7 +61,7 @@ trash (#2336).
    list header.
 2. Click **Delete**. A confirmation strip appears: *Move N selected item(s) to
    trash? Admins can restore them from Trash for 30 days.* The number of days
-   is the configured retention period, as in the single-document prompt
+   is the configured retention period, as in the single-document dialog
    (#2335).
 3. Click **Delete** in the strip. The flash says how many moved and how many
    were skipped, for example *Moved 3 item(s) to trash, 1 skipped*. A ticked

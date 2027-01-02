@@ -67,7 +67,7 @@ defmodule Kiln.FieldType do
   back as `field` and compare replies with it, as below, and the hook works in
   both places. The callbacks are handed the sub-field's own definition, so
   `definition.name` is its name wherever it sits. (Rows take plugin types from
-  the KilnCMS release after 1.19.)
+  KilnCMS 1.20.)
 
   The hook itself is a **colocated hook** (`Phoenix.LiveView.ColocatedHook`)
   written in the type's own module. `projects/` compiles into the host

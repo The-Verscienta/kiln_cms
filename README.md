@@ -52,7 +52,7 @@ shipped yet; the
 [guide](docs/right-everywhere-provably.md#what-is-not-built-yet) lists what
 is still to come.
 
-**Stable (`v1.19.1`), single maintainer, and consumed as a source overlay
+**Stable (`v1.20.0`), single maintainer, and consumed as a source overlay
 rather than a package.** If you are evaluating KilnCMS for a team, read this
 section before the feature list.
 
@@ -85,7 +85,7 @@ docker pull ghcr.io/the-verscienta/kiln_cms:latest   # linux/amd64
 ```
 
 `latest` is for trying it out. For a site you keep, pin the exact version
-(`:1.19.1`), or the floating major (`:1`) if you want patches and
+(`:1.20.0`), or the floating major (`:1`) if you want patches and
 minor releases without editing the tag;
 [which tag to pin](docs/deploy-platforms.md#which-tag-to-pin) has the
 trade-offs.
@@ -624,6 +624,18 @@ registration on one site
 ([`docs/account-administration.md`](docs/account-administration.md#close-registration-on-a-site));
 and a signed statement of where each release image was built
 ([`docs/deploy.md`](docs/deploy.md#verifying-the-published-image)).
+
+Since 1.20, also: a business hours field, with breaks, special dates and hours pasted
+in as text, that search engines can read
+([`docs/extending-content.md`](docs/extending-content.md#business-hours-fields)); one
+special date added to many locations at once
+([`docs/extending-content.md`](docs/extending-content.md#add-one-special-date-to-many-locations));
+`GET /api/content/:type/:slug/open-now`, which says whether a place is open at this
+moment ([`docs/api.md`](docs/api.md#open-now)); a content list view of live pages with
+unpublished changes, and **Publish changes** for many of them at once
+([`docs/working-copy.md`](docs/working-copy.md#publish-the-changes-of-many-records-at-once));
+and webhook URLs encrypted in the database
+([`docs/webhooks.md`](docs/webhooks.md#see-or-change-an-endpoint-url)).
 
 > **Note:** clone this project to a path **without spaces**. One dependency,
 > `picosat_elixir`, cannot compile under a spaced path such as iCloud Drive's

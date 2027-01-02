@@ -46,6 +46,7 @@ defmodule KilnCMS.Limits do
   @paragraph 4_000
   @url 2_048
   @pattern 200
+  @search 500
 
   @doc "Filenames, slugs, handles, locales, keys — 255."
   @spec identifier() :: pos_integer()
@@ -71,6 +72,42 @@ defmodule KilnCMS.Limits do
   """
   @spec pattern() :: pos_integer()
   def pattern, do: @pattern
+
+  @doc """
+  The text of one search — 500 characters. Not a ceiling on stored text like the
+  first four: Postgres parses a search text several times for one search, at a
+  cost that grows faster than the text, and anyone may send one.
+  """
+  @spec search() :: pos_integer()
+  def search, do: @search
+
+  @doc """
+  The constraints of an action or calculation argument that takes search text.
+  Counted in codepoints: one grapheme may hold any number of them.
+
+  An action's `prepare` that reads the text needs `only_when_valid?: true`: without
+  it a refused text is still prepared, which embeds it for a semantic search and
+  hides the reason for the refusal.
+  """
+  @spec search_text() :: keyword()
+  def search_text, do: [max_length: @search, length_count: :codepoints]
+
+  @doc """
+  `text` cut to what `search_text/0` accepts, for a search Kiln makes itself or
+  a page that shortens instead of refusing.
+  """
+  @spec cut_search(String.t()) :: String.t()
+  def cut_search(text) when byte_size(text) <= @search, do: text
+
+  def cut_search(text) do
+    # No codepoint is longer than 4 bytes, so the rest need not be walked.
+    text
+    |> binary_slice(0, 4 * @search)
+    |> String.codepoints()
+    |> Enum.take(@search)
+    |> Enum.filter(&String.valid?/1)
+    |> Enum.join()
+  end
 
   @doc "Every ceiling, for the test that enumerates them."
   @spec all() :: [pos_integer()]

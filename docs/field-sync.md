@@ -540,6 +540,14 @@ A hand-written entry may leave out `field_type` and `multiple` on an item type
   flexible field can't be searchable: search would index each item's _id and
   _type`), and its apply writes nothing. Set the key to `false` in the file, or
   export from the older build.
+- **1.19.x and older refuse a sub-field of most built-in types, or of a plugin's.**
+  This goes for a group's sub-fields too. They take the plain types only
+  (`string`, `text`, `integer`, `float`, `boolean`, `date`, `datetime`, `url`
+  and `select`), and in an item type also `media`, `reference` and `flexible`.
+  Since 1.20.0 an `address`, an `email` or a plugin's type can sit there as
+  well. The older build says `can't be used inside a group` or `can't be used
+  inside an item type`. It doesn't know the type `business_hours` anywhere.
+  Remove such sub-fields from the file, or export from the older build.
 - **Flipping `item_setting` over stored items is blocked** without
   `--allow-data-loss`, because the stored values stay where they were.
 - **Deleting a whole flexible field that holds items needs `--prune` and

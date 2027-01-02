@@ -399,7 +399,11 @@ Taking content down takes the same permission as putting it up (#2134).
 `unpublish` and `archive` sit in the `publish` policy; `archive` is gated from
 every state, so an editor on a site where only admins publish cannot archive
 their own draft. `unarchive` lands on draft and stays editor-level, as does
-`publish_changes` ([The working copy](working-copy.md)). `unpublish_at` and
+`publish_changes` ([The working copy](working-copy.md)). The content list's bulk
+**Publish changes** is narrower than the action it runs: it is offered to, and
+checked again for, only those who may `publish` on the site
+(`KilnCMS.CMS.BulkPublishChanges.may_publish?/2`), and each record then goes
+through its own `publish_changes` policy as that person. `unpublish_at` and
 `expiry_action` are gated the same way, but only on an update of a record that
 is published or has `scheduled_at` set, as the row was read before the update
 (`Checks.LiveOrScheduled`): on such a record they are a takedown the scheduler

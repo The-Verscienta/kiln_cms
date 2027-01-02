@@ -79,6 +79,7 @@ site of your own.
 | **Taxonomy** (categories, tags) | JSON:API `/api/json/categories`,`/tags` **or** GraphQL `categories`,`tags` | Name, slug, description |
 | **Search** (keyword, semantic, autocomplete) | JSON:API `/<type>/search`,`/semantic-search`,`/autocomplete` **or** GraphQL `search*`/`semanticSearch*`/`autocomplete*` | Matching records (metadata; no block body). Published-only **for anonymous callers** — with a bearer token, drafts match too. Delivery sites: use the `…/published` twins (`searchPublished*` etc.), which pin `state == :published` server-side (see "Drafts") |
 | A **typed query** over published content by slug/locale | GraphQL `/gql` (`postBySlug`, `pageBySlug`, …) | Selected fields; no block body, author is the opaque `authorId` only |
+| Whether a place is **open right now** | `GET /api/content/:type/:slug/open-now` (in the next client release also `kiln.openNow` / `KilnClient.open_now`) | `open`, `closed` or `unknown` for each set of business hours in the document, and when that changes — see [api.md → Open now](api.md#open-now) |
 | An **image at a size, crop or format** the upload variants don't have | `GET /media/:id/t/:ops` via `kiln.imageUrl` / `KilnClient.image_url` | The image bytes, cached and immutable when version-pinned (see "Images") |
 
 ## Locales: what you get when a translation is missing
@@ -148,11 +149,18 @@ and a write that adds another is refused on the field with
 `json_ld` surface as the document's `contentLocation`. An `address` field is
 one object, `{"country": "GB", "locality": "London", "postal_code": "SW1A 1AA",
 …}`, with `country` always present and the other parts only when set. A
+`business_hours` field is one object of `HH:MM` times by day,
+`{"mon_opens": "09:00", "mon_closes": "17:00", …}`, with special dates and a
+`time_zone` when they are set
+([Business hours fields](extending-content.md#business-hours-fields)). To show
+whether the place is open now, ask
+[`GET /api/content/:type/:slug/open-now`](api.md#open-now) when the page is
+shown, since an artifact is cached. A
 `flexible` field is an ordered array of items of different kinds, each an
 object with an `_id`, a `_type` naming its item type, that type's keys, and
 `_settings` when it has settings: switch on `_type` to render each one, and
 keep a `default` branch, because an admin can add item types at any time
-(see [json-api.md](json-api.md#address-and-flexible-values)). Neither can be
+(see [json-api.md](json-api.md#address-and-flexible-values)). None of these three can be
 filtered on except for presence, or sorted. A single `reference` or `media`
 field can be sorted on: by its target's current title (filename for media),
 with targets the caller cannot read last. A `computed` field is

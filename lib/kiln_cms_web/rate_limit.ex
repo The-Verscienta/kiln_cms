@@ -265,8 +265,8 @@ defmodule KilnCMSWeb.RateLimit do
   land on the same key.
 
   `cost` is how many of the bucket's requests this one counts as. It is 1 except
-  for a batched GraphQL body (`KilnCMSWeb.Plugs.GraphqlBatchLimit`), which pays
-  for each operation it carries.
+  for a batched body, which pays for each operation or message it carries
+  (`KilnCMSWeb.Plugs.GraphqlBatchLimit`, `KilnCMSWeb.Plugs.McpBatchLimit`).
   """
   def check(bucket, key, cost \\ 1)
       when is_atom(bucket) and is_binary(key) and is_integer(cost) and cost > 0 do

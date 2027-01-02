@@ -1949,7 +1949,7 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           unquote(search_pagination)
@@ -1960,17 +1960,20 @@ defmodule KilnCMS.CMS.Content do
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
-            q = Ash.Query.get_argument(query, :query)
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> Ash.Query.sort([
-              {unquote(rank_calc), {%{locale: locale, query: q}, :desc}},
-              {:inserted_at, :desc}
-            ])
-            |> KilnCMS.CMS.Content.cap_unbounded()
-          end
+                    q = Ash.Query.get_argument(query, :query)
+
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> Ash.Query.sort([
+                      {unquote(rank_calc), {%{locale: locale, query: q}, :desc}},
+                      {:inserted_at, :desc}
+                    ])
+                    |> KilnCMS.CMS.Content.cap_unbounded()
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -1990,7 +1993,7 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           unquote(search_pagination)
@@ -2001,12 +2004,14 @@ defmodule KilnCMS.CMS.Content do
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> KilnCMS.CMS.Content.semantic_sort()
-          end
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> KilnCMS.CMS.Content.semantic_sort()
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -2032,20 +2037,23 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :prefix, :string, allow_nil?: false
+          argument :prefix, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
-            prefix = Ash.Query.get_argument(query, :prefix)
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> Ash.Query.sort([{:title_similarity, {%{prefix: prefix}, :desc}}])
-            |> Ash.Query.limit(10)
-          end
+                    prefix = Ash.Query.get_argument(query, :prefix)
+
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> Ash.Query.sort([{:title_similarity, {%{prefix: prefix}, :desc}}])
+                    |> Ash.Query.limit(10)
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -2087,7 +2095,7 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           unquote_splicing(facet_args.(false))
@@ -2095,14 +2103,16 @@ defmodule KilnCMS.CMS.Content do
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> KilnCMS.CMS.Content.title_filter()
-            |> Ash.Query.sort([{:title_length, :desc}, {:inserted_at, :desc}])
-            |> KilnCMS.CMS.Content.cap_unbounded()
-          end
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> KilnCMS.CMS.Content.title_filter()
+                    |> Ash.Query.sort([{:title_length, :desc}, {:inserted_at, :desc}])
+                    |> KilnCMS.CMS.Content.cap_unbounded()
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -2122,7 +2132,7 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           unquote_splicing(facet_args.(false))
@@ -2130,12 +2140,14 @@ defmodule KilnCMS.CMS.Content do
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> KilnCMS.CMS.Content.alias_filter()
-          end
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> KilnCMS.CMS.Content.alias_filter()
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -2163,7 +2175,7 @@ defmodule KilnCMS.CMS.Content do
 
       quote do
         read unquote(name) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
           argument :locale, :string
 
           unquote_splicing(facet_args.(false))
@@ -2171,14 +2183,17 @@ defmodule KilnCMS.CMS.Content do
           filter expr(unquote(filter_ast))
 
           prepare fn query, _context ->
-            locale = Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
-            q = Ash.Query.get_argument(query, :query)
+                    locale =
+                      Ash.Query.get_argument(query, :locale) || KilnCMS.I18n.default_locale()
 
-            query
-            |> Ash.Query.set_argument(:locale, locale)
-            |> Ash.Query.sort([{:han_rank, {%{query: q}, :desc}}, {:inserted_at, :desc}])
-            |> KilnCMS.CMS.Content.cap_unbounded()
-          end
+                    q = Ash.Query.get_argument(query, :query)
+
+                    query
+                    |> Ash.Query.set_argument(:locale, locale)
+                    |> Ash.Query.sort([{:han_rank, {%{query: q}, :desc}}, {:inserted_at, :desc}])
+                    |> KilnCMS.CMS.Content.cap_unbounded()
+                  end,
+                  only_when_valid?: true
         end
       end
     end
@@ -5696,7 +5711,7 @@ defmodule KilnCMS.CMS.Content do
                     )
                   ) do
           argument :locale, :string, allow_nil?: false
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
 
         # `search_rank` against the any-term (OR) form of the same query —
@@ -5719,7 +5734,7 @@ defmodule KilnCMS.CMS.Content do
                     )
                   ) do
           argument :locale, :string, allow_nil?: false
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
 
         # `search_rank` for the Han leg (`:search_han`): `ts_rank` against the
@@ -5734,22 +5749,25 @@ defmodule KilnCMS.CMS.Content do
                       ^arg(:query)
                     )
                   ) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
 
         # A highlighted snippet of the match — the surrounding text with the
         # query terms wrapped in `<mark>`. Loaded on demand by passing the same
         # `query`/`locale`, e.g. `load: [highlight: %{query: q, locale: loc}]`.
+        # The text is cut to `KilnCMS.Limits.search/0`, not refused: a constraint on
+        # a calculation's argument reaches a GraphQL client as an unknown error.
         # NOTE: `ts_headline` does not HTML-escape the source, so renderers must
         # escape everything except the `<mark>` tags before treating it as HTML.
         calculate :highlight,
                   :string,
                   expr(
                     fragment(
-                      "ts_headline(kiln_regconfig(?), coalesce(search_text, ''), (SELECT to_tsquery('simple', regexp_replace(plainto_tsquery(kiln_regconfig(?), ?)::text, '''$', ''':*'))), 'StartSel=<mark>, StopSel=</mark>, MaxFragments=2, MaxWords=18, MinWords=5')",
+                      "ts_headline(kiln_regconfig(?), coalesce(search_text, ''), (SELECT to_tsquery('simple', regexp_replace(plainto_tsquery(kiln_regconfig(?), left(?, ?))::text, '''$', ''':*'))), 'StartSel=<mark>, StopSel=</mark>, MaxFragments=2, MaxWords=18, MinWords=5')",
                       ^arg(:locale),
                       ^arg(:locale),
-                      ^arg(:query)
+                      ^arg(:query),
+                      ^KilnCMS.Limits.search()
                     )
                   ) do
           argument :locale, :string, allow_nil?: false
@@ -5786,7 +5804,7 @@ defmodule KilnCMS.CMS.Content do
                     )
                   ) do
           argument :locale, :string, allow_nil?: false
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
 
         # Word-level trigram similarity of the autocomplete prefix to the title
@@ -5795,7 +5813,7 @@ defmodule KilnCMS.CMS.Content do
         calculate :title_similarity,
                   :float,
                   expr(fragment("word_similarity(?, ?)", ^arg(:prefix), ^ref(:title))) do
-          argument :prefix, :string, allow_nil?: false
+          argument :prefix, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
 
         # The title's length in characters. Orders the `:search_title` leg so

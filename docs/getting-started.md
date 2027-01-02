@@ -99,6 +99,13 @@ Kiln's APIs, or an operator running a site, follow
 [Reading paths by role](reading-paths.md). It is the one list of those, and
 the kilncms.dev `/docs` index shows the same tracks.
 
+New in 1.20, each in the guide for its area:
+[business hours fields](extending-content.md#business-hours-fields),
+[one special date for many locations at once](extending-content.md#add-one-special-date-to-many-locations),
+[whether a place is open now, over the API](api.md#open-now),
+[a list of live pages with unpublished changes](working-copy.md#using-it),
+and [publishing the changes of many records at once](working-copy.md#publish-the-changes-of-many-records-at-once).
+
 New in 1.18, each in the guide for its area:
 [checking that a page really shows a change](webhooks.md#check-that-the-page-really-changed),
 [encrypting backups](backups.md#encrypting-backups),

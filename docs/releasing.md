@@ -3012,7 +3012,7 @@ default, which an earlier release can write beside.
 
 ### Rolling back past encrypted webhook URLs
 
-From the release after v1.19.1 (#2794), a webhook endpoint's URL is stored
+From v1.20.0 (#2794), a webhook endpoint's URL is stored
 encrypted, in `webhook_endpoints.url_encrypted`. An earlier release reads only
 the plaintext column, `webhook_endpoints.url`. The
 `encrypt_webhook_endpoint_urls` migration fills the new column and leaves the
@@ -3069,7 +3069,9 @@ enough: run `revert/0` first.**
   release is the one that counts, and the first boot queues the job again.
 
 **Backups and dumps taken before the upgrade still hold every URL in full**, in
-the endpoints and in the delivery log. Encrypting the database doesn't change
+the endpoints and in the delivery log. So do the backup the upgrade takes just
+before it migrates, one taken before the job has emptied the plaintext, and one
+taken after `revert/0`. Encrypting the database doesn't change
 them. Where the URL is the credential and one of them may have been read,
 regenerate the URL at the provider and save it on the endpoint
 ([See or change an endpoint URL](webhooks.md#see-or-change-an-endpoint-url)).
@@ -3088,7 +3090,7 @@ sealed message are still written as before, so a release before v1.11.0 can
 send a job of the new shape. No migration is involved; the job args are the
 contract.
 
-- **From the release that includes #3045** (after v1.19.1), a job without the
+- **From v1.20.0** (#3045), a job without the
   `"user_id"` key is **cancelled, not sent**. Only a release before v1.11.0
   queued such jobs, and they say nothing of who they were for: the account
   may have been erased since. This covers every mail that worker sends, so

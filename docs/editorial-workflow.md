@@ -163,7 +163,7 @@ Roles are given on the same page; see
 
 ## Where next
 
-- [The working copy](working-copy.md): editing live pages, and version history.
+- [The working copy](working-copy.md): editing live pages, bulk publishing, version history.
 - [Content releases](content-releases.md): publishing several changes at once.
 - [Discussions](comments.md): comments and tasks during review.
 - [Multiplayer preview](multiplayer-preview.md): previewing together.

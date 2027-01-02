@@ -153,11 +153,13 @@ defmodule KilnCMS.Security.ApiKeyTripTest do
     |> post("/gql", Jason.encode!(body))
   end
 
-  defp mcp(ip, credential) do
+  @mcp_message %{jsonrpc: "2.0", id: 1, method: "tools/list", params: %{}}
+
+  defp mcp(ip, credential, body \\ @mcp_message) do
     ip
     |> request(credential)
     |> put_req_header("content-type", "application/json")
-    |> post("/mcp", Jason.encode!(%{jsonrpc: "2.0", id: 1, method: "tools/list", params: %{}}))
+    |> post("/mcp", Jason.encode!(body))
   end
 
   defp trip_events do
@@ -520,6 +522,17 @@ defmodule KilnCMS.Security.ApiKeyTripTest do
 
       assert mcp(ip, ctx.secret).status == 200
       assert mcp(ip, ctx.secret).status == 429
+      tripped("api")
+    end
+
+    test "/mcp, a batch refused by its per-message charge", ctx do
+      limit(:api, 2)
+      ip = client_address()
+
+      assert mcp(ip, ctx.secret).status == 200
+      # The rate-limit plug lets this request through (2 of 2); the batch's
+      # second message is the one over the limit.
+      assert mcp(ip, ctx.secret, [@mcp_message, @mcp_message]).status == 429
       tripped("api")
     end
 

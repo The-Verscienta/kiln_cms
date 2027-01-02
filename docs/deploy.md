@@ -304,7 +304,10 @@ restores it.
 
 Read the release's `### Upgrade notes` and `### Breaking` sections in
 [`CHANGELOG.md`](../CHANGELOG.md) before an upgrade — those sections say whether a migration rewrites or drops
-data, which is what decides whether rolling the image back is enough.
+data, which is what decides whether rolling the image back is enough. A release
+can also need a command run before you switch the image back. The one that
+encrypts webhook URLs (#2794) does, or the older release finds none to deliver to:
+[Rolling back past encrypted webhook URLs](releasing.md#rolling-back-past-encrypted-webhook-urls).
 
 ### The backup before migrations
 

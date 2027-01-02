@@ -291,17 +291,18 @@ defmodule KilnCMS.CMS.Taxonomy do
         # Taxonomy leg of global search. Closest names first, capped — taxonomy
         # is a small lookup table, so no trigram index is needed.
         read :search do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
 
           unquote(search_filter)
 
           prepare fn query, _context ->
-            q = Ash.Query.get_argument(query, :query)
+                    q = Ash.Query.get_argument(query, :query)
 
-            query
-            |> Ash.Query.sort([{:name_similarity, {%{query: q}, :desc}}])
-            |> Ash.Query.limit(10)
-          end
+                    query
+                    |> Ash.Query.sort([{:name_similarity, {%{query: q}, :desc}}])
+                    |> Ash.Query.limit(10)
+                  end,
+                  only_when_valid?: true
         end
       end
 
@@ -443,7 +444,7 @@ defmodule KilnCMS.CMS.Taxonomy do
         calculate :name_similarity,
                   :float,
                   expr(fragment("word_similarity(?, ?)", ^arg(:query), ^ref(:name))) do
-          argument :query, :string, allow_nil?: false
+          argument :query, :string, allow_nil?: false, constraints: KilnCMS.Limits.search_text()
         end
       end
 

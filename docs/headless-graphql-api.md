@@ -78,6 +78,10 @@ Pages expose the same set: `pageBySlug`, `pageTranslations`, `publishedPages`,
 content type (and `publishedEntries` on the dynamic tier) has it, so delivery
 consumers never need the plain, credential-widened list.
 
+> A search text (`query` or `prefix`) may be 500 characters. A longer one is
+> refused with the reason. `highlight` uses the first 500 characters of its own
+> `query`.
+
 > The base search queries go through the read policy: anonymous callers match
 > published content only, but an **authenticated editor/admin actor (including
 > a bearer API key minted on such an account) matches drafts too**. Delivery
@@ -417,7 +421,7 @@ generated types [below](#generate-types-and-fragments-for-your-site).
 - A `geolocation` field is a `GeolocationValue`: `lat` and `lng` are floats,
   `label` (place name) and `zoom` are `null` when not set. A stored value that
   is not a coordinate (a legacy shape) is left out, as for any other kind.
-- `json`, `range`, `key_value`, `link`, `address`, `computed`,
+- `json`, `range`, `key_value`, `link`, `address`, `business_hours`, `computed`,
   `datetime_range` and `recurrence` fields, and a plugin type that does not
   name a GraphQL kind (or fails to), are `JsonValue`. An address's `value` is its object
   (`{"country": "GB", "postal_code": "SW1A 1AA", …}`).
