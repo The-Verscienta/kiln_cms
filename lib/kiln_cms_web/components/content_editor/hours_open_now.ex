@@ -34,7 +34,8 @@ defmodule KilnCMSWeb.ContentEditor.HoursOpenNow do
   defp text(%{"time_zone" => zone} = value, now) when is_binary(zone) do
     case BusinessHours.cast(value, nil) do
       {:ok, %{"time_zone" => _zone} = hours} ->
-        hours |> OpenNow.at(now) |> Summary.open_now(now) |> appointment(hours)
+        answer = OpenNow.at(hours, now)
+        answer |> Summary.open_now(now) |> appointment(answer, hours)
 
       _not_yet ->
         nil
@@ -43,10 +44,11 @@ defmodule KilnCMSWeb.ContentEditor.HoursOpenNow do
 
   defp text(_value, _now), do: nil
 
-  defp appointment(text, %{"by_appointment" => true}) when is_binary(text),
+  # A closed place's line does not say how it opens.
+  defp appointment(text, %{status: :closed}, %{"by_appointment" => true}),
     do: "#{text} (#{gettext("by appointment only")})"
 
-  defp appointment(text, _hours), do: text
+  defp appointment(text, _answer, _hours), do: text
 
   # At the start of the next minute, when hours change. One timer at a time: an
   # edit of the form updates this too.

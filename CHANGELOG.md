@@ -110,7 +110,7 @@ What's new, with examples and migration steps: [docs/whats-new/v1.20.md](docs/wh
   ([long form](docs/changelog/v1.20.0.md#business-hours-date-ranges))
 
 - **`GET /api/content/:type/:slug/open-now` says whether each place in a document is open at this moment, and when that changes.**
-  The editor shows the same under the hours. Without a time zone the answer is `unknown`.
+  It also says why a place is closed, whether it closes soon and today's hours. The editor shows the same. Without a time zone, opening times are `unknown`.
   ([long form](docs/changelog/v1.20.0.md#business-hours-open-now))
 
 - **Public business hours appear in the page's JSON-LD as schema.org opening hours.**

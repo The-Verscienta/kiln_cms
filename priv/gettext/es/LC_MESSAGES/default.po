@@ -8187,6 +8187,16 @@ msgstr "Cerrado ahora, abre: %{time}"
 msgid "Closed the request"
 msgstr "Cerró la solicitud"
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed today, a special date"
+msgstr "Cerrado hoy, fecha especial"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed today, a special date, opens %{time}"
+msgstr "Cerrado hoy, fecha especial, abre: %{time}"
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -8198,6 +8208,11 @@ msgstr "Se cierra"
 #, elixir-autogen, elixir-format
 msgid "Closes the next day"
 msgstr "Cierra al día siguiente"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closing soon, at %{time}"
+msgstr "Cierra pronto, a esta hora: %{time}"
 
 #: lib/kiln_cms_web/live/organize_live.ex
 #, elixir-autogen, elixir-format
@@ -21403,6 +21418,11 @@ msgstr "En Fly.io, Railway o DigitalOcean App Platform, configura CLIENT_IP_HEAD
 msgid "On a Mac, use ⌘ (Command) where Windows and Linux use Ctrl."
 msgstr "En un Mac, usa ⌘ (Comando) donde Windows y Linux usan Ctrl."
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "On a break, reopens %{time}"
+msgstr "En una pausa, vuelve a abrir: %{time}"
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
@@ -22106,6 +22126,16 @@ msgstr "Abrirlo"
 #, elixir-autogen, elixir-format
 msgid "Open now"
 msgstr "Abierto ahora"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Open now by appointment only"
+msgstr "Abierto ahora solo con cita previa"
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Open now by appointment only, until %{time}"
+msgstr "Abierto ahora solo con cita previa, hasta: %{time}"
 
 #: lib/kiln_cms/cms/field_types/business_hours/summary.ex
 #, elixir-autogen, elixir-format

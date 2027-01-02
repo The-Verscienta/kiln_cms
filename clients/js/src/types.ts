@@ -440,16 +440,43 @@ export interface RelatedResult {
 
 // ── open now ────────────────────────────────────────────────────────────────
 
+export interface OpenNowDay {
+  /** `"2026-11-30"`, in the place's own time. */
+  date: string;
+  /** Whether the hours are the week's, or a special date's or range's. */
+  source: "regular" | "special_date" | "special_range" | (string & {});
+  /**
+   * The hours that start with the day. Empty when it has none: go by `status`,
+   * as a place may take appointments at any time.
+   */
+  hours: { opens: string; closes: string }[];
+}
+
 export interface OpenNowPlace {
   /** Where the hours are in `custom_fields`: field names and list positions. */
   path: (string | number)[];
   name: string | null;
   /** The set may grow. Treat a value you do not recognise as `"unknown"`. */
-  status: "open" | "closed" | "unknown" | (string & {});
-  /** When it closes, or next opens, in the place's own time. */
+  status: "open" | "closed" | "by_appointment" | "unknown" | (string & {});
+  /**
+   * When it closes, its appointment hours end, or it next opens, in the place's
+   * own time. `null` when that is not known or far off.
+   */
   changes_at: string | null;
-  /** Why it is unknown, or `null`. */
-  reason: "no_time_zone" | "no_hours" | "unreadable" | (string & {}) | null;
+  /** In the last half hour before an open place closes, for a break too. */
+  closing_soon: boolean;
+  /** Why it is closed or unknown, or `null`. The set may grow. */
+  reason:
+    | "break"
+    | "special_date"
+    | "outside_hours"
+    | "no_time_zone"
+    | "no_hours"
+    | "unreadable"
+    | (string & {})
+    | null;
+  /** The day it is there and its hours. `null` when the time there is not known. */
+  today: OpenNowDay | null;
   time_zone: string | null;
   by_appointment: boolean;
 }

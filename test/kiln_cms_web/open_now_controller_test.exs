@@ -44,6 +44,18 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
   defp ask(conn, page, query \\ ""),
     do: get(conn, "/api/content/page/#{page.slug}/open-now#{query}")
 
+  # Around the clock, so the hours are the same whatever the time is.
+  defp today(zone) do
+    date = zone |> DateTime.now!() |> DateTime.to_date()
+    midnight = &(&1 |> DateTime.new!(~T[00:00:00], zone) |> DateTime.to_iso8601())
+
+    %{
+      "date" => Date.to_iso8601(date),
+      "source" => "regular",
+      "hours" => [%{"opens" => midnight.(date), "closes" => midnight.(Date.add(date, 1))}]
+    }
+  end
+
   test "says of each place whether it is open, and where its hours are", %{
     conn: conn,
     admin: admin
@@ -55,11 +67,12 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
 
     page =
       page!(admin, %{
-        "hours" => Map.put(@all_day, "by_appointment", true),
+        "hours" => @all_day,
         "locations" => [
           %{"name" => "York"},
           %{"name" => "Leeds", "hours" => Map.delete(@all_day, "time_zone")},
-          %{"hours" => %{"note" => "Ring the bell"}}
+          %{"hours" => %{"note" => "Ring the bell"}},
+          %{"name" => "Hull", "hours" => Map.put(@all_day, "by_appointment", true)}
         ]
       })
 
@@ -70,7 +83,9 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
     assert body["slug"] == page.slug
     assert {:ok, as_of, 0} = DateTime.from_iso8601(as_of)
     assert abs(DateTime.diff(DateTime.utc_now(), as_of)) < 60
-    assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]
+    assert ["public, max-age=" <> seconds] = get_resp_header(conn, "cache-control")
+    # Less than a minute in the last one before midnight there.
+    assert String.to_integer(seconds) in 0..60
     assert conn |> get_resp_header("vary") |> Enum.join(",") |> String.downcase() =~ "origin"
 
     assert body["places"] == [
@@ -79,16 +94,20 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
                "name" => "The Crown",
                "status" => "open",
                "changes_at" => nil,
+               "closing_soon" => false,
                "reason" => nil,
+               "today" => today("Europe/London"),
                "time_zone" => "Europe/London",
-               "by_appointment" => true
+               "by_appointment" => false
              },
              %{
                "path" => ["locations", 1, "hours"],
                "name" => "Leeds",
                "status" => "unknown",
                "changes_at" => nil,
+               "closing_soon" => false,
                "reason" => "no_time_zone",
+               "today" => nil,
                "time_zone" => nil,
                "by_appointment" => false
              },
@@ -97,9 +116,22 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
                "name" => nil,
                "status" => "unknown",
                "changes_at" => nil,
+               "closing_soon" => false,
                "reason" => "no_hours",
+               "today" => nil,
                "time_zone" => nil,
                "by_appointment" => false
+             },
+             %{
+               "path" => ["locations", 3, "hours"],
+               "name" => "Hull",
+               "status" => "by_appointment",
+               "changes_at" => nil,
+               "closing_soon" => false,
+               "reason" => nil,
+               "today" => today("Europe/London"),
+               "time_zone" => "Europe/London",
+               "by_appointment" => true
              }
            ]
   end
@@ -118,7 +150,7 @@ defmodule KilnCMSWeb.OpenNowControllerTest do
         }
       })
 
-    assert [%{"status" => "closed", "changes_at" => opens}] =
+    assert [%{"status" => "closed", "reason" => "outside_hours", "changes_at" => opens}] =
              json_response(ask(conn, page), 200)["places"]
 
     assert opens == "#{date}T09:00:00+09:00"

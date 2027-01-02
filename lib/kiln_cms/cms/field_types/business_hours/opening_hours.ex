@@ -97,6 +97,29 @@ defmodule KilnCMS.CMS.FieldTypes.BusinessHours.OpeningHours do
   def periods_on({week, special}, date),
     do: special |> entry_on(date) |> periods_of(week[Date.day_of_week(date)])
 
+  @doc "Where the hours of `date` come from: the week, or a special date or range."
+  @spec source_on(hours(), Date.t()) :: :regular | :special_date | :special_range
+  def source_on({_week, special}, date) do
+    case entry_on(special, date) do
+      nil -> :regular
+      {same, same, _periods} -> :special_date
+      _range -> :special_range
+    end
+  end
+
+  @doc "Whether a weekday has times."
+  @spec weekly?(hours()) :: boolean()
+  def weekly?({week, _special}), do: Enum.any?(week, fn {_day, periods} -> periods != [] end)
+
+  @doc "Whether there are special dates."
+  @spec special?(hours()) :: boolean()
+  def special?({_week, special}), do: special != []
+
+  @doc "The same special dates in a week that is open all day, every day."
+  @spec all_week(hours()) :: hours()
+  def all_week({week, special}),
+    do: {Map.new(week, fn {day, _} -> {day, [{0, @day}]} end), special}
+
   @doc "Whether the hours never open: no weekday has times, and no special date."
   @spec never_open?(hours()) :: boolean()
   def never_open?({week, special}) do

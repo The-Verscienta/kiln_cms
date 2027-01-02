@@ -85,6 +85,7 @@ export type {
   RelatedDocument,
   RelatedOptions,
   RelatedResult,
+  OpenNowDay,
   OpenNowPlace,
   OpenNowResult,
   ReleaseListOptions,

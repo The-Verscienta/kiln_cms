@@ -8187,6 +8187,16 @@ msgstr ""
 msgid "Closed the request"
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed today, a special date"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closed today, a special date, opens %{time}"
+msgstr ""
+
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #: lib/kiln_cms_web/components/special_date_dialog.ex
 #: lib/kiln_cms_web/live/form_builder_live.ex
@@ -8197,6 +8207,11 @@ msgstr ""
 #: lib/kiln_cms_web/components/content_editor/inspector_components.ex
 #, elixir-autogen, elixir-format
 msgid "Closes the next day"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Closing soon, at %{time}"
 msgstr ""
 
 #: lib/kiln_cms_web/live/organize_live.ex
@@ -21403,6 +21418,11 @@ msgstr ""
 msgid "On a Mac, use ⌘ (Command) where Windows and Linux use Ctrl."
 msgstr ""
 
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "On a break, reopens %{time}"
+msgstr ""
+
 #: lib/kiln_cms_web/live/backup_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "On a machine that never touches this server, with age 1.3 or later, run the command below. Keep backup.key there, and paste only the age1pq1… public key it prints. The secret never reaches this server."
@@ -22105,6 +22125,16 @@ msgstr ""
 #: lib/kiln_cms_web/live/form_builder_live.ex
 #, elixir-autogen, elixir-format
 msgid "Open now"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Open now by appointment only"
+msgstr ""
+
+#: lib/kiln_cms/cms/field_types/business_hours/summary.ex
+#, elixir-autogen, elixir-format
+msgid "Open now by appointment only, until %{time}"
 msgstr ""
 
 #: lib/kiln_cms/cms/field_types/business_hours/summary.ex

@@ -8,8 +8,8 @@ defmodule KilnCMSWeb.OpenNowController do
   the document is found as its `/api/content/:type/:slug` sibling finds it: same
   locale fallback, and not for a locked document or one for an audience.
 
-  The answer may be cached for a minute at most, and never past the moment a
-  place opens or closes.
+  The answer may be cached for a minute at most, and never past the moment any of
+  it changes (`OpenNow`'s `:valid_until`).
   """
   use KilnCMSWeb, :controller
 
@@ -79,29 +79,22 @@ defmodule KilnCMSWeb.OpenNowController do
       if Delivery.db_unavailable?(error), do: :unavailable, else: reraise(error, __STACKTRACE__)
   end
 
-  defp place({%{path: path, name: name, value: value}, answer}) do
-    {status, changes_at, reason} =
-      case answer do
-        {:unknown, reason} -> {:unknown, nil, reason}
-        {status, changes_at} -> {status, changes_at, nil}
-      end
-
+  defp place({%{path: path, name: name, value: value}, %OpenNow{} = answer}) do
     %{
       path: path,
       name: name,
-      status: status,
-      changes_at: changes_at,
-      reason: reason,
-      time_zone: if(reason == :unreadable, do: nil, else: value["time_zone"]),
+      status: answer.status,
+      changes_at: answer.changes_at,
+      closing_soon: answer.closing_soon,
+      reason: answer.reason,
+      today: answer.today,
+      time_zone: if(answer.reason == :unreadable, do: nil, else: value["time_zone"]),
       by_appointment: value["by_appointment"] == true
     }
   end
 
   defp max_age(places, now) do
-    for(
-      {_hours, {status, %DateTime{} = at}} when status != :unknown <- places,
-      do: DateTime.diff(at, now)
-    )
+    for({_hours, %{valid_until: %DateTime{} = at}} <- places, do: DateTime.diff(at, now))
     |> Enum.min(fn -> @max_age_seconds end)
     |> min(@max_age_seconds)
     |> max(0)

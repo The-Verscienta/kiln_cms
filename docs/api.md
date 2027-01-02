@@ -1902,7 +1902,15 @@ curl 'https://cms.example.com/api/content/page/our-shops/open-now'
       "name": "Leeds",
       "status": "open",
       "changes_at": "2026-11-30T17:00:00+00:00",
+      "closing_soon": false,
       "reason": null,
+      "today": {
+        "date": "2026-11-30",
+        "source": "regular",
+        "hours": [
+          { "opens": "2026-11-30T09:00:00+00:00", "closes": "2026-11-30T17:00:00+00:00" }
+        ]
+      },
       "time_zone": "Europe/London",
       "by_appointment": false
     }
@@ -1914,14 +1922,19 @@ curl 'https://cms.example.com/api/content/page/our-shops/open-now'
 |---|---|
 | `path` | Where the hours are in `custom_fields`: field names, and positions in a list from 0. |
 | `name` | The document's title for its own hours; in a row or item, its text field called `name`, `title`, `location_name` or `location`. `null` without one. |
-| `status` | `open`, `closed` (a break included) or `unknown`. |
-| `changes_at` | When an open place closes, or a closed one next opens, in the place's own time. `null` when it is unknown, when an open place does not close within a week, and when a closed one does not open within about a year. |
-| `reason` | Why it is `unknown`: `no_time_zone` (the hours do not say which time zone they are in; the server's own is never assumed), `no_hours` (only a note, for example) or `unreadable`. Otherwise `null`. |
+| `status` | `open`, `closed` (a break included), `by_appointment` (within the hours of a place that is by appointment only, so not one to walk into) or `unknown`. |
+| `changes_at` | When an open place closes, the hours of one `by_appointment` end, or a closed one next opens, in the place's own time. `null` when it is unknown, when an open place or one `by_appointment` does not close within a week, and when a closed one does not open within about a year. |
+| `closing_soon` | `true` in the last 30 minutes before an `open` place closes, for a break too. The minutes left are up to `changes_at`. |
+| `reason` | Why it is `closed`: `break`, `special_date` (a special date or range closes it all day) or `outside_hours`. Why it is `unknown`: `no_time_zone` (the hours do not say which time zone they are in; the server's own is never assumed), `no_hours` (only a note, for example) or `unreadable`. Otherwise `null`. |
+| `today` | The place's `date`, whether its hours are `regular` or from a `special_date` or `special_range` (`source`), and the `hours` that start with that day, each `opens` and `closes`. Hours that run over from the night before count for `status` but are not listed, and the list is empty for a place that takes appointments at any time, so go by `status` for whether it is closed. `null` when the time there is not known. |
 | `time_zone` | The place's time zone, or `null`. |
-| `by_appointment` | `true` when visits are by appointment only. Say so beside "open". |
+| `by_appointment` | `true` when visits are by appointment only, whatever the `status`: a closed place that takes appointments opens for those alone. |
 
 - **Treat a `status` or `reason` you don't know as `unknown`**, and then show the
   hours without saying open or closed.
+- A place that is by appointment only and has no times in its week is
+  `by_appointment` at any time, and needs no time zone for it unless it has
+  special dates.
 - Special dates, ranges of dates, breaks and hours past midnight are counted. A
   time that a clock change skips moves to just after the change, and one that
   happens twice is the first.
@@ -1932,8 +1945,8 @@ curl 'https://cms.example.com/api/content/page/our-shops/open-now'
 - A draft, a [locked document](#password-protected-content) and one for an
   audience answer `404`, whatever the credential. `locale`, `fallback` and
   `fallback_locale` work as on the artifact ([Locale fallback](#locale-fallback)).
-- The answer is `Cache-Control: public` for at most 60 seconds, less when a place
-  opens or closes sooner.
+- The answer is `Cache-Control: public` for at most 60 seconds, less when any of
+  it changes sooner.
 - A locale the site doesn't have is a `400`. While the database can't be reached
   the answer is `503` `temporarily_unavailable` with `Retry-After: 2`.
 
